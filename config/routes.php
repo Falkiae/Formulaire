@@ -491,6 +491,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Config::class),
         $c->get(MailerInterface::class),
         $c->get(SmsProviderInterface::class),
+        $c->get(NotificationService::class),
     ));
     $container->singleton(CatalogueImporter::class, static fn (Container $c): CatalogueImporter => new CatalogueImporter(
         $c->get(Database::class),
@@ -642,6 +643,7 @@ return static function (Router $router, Container $container): void {
             // POST + CSRF comme toute écriture, et réservé au rôle admin par
             // le groupe qui contient ces routes.
             $r->post('/diagnostic/demo', [DiagnosticController::class, 'generateDemo'], [CsrfMiddleware::class]);
+            $r->post('/diagnostic/panier/{id}/relancer', [DiagnosticController::class, 'remindCart'], [CsrfMiddleware::class]);
             $r->post('/diagnostic/demo/supprimer', [DiagnosticController::class, 'purgeDemo'], [CsrfMiddleware::class]);
             // OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service.
             $r->get('/brevo', [\Keepnew\Admin\BrevoController::class, 'show']);

@@ -324,4 +324,34 @@ final class ReminderLifecycleTest extends TestCase
         $expectedSms = $start->modify("{$offsets['sms']} minutes") > new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
         self::assertCount($expectedSms ? 1 : 0, $this->logs($bookingId, 'appointment_reminder'));
     }
+
+    public function testCartIsKeptForLaterWhileTheBookingPageIsMissing(): void
+    {
+        $token = $this->cart->create();
+        $this->cart->addItem($token, 4, 'onsite', 21, [], 1);
+        $email = 'panier-' . uniqid() . '@keepnew.be';
+        self::assertTrue($this->cart->captureContact($token, $email, 'Lou', '0470 11 22 33', '4000'));
+        $cartId = (int) $this->db->scalar('SELECT id FROM carts WHERE token = :t', ['t' => $token]);
+        $this->db->run('UPDATE carts SET contact_captured_at = UTC_TIMESTAMP() - INTERVAL 2 HOUR WHERE id = :id', ['id' => $cartId]);
+        $page = (string) $this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'company.booking_page_url'");
+        try {
+            // Page de réservation pas encore renseignée : on attend, sans écarter le panier.
+            $this->db->run("UPDATE settings SET `value` = '' WHERE `key` = 'company.booking_page_url'");
+            $this->notifications->remindAbandonedCarts();
+            self::assertNull($this->db->scalar('SELECT reminded_at FROM carts WHERE id = :id', ['id' => $cartId]));
+
+            // Renseignée : la relance part au passage suivant, avec le lien de reprise.
+            $this->db->run("UPDATE settings SET `value` = 'https://keepnew.be/rendez-vous-en-ligne' WHERE `key` = 'company.booking_page_url'");
+            $this->notifications->remindAbandonedCarts();
+            $mail = array_values(array_filter($this->sent, static fn (array $m): bool => $m['to'] === $email));
+            self::assertCount(1, $mail);
+            self::assertStringContainsString('https://keepnew.be/rendez-vous-en-ligne?kn_cart=' . $token, $mail[0]['body']);
+
+            // Bouton de test : relance renvoyée tout de suite.
+            $r = $this->notifications->remindCartNow($cartId);
+            self::assertSame(1, $r['sent']);
+        } finally {
+            $this->db->run("UPDATE settings SET `value` = :v WHERE `key` = 'company.booking_page_url'", ['v' => $page]);
+        }
+    }
 }

@@ -57,6 +57,68 @@ $badge = static function (string $state): string {
             </div>
         </section>
 
+        <section class="kn-card kn-mt-sm" id="paniers">
+            <h2>Relance de panier : derniers paniers</h2>
+            <p class="kn-muted">
+                Les paniers dont le client a rempli ses coordonnées sans terminer. La relance part
+                <?= $data['cart_delay'] !== null ? $e((string) $data['cart_delay']) . ' minute(s)' : '— (modèle désactivé)' ?>
+                après la dernière saisie, une seule fois, jamais au-delà de trois jours.
+                « Relancer maintenant » envoie la relance tout de suite, pour un essai.
+            </p>
+            <?php if ($data['carts'] === []): ?>
+                <p class="kn-muted">Aucun panier avec coordonnées pour l'instant. Si vous venez d'en remplir un, vérifiez que
+                    <code>public/widget.js</code> est bien la dernière version (rechargez la page de réservation avec Ctrl+Maj+R).</p>
+            <?php else: ?>
+            <div class="kn-table-wrap">
+                <table class="kn-table">
+                    <thead><tr><th>Coordonnées saisies</th><th>Client</th><th>Panier</th><th>Relance</th><th></th></tr></thead>
+                    <tbody>
+                    <?php
+                    $nowUtc = \Keepnew\Support\Clock::nowUtc();
+                    foreach ($data['carts'] as $cart):
+                        [$st, $sentAt, $err] = array_pad(explode('|', (string) ($cart['outcome'] ?? ''), 3), 3, '');
+                        $captured = new \DateTimeImmutable((string) $cart['contact_captured_at'], new \DateTimeZone('UTC'));
+                        if ($cart['status'] !== 'active') {
+                            $state = $cart['status'] === 'converted' ? 'Réservation terminée : pas de relance' : 'Panier ' . $cart['status'];
+                        } elseif ($st === 'sent') {
+                            $state = 'Envoyée le ' . \Keepnew\Support\DateFmt::utc($sentAt !== '' ? $sentAt : $cart['reminded_at']);
+                        } elseif ($st === 'skipped' || $st === 'failed') {
+                            $state = ($st === 'failed' ? 'Échec' : 'Non envoyée') . ($err !== '' ? ' : ' . $err : '');
+                        } elseif ((int) $cart['items'] === 0) {
+                            $state = 'Panier vide : rien à relancer';
+                        } elseif ($data['cart_delay'] === null) {
+                            $state = 'Relance désactivée (Notifications)';
+                        } elseif ($captured < $nowUtc->modify('-3 days')) {
+                            $state = 'Trop ancien (plus de 3 jours)';
+                        } else {
+                            $due = $captured->modify('+' . (int) $data['cart_delay'] . ' minutes');
+                            $state = $due > $nowUtc
+                                ? 'Prévue vers ' . \Keepnew\Support\DateFmt::utc($due->format('Y-m-d H:i:s'))
+                                : 'Au prochain passage du cron';
+                        }
+                    ?>
+                        <tr>
+                            <td><?= $e(\Keepnew\Support\DateFmt::utc($cart['contact_captured_at'])) ?></td>
+                            <td><?= $e(trim(($cart['first_name'] ?? '') . ' ' . $cart['email'])) ?></td>
+                            <td><?= (int) $cart['items'] ?> prestation<?= (int) $cart['items'] > 1 ? 's' : '' ?></td>
+                            <td><?= $e($state) ?></td>
+                            <td>
+                                <?php if ($cart['status'] === 'active' && (int) $cart['items'] > 0): ?>
+                                <form method="post" action="/admin/diagnostic/panier/<?= (int) $cart['id'] ?>/relancer"
+                                      onsubmit="return confirm('Envoyer la relance à <?= $e((string) $cart['email']) ?> maintenant ?');">
+                                    <?= $data['csrf'] ?>
+                                    <button class="kn-btn kn-btn-ghost">Relancer maintenant</button>
+                                </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <?php endif; ?>
+        </section>
+
         <section class="kn-card kn-mt-sm">
             <h2>Jeu de rendez-vous de démonstration</h2>
             <p class="kn-muted">

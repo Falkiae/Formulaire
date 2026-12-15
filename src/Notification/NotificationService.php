@@ -131,6 +131,27 @@ final class NotificationService
      * Appelée par le cron pour chaque panier dont les coordonnées ont été
      * saisies sans que la réservation soit terminée.
      */
+    /**
+     * Relance tout de suite un panier (bouton de test du Diagnostic), même
+     * s'il a déjà été relancé ou si le délai n'est pas écoulé.
+     *
+     * @return array{sent:int, outcome:list<array<string, mixed>>}
+     */
+    public function remindCartNow(int $cartId): array
+    {
+        $this->db->run('UPDATE carts SET reminded_at = NULL WHERE id = :id', ['id' => $cartId]);
+        $before = (int) $this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log');
+        $sent = $this->triggerForCart($cartId);
+
+        return [
+            'sent' => $sent,
+            'outcome' => $this->db->select(
+                'SELECT channel, recipient, status, error FROM notifications_log WHERE cart_id = :c AND id > :b ORDER BY id',
+                ['c' => $cartId, 'b' => $before],
+            ),
+        ];
+    }
+
     public function triggerForCart(int $cartId): int
     {
         $templates = $this->activeTemplates(self::CART_ABANDONED);
@@ -175,6 +196,12 @@ final class NotificationService
     {
         $delay = $this->cartReminderDelay();
         if ($delay === null) {
+            return 0;
+        }
+        // Sans page de réservation, pas de lien de reprise : on attend qu'elle
+        // soit renseignée plutôt que d'écarter les paniers pour de bon.
+        $page = (string) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'company.booking_page_url'") ?? '');
+        if (trim($page) === '') {
             return 0;
         }
         $now ??= Clock::nowUtc();

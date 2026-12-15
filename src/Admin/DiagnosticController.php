@@ -46,6 +46,7 @@ final class DiagnosticController
         private readonly Config $config,
         private readonly MailerInterface $mailer,
         private readonly SmsProviderInterface $sms,
+        private readonly \Keepnew\Notification\NotificationService $notifications,
     ) {
     }
 
@@ -59,6 +60,8 @@ final class DiagnosticController
             'rewrite' => $this->rewrite($root),
             'technicians' => $this->technicians(),
             'notifications' => $this->notifications($root),
+            'carts' => $this->recentCarts(),
+            'cart_delay' => $this->notifications->cartReminderDelay(),
             'demo_count' => $this->demo->count(),
             'demo_blockers' => $this->demo->blockers(),
             'demo_from' => self::DEMO_FROM,
@@ -91,6 +94,47 @@ final class DiagnosticController
         }
 
         return Response::redirect('/admin/diagnostic');
+    }
+
+    /**
+     * POST /admin/diagnostic/panier/{id}/relancer — relance de test, tout de
+     * suite, sans attendre le délai.
+     */
+    public function remindCart(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $r = $this->notifications->remindCartNow($id);
+        if ($r['outcome'] === []) {
+            $this->session->flash('diag_error', 'Aucune relance créée : le modèle « Panier abandonné » est désactivé dans Notifications, ou le panier n\'a pas d\'adresse e-mail.');
+        } else {
+            $lines = array_map(static fn (array $o): string => ($o['channel'] === 'sms' ? 'SMS' : 'E-mail') . ' à ' . $o['recipient'] . ' : '
+                . ['sent' => 'envoyé', 'skipped' => 'non envoyé', 'failed' => 'échec', 'queued' => 'programmé'][$o['status']]
+                . (!empty($o['error']) ? ' (' . $o['error'] . ')' : ''), $r['outcome']);
+            $this->session->flash($r['sent'] > 0 ? 'diag_ok' : 'diag_error', 'Relance du panier : ' . implode(' · ', $lines));
+        }
+
+        return Response::redirect('/admin/diagnostic#paniers');
+    }
+
+    /**
+     * Derniers paniers dont les coordonnées ont été saisies, et ce qu'ils
+     * sont devenus : c'est la première chose à regarder quand une relance
+     * n'arrive pas.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function recentCarts(): array
+    {
+        return $this->db->select(
+            "SELECT c.id, c.email, c.first_name, c.status, c.contact_captured_at, c.reminded_at,
+                    (SELECT COUNT(*) FROM cart_items ci WHERE ci.cart_id = c.id) AS items,
+                    (SELECT CONCAT(n.status, '|', COALESCE(n.sent_at, ''), '|', COALESCE(n.error, '')) FROM notifications_log n
+                      WHERE n.cart_id = c.id AND n.channel = 'email' ORDER BY n.id DESC LIMIT 1) AS outcome
+               FROM carts c
+              WHERE c.email IS NOT NULL
+              ORDER BY c.contact_captured_at DESC
+              LIMIT 10",
+        );
     }
 
     /**
