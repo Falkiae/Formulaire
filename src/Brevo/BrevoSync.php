@@ -71,7 +71,14 @@ final class BrevoSync implements NotificationListener
         if ((int) $already > 0) {
             return;
         }
-        $this->db->insert('brevo_sync_queue', ['kind' => 'contact', 'customer_id' => $customerId, 'email' => (string) $email]);
+        $now = Clock::nowUtc()->format('Y-m-d H:i:s');
+        $this->db->insert('brevo_sync_queue', [
+            'kind' => 'contact', 'customer_id' => $customerId, 'email' => (string) $email,
+            // Heures écrites en UTC par l'application : le DEFAULT
+            // CURRENT_TIMESTAMP de la colonne suit l'heure du serveur MySQL
+            // (Paris chez OVH), ce qui retardait l'envoi d'une heure.
+            'next_attempt_at' => $now, 'created_at' => $now,
+        ]);
     }
 
     /**
@@ -89,6 +96,8 @@ final class BrevoSync implements NotificationListener
             'email' => mb_strtolower(trim($email)),
             'event_name' => $event,
             'payload' => json_encode(['properties' => $properties, 'contact' => $contactProperties, 'at' => Clock::nowUtc()->format(DATE_ATOM)], JSON_UNESCAPED_UNICODE),
+            'next_attempt_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
+            'created_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
         ]);
     }
 
@@ -170,7 +179,9 @@ final class BrevoSync implements NotificationListener
      */
     public function collectChanges(): int
     {
-        $now = Clock::nowUtc()->format('Y-m-d H:i:s');
+        // Horloge de la base, pas celle de l'application : updated_at est
+        // rempli par MySQL (ON UPDATE CURRENT_TIMESTAMP), à son heure locale.
+        $now = (string) $this->db->scalar('SELECT NOW()');
         $cursor = $this->setting('brevo.sync_cursor');
         if ($cursor === '') {
             // Premier passage : rien d'ancien (la synchronisation complète se
@@ -179,11 +190,13 @@ final class BrevoSync implements NotificationListener
 
             return 0;
         }
+        // Fenêtre [curseur, maintenant[ : une modification faite pendant la
+        // seconde en cours sera prise au passage suivant, une seule fois.
         $ids = $this->db->select(
-            "SELECT DISTINCT b.customer_id AS id FROM bookings b WHERE b.updated_at >= :c AND b.reference NOT LIKE 'KN-DEMO-%'
-             UNION SELECT DISTINCT b.customer_id FROM jobs j JOIN bookings b ON b.id = j.booking_id WHERE j.updated_at >= :c AND b.reference NOT LIKE 'KN-DEMO-%'
-             UNION SELECT id FROM customers WHERE updated_at >= :c AND anonymized_at IS NULL AND email NOT LIKE '%@demo.invalid'",
-            ['c' => $cursor],
+            "SELECT DISTINCT b.customer_id AS id FROM bookings b WHERE b.updated_at >= :c AND b.updated_at < :now AND b.reference NOT LIKE 'KN-DEMO-%'
+             UNION SELECT DISTINCT b.customer_id FROM jobs j JOIN bookings b ON b.id = j.booking_id WHERE j.updated_at >= :c AND j.updated_at < :now AND b.reference NOT LIKE 'KN-DEMO-%'
+             UNION SELECT id FROM customers WHERE updated_at >= :c AND updated_at < :now AND anonymized_at IS NULL AND email NOT LIKE '%@demo.invalid'",
+            ['c' => $cursor, 'now' => $now],
         );
         foreach ($ids as $row) {
             $this->enqueueContact((int) $row['id']);

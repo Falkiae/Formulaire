@@ -530,9 +530,12 @@ final class NotificationService
             return 'Adresse de la page de réservation non renseignée (Réglages)';
         }
         // Réservation terminée depuis un autre appareil ou un autre panier.
+        // created_at est à l'heure du serveur MySQL (Paris chez OVH), la
+        // capture en UTC : on ramène la capture à l'heure du serveur.
         $booked = $this->db->scalar(
             'SELECT COUNT(*) FROM bookings b JOIN customers c ON c.id = b.customer_id
-              WHERE c.email = :e AND b.created_at >= :since',
+              WHERE c.email = :e
+                AND b.created_at >= :since + INTERVAL TIMESTAMPDIFF(SECOND, UTC_TIMESTAMP(), NOW()) SECOND',
             ['e' => $context['customer']['email'], 'since' => $context['_captured_at']],
         );
 

@@ -149,6 +149,9 @@ final class BrevoController
             return;
         }
         $this->sync->collectChanges();
+        // Envoi demandé à la main : ce qui attend son premier essai part
+        // tout de suite (les réessais après erreur gardent leur délai).
+        $this->db->run("UPDATE brevo_sync_queue SET next_attempt_at = UTC_TIMESTAMP() WHERE status = 'queued' AND attempts = 0");
         [$ok, $ko] = $this->sync->process(200);
         if ($ko > 0) {
             $this->session->flash('brevo_error', $ko . ' envoi(s) en échec — voir « Dernières erreurs ».');

@@ -393,4 +393,30 @@ final class BrevoSyncTest extends TestCase
         self::assertStringContainsString('NON BRANCHÉS — création du webhook refusée par Brevo (HTTP 400, invalid_parameter) : url is not valid', $report);
         self::assertSame('55', $this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'brevo.list_id'"));
     }
+
+    public function testQueueIsSentAtOnceWhenTheDatabaseRunsOnParisTime(): void
+    {
+        // Serveur MySQL d'OVH : heure de Paris. L'envoi ne doit pas attendre
+        // une heure, et un changement ne doit être repris qu'une fois.
+        $this->db->run("SET time_zone = '+01:00'");
+        try {
+            $b = $this->book();
+            $this->sync->enqueueContact($b['customer']);
+            self::assertSame(1, $this->sync->process(50)[0], 'fiche envoyée tout de suite');
+
+            $this->db->run("UPDATE settings SET `value` = '' WHERE `key` = 'brevo.sync_cursor'");
+            $this->sync->collectChanges(); // premier passage : pose le curseur
+            sleep(1);
+            $this->db->run("UPDATE bookings SET notes = :n WHERE id = :b", ['n' => 'modifiée ' . uniqid(), 'b' => $b['booking']]);
+            sleep(1);
+            self::assertGreaterThanOrEqual(1, $this->sync->collectChanges());
+            self::assertCount(1, $this->queued($b['email']));
+            $this->sync->process(50);
+            sleep(1);
+            $this->sync->collectChanges();
+            self::assertSame([], $this->queued($b['email']), 'un changement n\'est repris qu\'une fois');
+        } finally {
+            $this->db->run("SET time_zone = '+00:00'");
+        }
+    }
 }
