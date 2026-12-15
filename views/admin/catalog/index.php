@@ -50,7 +50,10 @@ $tvacEuros = static fn (int $htCents): string =>
             <p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p>
         <?php endif; ?>
 
-        <h1>Catalogue</h1>
+        <div class="kn-daynav">
+            <h1 style="margin:0;">Catalogue</h1>
+            <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/catalogue/importer">Importer la grille tarifaire Keepnew</a>
+        </div>
 
         <div class="kn-grid kn-grid-2">
             <section class="kn-card">

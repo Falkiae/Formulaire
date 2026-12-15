@@ -12,6 +12,8 @@ declare(strict_types=1);
 use Keepnew\Admin\AuthController;
 use Keepnew\Admin\CalendarController;
 use Keepnew\Admin\CatalogController;
+use Keepnew\Admin\CatalogueImportController;
+use Keepnew\Admin\CatalogueImporter;
 use Keepnew\Admin\CategoryController;
 use Keepnew\Admin\CustomerController;
 use Keepnew\Admin\DemoDataService;
@@ -409,6 +411,15 @@ return static function (Router $router, Container $container): void {
         $c->get(MailerInterface::class),
         $c->get(SmsProviderInterface::class),
     ));
+    $container->singleton(CatalogueImporter::class, static fn (Container $c): CatalogueImporter => new CatalogueImporter(
+        $c->get(Database::class),
+    ));
+    $container->singleton(CatalogueImportController::class, static fn (Container $c): CatalogueImportController => new CatalogueImportController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(CatalogueImporter::class),
+    ));
     $container->singleton(SettingsController::class, static fn (Container $c): SettingsController => new SettingsController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -465,6 +476,9 @@ return static function (Router $router, Container $container): void {
         $r->group('', [$adminOnly], static function (Router $r): void {
             // Catalogue — vue d'ensemble
             $r->get('/catalogue', [CatalogController::class, 'index']);
+            // Grille tarifaire Keepnew : aperçu (GET) puis application (POST).
+            $r->get('/catalogue/importer', [CatalogueImportController::class, 'preview']);
+            $r->post('/catalogue/importer', [CatalogueImportController::class, 'apply'], [CsrfMiddleware::class]);
 
             // Catégories (CRUD + réordonnancement)
             $r->post('/catalogue/categorie', [CategoryController::class, 'create'], [CsrfMiddleware::class]);
