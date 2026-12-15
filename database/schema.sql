@@ -149,6 +149,8 @@ CREATE TABLE service_categories (
     parent_id    BIGINT UNSIGNED NULL,
     name         VARCHAR(160)    NOT NULL,
     slug         VARCHAR(180)    NOT NULL,      -- slug SEO
+    crm_code     VARCHAR(40)     NULL,          -- code Brevo : champ DERNIER_<CODE>
+    rebook_after_days INT        NULL,          -- relance N jours après la dernière prestation
     description  TEXT            NULL,
     icon         VARCHAR(120)    NULL,          -- nom d'icône SVG du set
     image_path   VARCHAR(255)    NULL,
@@ -426,6 +428,8 @@ CREATE TABLE customers (
     company_name   VARCHAR(190)    NULL,
     vat_number     VARCHAR(20)     NULL,   -- TVA intracom (B2B / Peppol)
     email          VARCHAR(190)    NOT NULL,
+    email_status   VARCHAR(30)     NULL,   -- retour Brevo : hard_bounce, invalid, blocked, spam
+    unsubscribed_at DATETIME       NULL,   -- désinscription des communications commerciales
     phone          VARCHAR(40)     NULL,
     -- segment marketing calculé (LTV, fréquence) ou saisi.
     segment        VARCHAR(60)     NULL,
@@ -1065,6 +1069,7 @@ CREATE TABLE notification_templates (
     offset_minutes INT             NOT NULL DEFAULT 0,
     subject        VARCHAR(255)    NULL,       -- email uniquement
     body           TEXT            NOT NULL,   -- variables {{...}}
+    brevo_template_id INT UNSIGNED NULL,       -- modèle conçu dans Brevo (facultatif)
     is_active      TINYINT(1)      NOT NULL DEFAULT 1,
     PRIMARY KEY (id),
     KEY idx_notiftpl_event (event_id),
@@ -1080,6 +1085,8 @@ CREATE TABLE notifications_log (
     channel        ENUM('email','sms') NOT NULL,
     recipient      VARCHAR(190)    NOT NULL,
     status         ENUM('queued','sent','failed','skipped') NOT NULL DEFAULT 'queued',
+    delivery_status VARCHAR(30)    NULL,       -- retour Brevo : délivré, ouvert, rebond…
+    delivery_at    DATETIME        NULL,
     provider_ref   VARCHAR(120)    NULL,
     error          VARCHAR(255)    NULL,
     scheduled_at   DATETIME        NULL,
@@ -1090,7 +1097,37 @@ CREATE TABLE notifications_log (
     KEY idx_notiflog_booking (booking_id),
     KEY idx_notiflog_booking_event (booking_id, event_key),
     KEY idx_notiflog_status (status, scheduled_at),
+    KEY idx_notiflog_provider (provider_ref),
     CONSTRAINT fk_notiflog_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- File d'envoi vers Brevo (contacts, événements) : une réservation ne dépend
+-- jamais de la disponibilité de Brevo ; le cron envoie et réessaie.
+CREATE TABLE brevo_sync_queue (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    kind            ENUM('contact','event','delete') NOT NULL,
+    customer_id     BIGINT UNSIGNED NULL,
+    email           VARCHAR(190)    NOT NULL,
+    event_name      VARCHAR(80)     NULL,
+    payload         JSON            NULL,
+    status          ENUM('queued','done','failed') NOT NULL DEFAULT 'queued',
+    attempts        SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    next_attempt_at DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_error      VARCHAR(255)    NULL,
+    created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    done_at         DATETIME        NULL,
+    PRIMARY KEY (id),
+    KEY idx_brevoq_due (status, next_attempt_at),
+    KEY idx_brevoq_customer (customer_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Relances déjà signalées à Brevo : une par client, catégorie et prestation.
+CREATE TABLE brevo_rebook_signals (
+    customer_id     BIGINT UNSIGNED NOT NULL,
+    category_id     BIGINT UNSIGNED NOT NULL,
+    last_service_on DATE            NOT NULL,
+    signaled_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (customer_id, category_id, last_service_on)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =============================================================================

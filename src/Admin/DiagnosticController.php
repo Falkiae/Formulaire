@@ -124,17 +124,30 @@ final class DiagnosticController
 
         // 1. Quel mailer le conteneur a-t-il réellement choisi ?
         $host = (string) $this->config->get('mail.host', '');
-        $isLog = $this->mailer->name() === 'log';
-        $out['Envoi des e-mails'] = [
-            'etat' => $isLog ? 'AUCUN ENVOI RÉEL' : 'SMTP',
-            'ok' => !$isLog,
-            'detail' => $isLog
-                ? ($host === ''
-                    ? 'MAIL_HOST est vide dans le fichier .env : les e-mails sont écrits dans storage/logs/mail.log au lieu d\'être envoyés.'
-                    : 'MAIL_HOST est renseigné mais PHPMailer est introuvable : vérifiez que le dossier vendor/ a bien été envoyé.')
-                : 'Serveur ' . $host . ':' . (string) $this->config->get('mail.port', '587')
-                    . ' — expéditeur ' . (string) $this->config->get('mail.from_address', ''),
-        ];
+        $name = $this->mailer->name();
+        $viaBrevo = str_starts_with($name, 'brevo');
+        // Avec Brevo, le secours « log » n'empêche pas l'envoi réel.
+        $isLog = $name === 'log';
+        if ($viaBrevo) {
+            $out['Envoi des e-mails'] = [
+                'etat' => 'BREVO',
+                'ok' => true,
+                'detail' => 'Expéditeur ' . (string) $this->config->get('mail.from_address', '')
+                    . ' — secours si Brevo échoue : ' . (str_ends_with($name, '+smtp') ? 'SMTP ' . $host : 'journal storage/logs/mail.log (aucun SMTP configuré)'),
+            ];
+            $isLog = false;
+        } else {
+            $out['Envoi des e-mails'] = [
+                'etat' => $isLog ? 'AUCUN ENVOI RÉEL' : 'SMTP',
+                'ok' => !$isLog,
+                'detail' => $isLog
+                    ? ($host === ''
+                        ? 'MAIL_HOST est vide dans le fichier .env : les e-mails sont écrits dans storage/logs/mail.log au lieu d\'être envoyés.'
+                        : 'MAIL_HOST est renseigné mais PHPMailer est introuvable : vérifiez que le dossier vendor/ a bien été envoyé.')
+                    : 'Serveur ' . $host . ':' . (string) $this->config->get('mail.port', '587')
+                        . ' — expéditeur ' . (string) $this->config->get('mail.from_address', ''),
+            ];
+        }
 
         // 2. Le journal de secours est-il seulement accessible en écriture ?
         if ($isLog) {

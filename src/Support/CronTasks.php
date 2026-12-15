@@ -55,6 +55,21 @@ final class CronTasks
             $sent = $notifications->dispatchDue();
             $log("Notifications expédiées : {$sent}");
 
+            // 1 bis. Brevo : fiches modifiées, relances arrivées à échéance,
+            //        puis envoi de la file (contacts et événements).
+            $brevo = $container->get(\Keepnew\Brevo\BrevoSync::class);
+            if ($brevo->enabled()) {
+                try {
+                    $changed = $brevo->collectChanges();
+                    $rebook = $brevo->signalRebookings();
+                    [$ok, $ko] = $brevo->process(100);
+                    $log("Brevo : {$changed} fiche(s) à jour, {$rebook} relance(s) signalée(s), {$ok} envoi(s), {$ko} échec(s)");
+                } catch (\Throwable $e) {
+                    // Brevo ne doit pas empêcher la facturation qui suit.
+                    $log('Brevo : ÉCHEC ' . $e->getMessage());
+                }
+            }
+
             // 2. Purge des holds expirés. Hygiène seulement : le moteur de
             //    disponibilité filtre déjà `expires_at > now`, un hold périmé n'a
             //    jamais bloqué un créneau.

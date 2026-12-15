@@ -35,6 +35,14 @@ return [
     'cron' => [
         'key' => $get('CRON_KEY', ''),
     ],
+    // Brevo : contacts, événements, e-mails et SMS transactionnels.
+    // L'activation (synchronisation, envoi des e-mails) se fait dans Admin → Brevo.
+    'brevo' => [
+        'key' => $get('BREVO_API_KEY', ''),
+        'reply_to' => $get('BREVO_REPLY_TO', ''),
+        // Uniquement pour les essais (API simulée) : laisser vide en production.
+        'base_url' => $get('BREVO_API_URL', ''),
+    ],
     'db' => [
         'host' => $get('DB_HOST', '127.0.0.1'),
         'port' => $get('DB_PORT', '3306'),

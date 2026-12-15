@@ -129,9 +129,10 @@ final class NotificationController
             $prefix = 'tpl_' . $tplId . '_';
             $offset = self::offsetFromForm($timing, $request->int($prefix . 'delay'), $request->string($prefix . 'unit'));
             $this->db->run(
-                'UPDATE notification_templates SET subject = :subject, body = :body, offset_minutes = :offset, is_active = :active WHERE id = :id',
+                'UPDATE notification_templates SET subject = :subject, body = :body, offset_minutes = :offset, is_active = :active, brevo_template_id = :brevo WHERE id = :id',
                 [
                     'subject' => $tpl['channel'] === 'email' ? $request->string($prefix . 'subject') : null,
+                    'brevo' => $tpl['channel'] === 'email' && $request->int($prefix . 'brevo') > 0 ? $request->int($prefix . 'brevo') : null,
                     'body' => $request->string($prefix . 'body'),
                     'offset' => $offset,
                     'active' => $request->bool($prefix . 'active') ? 1 : 0,

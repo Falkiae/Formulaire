@@ -185,7 +185,51 @@ return static function (Router $router, Container $container): void {
 
     // --- Notifications (Phase 9) -------------------------------------------
     $container->singleton(TemplateRenderer::class, static fn (): TemplateRenderer => new TemplateRenderer());
+    $container->singleton(\Keepnew\Brevo\BrevoClient::class, static fn (Container $c): \Keepnew\Brevo\BrevoClient => new \Keepnew\Brevo\BrevoClient(
+        (string) $c->get(Config::class)->get('brevo.key', ''),
+        null,
+        (string) $c->get(Config::class)->get('brevo.base_url', ''),
+    ));
+    $container->singleton(\Keepnew\Brevo\ContactProfile::class, static fn (Container $c): \Keepnew\Brevo\ContactProfile => new \Keepnew\Brevo\ContactProfile($c->get(Database::class)));
+    $container->singleton(\Keepnew\Brevo\BrevoWebhook::class, static fn (Container $c): \Keepnew\Brevo\BrevoWebhook => new \Keepnew\Brevo\BrevoWebhook($c->get(Database::class)));
+    $container->singleton(\Keepnew\Brevo\BrevoSync::class, static function (Container $c): \Keepnew\Brevo\BrevoSync {
+        $cfg = $c->get(Config::class);
+
+        return new \Keepnew\Brevo\BrevoSync(
+            $c->get(Database::class),
+            $c->get(\Keepnew\Brevo\BrevoClient::class),
+            $c->get(\Keepnew\Brevo\ContactProfile::class),
+            rtrim((string) $cfg->get('app.url', ''), '/') . '/webhooks/brevo/' . \Keepnew\Brevo\BrevoWebhook::key((string) $cfg->get('app.key', '')),
+        );
+    });
     $container->singleton(MailerInterface::class, static function (Container $c): MailerInterface {
+        $cfg = $c->get(Config::class);
+        $local = $c->get('mailer.local');
+        // Brevo expédie les e-mails si c'est activé dans Admin → Brevo ; le
+        // SMTP (ou le journal) reste en secours si Brevo refuse ou est en panne.
+        $brevo = $c->get(\Keepnew\Brevo\BrevoClient::class);
+        if ($brevo->configured()) {
+            try {
+                $on = $c->get(Database::class)->scalar("SELECT `value` FROM settings WHERE `key` = 'brevo.send_email'") === '1';
+            } catch (\Throwable) {
+                $on = false;
+            }
+            if ($on) {
+                return new \Keepnew\Notification\FallbackMailer(
+                    new \Keepnew\Brevo\BrevoMailer(
+                        $brevo,
+                        (string) $cfg->get('mail.from_address', 'hello@keepnew.be'),
+                        (string) $cfg->get('mail.from_name', 'Keepnew'),
+                        (string) $cfg->get('brevo.reply_to', ''),
+                    ),
+                    $local,
+                );
+            }
+        }
+
+        return $local;
+    });
+    $container->singleton('mailer.local', static function (Container $c): MailerInterface {
         $cfg = $c->get(Config::class);
         // SMTP si configuré ET PHPMailer présent, sinon LogMailer.
         if ((string) $cfg->get('mail.host', '') !== '' && class_exists('PHPMailer\\PHPMailer\\PHPMailer')) {
@@ -210,11 +254,30 @@ return static function (Router $router, Container $container): void {
             default => new NullSmsProvider(),
         };
     });
-    $container->singleton(NotificationService::class, static fn (Container $c): NotificationService => new NotificationService(
+    $container->singleton(NotificationService::class, static function (Container $c): NotificationService {
+        $service = new NotificationService(
+            $c->get(Database::class),
+            $c->get(TemplateRenderer::class),
+            $c->get(MailerInterface::class),
+            $c->get(SmsProviderInterface::class),
+            $c->get(Config::class),
+        );
+        // Chaque événement client part aussi vers Brevo (s'il est activé).
+        $service->addListener($c->get(\Keepnew\Brevo\BrevoSync::class));
+
+        return $service;
+    });
+    $container->singleton(\Keepnew\Http\Controller\BrevoWebhookController::class, static fn (Container $c): \Keepnew\Http\Controller\BrevoWebhookController => new \Keepnew\Http\Controller\BrevoWebhookController(
+        $c->get(\Keepnew\Brevo\BrevoWebhook::class),
+        $c->get(Config::class),
+    ));
+    $container->singleton(\Keepnew\Admin\BrevoController::class, static fn (Container $c): \Keepnew\Admin\BrevoController => new \Keepnew\Admin\BrevoController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
         $c->get(Database::class),
-        $c->get(TemplateRenderer::class),
-        $c->get(MailerInterface::class),
-        $c->get(SmsProviderInterface::class),
+        $c->get(\Keepnew\Brevo\BrevoClient::class),
+        $c->get(\Keepnew\Brevo\BrevoSync::class),
         $c->get(Config::class),
     ));
 
@@ -475,6 +538,7 @@ return static function (Router $router, Container $container): void {
     $router->get('/health/echo/{value}', [HealthController::class, 'echo']);
     // Tâches planifiées par HTTP (clé CRON_KEY), pour un hébergement sans cron à la minute.
     $router->get('/cron/{key}', [\Keepnew\Http\Controller\CronController::class, 'run']);
+    $router->post('/webhooks/brevo/{key}', [\Keepnew\Http\Controller\BrevoWebhookController::class, 'receive']);
 
     // --- Authentification (public, CSRF sur le POST) -----------------------
     $router->get('/admin/connexion', [AuthController::class, 'showLogin']);
@@ -580,6 +644,8 @@ return static function (Router $router, Container $container): void {
             $r->post('/diagnostic/demo', [DiagnosticController::class, 'generateDemo'], [CsrfMiddleware::class]);
             $r->post('/diagnostic/demo/supprimer', [DiagnosticController::class, 'purgeDemo'], [CsrfMiddleware::class]);
             // OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service.
+            $r->get('/brevo', [\Keepnew\Admin\BrevoController::class, 'show']);
+            $r->post('/brevo', [\Keepnew\Admin\BrevoController::class, 'action'], [CsrfMiddleware::class]);
             $r->get('/reinitialiser', [\Keepnew\Admin\DevResetController::class, 'show']);
             $r->post('/reinitialiser', [\Keepnew\Admin\DevResetController::class, 'wipe'], [CsrfMiddleware::class]);
 

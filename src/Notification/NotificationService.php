@@ -46,6 +46,9 @@ final class NotificationService
     /** Statuts d'un rendez-vous encore « à venir » pour l'ancre des rappels. */
     private const UPCOMING_JOB_STATUSES = "'scheduled','en_route','in_progress'";
 
+    /** @var list<NotificationListener> */
+    private array $listeners = [];
+
     public function __construct(
         private readonly Database $db,
         private readonly TemplateRenderer $renderer,
@@ -53,6 +56,22 @@ final class NotificationService
         private readonly SmsProviderInterface $sms,
         private readonly Config $config,
     ) {
+    }
+
+    public function addListener(NotificationListener $listener): void
+    {
+        $this->listeners[] = $listener;
+    }
+
+    private function notifyListeners(callable $call): void
+    {
+        foreach ($this->listeners as $listener) {
+            try {
+                $call($listener);
+            } catch (\Throwable) {
+                // Un abonné (Brevo…) ne doit jamais faire échouer une réservation.
+            }
+        }
     }
 
     /**
@@ -66,6 +85,7 @@ final class NotificationService
 
             return;
         }
+        $this->notifyListeners(static fn (NotificationListener $l) => $l->onBookingEvent($eventKey, $bookingId));
 
         $templates = $this->activeTemplates($eventKey);
         if ($templates === []) {
@@ -116,6 +136,9 @@ final class NotificationService
         $templates = $this->activeTemplates(self::CART_ABANDONED);
         $context = $this->cartContext($cartId);
         $count = 0;
+        if ($context !== null && $this->cartStaleReason($context) === null) {
+            $this->notifyListeners(static fn (NotificationListener $l) => $l->onCartEvent(self::CART_ABANDONED, $cartId, $context));
+        }
         if ($context !== null) {
             foreach ($templates as $tpl) {
                 $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
@@ -386,8 +409,23 @@ final class NotificationService
                 $ref = $this->sms->send($recipient, $body);
             } else {
                 $subject = $this->renderer->render((string) ($tpl['subject'] ?? ''), $context, false);
-                $body = $this->renderer->render((string) $tpl['body'], $context, true) . $this->emailSignature($context);
-                $ref = $this->mailer->send($recipient, $subject, $body);
+                $brevoTemplate = (int) ($tpl['brevo_template_id'] ?? 0);
+                $ref = null;
+                if ($brevoTemplate > 0 && $this->mailer instanceof TemplateMailerInterface && $this->mailer->supportsTemplates()) {
+                    // Mise en forme confiée au modèle conçu dans Brevo : les
+                    // variables y sont {{ params.customer.first_name }}, etc.
+                    // En cas d'échec (modèle supprimé, Brevo indisponible), le
+                    // texte de l'application part à la place.
+                    try {
+                        $ref = $this->mailer->sendTemplate($recipient, $brevoTemplate, self::publicContext($context), $subject);
+                    } catch (\Throwable) {
+                        $ref = null;
+                    }
+                }
+                if ($ref === null) {
+                    $body = $this->renderer->render((string) $tpl['body'], $context, true) . $this->emailSignature($context);
+                    $ref = $this->mailer->send($recipient, $subject, $body);
+                }
             }
             $this->db->run(
                 "UPDATE notifications_log SET status = 'sent', recipient = :r, provider_ref = :ref, sent_at = UTC_TIMESTAMP() WHERE id = :id",
@@ -403,6 +441,17 @@ final class NotificationService
 
             return false;
         }
+    }
+
+    /**
+     * Contexte sans les clés internes (préfixées « _ »), pour un modèle Brevo.
+     *
+     * @param array<string, mixed> $context
+     * @return array<string, mixed>
+     */
+    public static function publicContext(array $context): array
+    {
+        return array_filter($context, static fn (string $k): bool => !str_starts_with($k, '_'), ARRAY_FILTER_USE_KEY);
     }
 
     /**

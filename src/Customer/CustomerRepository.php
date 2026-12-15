@@ -148,6 +148,12 @@ final class CustomerRepository
     {
         $cols = $this->columns($data);
         $set = implode(', ', array_map(static fn (string $c): string => "$c = :$c", array_keys($cols)));
+        if (isset($cols['email'])) {
+            // Adresse corrigée : le rebond signalé par Brevo concernait
+            // l'ancienne. Placé en tête : MySQL évalue les affectations dans
+            // l'ordre, « email » ne doit pas encore avoir sa nouvelle valeur.
+            $set = 'email_status = IF(email = :email, email_status, NULL), ' . $set;
+        }
         $cols['id'] = $id;
         $this->db->run("UPDATE customers SET $set WHERE id = :id", $cols);
     }
@@ -159,7 +165,7 @@ final class CustomerRepository
     private function columns(array $data): array
     {
         return [
-            'type' => in_array($data['type'] ?? 'b2c', ['b2c', 'b2b'], true) ? $data['type'] : 'b2c',
+            'type' => ($data['type'] ?? 'b2c') === 'b2b' ? 'b2b' : 'b2c',
             'first_name' => ($data['first_name'] ?? '') !== '' ? (string) $data['first_name'] : null,
             'last_name' => ($data['last_name'] ?? '') !== '' ? (string) $data['last_name'] : null,
             'company_name' => ($data['company_name'] ?? '') !== '' ? (string) $data['company_name'] : null,

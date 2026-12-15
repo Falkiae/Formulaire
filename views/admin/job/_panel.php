@@ -114,6 +114,13 @@ $title = $data['items'] !== []
             <p class="kn-muted">Intervention en atelier.</p>
         <?php endif; ?>
         <p><a href="/admin/client/<?= (int) $j['customer_id'] ?>"><?= $e($j['first_name'] . ' ' . $j['last_name']) ?></a> · <?= $e($j['phone'] ?? '') ?> · <?= $e($j['email'] ?? '') ?></p>
+        <?php if (!empty($j['email_status'])): ?>
+            <p class="kn-alert kn-alert-error" role="status" style="margin:0;">
+                Cette adresse e-mail ne reçoit plus nos messages
+                (<?= $e(['hard_bounce' => 'rebond définitif', 'invalid' => 'adresse invalide', 'blocked' => 'bloquée', 'spam' => 'signalé comme spam'][$j['email_status']] ?? $j['email_status']) ?>) :
+                ni confirmation ni rappel par e-mail. Vérifiez-la avec le client.
+            </p>
+        <?php endif; ?>
     </section>
 
     <section class="kn-card" style="margin-top:12px;">
@@ -411,6 +418,30 @@ $title = $data['items'] !== []
             <p class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($n['created_at'], true)) ?> — <?= $e($n['first_name'] ?? '?') ?> : <?= $e($n['body']) ?></p>
         <?php endforeach; ?>
     </section>
+
+    <?php if (!empty($data['messages'])): ?>
+    <?php
+    $_knEvents = [
+        'booking_created' => 'Demande reçue', 'booking_confirmed' => 'Confirmation', 'appointment_reminder' => 'Rappel',
+        'booking_rescheduled' => 'Rendez-vous déplacé', 'booking_cancelled' => 'Annulation', 'technician_en_route' => 'Technicien en route',
+        'job_completed' => 'Prestation terminée', 'review_request' => 'Demande d\'avis',
+    ];
+    $_knState = ['queued' => 'programmé', 'sent' => 'envoyé', 'failed' => 'échec'];
+    ?>
+    <section class="kn-card" style="margin-top:12px;">
+        <h3 style="margin-top:0;">Messages au client</h3>
+        <?php foreach ($data['messages'] as $m): ?>
+            <?php $bad = $m['status'] === 'failed' || in_array($m['delivery_status'], ['rebond définitif', 'adresse invalide', 'bloqué', 'signalé comme spam', 'erreur', 'refusé'], true); ?>
+            <p class="kn-muted" style="margin:4px 0;">
+                <?= $e(\Keepnew\Support\DateFmt::eu((string) ($m['sent_at'] ?? $m['scheduled_at']), true)) ?> —
+                <strong><?= $e($_knEvents[$m['event_key']] ?? $m['event_key']) ?></strong>
+                par <?= $m['channel'] === 'sms' ? 'SMS' : 'e-mail' ?> ·
+                <span<?= $bad ? ' style="color:var(--kn-alert);font-weight:600;"' : '' ?>><?= $e($m['delivery_status'] ?? ($_knState[$m['status']] ?? $m['status'])) ?></span>
+                <?php if ($m['status'] === 'failed' && !empty($m['error'])): ?> (<?= $e($m['error']) ?>)<?php endif; ?>
+            </p>
+        <?php endforeach; ?>
+    </section>
+    <?php endif; ?>
 
     <section class="kn-card" style="margin-top:12px;margin-bottom:12px;">
         <h3 style="margin-top:0;">Historique</h3>

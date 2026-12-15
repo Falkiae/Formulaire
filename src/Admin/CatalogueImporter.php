@@ -30,6 +30,17 @@ use Keepnew\Support\Money;
  */
 final class CatalogueImporter
 {
+    /** Catégorie de la grille → [code Brevo, relance après N jours (null = pas de relance)]. */
+    private const CRM = [
+        'keepnew-canapes' => ['CANAPE', 365],
+        'keepnew-matelas' => ['MATELAS', 365],
+        'keepnew-vehicules' => ['VEHICULE', 120],
+        'keepnew-polissage' => ['POLISSAGE', 365],
+        'keepnew-terrasses' => ['TERRASSE', 365],
+        'keepnew-camping-cars' => ['CAMPING_CAR', 365],
+        'keepnew-pro' => ['FLOTTE', null],
+    ];
+
     /** Valeurs du seed qu'on peut remplacer sans écraser une saisie réelle. */
     private const PLACEHOLDERS = [
         'company.phone' => ['', '+32 4 000 00 00'],
@@ -141,6 +152,15 @@ final class CatalogueImporter
                         'is_visible' => 1,
                     ]);
                     $created['categories']++;
+                }
+                // Code Brevo et délai de relance par défaut, sans écraser un
+                // réglage fait dans Admin → Brevo.
+                if (isset(self::CRM[$cat['slug']])) {
+                    [$code, $days] = self::CRM[$cat['slug']];
+                    $db->run(
+                        'UPDATE service_categories SET crm_code = COALESCE(crm_code, :c), rebook_after_days = COALESCE(rebook_after_days, :d) WHERE id = :id',
+                        ['c' => $code, 'd' => $days, 'id' => $catId],
+                    );
                 }
 
                 foreach ($cat['services'] as $svcOrder => $svc) {

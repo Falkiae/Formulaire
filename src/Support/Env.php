@@ -13,8 +13,10 @@ namespace Keepnew\Support;
  *
  * Format supporté :
  *   - lignes `CLE=valeur`
- *   - commentaires débutant par `#`
- *   - valeurs entre guillemets simples ou doubles (les guillemets sont retirés)
+ *   - commentaires débutant par `#`, y compris en fin de ligne après une
+ *     espace (`SMS_PROVIDER=brevo   # none | twilio | brevo`)
+ *   - valeurs entre guillemets simples ou doubles (les guillemets sont retirés ;
+ *     un `#` entre guillemets fait partie de la valeur)
  *   - lignes vides ignorées
  */
 final class Env
@@ -43,16 +45,7 @@ final class Env
 
             [$key, $value] = explode('=', $line, 2);
             $key = trim($key);
-            $value = trim($value);
-
-            // Retire d'éventuels guillemets englobants.
-            if (strlen($value) >= 2) {
-                $first = $value[0];
-                $last = $value[strlen($value) - 1];
-                if (($first === '"' && $last === '"') || ($first === "'" && $last === "'")) {
-                    $value = substr($value, 1, -1);
-                }
-            }
+            $value = self::value($value);
 
             if ($key !== '') {
                 $vars[$key] = $value;
@@ -60,5 +53,35 @@ final class Env
         }
 
         return $vars;
+    }
+
+    /**
+     * Valeur d'une ligne : guillemets retirés, commentaire de fin de ligne
+     * ignoré. Sans ça, « APP_KEY=        # clé aléatoire » donnait pour clé
+     * le texte du commentaire, et « SMS_PROVIDER=brevo  # none | brevo »
+     * n'activait jamais les SMS.
+     */
+    private static function value(string $raw): string
+    {
+        $value = trim($raw);
+        if ($value === '') {
+            return '';
+        }
+        $quote = $value[0];
+        if ($quote === '"' || $quote === "'") {
+            $end = strpos($value, $quote, 1);
+            if ($end !== false) {
+                return substr($value, 1, $end - 1);
+            }
+        }
+        // Un « # » précédé d'une espace (ou en tête) ouvre un commentaire.
+        if ($value[0] === '#') {
+            return '';
+        }
+        if (preg_match('/\s#/', $value, $m, PREG_OFFSET_CAPTURE) === 1) {
+            $value = rtrim(substr($value, 0, $m[0][1]));
+        }
+
+        return $value;
     }
 }

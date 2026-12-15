@@ -80,6 +80,7 @@ $_knGroups = [
             ['label' => 'Formulaire',       'href' => '/admin/formulaire',        'match' => '/admin/formulaire',        'roles' => ['admin']],
             ['label' => 'Textes du tunnel', 'href' => '/admin/formulaire/textes', 'match' => '/admin/formulaire/textes', 'roles' => ['admin']],
             ['label' => 'Notifications',    'href' => '/admin/notifications',     'match' => '/admin/notifications',     'roles' => ['admin']],
+            ['label' => 'Brevo',            'href' => '/admin/brevo',             'match' => '/admin/brevo',             'roles' => ['admin']],
             ['label' => 'Utilisateurs',     'href' => '/admin/utilisateurs',      'match' => '/admin/utilisateurs',      'roles' => ['admin']],
             ['label' => 'Diagnostic',       'href' => '/admin/diagnostic',        'match' => '/admin/diagnostic',        'roles' => ['admin']],
         ],

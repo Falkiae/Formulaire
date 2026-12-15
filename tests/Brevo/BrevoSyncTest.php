@@ -1,0 +1,300 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Tests\Brevo;
+
+use Keepnew\Booking\BookingService;
+use Keepnew\Booking\CartService;
+use Keepnew\Booking\HoldService;
+use Keepnew\Brevo\BrevoClient;
+use Keepnew\Brevo\BrevoSync;
+use Keepnew\Brevo\BrevoWebhook;
+use Keepnew\Brevo\ContactProfile;
+use Keepnew\Catalog\CartPricingService;
+use Keepnew\Catalog\CatalogRepository;
+use Keepnew\Catalog\LineResolver;
+use Keepnew\Core\Config;
+use Keepnew\Core\Database;
+use Keepnew\Form\FormRepository;
+use Keepnew\Notification\MailerInterface;
+use Keepnew\Notification\NotificationService;
+use Keepnew\Notification\NullSmsProvider;
+use Keepnew\Notification\TemplateRenderer;
+use Keepnew\Pricing\CartPricer;
+use Keepnew\Pricing\PriceCalculator;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Synchronisation Brevo contre une vraie base (KN_TEST_DSN), l'API Brevo
+ * étant remplacée par un faux transport qui enregistre les appels.
+ */
+final class BrevoSyncTest extends TestCase
+{
+    private Database $db;
+    private BookingService $bookings;
+    private CartService $cart;
+    private BrevoSync $sync;
+    private NotificationService $notifications;
+    /** @var list<array{0:string, 1:string, 2:?array<string, mixed>}> */
+    private array $calls = [];
+    /** Réponse HTTP du faux Brevo : [statut, corps]. */
+    private array $reply = [201, '{"id":1}'];
+    /** @var array<string, string> réglages Brevo d'origine, rétablis après le test */
+    private array $savedSettings = [];
+
+    protected function setUp(): void
+    {
+        $dsn = getenv('KN_TEST_DSN');
+        if ($dsn === false || $dsn === '') {
+            self::markTestSkipped('KN_TEST_DSN non défini : test d\'intégration ignoré.');
+        }
+        try {
+            $pdo = new \PDO($dsn, getenv('KN_TEST_USER') ?: 'root', getenv('KN_TEST_PASSWORD') ?: '', [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
+                \PDO::ATTR_EMULATE_PREPARES => false,
+            ]);
+        } catch (\PDOException $e) {
+            self::markTestSkipped('Base indisponible : ' . $e->getMessage());
+        }
+        $this->db = new Database($pdo);
+        $catalog = new CatalogRepository($this->db);
+        $resolver = new LineResolver($catalog);
+        $calc = new PriceCalculator();
+        $pricing = new CartPricingService($this->db, $resolver, new CartPricer($calc));
+        $this->cart = new CartService($this->db, $catalog, $resolver, $calc, $pricing);
+
+        $client = new BrevoClient('xkeysib-test', function (string $method, string $url, ?string $body): array {
+            $this->calls[] = [$method, substr($url, strlen(BrevoClient::BASE)), $body !== null ? json_decode($body, true) : null];
+
+            return $this->reply;
+        });
+        $this->sync = new BrevoSync($this->db, $client, new ContactProfile($this->db), 'https://booking.test/webhooks/brevo/k');
+
+        $mailer = new class () implements MailerInterface {
+            public function send(string $to, string $subject, string $htmlBody): string
+            {
+                return 'msg-' . bin2hex(random_bytes(4));
+            }
+
+            public function name(): string
+            {
+                return 'test';
+            }
+        };
+        $this->notifications = new NotificationService($this->db, new TemplateRenderer(), $mailer, new NullSmsProvider(), new Config(['app' => ['url' => 'https://booking.test']]));
+        $this->notifications->addListener($this->sync);
+        $this->bookings = new BookingService($this->db, $this->cart, $catalog, $pricing, new HoldService($this->db), new FormRepository($this->db), new \Keepnew\Geo\NominatimGeocoder(), $this->notifications);
+
+        foreach (['brevo.sync_enabled' => '1', 'brevo.list_id' => '7', 'brevo.prospect_list_id' => '8'] as $k => $v) {
+            $this->savedSettings[$k] = (string) ($this->db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => $k]) ?? '');
+            $this->db->run('UPDATE settings SET `value` = :v WHERE `key` = :k', ['v' => $v, 'k' => $k]);
+        }
+        // Chaque test part d'une file vide.
+        $this->db->run("UPDATE brevo_sync_queue SET status = 'done' WHERE status <> 'done'");
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->savedSettings as $k => $v) {
+            $this->db->run('UPDATE settings SET `value` = :v WHERE `key` = :k', ['v' => $v, 'k' => $k]);
+        }
+    }
+
+    /** @return array{booking:int, customer:int, email:string, start:\DateTimeImmutable} */
+    private function book(): array
+    {
+        $start = (new \DateTimeImmutable('today', new \DateTimeZone('UTC')))->modify('+' . random_int(250, 330) . ' days')->setTime(random_int(6, 14), random_int(0, 59));
+        $email = 'brevo-' . uniqid() . '@keepnew.be';
+        for ($attempt = 0; ; $attempt++) {
+            $token = $this->cart->create();
+            $this->cart->addItem($token, 4, 'onsite', 21, [], 1); // canapé
+            try {
+                $r = $this->bookings->createFromCart(
+                    $token,
+                    ['first_name' => 'Lou', 'last_name' => 'Brevo', 'email' => $email, 'phone' => '0470 12 34 56'],
+                    ['street' => 'Rue des Tests', 'number' => '7', 'postal_code' => '4020', 'city' => 'Liège', 'lat' => 50.64, 'lng' => 5.57],
+                    ['onsite' => ['start_utc' => $start->format('Y-m-d H:i:s'), 'technician_id' => random_int(1, 5)]],
+                    ['water_access' => 'yes'],
+                );
+                break;
+            } catch (\Keepnew\Core\Exception\HttpException $e) {
+                if ($attempt >= 20) {
+                    throw $e;
+                }
+                $start = $start->modify('+' . random_int(150, 400) . ' minutes');
+            }
+        }
+        $bookingId = (int) $r['booking_id'];
+
+        return [
+            'booking' => $bookingId,
+            'customer' => (int) $this->db->scalar('SELECT customer_id FROM bookings WHERE id = :b', ['b' => $bookingId]),
+            'email' => $email,
+            'start' => $start,
+        ];
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function queued(string $email): array
+    {
+        return $this->db->select("SELECT * FROM brevo_sync_queue WHERE email = :e AND status = 'queued' ORDER BY id", ['e' => $email]);
+    }
+
+    public function testEventAndContactAreQueuedThenSent(): void
+    {
+        $b = $this->book();
+        // Le contrôleur API déclenche booking_confirmed après la réservation.
+        $this->notifications->trigger('booking_confirmed', $b['booking']);
+
+        $queue = $this->queued($b['email']);
+        self::assertSame(['event', 'contact'], array_column($queue, 'kind'));
+        self::assertSame('reservation_confirmee', $queue[0]['event_name']);
+        $props = json_decode((string) $queue[0]['payload'], true)['properties'];
+        self::assertSame('CANAPE', $props['categories']);
+        self::assertSame('domicile', $props['mode']);
+
+        [$ok, $ko] = $this->sync->process(50);
+        self::assertSame([2, 0], [$ok, $ko]);
+        // La fiche part avant l'événement (un scénario lit la fiche à jour).
+        [$m1, $path1, $contact] = $this->calls[0];
+        self::assertSame(['POST', '/contacts'], [$m1, $path1]);
+        self::assertSame($b['email'], $contact['email']);
+        self::assertSame([7], $contact['listIds']);
+        self::assertTrue($contact['updateEnabled']);
+        self::assertSame('Lou', $contact['attributes']['PRENOM']);
+        self::assertSame('+32470123456', $contact['attributes']['SMS']);
+        self::assertSame($b['start']->format('Y-m-d'), $contact['attributes']['PROCHAIN_RDV']);
+        self::assertSame('confirmée', $contact['attributes']['STATUT_DERNIERE_COMMANDE']);
+        self::assertSame('4020', $contact['attributes']['CODE_POSTAL']);
+        self::assertArrayNotHasKey('DERNIER_CANAPE', $contact['attributes'], 'date inconnue : non envoyée');
+
+        [, $path2, $event] = $this->calls[1];
+        self::assertSame('/events', $path2);
+        self::assertSame('reservation_confirmee', $event['event_name']);
+        self::assertSame(['email_id' => $b['email']], $event['identifiers']);
+        self::assertSame([], $this->queued($b['email']));
+    }
+
+    public function testTemporaryFailureIsRetriedAndRejectionIsNot(): void
+    {
+        $b = $this->book();
+        $this->sync->enqueueContact($b['customer']);
+
+        $this->reply = [503, '{"message":"indisponible"}'];
+        self::assertSame([0, 1], $this->sync->process(50));
+        $row = $this->db->selectOne("SELECT * FROM brevo_sync_queue WHERE email = :e ORDER BY id DESC LIMIT 1", ['e' => $b['email']]);
+        self::assertSame('queued', $row['status']);
+        self::assertSame(1, (int) $row['attempts']);
+        self::assertGreaterThan(gmdate('Y-m-d H:i:s'), $row['next_attempt_at'], 'réessai différé');
+
+        // Refus définitif : abandon, sans réessai.
+        $this->db->run('UPDATE brevo_sync_queue SET next_attempt_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => (int) $row['id']]);
+        $this->reply = [400, '{"code":"invalid_parameter","message":"email invalide"}'];
+        $this->sync->process(50);
+        $row = $this->db->selectOne('SELECT * FROM brevo_sync_queue WHERE id = :id', ['id' => (int) $row['id']]);
+        self::assertSame('failed', $row['status']);
+        self::assertStringContainsString('email invalide', (string) $row['last_error']);
+
+        self::assertGreaterThanOrEqual(1, $this->sync->retryFailed());
+        self::assertSame('queued', $this->db->scalar('SELECT status FROM brevo_sync_queue WHERE id = :id', ['id' => (int) $row['id']]));
+    }
+
+    public function testCompletedServiceFeedsCategoryDateAndSingleRebookSignal(): void
+    {
+        $b = $this->book();
+        $done = (new \DateTimeImmutable('today', new \DateTimeZone('UTC')))->modify('-400 days')->setTime(9, 0);
+        $this->db->run("UPDATE jobs SET status = 'completed', scheduled_start = :s, scheduled_end = :e WHERE booking_id = :b",
+            ['s' => $done->format('Y-m-d H:i:s'), 'e' => $done->modify('+2 hours')->format('Y-m-d H:i:s'), 'b' => $b['booking']]);
+        $this->db->run("UPDATE bookings SET status = 'completed' WHERE id = :b", ['b' => $b['booking']]);
+
+        $profile = (new ContactProfile($this->db))->forCustomer($b['customer'], ['first' => 'PRENOM', 'last' => 'NOM']);
+        self::assertSame($done->format('Y-m-d'), $profile['attributes']['DERNIER_CANAPE']);
+        self::assertSame($done->format('Y-m-d'), $profile['attributes']['DERNIERE_PRESTATION']);
+        self::assertSame(1, $profile['attributes']['NB_PRESTATIONS']);
+        self::assertGreaterThan(0, $profile['attributes']['CA_TOTAL']);
+        self::assertSame($done->modify('+365 days')->format('Y-m-d'), $profile['attributes']['PROCHAINE_RELANCE']);
+
+        $this->sync->signalRebookings();
+        $events = array_values(array_filter($this->queued($b['email']), static fn (array $r): bool => $r['event_name'] === 'relance_prestation'));
+        self::assertCount(1, $events);
+        self::assertSame('CANAPE', json_decode((string) $events[0]['payload'], true)['properties']['categorie']);
+
+        // Une seule fois par prestation.
+        $this->sync->signalRebookings();
+        $events = array_filter($this->queued($b['email']), static fn (array $r): bool => $r['event_name'] === 'relance_prestation');
+        self::assertCount(1, $events);
+    }
+
+    public function testNoRebookSignalWhenSameCategoryAlreadyBooked(): void
+    {
+        $first = $this->book();
+        $done = (new \DateTimeImmutable('today', new \DateTimeZone('UTC')))->modify('-400 days')->setTime(9, 0);
+        $this->db->run("UPDATE jobs SET status = 'completed', scheduled_start = :s, scheduled_end = :e WHERE booking_id = :b",
+            ['s' => $done->format('Y-m-d H:i:s'), 'e' => $done->modify('+2 hours')->format('Y-m-d H:i:s'), 'b' => $first['booking']]);
+        $this->db->run("UPDATE bookings SET status = 'completed' WHERE id = :b", ['b' => $first['booking']]);
+        // Nouvelle réservation canapé, même client, déjà confirmée.
+        $second = $this->book();
+        $this->db->run('UPDATE bookings SET customer_id = :c WHERE id = :b', ['c' => $first['customer'], 'b' => $second['booking']]);
+
+        $this->sync->signalRebookings();
+        $events = array_filter($this->queued($first['email']), static fn (array $r): bool => $r['event_name'] === 'relance_prestation');
+        self::assertCount(0, $events, 'pas de relance pour un client qui a déjà réservé');
+    }
+
+    public function testDemoAndDisabledSyncSendNothing(): void
+    {
+        $b = $this->book();
+        $this->db->run("UPDATE settings SET `value` = '0' WHERE `key` = 'brevo.sync_enabled'");
+        $this->sync->onBookingEvent('booking_confirmed', $b['booking']);
+        self::assertSame([], $this->queued($b['email']));
+
+        $this->db->run("UPDATE settings SET `value` = '1' WHERE `key` = 'brevo.sync_enabled'");
+        $this->db->run("UPDATE bookings SET reference = CONCAT('KN-DEMO-', id) WHERE id = :b", ['b' => $b['booking']]);
+        $this->sync->onBookingEvent('booking_confirmed', $b['booking']);
+        self::assertSame([], $this->queued($b['email']));
+    }
+
+    public function testAbandonedCartCreatesProspectBeforeItsEvent(): void
+    {
+        $email = 'prospect-' . uniqid() . '@keepnew.be';
+        $this->sync->onCartEvent('cart_abandoned', 1, [
+            'customer' => ['email' => $email, 'first_name' => 'Zoé', 'phone' => '0499 11 22 33'],
+            'cart' => ['services' => 'Matelas 1 personne', 'total' => '89,00 €', 'resume_url' => 'https://keepnew.be/reserver?kn_cart=abc'],
+        ]);
+        $this->sync->process(50);
+        [, $p1, $contact] = $this->calls[0];
+        self::assertSame('/contacts', $p1);
+        self::assertSame([8], $contact['listIds'], 'liste des prospects');
+        self::assertSame('prospect', $contact['attributes']['TYPE_CLIENT']);
+        self::assertSame('+32499112233', $contact['attributes']['SMS']);
+        [, $p2, $event] = $this->calls[1];
+        self::assertSame('/events', $p2);
+        self::assertSame('panier_abandonne', $event['event_name']);
+        self::assertSame('https://keepnew.be/reserver?kn_cart=abc', $event['event_properties']['lien_reprise']);
+    }
+
+    public function testWebhookRecordsDeliveryAndBadAddresses(): void
+    {
+        $b = $this->book();
+        $logId = $this->db->insert('notifications_log', [
+            'booking_id' => $b['booking'], 'event_key' => 'booking_confirmed', 'channel' => 'email',
+            'recipient' => $b['email'], 'status' => 'sent', 'provider_ref' => '<m1@smtp-relay.brevo.com>',
+        ]);
+        $hook = new BrevoWebhook($this->db);
+
+        $hook->handle(['event' => 'opened', 'email' => $b['email'], 'message-id' => '<m1@smtp-relay.brevo.com>', 'ts_event' => 1765800000]);
+        // Un « délivré » arrivé en retard ne remplace pas « ouvert ».
+        $hook->handle(['event' => 'delivered', 'email' => $b['email'], 'message-id' => '<m1@smtp-relay.brevo.com>']);
+        self::assertSame('ouvert', $this->db->scalar('SELECT delivery_status FROM notifications_log WHERE id = :id', ['id' => $logId]));
+
+        // Rebond définitif, envoyé en lot comme Brevo le fait parfois.
+        self::assertSame(1, $hook->handle([['event' => 'hard_bounce', 'email' => strtoupper($b['email']), 'message-id' => 'autre']]));
+        self::assertSame('hard_bounce', $this->db->scalar('SELECT email_status FROM customers WHERE id = :c', ['c' => $b['customer']]));
+
+        $hook->handle(['event' => 'unsubscribed', 'email' => $b['email']]);
+        self::assertNotNull($this->db->scalar('SELECT unsubscribed_at FROM customers WHERE id = :c', ['c' => $b['customer']]));
+        self::assertSame(0, $hook->handle(['event' => 'delivered']), 'événement sans message ni adresse : ignoré');
+    }
+}

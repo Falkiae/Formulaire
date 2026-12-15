@@ -28,6 +28,11 @@ INSERT INTO settings (`key`, `value`, value_type, `group`, label, is_secret) VAL
 ('company.email',                'hello@keepnew.be',      'string',  'company',      'Email public', 0),
 ('company.review_url',           '',                      'string',  'general',      'Lien public de dépôt d''avis ({{review.url}})', 0),
 ('company.booking_page_url',     '',                      'string',  'general',      'Adresse de la page de réservation (lien de reprise du panier)', 0),
+('brevo.sync_enabled',           '0',                     'bool',    'integrations', 'Brevo : synchroniser les clients et les événements', 0),
+('brevo.send_email',             '0',                     'bool',    'integrations', 'Brevo : envoyer les e-mails aux clients', 0),
+('brevo.list_id',                '',                      'int',     'integrations', 'Brevo : liste des clients Keepnew', 0),
+('brevo.prospect_list_id',       '',                      'int',     'integrations', 'Brevo : liste des prospects (panier non terminé)', 0),
+('brevo.sync_cursor',            '',                      'string',  'integrations', 'Brevo : dernière synchronisation des fiches', 0),
 ('display.timezone',             'Europe/Brussels',       'string',  'general',      'Fuseau d''affichage', 0),
 ('finance.vat_rate_bp',          '2100',                  'int',     'finance',      'Taux TVA (points de base, 2100 = 21%)', 0),
 ('finance.simplified_invoice_max_cents', '25000',         'int',     'finance',      'Seuil facture simplifiée TVAC (centimes)', 0),
@@ -103,11 +108,11 @@ INSERT INTO workshop_bays (id, location_id, name, accepts_json, is_active, sort_
 -- -----------------------------------------------------------------------------
 --  Catégories (arborescence)
 -- -----------------------------------------------------------------------------
-INSERT INTO service_categories (id, parent_id, name, slug, description, icon, sort_order, is_visible) VALUES
-(1, NULL, 'Véhicule', 'vehicule', 'Nettoyage intérieur et extérieur de votre véhicule.', 'car', 0, 1),
-(2, NULL, 'Mobilier', 'mobilier', 'Canapés et matelas nettoyés en profondeur.', 'sofa', 1, 1),
-(3, 2,    'Canapé',   'canape',   'Nettoyage de canapé, tous tissus.', 'sofa', 0, 1),
-(4, 2,    'Matelas',  'matelas',  'Nettoyage et assainissement de matelas.', 'bed', 1, 1);
+INSERT INTO service_categories (id, parent_id, name, slug, crm_code, rebook_after_days, description, icon, sort_order, is_visible) VALUES
+(1, NULL, 'Véhicule', 'vehicule', 'VEHICULE', 120, 'Nettoyage intérieur et extérieur de votre véhicule.', 'car', 0, 1),
+(2, NULL, 'Mobilier', 'mobilier', 'MOBILIER', 365, 'Canapés et matelas nettoyés en profondeur.', 'sofa', 1, 1),
+(3, 2,    'Canapé',   'canape',   'CANAPE',   365, 'Nettoyage de canapé, tous tissus.', 'sofa', 0, 1),
+(4, 2,    'Matelas',  'matelas',  'MATELAS',  365, 'Nettoyage et assainissement de matelas.', 'bed', 1, 1);
 
 -- -----------------------------------------------------------------------------
 --  Services

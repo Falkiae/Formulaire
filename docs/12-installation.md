@@ -87,6 +87,10 @@ Sinon (hébergement mutualisé limité à une exécution par heure) : renseigner
 (cron-job.org, gratuit). Les deux peuvent coexister : un verrou empêche deux
 exécutions simultanées.
 
+## 7 bis. Brevo (facultatif)
+
+Contacts, relances, e-mails et SMS par Brevo : voir `docs/17-brevo.md`.
+
 ## 8. Comptes
 
 Le seed crée un admin `antoine@keepnew.be` / `keepnew-demo` (à changer

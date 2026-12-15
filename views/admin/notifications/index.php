@@ -70,6 +70,11 @@ $channelLabels = ['email' => 'E-mail', 'sms' => 'SMS'];
                                     <label>Sujet</label>
                                     <input type="text" name="<?= $prefix ?>subject" aria-label="Objet du message" value="<?= $e($tpl['subject'] ?? '') ?>">
                                 </div>
+                                <div class="kn-field">
+                                    <label for="<?= $prefix ?>brevo">Modèle Brevo n° <span class="kn-muted">(facultatif)</span></label>
+                                    <input type="number" min="1" id="<?= $prefix ?>brevo" name="<?= $prefix ?>brevo" value="<?= $e((string) ($tpl['brevo_template_id'] ?? '')) ?>" style="width:8em;">
+                                    <p class="kn-muted" style="font-size:.85rem;margin:4px 0 0;">Si l'envoi par Brevo est actif, cet e-mail utilise la mise en forme du modèle Brevo, avec les mêmes variables (<code>{{ params.customer.first_name }}</code>…). Le texte ci-dessous sert alors de secours.</p>
+                                </div>
                             <?php endif; ?>
                             <div class="kn-field">
                                 <label>Corps du message</label>

@@ -69,7 +69,7 @@ final class JobController
     private function jobData(int $id): array
     {
         $job = $this->db->selectOne(
-            'SELECT j.*, b.reference, b.id AS booking_id, c.id AS customer_id, c.first_name, c.last_name, c.phone, c.email,
+            'SELECT j.*, b.reference, b.id AS booking_id, c.id AS customer_id, c.first_name, c.last_name, c.phone, c.email, c.email_status,
                     a.street, a.number, a.postal_code, a.city, a.access_notes, a.lat, a.lng,
                     t.first_name AS tech_first, t.last_name AS tech_last
              FROM jobs j
@@ -132,6 +132,14 @@ final class JobController
                 ['b' => $bookingId],
             ),
             'review_sent_at' => $this->reviewRequestSentAt($bookingId),
+            // Messages au client et leur sort (retours de Brevo : délivré, ouvert, rebond…).
+            'messages' => $this->db->select(
+                "SELECT event_key, channel, recipient, status, delivery_status, error, scheduled_at, sent_at
+                   FROM notifications_log
+                  WHERE booking_id = :b AND event_key NOT LIKE 'tracking_%' AND status <> 'skipped'
+                  ORDER BY COALESCE(sent_at, scheduled_at, created_at) DESC, id DESC LIMIT 20",
+                ['b' => $bookingId],
+            ),
             // Chaque ligne porte ses extras posés et ceux encore rattachables :
             // les extras font partie du prix de la ligne, ils doivent se lire et
             // se modifier au même endroit.
