@@ -49,6 +49,7 @@ final class CatalogueImporter
      *   categories: list<array{name:string, status:string}>,
      *   services: list<array<string, mixed>>,
      *   outside: list<array{id:int, name:string, category:string}>,
+     *   emptied: list<array{id:int, name:string}>,
      *   settings: list<array{key:string, from:string, to:string}>,
      *   workshop: ?array{from:string, to:string},
      *   gaps: int,
@@ -98,6 +99,7 @@ final class CatalogueImporter
             'categories' => $categories,
             'services' => $services,
             'outside' => $this->outsideServices($gridSlugs),
+            'emptied' => $this->emptiedCategories($this->gridCategorySlugs($def), $gridSlugs, true),
             'settings' => $this->settingChanges($def['company']),
             'workshop' => $this->workshopChange($def['workshop']),
             'gaps' => $gaps,
@@ -112,7 +114,7 @@ final class CatalogueImporter
      *        grille. Désactiver et non supprimer : c'est réversible depuis le
      *        catalogue, et l'historique des commandes qui les référencent est
      *        conservé.
-     * @return array{categories:int, services:int, deactivated:int, settings:int, workshop:int}
+     * @return array{categories:int, services:int, deactivated:int, hidden:int, settings:int, workshop:int}
      */
     public function apply(bool $deactivateOthers): array
     {
@@ -120,7 +122,7 @@ final class CatalogueImporter
         $vat = $this->vatRateBp();
 
         return $this->db->transaction(function (Database $db) use ($def, $vat, $deactivateOthers): array {
-            $created = ['categories' => 0, 'services' => 0, 'deactivated' => 0, 'settings' => 0, 'workshop' => 0];
+            $created = ['categories' => 0, 'services' => 0, 'deactivated' => 0, 'hidden' => 0, 'settings' => 0, 'workshop' => 0];
             $existingCats = $this->slugs('service_categories');
             $existingSvcs = $this->slugs('services');
             $gridSlugs = [];
@@ -156,6 +158,14 @@ final class CatalogueImporter
                     $db->run('UPDATE services SET is_active = 0 WHERE id = :id', ['id' => $o['id']]);
                     $created['deactivated']++;
                 }
+            }
+
+            // Les anciennes catégories restées sans aucune prestation active
+            // sont masquées et rangées après la grille : le client ne les
+            // voyait déjà pas, mais elles encombraient le catalogue.
+            foreach ($this->emptiedCategories($this->gridCategorySlugs($def), $gridSlugs, false) as $i => $c) {
+                $db->run('UPDATE service_categories SET is_visible = 0, sort_order = :o WHERE id = :id', ['o' => 1000 + $i, 'id' => $c['id']]);
+                $created['hidden']++;
             }
 
             foreach ($this->settingChanges($def['company']) as $s) {
@@ -318,6 +328,63 @@ final class CatalogueImporter
         $out = [];
         foreach ($this->db->select("SELECT id, slug FROM {$table} WHERE slug LIKE :p", ['p' => KeepnewCatalogue::SLUG_PREFIX . '%']) as $r) {
             $out[$r['slug']] = (int) $r['id'];
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string, mixed> $def
+     * @return list<string>
+     */
+    private function gridCategorySlugs(array $def): array
+    {
+        return array_map(static fn (array $c): string => (string) $c['slug'], $def['categories']);
+    }
+
+    /**
+     * Catégories visibles hors grille qui n'ont (ou n'auront, si
+     * $assumeOutsideDeactivated) plus aucune prestation active, sous-catégories
+     * comprises.
+     *
+     * @param list<string> $gridCatSlugs
+     * @param list<string> $gridSlugs
+     * @return list<array{id:int, name:string}>
+     */
+    private function emptiedCategories(array $gridCatSlugs, array $gridSlugs, bool $assumeOutsideDeactivated): array
+    {
+        $cats = $this->db->select('SELECT id, parent_id, name, slug, is_visible FROM service_categories ORDER BY sort_order, name');
+        $active = [];
+        foreach ($this->db->select('SELECT category_id, slug FROM services WHERE is_active = 1') as $r) {
+            if ($assumeOutsideDeactivated && !in_array($r['slug'], $gridSlugs, true)) {
+                continue;
+            }
+            $active[(int) $r['category_id']] = true;
+        }
+        $children = [];
+        foreach ($cats as $c) {
+            if ($c['parent_id'] !== null) {
+                $children[(int) $c['parent_id']][] = (int) $c['id'];
+            }
+        }
+        $hasActive = function (int $id) use (&$hasActive, $active, $children): bool {
+            if (isset($active[$id])) {
+                return true;
+            }
+            foreach ($children[$id] ?? [] as $child) {
+                if ($hasActive($child)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+
+        $out = [];
+        foreach ($cats as $c) {
+            if ((int) $c['is_visible'] === 1 && !in_array($c['slug'], $gridCatSlugs, true) && !$hasActive((int) $c['id'])) {
+                $out[] = ['id' => (int) $c['id'], 'name' => (string) $c['name']];
+            }
         }
 
         return $out;

@@ -60,6 +60,9 @@ final class CatalogueImportController
         if ($done['deactivated'] > 0) {
             $msg .= ' ' . $done['deactivated'] . ' prestation(s) hors grille désactivée(s) — réactivables depuis le catalogue.';
         }
+        if ($done['hidden'] > 0) {
+            $msg .= ' ' . $done['hidden'] . ' ancienne(s) catégorie(s) vide(s) masquée(s).';
+        }
         if ($done['settings'] > 0) {
             $msg .= ' Coordonnées de la société complétées.';
         }

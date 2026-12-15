@@ -37,11 +37,16 @@ final class CatalogRepository
      *
      * @return list<array<string, mixed>>
      */
-    public function categoryTree(): array
+    public function categoryTree(bool $onlyVisible = false): array
     {
         $flat = $this->allCategories();
         $byParent = [];
         foreach ($flat as $row) {
+            // Une catégorie masquée disparaît avec toute sa descendance : ses
+            // enfants ne sont plus rattachés à rien d'atteignable.
+            if ($onlyVisible && (int) ($row['is_visible'] ?? 1) !== 1) {
+                continue;
+            }
             $byParent[$row['parent_id'] ?? 0][] = $row;
         }
 

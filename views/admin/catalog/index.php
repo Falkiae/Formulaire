@@ -32,6 +32,12 @@ $vatRateBp = (int) $data['vat_rate_bp'];
 // service, où le prix est désormais saisi en TVAC.
 $tvacEuros = static fn (int $htCents): string =>
     $centsToEuros(\Keepnew\Support\Money::addVat($htCents, $vatRateBp));
+
+// Les prestations désactivées (par exemple remplacées par l'import de la
+// grille Keepnew) ne sont plus proposées au client : on les range à part
+// pour que la liste réordonnable ne montre que ce que le client voit.
+$activeServices = array_values(array_filter($data['services'], static fn (array $s): bool => (int) $s['is_active'] === 1));
+$inactiveServices = array_values(array_filter($data['services'], static fn (array $s): bool => (int) $s['is_active'] !== 1));
 ?>
 <!doctype html>
 <html lang="fr">
@@ -109,19 +115,13 @@ $tvacEuros = static fn (int $htCents): string =>
                         </thead>
                         <tbody id="services-body" data-reorder="/admin/catalogue/services/ordre"
                                data-reorder-item="tr" data-reorder-label="prestation">
-                            <?php foreach ($data['services'] as $s): ?>
+                            <?php foreach ($activeServices as $s): ?>
                                 <tr draggable="true" data-id="<?= (int) $s['id'] ?>" data-reorder-name="<?= $e($s['name']) ?>">
                                     <td><a href="/admin/catalogue/service/<?= (int) $s['id'] ?>"><?= $e($s['name']) ?></a></td>
                                     <td class="kn-muted"><?= $e($s['category_name']) ?></td>
-                                    <td class="kn-num"><?= $e($tvacEuros((int) $s['base_price_cents'])) ?> €</td>
+                                    <td class="kn-num"><?= ($s['booking_mode'] ?? '') === 'request' && (int) $s['base_price_cents'] === 0 ? 'Sur devis' : $e($tvacEuros((int) $s['base_price_cents'])) . ' €' ?></td>
                                     <td class="kn-num"><?= (int) $s['base_duration_min'] ?> min</td>
-                                    <td>
-                                        <?php if ((int) $s['is_active'] === 1): ?>
-                                            <span class="kn-badge kn-badge-on">actif</span>
-                                        <?php else: ?>
-                                            <span class="kn-badge kn-badge-off">inactif</span>
-                                        <?php endif; ?>
-                                    </td>
+                                    <td><span class="kn-badge kn-badge-on">actif</span></td>
                                     <td>
                                         <form method="post" action="/admin/catalogue/service/<?= (int) $s['id'] ?>/dupliquer" style="display:inline;">
                                             <?= $data['csrf'] ?>
@@ -130,12 +130,37 @@ $tvacEuros = static fn (int $htCents): string =>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>
-                            <?php if ($data['services'] === []): ?>
-                                <tr><td colspan="7" class="kn-muted">Aucune prestation. Créez-en une ci-dessous : elle apparaîtra aussitôt dans le tunnel client.</td></tr>
+                            <?php if ($activeServices === []): ?>
+                                <tr><td colspan="7" class="kn-muted">Aucune prestation active. Créez-en une ci-dessous, ou importez la grille Keepnew : elle apparaîtra aussitôt dans le tunnel client.</td></tr>
                             <?php endif; ?>
                         </tbody>
                     </table>
                 </div>
+
+                <?php if ($inactiveServices !== []): ?>
+                    <details style="margin-top:16px;">
+                        <summary>Prestations désactivées (<?= count($inactiveServices) ?>) — invisibles pour le client</summary>
+                        <div class="kn-table-wrap">
+                            <table class="kn-table">
+                                <caption class="kn-visually-hidden">Prestations désactivées</caption>
+                                <thead>
+                                    <tr><th>Prestation</th><th>Catégorie</th><th class="kn-num">Prix base (TVAC)</th><th class="kn-num">Durée</th><th>État</th></tr>
+                                </thead>
+                                <tbody>
+                                    <?php foreach ($inactiveServices as $s): ?>
+                                        <tr>
+                                            <td><a href="/admin/catalogue/service/<?= (int) $s['id'] ?>"><?= $e($s['name']) ?></a></td>
+                                            <td class="kn-muted"><?= $e($s['category_name']) ?></td>
+                                            <td class="kn-num"><?= $e($tvacEuros((int) $s['base_price_cents'])) ?> €</td>
+                                            <td class="kn-num"><?= (int) $s['base_duration_min'] ?> min</td>
+                                            <td><span class="kn-badge kn-badge-off">inactif</span></td>
+                                        </tr>
+                                    <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+                    </details>
+                <?php endif; ?>
 
                 <details style="margin-top:16px;"<?= $data['services'] === [] ? ' open' : '' ?>>
                     <summary>Ajouter une prestation</summary>

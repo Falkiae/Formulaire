@@ -4,14 +4,16 @@
    Navy / crème / rose poudré / bleu royal. Un seul accent d'action : le royal.
    ============================================================================= */
 
-@import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&family=Jost:ital,wght@0,300..700;1,400&family=Great+Vibes&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500..800;1,500..700&family=Jost:ital,wght@0,300..700;1,400&display=swap');
 
 :root {
     /* Couleur */
     --kn-accent: #4A63E7;       /* bleu royal — action primaire, sélection, focus */
     --kn-accent-ink: #2F40A3;   /* texte accentué sur fond clair, hover — contraste >= 4.5:1 vérifié sur blush */
     --kn-royal-soft: #E5E9FB;   /* fond doux royal (badges "atelier") */
-    --kn-blush: #EFC6CB;        /* rose poudré — surface et badges UNIQUEMENT, jamais sous du texte */
+    --kn-blush: #EFC6CB;
+    --kn-rose-soft: #F8E7E9;    /* rose très pâle — fonds d'encart, comme sur le site */
+    --kn-rose-ink: #8E4A57;     /* rose foncé — surtitres (eyebrows), >= 4.5:1 sur crème et blanc */        /* rose poudré — surface et badges UNIQUEMENT, jamais sous du texte */
     --kn-navy: #24355C;         /* navy signature — fonds inversés, surfaces cérémonielles */
     --kn-navy-deep: #1B2A4A;    /* navy profond — hover sur fond inversé */
     --kn-ink: #1B2A4A;          /* texte principal (navy, jamais de noir pur) */
@@ -35,8 +37,9 @@
 
     /* Typographie — display didone, UI géométrique vintage, script en accent rare */
     --kn-font-body: "Jost", "Century Gothic", Futura, system-ui, sans-serif;
-    --kn-font-display: "Bodoni Moda", Didot, "Bodoni MT", serif;
-    --kn-font-script: "Great Vibes", cursive;
+    /* Même paire que keepnew.be et que le tunnel public : Playfair Display
+       pour les titres, Jost pour le reste. */
+    --kn-font-display: "Playfair Display", Georgia, "Times New Roman", serif;
 
     /* Échelle : corps >= 16, jamais < 14 */
     --kn-fs-1: 2.25rem;     /* 36 */

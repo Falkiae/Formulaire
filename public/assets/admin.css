@@ -1056,3 +1056,13 @@ table.kn-table {
 .kn-btn:disabled { opacity: .5; cursor: not-allowed; }
 .kn-mode-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: var(--kn-space-4); margin: var(--kn-space-3) 0; }
 .kn-mode-toggle select { min-height: 36px; }
+
+/* Surtitre, comme sur keepnew.be : petites capitales espacées, rose foncé. */
+.kn-eyebrow {
+    margin: 0 0 var(--kn-space-1);
+    font-size: .78rem;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--kn-rose-ink);
+}

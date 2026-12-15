@@ -72,8 +72,24 @@ final class CatalogApiController
             $contactByKey[$row['key']] = $row['value'];
         }
 
+        // Le réglage « masquée » de l'admin n'était lu nulle part côté
+        // public : une catégorie masquée restait proposée au client.
+        $tree = $this->catalog->categoryTree(onlyVisible: true);
+        $visibleIds = [];
+        $collect = static function (array $nodes) use (&$collect, &$visibleIds): void {
+            foreach ($nodes as $n) {
+                $visibleIds[(int) $n['id']] = true;
+                $collect($n['children'] ?? []);
+            }
+        };
+        $collect($tree);
+        $services = array_values(array_filter(
+            $services,
+            static fn (array $s): bool => isset($visibleIds[(int) $s['category_id']]),
+        ));
+
         return Response::json([
-            'categories' => $this->catalog->categoryTree(),
+            'categories' => $tree,
             'services' => $services,
             // Coordonnées publiques de l'entreprise — utilisées pour orienter vers
             // un devis sur mesure quand une adresse est hors zone de service.

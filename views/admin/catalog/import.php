@@ -9,6 +9,7 @@ $p = $data['preview'];
 $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ') . ' €';
 $modeLabel = ['onsite' => 'À domicile', 'workshop' => 'Atelier'];
 $nbOutside = count($p['outside']);
+$nothingToDo = $p['to_create'] === 0 && $nbOutside === 0 && $p['emptied'] === [];
 ?>
 <!doctype html>
 <html lang="fr">
@@ -33,7 +34,7 @@ $nbOutside = count($p['outside']);
             L'import est sans risque à relancer — ce qui existe déjà n'est ni recréé ni modifié.
         </p>
 
-        <?php if ($p['to_create'] === 0): ?>
+        <?php if ($nothingToDo): ?>
             <div class="kn-alert kn-alert-ok">La grille Keepnew est entièrement en place. Rien à importer.</div>
         <?php endif; ?>
 
@@ -103,6 +104,12 @@ $nbOutside = count($p['outside']);
                 </label>
             <?php endif; ?>
 
+            <?php if ($p['emptied'] !== []): ?>
+                <p>Anciennes catégories qui n'auront plus aucune prestation active — elles seront masquées et rangées en fin de liste
+                    (<?= $e(implode(', ', array_map(static fn (array $c): string => $c['name'], $p['emptied']))) ?>).
+                    Le client ne les voit déjà pas ; c'est pour que votre catalogue reste lisible.</p>
+            <?php endif; ?>
+
             <?php if ($p['settings'] !== [] || $p['workshop'] !== null): ?>
                 <p>Coordonnées complétées au passage (seulement là où la base contient encore une valeur d'exemple) :</p>
                 <ul class="kn-muted">
@@ -116,8 +123,12 @@ $nbOutside = count($p['outside']);
             <?php endif; ?>
 
             <div class="kn-row kn-mt-sm">
-                <button type="submit" class="kn-btn kn-btn-primary"<?= $p['to_create'] === 0 && $nbOutside === 0 ? ' disabled' : '' ?>>
-                    Importer la grille (<?= (int) $p['to_create'] ?> élément<?= $p['to_create'] > 1 ? 's' : '' ?>)
+                <button type="submit" class="kn-btn kn-btn-primary"<?= $nothingToDo ? ' disabled' : '' ?>>
+                    <?php if ($p['to_create'] > 0): ?>
+                        Importer la grille (<?= (int) $p['to_create'] ?> élément<?= $p['to_create'] > 1 ? 's' : '' ?>)
+                    <?php else: ?>
+                        Ranger le catalogue
+                    <?php endif; ?>
                 </button>
                 <a class="kn-btn kn-btn-ghost" href="/admin/catalogue">Retour au catalogue</a>
             </div>
