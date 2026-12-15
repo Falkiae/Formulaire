@@ -75,7 +75,7 @@ final class TunnelTexts
             'number_label' => 'Numéro',
             'postal_label' => 'Code postal',
             'city_label' => 'Ville',
-            'privacy_reassurance' => 'Vos données servent uniquement à organiser votre rendez-vous. Conservées le temps légal. Voir notre politique de confidentialité.',
+            'privacy_reassurance' => 'Vos données servent à organiser votre rendez-vous et à vous recontacter au sujet de nos services (désinscription en un clic). Si vous n\'allez pas au bout, un e-mail vous permettra de reprendre votre réservation.',
             'consent_label' => "J'accepte les conditions générales et la politique de confidentialité.",
             'consent_link_label' => 'Lire les conditions générales',
             'continue_button' => 'Choisir un créneau',

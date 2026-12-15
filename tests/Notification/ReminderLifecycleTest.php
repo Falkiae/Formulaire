@@ -1,0 +1,327 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Tests\Notification;
+
+use Keepnew\Booking\BookingService;
+use Keepnew\Booking\CartService;
+use Keepnew\Booking\HoldService;
+use Keepnew\Catalog\CartPricingService;
+use Keepnew\Catalog\CatalogRepository;
+use Keepnew\Catalog\LineResolver;
+use Keepnew\Core\Config;
+use Keepnew\Core\Database;
+use Keepnew\Form\FormRepository;
+use Keepnew\Notification\MailerInterface;
+use Keepnew\Notification\NotificationService;
+use Keepnew\Notification\SmsProviderInterface;
+use Keepnew\Notification\TemplateRenderer;
+use Keepnew\Pricing\CartPricer;
+use Keepnew\Pricing\PriceCalculator;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * Cycle de vie des rappels et des messages liés au planning, contre une vraie
+ * base (KN_TEST_DSN, comme BookingFlowTest).
+ *
+ * Les trois défauts corrigés, chacun couvert ici :
+ *   - un rendez-vous annulé recevait quand même ses rappels ;
+ *   - un rendez-vous déplacé gardait ses rappels à l'ancienne heure ;
+ *   - une demande planifiée ensuite par l'équipe ne recevait ni confirmation
+ *     ni rappel.
+ */
+final class ReminderLifecycleTest extends TestCase
+{
+    private Database $db;
+    private BookingService $bookings;
+    private CartService $cart;
+    private NotificationService $notifications;
+    /** @var list<array{channel:string, to:string, subject:string, body:string}> */
+    private array $sent = [];
+
+    protected function setUp(): void
+    {
+        $dsn = getenv('KN_TEST_DSN');
+        if ($dsn === false || $dsn === '') {
+            self::markTestSkipped('KN_TEST_DSN non défini : test d\'intégration ignoré.');
+        }
+        try {
+            $pdo = new \PDO($dsn, getenv('KN_TEST_USER') ?: 'root', getenv('KN_TEST_PASSWORD') ?: '', [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
+                \PDO::ATTR_EMULATE_PREPARES => false,
+            ]);
+        } catch (\PDOException $e) {
+            self::markTestSkipped('Base indisponible : ' . $e->getMessage());
+        }
+
+        $this->db = new Database($pdo);
+        $catalog = new CatalogRepository($this->db);
+        $resolver = new LineResolver($catalog);
+        $calc = new PriceCalculator();
+        $pricing = new CartPricingService($this->db, $resolver, new CartPricer($calc));
+        $this->cart = new CartService($this->db, $catalog, $resolver, $calc, $pricing);
+
+        $sent = &$this->sent;
+        $mailer = new class ($sent) implements MailerInterface {
+            /** @param list<array<string, string>> $sent */
+            public function __construct(private array &$sent)
+            {
+            }
+
+            public function send(string $to, string $subject, string $htmlBody): string
+            {
+                $this->sent[] = ['channel' => 'email', 'to' => $to, 'subject' => $subject, 'body' => $htmlBody];
+
+                return 'test-' . count($this->sent);
+            }
+
+            public function name(): string
+            {
+                return 'test';
+            }
+        };
+        $sms = new class ($sent) implements SmsProviderInterface {
+            /** @param list<array<string, string>> $sent */
+            public function __construct(private array &$sent)
+            {
+            }
+
+            public function send(string $to, string $message): string
+            {
+                $this->sent[] = ['channel' => 'sms', 'to' => $to, 'subject' => '', 'body' => $message];
+
+                return 'test-' . count($this->sent);
+            }
+
+            public function name(): string
+            {
+                return 'test';
+            }
+        };
+
+        $this->notifications = new NotificationService($this->db, new TemplateRenderer(), $mailer, $sms, new Config(['app' => ['url' => 'https://booking.test']]));
+        $this->bookings = new BookingService($this->db, $this->cart, $catalog, $pricing, new HoldService($this->db), new FormRepository($this->db), new \Keepnew\Geo\NominatimGeocoder(), $this->notifications);
+    }
+
+    /** Délais des deux modèles de rappel (e-mail 2 jours, SMS 2 h, valeurs par défaut). */
+    private function reminderOffsets(): array
+    {
+        $rows = $this->db->select(
+            "SELECT t.channel, t.offset_minutes FROM notification_templates t
+               JOIN notification_events e ON e.id = t.event_id WHERE e.event_key = 'appointment_reminder'",
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            $out[$r['channel']] = (int) $r['offset_minutes'];
+        }
+
+        return $out;
+    }
+
+    /**
+     * Réservation confirmée à `$start` (UTC) ; un technicien et une minute
+     * tirés au hasard pour ne pas entrer en conflit avec les exécutions
+     * précédentes sur la même base.
+     */
+    private function book(\DateTimeImmutable &$start, bool $withSlot = true): int
+    {
+        // La base de test garde les réservations des exécutions précédentes :
+        // un créneau déjà pris se décale de quelques minutes et on réessaie.
+        for ($attempt = 0; ; $attempt++) {
+            $token = $this->cart->create();
+            $this->cart->addItem($token, 4, 'onsite', 21, [], 1); // canapé 3 places
+            try {
+                $result = $this->bookings->createFromCart(
+                    $token,
+                    ['first_name' => 'Nina', 'last_name' => 'Rappel', 'email' => 'rappel-' . uniqid() . '@keepnew.be', 'phone' => '+32 470 00 00 00'],
+                    ['street' => 'Rue des Tests', 'number' => '7', 'postal_code' => '4000', 'city' => 'Liège', 'lat' => 50.64, 'lng' => 5.57],
+                    $withSlot ? ['onsite' => ['start_utc' => $start->format('Y-m-d H:i:s'), 'technician_id' => random_int(1, 5)]] : [],
+                    ['water_access' => 'yes'],
+                );
+
+                return (int) $result['booking_id'];
+            } catch (\Keepnew\Core\Exception\HttpException $e) {
+                if ($attempt >= 20) {
+                    throw $e;
+                }
+                $start = $start->modify('+' . random_int(150, 400) . ' minutes');
+            }
+        }
+    }
+
+    private function randomStart(int $daysAhead): \DateTimeImmutable
+    {
+        return (new \DateTimeImmutable('today', new \DateTimeZone('UTC')))
+            ->modify("+{$daysAhead} days")
+            ->setTime(random_int(6, 14), random_int(0, 59));
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function logs(int $bookingId, ?string $event = null): array
+    {
+        return $this->db->select(
+            'SELECT * FROM notifications_log WHERE booking_id = :b' . ($event !== null ? ' AND event_key = :k' : '') . ' ORDER BY id',
+            $event !== null ? ['b' => $bookingId, 'k' => $event] : ['b' => $bookingId],
+        );
+    }
+
+    public function testEachChannelGetsItsOwnDelay(): void
+    {
+        $start = $this->randomStart(200);
+        $bookingId = $this->book($start);
+        $offsets = $this->reminderOffsets();
+
+        // Trois jours avant le rendez-vous : les deux rappels sont à venir.
+        $stats = $this->notifications->reconcileReminders($bookingId, $start->modify('-3 days'));
+        self::assertSame(2, $stats['created']);
+
+        $byChannel = [];
+        foreach ($this->logs($bookingId, 'appointment_reminder') as $log) {
+            $byChannel[$log['channel']] = $log;
+        }
+        self::assertSame($start->modify("{$offsets['email']} minutes")->format('Y-m-d H:i:s'), $byChannel['email']['scheduled_at']);
+        self::assertSame($start->modify("{$offsets['sms']} minutes")->format('Y-m-d H:i:s'), $byChannel['sms']['scheduled_at']);
+        self::assertSame($start->format('Y-m-d H:i:s'), $byChannel['sms']['anchor_at']);
+
+        // Rejouer ne crée rien de plus.
+        self::assertSame(0, $this->notifications->reconcileReminders($bookingId, $start->modify('-3 days'))['created']);
+
+        // Délai SMS modifié dans l'admin (2 h → 1 jour) : le rappel est reprogrammé.
+        $smsTpl = (int) $byChannel['sms']['template_id'];
+        $this->db->run('UPDATE notification_templates SET offset_minutes = -1440 WHERE id = :id', ['id' => $smsTpl]);
+        try {
+            $stats = $this->notifications->reconcileReminders($bookingId, $start->modify('-3 days'));
+            self::assertSame(1, $stats['updated']);
+            $sms = $this->db->selectOne('SELECT scheduled_at FROM notifications_log WHERE id = :id', ['id' => (int) $byChannel['sms']['id']]);
+            self::assertSame($start->modify('-1 day')->format('Y-m-d H:i:s'), $sms['scheduled_at']);
+        } finally {
+            $this->db->run('UPDATE notification_templates SET offset_minutes = :o WHERE id = :id', ['o' => $offsets['sms'], 'id' => $smsTpl]);
+        }
+    }
+
+    public function testCancelledBookingGetsNoReminder(): void
+    {
+        $start = $this->randomStart(210);
+        $bookingId = $this->book($start);
+        $this->notifications->reconcileReminders($bookingId, $start->modify('-3 days'));
+        self::assertCount(2, array_filter($this->logs($bookingId, 'appointment_reminder'), static fn ($l) => $l['status'] === 'queued'));
+
+        $this->bookings->cancelById($bookingId, null);
+
+        foreach ($this->logs($bookingId, 'appointment_reminder') as $log) {
+            self::assertSame('skipped', $log['status'], 'Un rappel est resté en file après annulation.');
+        }
+
+        // Filet de sécurité à l'envoi : même un rappel remis en file à la main
+        // n'est pas envoyé pour une réservation annulée.
+        $this->db->run(
+            "UPDATE notifications_log SET status = 'queued', scheduled_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE
+              WHERE booking_id = :b AND event_key = 'appointment_reminder'",
+            ['b' => $bookingId],
+        );
+        $this->sent = [];
+        $this->notifications->dispatchDue(500);
+        self::assertSame([], array_filter($this->sent, static fn ($m) => str_contains($m['body'], 'rappel') || str_contains($m['subject'], 'Rappel')));
+    }
+
+    public function testMovedAppointmentGetsRemindersForTheNewTimeAndOneMovedMessage(): void
+    {
+        // Assez proche pour que l'horizon des rappels inclue le rendez-vous
+        // avec l'horloge réelle (afterScheduleChange n'injecte pas d'heure).
+        $start = $this->randomStart(3);
+        $bookingId = $this->book($start);
+        $this->notifications->reconcileReminders($bookingId);
+        $before = array_filter($this->logs($bookingId, 'appointment_reminder'), static fn ($l) => $l['status'] === 'queued');
+        self::assertNotEmpty($before);
+
+        // Deux déplacements successifs dans le planning.
+        foreach ([1, 2] as $hours) {
+            $previous = $this->bookings->nextAppointmentStart($bookingId);
+            $this->db->run(
+                'UPDATE jobs SET scheduled_start = scheduled_start + INTERVAL 1 HOUR, scheduled_end = scheduled_end + INTERVAL 1 HOUR,
+                                 arrival_from = arrival_from + INTERVAL 1 HOUR, arrival_to = arrival_to + INTERVAL 1 HOUR
+                  WHERE booking_id = :b',
+                ['b' => $bookingId],
+            );
+            $this->bookings->afterScheduleChange($bookingId, $previous);
+        }
+        $newStart = $start->modify('+2 hours')->format('Y-m-d H:i:s');
+
+        $reminders = $this->logs($bookingId, 'appointment_reminder');
+        foreach ($reminders as $log) {
+            if ($log['status'] === 'queued') {
+                self::assertSame($newStart, $log['anchor_at'], 'Un rappel en file vise encore l\'ancien horaire.');
+            }
+        }
+        self::assertNotEmpty(array_filter($reminders, static fn ($l) => $l['status'] === 'queued'));
+
+        // Un seul « rendez-vous déplacé » en attente, malgré deux déplacements.
+        $moved = array_filter($this->logs($bookingId, 'booking_rescheduled'), static fn ($l) => $l['status'] === 'queued' && $l['channel'] === 'email');
+        self::assertCount(1, $moved);
+
+        // Changer de technicien sans changer l'heure ne prévient personne.
+        $previous = $this->bookings->nextAppointmentStart($bookingId);
+        $this->bookings->afterScheduleChange($bookingId, $previous);
+        self::assertCount(1, array_filter($this->logs($bookingId, 'booking_rescheduled'), static fn ($l) => $l['status'] === 'queued' && $l['channel'] === 'email'));
+
+        // Le message, une fois dû, annonce la nouvelle date avec l'adresse.
+        $this->db->run(
+            "UPDATE notifications_log SET scheduled_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE booking_id = :b AND event_key = 'booking_rescheduled' AND status = 'queued'",
+            ['b' => $bookingId],
+        );
+        $this->sent = [];
+        $this->notifications->dispatchDue(500);
+        $mail = array_values(array_filter($this->sent, static fn ($m) => str_contains($m['subject'], 'déplacé')));
+        self::assertCount(1, $mail);
+        self::assertStringContainsString('Rue des Tests 7, 4000 Liège', $mail[0]['body']);
+        // Les prestations du rendez-vous sont disponibles pour les modèles.
+        self::assertNotSame('', $this->notifications->context($bookingId)['job']['services']);
+    }
+
+    public function testRequestPlannedByTheTeamIsConfirmedAndReminded(): void
+    {
+        $unused = $this->randomStart(3);
+        $bookingId = $this->book($unused, false);
+        self::assertSame('pending', $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]));
+
+        $start = $this->randomStart(3);
+        $previous = $this->bookings->nextAppointmentStart($bookingId);
+        self::assertNull($previous);
+        $this->db->run(
+            "UPDATE jobs SET status = 'scheduled', technician_id = :t, scheduled_start = :s, scheduled_end = :s + INTERVAL 2 HOUR,
+                             arrival_from = :s, arrival_to = :s + INTERVAL 2 HOUR WHERE booking_id = :b",
+            ['t' => random_int(1, 5), 's' => $start->format('Y-m-d H:i:s'), 'b' => $bookingId],
+        );
+        $this->sent = [];
+        $this->bookings->afterScheduleChange($bookingId, $previous);
+
+        self::assertSame('confirmed', $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]));
+        $confirmed = $this->logs($bookingId, 'booking_confirmed');
+        self::assertCount(1, $confirmed);
+        self::assertSame('sent', $confirmed[0]['status']);
+        self::assertNotEmpty(array_filter($this->logs($bookingId, 'appointment_reminder'), static fn ($l) => $l['status'] === 'queued'));
+        // Pas de « déplacé » pour une première planification.
+        self::assertSame([], $this->logs($bookingId, 'booking_rescheduled'));
+    }
+
+    public function testReminderTooLateIsNotSentRightAfterBooking(): void
+    {
+        // Rendez-vous dans 90 minutes : le rappel e-mail (2 jours) et le SMS
+        // (2 h) sont déjà « passés » ; le client vient de recevoir sa
+        // confirmation, on ne lui envoie pas un « rappel » dans la foulée.
+        $start = (new \DateTimeImmutable('now', new \DateTimeZone('UTC')))->modify('+90 minutes')->setTime(
+            (int) (new \DateTimeImmutable('now +90 minutes', new \DateTimeZone('UTC')))->format('H'),
+            random_int(0, 59),
+        );
+        if ($start <= new \DateTimeImmutable('now +10 minutes', new \DateTimeZone('UTC'))) {
+            $start = $start->modify('+1 hour');
+        }
+        $bookingId = $this->book($start);
+        $this->notifications->reconcileReminders($bookingId);
+        $offsets = $this->reminderOffsets();
+        $expectedSms = $start->modify("{$offsets['sms']} minutes") > new \DateTimeImmutable('now', new \DateTimeZone('UTC'));
+        self::assertCount($expectedSms ? 1 : 0, $this->logs($bookingId, 'appointment_reminder'));
+    }
+}

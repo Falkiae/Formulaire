@@ -121,4 +121,29 @@ final class CartApiController
 
         return Response::json($this->cart->snapshot($token));
     }
+
+    /**
+     * POST /api/cart/{token}/contact — coordonnées saisies dans le tunnel
+     * (relance unique si la réservation n'est pas terminée).
+     */
+    public function contact(Request $request): Response
+    {
+        $ok = $this->cart->captureContact(
+            (string) $request->attribute('token'),
+            $request->string('email'),
+            $request->string('first_name'),
+            $request->string('phone'),
+            $request->string('postal_code'),
+        );
+
+        return Response::json(['ok' => $ok], $ok ? 200 : 422);
+    }
+
+    /**
+     * GET /api/cart/{token}/resume — reprise du panier depuis le lien de relance.
+     */
+    public function resume(Request $request): Response
+    {
+        return Response::json($this->cart->resume((string) $request->attribute('token')));
+    }
 }

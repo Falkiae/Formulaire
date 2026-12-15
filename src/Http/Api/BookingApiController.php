@@ -85,11 +85,19 @@ final class BookingApiController
         // ignoré, et confirmer ou programmer des rappels annoncerait un
         // rendez-vous qui n'existe pas.
         $scheduled = (bool) ($result['scheduled'] ?? $slots !== []);
-        $events = $scheduled
-            ? ['booking_confirmed', 'reminder_48h', 'reminder_2h']
-            : ['booking_created'];
-        foreach ($events as $event) {
-            $this->notifications->trigger($event, $result['booking_id']);
+        $this->bookings->recordConsentAndOrigin(
+            $result['booking_id'],
+            $request->array('source'),
+            $request->ip(),
+            $request->header('user-agent'),
+        );
+
+        // Les rappels ne sont pas « déclenchés » : ils sont calculés à partir
+        // du planning réel (et recalculés s'il bouge) — voir
+        // NotificationService::reconcileReminders().
+        $this->notifications->trigger($scheduled ? 'booking_confirmed' : 'booking_created', $result['booking_id']);
+        if ($scheduled) {
+            $this->notifications->reconcileReminders($result['booking_id']);
         }
 
         // Conversion serveur (Meta CAPI), dédupliquée via l'event_id du pixel.

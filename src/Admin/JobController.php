@@ -253,6 +253,8 @@ final class JobController
         // aucune commande n'atteignait « terminée » et la facturation
         // automatique du cron ne trouvait jamais rien à facturer.
         $this->bookings->syncStatusFromJobs((int) $job['booking_id'], $this->session->userId());
+        // Rendez-vous annulé, client absent, terminé : les rappels suivent.
+        $this->notifications->reconcileReminders((int) $job['booking_id']);
 
         $this->session->flash('job_ok', 'Statut mis à jour.');
 
@@ -556,10 +558,12 @@ final class JobController
     public function updateSchedule(Request $request): Response
     {
         $id = (int) $request->attribute('id');
-        $job = $this->db->selectOne('SELECT mode FROM jobs WHERE id = :id', ['id' => $id]);
+        $job = $this->db->selectOne('SELECT mode, booking_id FROM jobs WHERE id = :id', ['id' => $id]);
         if ($job === null) {
             throw new NotFoundException('Job introuvable.');
         }
+        $bookingId = (int) $job['booking_id'];
+        $previousStart = $this->bookings->nextAppointmentStart($bookingId);
 
         $technicianId = $request->int('technician_id');
         $local = $request->string('scheduled_start'); // "Y-m-dTH:i" (heure belge)
@@ -581,6 +585,9 @@ final class JobController
         // Mode inchangé → simple réassignation (conserve poste/adresse).
         if ($targetMode === (string) $job['mode']) {
             $result = $this->dispatch->reassign($id, $technicianId, $startUtc, $userId);
+            if ($result['ok']) {
+                $this->bookings->afterScheduleChange($bookingId, $previousStart, $userId);
+            }
 
             if ($result['conflict']) {
                 $this->session->flash('job_ok', 'Conflit : ce technicien a déjà un rendez-vous sur ce créneau. Aucune modification.');
@@ -616,6 +623,9 @@ final class JobController
             $startUtc,
             $userId,
         );
+        if ($result['ok'] ?? false) {
+            $this->bookings->afterScheduleChange($bookingId, $previousStart, $userId);
+        }
 
         if ($result['unsupported_mode']) {
             $this->session->flash('job_ok', 'Une prestation de ce rendez-vous n\'est pas proposée en ' . ($targetMode === 'workshop' ? 'atelier' : 'domicile') . '. Changement refusé.');

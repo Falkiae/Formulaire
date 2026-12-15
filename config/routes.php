@@ -283,6 +283,10 @@ return static function (Router $router, Container $container): void {
 
     // --- Contrôleurs -------------------------------------------------------
     $container->singleton(HealthController::class, static fn (): HealthController => new HealthController());
+    $container->singleton(\Keepnew\Http\Controller\CronController::class, static fn (Container $c): \Keepnew\Http\Controller\CronController => new \Keepnew\Http\Controller\CronController(
+        $c,
+        $c->get(Config::class),
+    ));
     $container->singleton(TechnicianRepository::class, static fn (Container $c): TechnicianRepository => new TechnicianRepository($c->get(Database::class)));
     $container->singleton(AuthController::class, static fn (Container $c): AuthController => new AuthController(
         $c->get(View::class),
@@ -336,6 +340,7 @@ return static function (Router $router, Container $container): void {
         $c->get(ZoneRepository::class),
         $c->get(TechnicianRepository::class),
         $c->get(Database::class),
+        $c->get(BookingService::class),
     ));
     $container->singleton(RescheduleAvailabilityService::class, static fn (Container $c): RescheduleAvailabilityService => new RescheduleAvailabilityService(
         $c->get(Database::class),
@@ -468,6 +473,8 @@ return static function (Router $router, Container $container): void {
     // --- Santé / démonstration du noyau ------------------------------------
     $router->get('/health', [HealthController::class, 'index']);
     $router->get('/health/echo/{value}', [HealthController::class, 'echo']);
+    // Tâches planifiées par HTTP (clé CRON_KEY), pour un hébergement sans cron à la minute.
+    $router->get('/cron/{key}', [\Keepnew\Http\Controller\CronController::class, 'run']);
 
     // --- Authentification (public, CSRF sur le POST) -----------------------
     $router->get('/admin/connexion', [AuthController::class, 'showLogin']);
@@ -718,6 +725,8 @@ return static function (Router $router, Container $container): void {
         $r->patch('/cart/{token}/items/{itemId}', [CartApiController::class, 'updateItem'], [$cartLimit]);
         $r->delete('/cart/{token}/items/{itemId}', [CartApiController::class, 'removeItem'], [$cartLimit]);
         $r->post('/cart/{token}/coupon', [CartApiController::class, 'setCoupon'], [$cartLimit]);
+        $r->post('/cart/{token}/contact', [CartApiController::class, 'contact'], [$cartLimit]);
+        $r->get('/cart/{token}/resume', [CartApiController::class, 'resume'], [$cartLimit]);
 
         // Disponibilité (rate-limité : anti-énumération de créneaux)
         $r->post('/availability', [AvailabilityApiController::class, 'search'], [$availabilityLimit]);

@@ -27,6 +27,7 @@ INSERT INTO settings (`key`, `value`, value_type, `group`, label, is_secret) VAL
 ('company.phone',                '+32 4 000 00 00',       'string',  'company',      'Téléphone public', 0),
 ('company.email',                'hello@keepnew.be',      'string',  'company',      'Email public', 0),
 ('company.review_url',           '',                      'string',  'general',      'Lien public de dépôt d''avis ({{review.url}})', 0),
+('company.booking_page_url',     '',                      'string',  'general',      'Adresse de la page de réservation (lien de reprise du panier)', 0),
 ('display.timezone',             'Europe/Brussels',       'string',  'general',      'Fuseau d''affichage', 0),
 ('finance.vat_rate_bp',          '2100',                  'int',     'finance',      'Taux TVA (points de base, 2100 = 21%)', 0),
 ('finance.simplified_invoice_max_cents', '25000',         'int',     'finance',      'Seuil facture simplifiée TVAC (centimes)', 0),
@@ -360,26 +361,28 @@ INSERT INTO terms_versions (id, version, body, published_at, is_current) VALUES
 --  Notifications — événements + templates
 -- -----------------------------------------------------------------------------
 INSERT INTO notification_events (id, event_key, label, is_active) VALUES
-(1, 'booking_created',    'Demande de réservation reçue', 1),
-(2, 'booking_confirmed',  'Réservation confirmée', 1),
-(3, 'reminder_48h',       'Rappel 48 h avant', 1),
-(4, 'reminder_2h',        'Rappel 2 h avant', 1),
-(5, 'technician_en_route','Technicien en route', 1),
-(6, 'job_completed',      'Intervention terminée', 1),
-(7, 'review_request',     'Demande d''avis', 1),
-(8, 'cart_abandoned',     'Panier abandonné', 1),
-(9, 'booking_cancelled',  'Réservation annulée', 1);
+(1, 'booking_created',      'Demande de réservation reçue', 1),
+(2, 'booking_confirmed',    'Réservation confirmée', 1),
+(3, 'appointment_reminder', 'Rappel avant le rendez-vous', 1),
+(5, 'technician_en_route',  'Technicien en route', 1),
+(6, 'job_completed',        'Intervention terminée', 1),
+(7, 'review_request',       'Demande d''avis', 1),
+(8, 'cart_abandoned',       'Panier abandonné', 1),
+(9, 'booking_cancelled',    'Réservation annulée', 1),
+(10, 'booking_rescheduled', 'Rendez-vous déplacé', 1);
 
 INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, body, is_active) VALUES
 (1, 'email', 0, 'Votre demande Keepnew {{booking.reference}}', 'Bonjour {{customer.first_name}}, nous avons bien reçu votre demande. Nous revenons vers vous très vite.', 1),
-(2, 'email', 0, 'C''est confirmé — {{booking.reference}}', 'Bonjour {{customer.first_name}}, votre rendez-vous est confirmé pour le {{job.date}}. Vous payez après l''intervention. Pour consulter, modifier ou annuler votre réservation : {{booking.manage_url}}', 1),
-(3, 'email', -2880, 'Rappel — rendez-vous Keepnew dans 48 h', 'Bonjour {{customer.first_name}}, petit rappel de votre rendez-vous le {{job.date}}.', 1),
-(4, 'sms',   -120, NULL, 'Keepnew : votre technicien passera vers {{job.arrival_from}}. À tout à l''heure !', 1),
+(2, 'email', 0, 'C''est confirmé — {{booking.reference}}', 'Bonjour {{customer.first_name}}, votre rendez-vous est confirmé {{job.day}} : {{job.services}}. {{job.where_sentence}} Vous payez après l''intervention. Pour consulter, modifier ou annuler votre réservation : {{booking.manage_url}}', 1),
+(3, 'email', -2880, 'Rappel — votre rendez-vous Keepnew {{job.day}}', 'Bonjour {{customer.first_name}}, petit rappel de votre rendez-vous {{job.day}} : {{job.services}}. {{job.where_sentence}} Pour consulter, modifier ou annuler : {{booking.manage_url}}', 1),
+(3, 'sms',   -120, NULL, 'Keepnew : rappel de votre rendez-vous {{job.day}} ({{job.slot_label}}). Infos : {{booking.manage_url}}', 1),
 (5, 'sms',   0, NULL, 'Keepnew : {{technician.first_name}} vient de partir vers chez vous.', 1),
-(8, 'email', 60, 'Votre devis Keepnew vous attend', 'Bonjour, on a gardé votre devis. Reprenez là où vous vous étiez arrêté : {{cart.resume_url}}', 1),
+(8, 'email', 60, 'Votre réservation Keepnew n''est pas terminée', 'Bonjour {{customer.first_name}}, vous avez commencé une réservation sans la terminer : {{cart.services}} ({{cart.total}}). Vos choix sont gardés, il ne reste qu''à choisir votre créneau : {{cart.resume_url}}', 1),
 (9, 'email', 0, 'Votre rendez-vous Keepnew {{booking.reference}} est annulé', 'Bonjour {{customer.first_name}}, votre rendez-vous du {{job.date}} ({{booking.reference}}) est bien annulé. Rien ne vous sera facturé. Au plaisir de vous revoir : réservez quand vous le souhaitez sur keepnew.be.', 1),
 (6, 'email', 0, 'C''est terminé — merci {{customer.first_name}} !', 'Bonjour {{customer.first_name}}, votre intervention est terminée. Nous espérons que le résultat vous plaît ! Votre facture ({{booking.reference}}, {{booking.total}}) vous parvient séparément. La moindre question, écrivez-nous : on répond vite.', 1),
-(7, 'email', 0, 'Votre avis compte pour nous, {{customer.first_name}}', 'Bonjour {{customer.first_name}}, merci de nous avoir fait confiance. Si le résultat vous a plu, un mot de votre part aide énormément une petite équipe comme la nôtre : {{review.url}} — deux minutes suffisent. Et si quelque chose n''allait pas, répondez à cet e-mail : on préfère le savoir et le rattraper.', 1);
+(7, 'email', 0, 'Votre avis compte pour nous, {{customer.first_name}}', 'Bonjour {{customer.first_name}}, merci de nous avoir fait confiance. Si le résultat vous a plu, un mot de votre part aide énormément une petite équipe comme la nôtre : {{review.url}} — deux minutes suffisent. Et si quelque chose n''allait pas, répondez à cet e-mail : on préfère le savoir et le rattraper.', 1),
+(10, 'email', 10, 'Votre rendez-vous Keepnew est déplacé au {{job.day}}', 'Bonjour {{customer.first_name}}, votre rendez-vous {{booking.reference}} a été déplacé. Nouvelle date : {{job.day}}. {{job.where_sentence}} Si cette date ne vous convient pas, répondez à cet e-mail ou gérez votre réservation ici : {{booking.manage_url}}', 1),
+(10, 'sms',  10, NULL, 'Keepnew : votre rendez-vous est déplacé au {{job.day}}. Détails : {{booking.manage_url}}', 0);
 
 SET FOREIGN_KEY_CHECKS = 1;
 

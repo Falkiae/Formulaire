@@ -290,6 +290,59 @@ final class CartService
         ];
     }
 
+    /**
+     * Coordonnées saisies à l'étape « Coordonnées », avant la fin de la
+     * réservation : elles permettent UNE relance si le client s'arrête là
+     * (NotificationService::remindAbandonedCarts()). Chaque saisie repousse
+     * le délai de relance : on ne relance pas quelqu'un en train de taper.
+     *
+     * @return bool false si l'adresse e-mail n'est pas valide (rien n'est enregistré)
+     */
+    public function captureContact(string $token, string $email, string $firstName, string $phone, string $postal): bool
+    {
+        $email = mb_strtolower(trim($email));
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false || mb_strlen($email) > 190) {
+            return false;
+        }
+        $cart = $this->getOrFail($token);
+        $postal = preg_match('/^\d{4}$/', trim($postal)) === 1 ? trim($postal) : null;
+        $this->db->run(
+            'UPDATE carts SET email = :e, first_name = :f, phone = :p, postal_code = COALESCE(:pc, postal_code),
+                    contact_captured_at = UTC_TIMESTAMP()
+              WHERE id = :id',
+            [
+                'e' => $email,
+                'f' => mb_substr(trim($firstName), 0, 100) ?: null,
+                'p' => mb_substr(trim($phone), 0, 40) ?: null,
+                'pc' => $postal,
+                'id' => (int) $cart['id'],
+            ],
+        );
+
+        return true;
+    }
+
+    /**
+     * Ce qu'il faut au tunnel pour reprendre un panier depuis le lien de la
+     * relance : le contenu, le code postal et les coordonnées déjà saisies.
+     *
+     * @return array<string, mixed>
+     */
+    public function resume(string $token): array
+    {
+        $cart = $this->getOrFail($token);
+
+        return [
+            'cart' => $this->snapshot($token),
+            'postal_code' => $cart['postal_code'],
+            'contact' => [
+                'first_name' => (string) ($cart['first_name'] ?? ''),
+                'email' => (string) ($cart['email'] ?? ''),
+                'phone' => (string) ($cart['phone'] ?? ''),
+            ],
+        ];
+    }
+
     private function touch(Database $db, int $cartId): void
     {
         $db->run('UPDATE carts SET updated_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => $cartId]);

@@ -22,11 +22,44 @@ final class NotificationController
 {
     /** Variables disponibles dans les corps de message (NotificationService::context()). */
     public const VARIABLES = [
+        'customer.first_name', 'customer.last_name', 'customer.email', 'customer.phone', 'customer.company',
         'booking.reference', 'booking.total', 'booking.manage_url',
-        'customer.first_name', 'customer.last_name', 'customer.email', 'customer.phone',
-        'job.date', 'job.arrival_from',
+        'job.day', 'job.date', 'job.arrival_from', 'job.arrival_to', 'job.services', 'job.mode', 'job.address', 'job.where_sentence', 'job.slot_label',
         'technician.first_name',
+        'company.name', 'company.phone', 'company.email',
         'review.url',
+    ];
+
+    /** Variables propres à la relance de panier (NotificationService::cartContext()). */
+    public const CART_VARIABLES = [
+        'customer.first_name', 'customer.email', 'cart.services', 'cart.total', 'cart.resume_url',
+        'company.name', 'company.phone', 'company.email',
+    ];
+
+    /**
+     * Quand chaque événement part, et dans quel sens se lit son délai :
+     *   before    → « N heures AVANT le rendez-vous » ;
+     *   after     → « N minutes APRÈS l'événement » ;
+     *   immediate → pas de délai (le message répond à une action en cours).
+     *
+     * @var array<string, array{timing:string, help:string}>
+     */
+    public const EVENTS = [
+        'booking_created' => ['timing' => 'immediate', 'help' => 'Demande reçue sans créneau (devis, « être rappelé »).'],
+        'booking_confirmed' => ['timing' => 'immediate', 'help' => 'Réservation avec créneau, ou demande que vous venez de planifier.'],
+        'appointment_reminder' => ['timing' => 'before', 'help' => 'Recalculé automatiquement si le rendez-vous est déplacé ; jamais envoyé pour un rendez-vous annulé. Délai propre à chaque canal.'],
+        'booking_rescheduled' => ['timing' => 'after', 'help' => 'Quand l\'horaire d\'un rendez-vous confirmé change (planning, fiche du rendez-vous, client). Plusieurs déplacements rapprochés ne donnent qu\'un message.'],
+        'technician_en_route' => ['timing' => 'immediate', 'help' => 'Quand le technicien appuie sur « En route » dans l\'app terrain.'],
+        'job_completed' => ['timing' => 'after', 'help' => 'Quand le technicien marque l\'intervention terminée.'],
+        'review_request' => ['timing' => 'after', 'help' => 'Bouton « Envoyer une demande d\'avis » sur un rendez-vous terminé.'],
+        'cart_abandoned' => ['timing' => 'after', 'help' => 'Une seule relance, si la personne a saisi ses coordonnées sans terminer sa réservation. Délai compté depuis la saisie.'],
+        'booking_cancelled' => ['timing' => 'immediate', 'help' => 'Annulation par le client ou depuis l\'admin.'],
+    ];
+
+    /** Ordre d'affichage : le parcours du client, pas l'ordre de création. */
+    private const ORDER = [
+        'cart_abandoned', 'booking_created', 'booking_confirmed', 'appointment_reminder', 'booking_rescheduled',
+        'technician_en_route', 'job_completed', 'review_request', 'booking_cancelled',
     ];
 
     public function __construct(
@@ -44,7 +77,15 @@ final class NotificationController
     public function index(Request $request): Response
     {
         $events = $this->db->select('SELECT * FROM notification_events ORDER BY id');
+        usort($events, static function (array $a, array $b): int {
+            $ia = array_search($a['event_key'], self::ORDER, true);
+            $ib = array_search($b['event_key'], self::ORDER, true);
+
+            return ($ia === false ? 99 : $ia) <=> ($ib === false ? 99 : $ib);
+        });
         foreach ($events as &$event) {
+            $event['timing'] = self::EVENTS[$event['event_key']]['timing'] ?? 'after';
+            $event['help'] = self::EVENTS[$event['event_key']]['help'] ?? '';
             $event['templates'] = $this->db->select(
                 'SELECT * FROM notification_templates WHERE event_id = :e ORDER BY channel',
                 ['e' => (int) $event['id']],
@@ -56,6 +97,7 @@ final class NotificationController
             'csrf' => $this->csrf->field(),
             'events' => $events,
             'variables' => self::VARIABLES,
+            'cart_variables' => self::CART_VARIABLES,
             'flash' => $this->session->pullFlash('notif_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
@@ -80,16 +122,18 @@ final class NotificationController
             ['a' => $request->bool('event_active') ? 1 : 0, 'id' => $eventId],
         );
 
-        $templates = $this->db->select('SELECT id, channel FROM notification_templates WHERE event_id = :e', ['e' => $eventId]);
+        $timing = self::EVENTS[(string) $this->db->scalar('SELECT event_key FROM notification_events WHERE id = :id', ['id' => $eventId])]['timing'] ?? 'after';
+        $templates = $this->db->select('SELECT id, channel, offset_minutes FROM notification_templates WHERE event_id = :e', ['e' => $eventId]);
         foreach ($templates as $tpl) {
             $tplId = (int) $tpl['id'];
             $prefix = 'tpl_' . $tplId . '_';
+            $offset = self::offsetFromForm($timing, $request->int($prefix . 'delay'), $request->string($prefix . 'unit'));
             $this->db->run(
                 'UPDATE notification_templates SET subject = :subject, body = :body, offset_minutes = :offset, is_active = :active WHERE id = :id',
                 [
                     'subject' => $tpl['channel'] === 'email' ? $request->string($prefix . 'subject') : null,
                     'body' => $request->string($prefix . 'body'),
-                    'offset' => $request->int($prefix . 'offset'),
+                    'offset' => $offset,
                     'active' => $request->bool($prefix . 'active') ? 1 : 0,
                     'id' => $tplId,
                 ],
@@ -99,5 +143,42 @@ final class NotificationController
         $this->session->flash('notif_ok', 'Notification enregistrée.');
 
         return Response::redirect('/admin/notifications');
+    }
+
+    /**
+     * Délai saisi (« 2 jours avant », « 30 minutes après ») → minutes signées
+     * (négatif = avant le rendez-vous).
+     */
+    public static function offsetFromForm(string $timing, int $value, string $unit): int
+    {
+        if ($timing === 'immediate') {
+            return 0;
+        }
+        $factor = match ($unit) {
+            'days' => 1440,
+            'hours' => 60,
+            default => 1,
+        };
+        $minutes = max(0, $value) * $factor;
+
+        return $timing === 'before' ? -$minutes : $minutes;
+    }
+
+    /**
+     * Minutes signées → [valeur, unité] la plus lisible (2880 → 2 jours).
+     *
+     * @return array{0:int, 1:string}
+     */
+    public static function offsetForForm(int $offset): array
+    {
+        $abs = abs($offset);
+        if ($abs !== 0 && $abs % 1440 === 0) {
+            return [intdiv($abs, 1440), 'days'];
+        }
+        if ($abs !== 0 && $abs % 60 === 0) {
+            return [intdiv($abs, 60), 'hours'];
+        }
+
+        return [$abs, 'minutes'];
     }
 }

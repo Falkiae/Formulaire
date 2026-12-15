@@ -7,22 +7,44 @@ namespace Keepnew\Notification;
 use Keepnew\Core\Config;
 use Keepnew\Core\Database;
 use Keepnew\Support\Clock;
+use Keepnew\Support\DateFmt;
 
 /**
  * Moteur d'événements de notification.
  *
- * Chaque événement (booking_created, booking_confirmed, reminder_48h,
- * reminder_2h, technician_en_route, job_completed, review_request,
- * cart_abandoned, booking_cancelled) a des templates par canal (email/SMS) avec
- * un délai relatif. Les envois immédiats partent tout de suite ; les rappels
- * sont programmés (scheduled_at) puis expédiés par cron (dispatchDue()).
+ * Chaque événement (booking_created, booking_confirmed, appointment_reminder,
+ * booking_rescheduled, technician_en_route, job_completed, review_request,
+ * cart_abandoned, booking_cancelled) a des modèles par canal (e-mail/SMS),
+ * chacun avec son délai. Les envois immédiats partent tout de suite ; les
+ * envois différés sont programmés (scheduled_at) puis expédiés par le cron
+ * (dispatchDue()). Toutes les tentatives sont journalisées dans
+ * notifications_log.
  *
- * Toutes les tentatives sont journalisées dans notifications_log.
+ * LES RAPPELS AVANT RENDEZ-VOUS ne sont pas « déclenchés » une fois pour
+ * toutes : ils sont RÉCONCILIÉS avec le planning réel (reconcileReminders(),
+ * appelé par le cron et après chaque changement de planning). Programmer un
+ * rappel au moment de la réservation, comme avant, laissait partir des
+ * rappels pour des rendez-vous annulés, ou à l'ancienne heure d'un rendez-vous
+ * déplacé, et n'en programmait aucun pour une demande planifiée plus tard par
+ * l'équipe. Chaque rappel retient le modèle qui l'a produit et l'heure de
+ * rendez-vous pour laquelle il a été calculé (`anchor_at`) ; un rappel dont
+ * l'ancre ne correspond plus au planning est écarté, et le bon est recréé.
  */
 final class NotificationService
 {
-    /** Événements dont le délai est relatif au RENDEZ-VOUS (job), pas à « maintenant ». */
-    private const APPOINTMENT_ANCHORED = ['reminder_48h', 'reminder_2h', 'technician_en_route'];
+    public const REMINDER = 'appointment_reminder';
+    public const RESCHEDULED = 'booking_rescheduled';
+    public const CART_ABANDONED = 'cart_abandoned';
+
+    /**
+     * Événements « anti-rafale » : un nouveau déclenchement remplace celui qui
+     * attend encore. Trois ajustements dans le planning en cinq minutes ne
+     * doivent produire qu'un seul « votre rendez-vous est déplacé ».
+     */
+    private const DEBOUNCED = [self::RESCHEDULED];
+
+    /** Statuts d'un rendez-vous encore « à venir » pour l'ancre des rappels. */
+    private const UPCOMING_JOB_STATUSES = "'scheduled','en_route','in_progress'";
 
     public function __construct(
         private readonly Database $db,
@@ -39,47 +61,267 @@ final class NotificationService
      */
     public function trigger(string $eventKey, int $bookingId): void
     {
-        $event = $this->db->selectOne('SELECT * FROM notification_events WHERE event_key = :k AND is_active = 1', ['k' => $eventKey]);
-        if ($event === null) {
-            return;
-        }
-        $templates = $this->db->select(
-            'SELECT * FROM notification_templates WHERE event_id = :e AND is_active = 1',
-            ['e' => (int) $event['id']],
-        );
-        if ($templates === []) {
+        if ($eventKey === self::REMINDER) {
+            $this->reconcileReminders($bookingId);
+
             return;
         }
 
+        $templates = $this->activeTemplates($eventKey);
+        if ($templates === []) {
+            return;
+        }
         $context = $this->context($bookingId);
         if ($context === null) {
             return;
         }
-        $anchor = in_array($eventKey, self::APPOINTMENT_ANCHORED, true) && $context['_job_start'] !== null
-            ? new \DateTimeImmutable($context['_job_start'], new \DateTimeZone('UTC'))
-            : Clock::nowUtc();
 
+        if (in_array($eventKey, self::DEBOUNCED, true)) {
+            $this->db->run(
+                "UPDATE notifications_log SET status = 'skipped', error = 'Remplacé par un déclenchement plus récent'
+                  WHERE booking_id = :b AND event_key = :k AND status = 'queued'",
+                ['b' => $bookingId, 'k' => $eventKey],
+            );
+        }
+
+        $now = Clock::nowUtc();
         foreach ($templates as $tpl) {
-            $recipient = $tpl['channel'] === 'sms' ? ($context['customer']['phone'] ?? '') : ($context['customer']['email'] ?? '');
-            if ($recipient === '' || $recipient === null) {
+            $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
+            if ($recipient === '') {
                 continue;
             }
-            $scheduledAt = $anchor->modify(sprintf('%+d minutes', (int) $tpl['offset_minutes']));
-
+            $scheduledAt = $now->modify(sprintf('%+d minutes', (int) $tpl['offset_minutes']));
             $logId = $this->db->insert('notifications_log', [
                 'booking_id' => $bookingId,
                 'event_key' => $eventKey,
+                'template_id' => (int) $tpl['id'],
                 'channel' => $tpl['channel'],
-                'recipient' => (string) $recipient,
+                'recipient' => $recipient,
                 'status' => 'queued',
                 'scheduled_at' => $scheduledAt->format('Y-m-d H:i:s'),
             ]);
-
-            // Envoi immédiat si l'échéance est déjà atteinte.
-            if ($scheduledAt <= Clock::nowUtc()) {
+            if ($scheduledAt <= $now) {
                 $this->deliver($logId);
             }
         }
+    }
+
+    /**
+     * Programme la relance d'un panier abandonné (une seule par panier).
+     * Appelée par le cron pour chaque panier dont les coordonnées ont été
+     * saisies sans que la réservation soit terminée.
+     */
+    public function triggerForCart(int $cartId): int
+    {
+        $templates = $this->activeTemplates(self::CART_ABANDONED);
+        $context = $this->cartContext($cartId);
+        $count = 0;
+        if ($context !== null) {
+            foreach ($templates as $tpl) {
+                $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
+                if ($recipient === '') {
+                    continue;
+                }
+                $logId = $this->db->insert('notifications_log', [
+                    'cart_id' => $cartId,
+                    'event_key' => self::CART_ABANDONED,
+                    'template_id' => (int) $tpl['id'],
+                    'channel' => $tpl['channel'],
+                    'recipient' => $recipient,
+                    'status' => 'queued',
+                    'scheduled_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
+                ]);
+                if ($this->deliver($logId)) {
+                    $count++;
+                }
+            }
+        }
+        // Marqué même sans envoi (modèle désactivé, panier vide) : le cron ne
+        // doit pas réexaminer ce panier toutes les cinq minutes.
+        $this->db->run('UPDATE carts SET reminded_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => $cartId]);
+
+        return $count;
+    }
+
+    /**
+     * Relance les paniers abandonnés dont le délai est écoulé (cron). Une seule
+     * relance par panier, jamais pour un panier de plus de trois jours : un
+     * rappel tardif ressemble à de la prospection, pas à un service.
+     */
+    public function remindAbandonedCarts(?\DateTimeImmutable $now = null): int
+    {
+        $delay = $this->cartReminderDelay();
+        if ($delay === null) {
+            return 0;
+        }
+        $now ??= Clock::nowUtc();
+        $carts = $this->db->select(
+            "SELECT c.id FROM carts c
+              WHERE c.status = 'active' AND c.email IS NOT NULL AND c.reminded_at IS NULL
+                AND c.contact_captured_at <= :due AND c.contact_captured_at >= :oldest
+                AND EXISTS (SELECT 1 FROM cart_items ci WHERE ci.cart_id = c.id)
+              ORDER BY c.contact_captured_at LIMIT 50",
+            [
+                'due' => $now->modify("-{$delay} minutes")->format('Y-m-d H:i:s'),
+                'oldest' => $now->modify('-3 days')->format('Y-m-d H:i:s'),
+            ],
+        );
+        $sent = 0;
+        foreach ($carts as $cart) {
+            $sent += $this->triggerForCart((int) $cart['id']);
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Délai (minutes) après la saisie des coordonnées au-delà duquel un panier
+     * non converti est relancé. Null si la relance est désactivée.
+     */
+    public function cartReminderDelay(): ?int
+    {
+        $delays = array_map(static fn (array $t): int => (int) $t['offset_minutes'], $this->activeTemplates(self::CART_ABANDONED));
+
+        return $delays === [] ? null : max(1, min($delays));
+    }
+
+    /**
+     * Aligne les rappels programmés sur le planning réel.
+     *
+     * Pour chaque commande confirmée dont le prochain rendez-vous approche,
+     * chaque modèle de rappel actif (e-mail, SMS — délais indépendants) doit
+     * avoir exactement un rappel calculé pour CET horaire :
+     *   - absent            → créé (sauf si son heure d'envoi est déjà passée :
+     *                          un « rappel » reçu après la confirmation n'apporte rien) ;
+     *   - délai modifié      → reprogrammé ;
+     *   - rendez-vous déplacé, annulé, ou modèle désactivé → écarté.
+     *
+     * @return array{created:int, updated:int, cancelled:int}
+     */
+    public function reconcileReminders(?int $bookingId = null, ?\DateTimeImmutable $now = null): array
+    {
+        $now ??= Clock::nowUtc();
+        $nowStr = $now->format('Y-m-d H:i:s');
+        $stats = ['created' => 0, 'updated' => 0, 'cancelled' => 0];
+
+        $templates = $this->activeTemplates(self::REMINDER);
+        $byTemplate = [];
+        $maxLead = 0;
+        foreach ($templates as $tpl) {
+            $byTemplate[(int) $tpl['id']] = $tpl;
+            $maxLead = max($maxLead, -(int) $tpl['offset_minutes']);
+        }
+        // Les rappels sont créés quelques jours avant leur heure d'envoi, pas
+        // des mois à l'avance : le journal reste lisible et un rendez-vous a
+        // le temps de bouger sans laisser de traces inutiles.
+        $horizon = $now->modify('+' . ($maxLead + 3 * 24 * 60) . ' minutes')->format('Y-m-d H:i:s');
+
+        $bookingFilter = $bookingId !== null ? ' AND b.id = :bid' : '';
+        $params = ['now' => $nowStr, 'horizon' => $horizon];
+        if ($bookingId !== null) {
+            $params['bid'] = $bookingId;
+        }
+
+        // Rendez-vous à rappeler : prochain horaire de chaque commande confirmée.
+        $upcoming = [];
+        foreach ($this->db->select(
+            'SELECT b.id, MIN(j.scheduled_start) AS start, c.email, c.phone
+               FROM bookings b
+               JOIN customers c ON c.id = b.customer_id
+               JOIN jobs j ON j.booking_id = b.id AND j.status IN (' . self::UPCOMING_JOB_STATUSES . ')
+                          AND j.scheduled_start > :now
+              WHERE b.status = \'confirmed\' AND b.reference NOT LIKE \'KN-DEMO-%\'' . $bookingFilter . '
+              GROUP BY b.id, c.email, c.phone
+             HAVING MIN(j.scheduled_start) <= :horizon',
+            $params,
+        ) as $row) {
+            $upcoming[(int) $row['id']] = $row;
+        }
+
+        // Rappels existants (tous statuts) pour ces rendez-vous et pour ceux
+        // encore en attente : clé commande|modèle|horaire.
+        $queuedParams = ['k' => self::REMINDER, 'since' => $now->modify('-1 day')->format('Y-m-d H:i:s')];
+        $queuedFilter = '';
+        if ($bookingId !== null) {
+            $queuedFilter = ' AND booking_id = :bid';
+            $queuedParams['bid'] = $bookingId;
+        }
+        $existing = [];
+        $queued = [];
+        foreach ($this->db->select(
+            "SELECT id, booking_id, template_id, anchor_at, scheduled_at, status
+               FROM notifications_log
+              WHERE event_key = :k AND booking_id IS NOT NULL
+                AND (status = 'queued' OR anchor_at > :since)" . $queuedFilter,
+            $queuedParams,
+        ) as $log) {
+            $key = $log['booking_id'] . '|' . $log['template_id'] . '|' . $log['anchor_at'];
+            $existing[$key] = $log;
+            if ($log['status'] === 'queued') {
+                $queued[(int) $log['id']] = $log;
+            }
+        }
+
+        $wanted = [];
+        foreach ($upcoming as $bid => $row) {
+            $start = new \DateTimeImmutable((string) $row['start'], new \DateTimeZone('UTC'));
+            foreach ($byTemplate as $tplId => $tpl) {
+                $key = $bid . '|' . $tplId . '|' . $start->format('Y-m-d H:i:s');
+                $expected = $start->modify(sprintf('%+d minutes', (int) $tpl['offset_minutes']));
+                $wanted[$key] = true;
+
+                if (isset($existing[$key])) {
+                    $log = $existing[$key];
+                    if ($log['status'] === 'queued' && $log['scheduled_at'] !== $expected->format('Y-m-d H:i:s')) {
+                        $this->db->run(
+                            'UPDATE notifications_log SET scheduled_at = :s WHERE id = :id',
+                            ['s' => $expected->format('Y-m-d H:i:s'), 'id' => (int) $log['id']],
+                        );
+                        $stats['updated']++;
+                    }
+                    continue;
+                }
+                if ($expected <= $now) {
+                    continue;
+                }
+                $recipient = $this->recipientFor((string) $tpl['channel'], ['email' => $row['email'], 'phone' => $row['phone']]);
+                if ($recipient === '') {
+                    continue;
+                }
+                $this->db->insert('notifications_log', [
+                    'booking_id' => $bid,
+                    'event_key' => self::REMINDER,
+                    'template_id' => $tplId,
+                    'channel' => $tpl['channel'],
+                    'recipient' => $recipient,
+                    'status' => 'queued',
+                    'scheduled_at' => $expected->format('Y-m-d H:i:s'),
+                    'anchor_at' => $start->format('Y-m-d H:i:s'),
+                ]);
+                $stats['created']++;
+            }
+        }
+
+        foreach ($queued as $id => $log) {
+            $key = $log['booking_id'] . '|' . $log['template_id'] . '|' . $log['anchor_at'];
+            if (isset($wanted[$key])) {
+                continue;
+            }
+            // Un rappel au-delà de l'horizon (délai raccourci depuis) n'est pas
+            // périmé : il sera simplement recalculé plus tard. On ne l'écarte
+            // que si la raison est réelle.
+            $reason = $this->staleReminderReason($log, $byTemplate, $now);
+            if ($reason === null) {
+                continue;
+            }
+            $this->db->run(
+                "UPDATE notifications_log SET status = 'skipped', error = :e WHERE id = :id AND status = 'queued'",
+                ['e' => $reason, 'id' => $id],
+            );
+            $stats['cancelled']++;
+        }
+
+        return $stats;
     }
 
     /**
@@ -112,30 +354,44 @@ final class NotificationService
             return false;
         }
 
-        $event = $this->db->selectOne('SELECT id FROM notification_events WHERE event_key = :k', ['k' => $log['event_key']]);
-        $tpl = $event !== null ? $this->db->selectOne(
-            'SELECT * FROM notification_templates WHERE event_id = :e AND channel = :c AND is_active = 1 LIMIT 1',
-            ['e' => (int) $event['id'], 'c' => $log['channel']],
-        ) : null;
-        $context = $this->context((int) $log['booking_id']);
-        if ($tpl === null || $context === null) {
-            $this->db->run("UPDATE notifications_log SET status = 'skipped' WHERE id = :id", ['id' => $logId]);
+        $tpl = $this->templateForLog($log);
+        if ($log['cart_id'] !== null) {
+            $context = $this->cartContext((int) $log['cart_id']);
+            $reason = $context === null ? 'Panier introuvable' : $this->cartStaleReason($context);
+        } else {
+            $context = $log['booking_id'] !== null
+                ? $this->context((int) $log['booking_id'], $log['anchor_at'] ?? null)
+                : null;
+            $reason = $context === null ? 'Réservation introuvable' : $this->bookingStaleReason($log, $context);
+        }
+        if ($tpl === null) {
+            $reason = 'Modèle désactivé';
+        }
+        if ($reason !== null) {
+            $this->db->run(
+                "UPDATE notifications_log SET status = 'skipped', error = :e WHERE id = :id",
+                ['e' => $reason, 'id' => $logId],
+            );
 
             return false;
         }
 
+        // Coordonnées lues au moment de l'envoi : un numéro corrigé sur la
+        // fiche client entre la programmation et l'envoi doit être utilisé.
+        $recipient = $this->recipientFor((string) $log['channel'], $context['customer']) ?: (string) $log['recipient'];
+
         try {
             if ($log['channel'] === 'sms') {
                 $body = $this->renderer->render((string) $tpl['body'], $context, false);
-                $ref = $this->sms->send((string) $log['recipient'], $body);
+                $ref = $this->sms->send($recipient, $body);
             } else {
                 $subject = $this->renderer->render((string) ($tpl['subject'] ?? ''), $context, false);
                 $body = $this->renderer->render((string) $tpl['body'], $context, true) . $this->emailSignature($context);
-                $ref = $this->mailer->send((string) $log['recipient'], $subject, $body);
+                $ref = $this->mailer->send($recipient, $subject, $body);
             }
             $this->db->run(
-                "UPDATE notifications_log SET status = 'sent', provider_ref = :ref, sent_at = UTC_TIMESTAMP() WHERE id = :id",
-                ['ref' => $ref, 'id' => $logId],
+                "UPDATE notifications_log SET status = 'sent', recipient = :r, provider_ref = :ref, sent_at = UTC_TIMESTAMP() WHERE id = :id",
+                ['r' => $recipient, 'ref' => $ref, 'id' => $logId],
             );
 
             return true;
@@ -150,35 +406,225 @@ final class NotificationService
     }
 
     /**
-     * Construit le contexte de rendu depuis la commande.
+     * Raison d'écarter, au moment de l'envoi, une notification devenue fausse.
+     *
+     * @param array<string, mixed> $log
+     * @param array<string, mixed> $context
+     */
+    private function bookingStaleReason(array $log, array $context): ?string
+    {
+        // Planning de démonstration (Diagnostic) : adresses en @demo.invalid
+        // mais numéros au format réel — aucun SMS ne doit jamais y partir.
+        if (str_starts_with((string) $context['booking']['reference'], 'KN-DEMO-')) {
+            return 'Donnée de démonstration';
+        }
+        $status = $context['_booking_status'];
+        if ($status === 'cancelled' && $log['event_key'] !== 'booking_cancelled') {
+            return 'Réservation annulée';
+        }
+        if ($log['event_key'] === self::RESCHEDULED && $status !== 'confirmed') {
+            return 'Réservation plus confirmée';
+        }
+        if ($log['event_key'] === self::REMINDER) {
+            if ($status !== 'confirmed') {
+                return 'Réservation plus confirmée';
+            }
+            $start = $context['_job_start'];
+            if ($start === null || $start !== $log['anchor_at']) {
+                return 'Rendez-vous déplacé';
+            }
+            if ($start <= Clock::nowUtc()->format('Y-m-d H:i:s')) {
+                return 'Rendez-vous déjà commencé';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $log
+     * @param array<int, array<string, mixed>> $activeTemplates
+     */
+    private function staleReminderReason(array $log, array $activeTemplates, \DateTimeImmutable $now): ?string
+    {
+        if (!isset($activeTemplates[(int) $log['template_id']])) {
+            return 'Rappel désactivé';
+        }
+        $booking = $this->db->selectOne('SELECT status FROM bookings WHERE id = :id', ['id' => (int) $log['booking_id']]);
+        if ($booking === null || $booking['status'] !== 'confirmed') {
+            return 'Rendez-vous annulé ou plus confirmé';
+        }
+        $start = $this->db->scalar(
+            'SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b AND status IN (' . self::UPCOMING_JOB_STATUSES . ')
+               AND scheduled_start > :now',
+            ['b' => (int) $log['booking_id'], 'now' => $now->format('Y-m-d H:i:s')],
+        );
+        if ($start === null || (string) $start !== $log['anchor_at']) {
+            return 'Rendez-vous déplacé';
+        }
+
+        return null; // seulement hors horizon : sera recalculé
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     */
+    private function cartStaleReason(array $context): ?string
+    {
+        if ($context['_cart_status'] !== 'active') {
+            return 'Panier converti ou expiré';
+        }
+        if ($context['_item_count'] === 0) {
+            return 'Panier vide';
+        }
+        if ($context['cart']['resume_url'] === '') {
+            return 'Adresse de la page de réservation non renseignée (Réglages)';
+        }
+        // Réservation terminée depuis un autre appareil ou un autre panier.
+        $booked = $this->db->scalar(
+            'SELECT COUNT(*) FROM bookings b JOIN customers c ON c.id = b.customer_id
+              WHERE c.email = :e AND b.created_at >= :since',
+            ['e' => $context['customer']['email'], 'since' => $context['_captured_at']],
+        );
+
+        return (int) $booked > 0 ? 'Réservation terminée entre-temps' : null;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function activeTemplates(string $eventKey): array
+    {
+        return $this->db->select(
+            'SELECT t.* FROM notification_templates t
+               JOIN notification_events e ON e.id = t.event_id
+              WHERE e.event_key = :k AND e.is_active = 1 AND t.is_active = 1
+              ORDER BY t.id',
+            ['k' => $eventKey],
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $log
+     * @return array<string, mixed>|null
+     */
+    private function templateForLog(array $log): ?array
+    {
+        $event = $this->db->selectOne(
+            'SELECT id FROM notification_events WHERE event_key = :k AND is_active = 1',
+            ['k' => $log['event_key']],
+        );
+        if ($event === null) {
+            return null;
+        }
+        if ($log['template_id'] !== null) {
+            return $this->db->selectOne(
+                'SELECT * FROM notification_templates WHERE id = :id AND event_id = :e AND is_active = 1',
+                ['id' => (int) $log['template_id'], 'e' => (int) $event['id']],
+            );
+        }
+
+        return $this->db->selectOne(
+            'SELECT * FROM notification_templates WHERE event_id = :e AND channel = :c AND is_active = 1 LIMIT 1',
+            ['e' => (int) $event['id'], 'c' => $log['channel']],
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $customer
+     */
+    private function recipientFor(string $channel, array $customer): string
+    {
+        return trim((string) ($channel === 'sms' ? ($customer['phone'] ?? '') : ($customer['email'] ?? '')));
+    }
+
+    /**
+     * Contexte de rendu d'une commande. `$anchor` désigne le rendez-vous visé
+     * (rappel) ; à défaut, le prochain rendez-vous planifié.
      *
      * @return array<string, mixed>|null
      */
-    private function context(int $bookingId): ?array
+    public function context(int $bookingId, ?string $anchor = null): ?array
     {
         $booking = $this->db->selectOne(
-            'SELECT b.*, c.first_name, c.last_name, c.email, c.phone FROM bookings b JOIN customers c ON c.id = b.customer_id WHERE b.id = :id',
+            'SELECT b.*, c.first_name, c.last_name, c.email, c.phone, c.company_name
+               FROM bookings b JOIN customers c ON c.id = b.customer_id WHERE b.id = :id',
             ['id' => $bookingId],
         );
         if ($booking === null) {
             return null;
         }
-        $job = $this->db->selectOne(
-            "SELECT j.scheduled_start, j.arrival_from, t.first_name AS tech_first
-             FROM jobs j LEFT JOIN technicians t ON t.id = j.technician_id
-             WHERE j.booking_id = :b AND j.scheduled_start IS NOT NULL ORDER BY j.scheduled_start LIMIT 1",
+
+        $jobSql = 'SELECT j.*, t.first_name AS tech_first,
+                          a.street, a.number, a.box, a.postal_code, a.city,
+                          l.name AS loc_name, l.address_line AS loc_address, l.postal_code AS loc_postal, l.city AS loc_city
+                     FROM jobs j
+                     LEFT JOIN technicians t ON t.id = j.technician_id
+                     LEFT JOIN addresses a ON a.id = j.address_id
+                     LEFT JOIN locations l ON l.id = j.location_id
+                    WHERE j.booking_id = :b AND j.scheduled_start IS NOT NULL';
+        $job = null;
+        if ($anchor !== null) {
+            $job = $this->db->selectOne($jobSql . " AND j.status <> 'cancelled' AND j.scheduled_start = :s LIMIT 1", ['b' => $bookingId, 's' => $anchor]);
+        }
+        $job ??= $this->db->selectOne(
+            $jobSql . ' AND j.status IN (' . self::UPCOMING_JOB_STATUSES . ') ORDER BY j.scheduled_start LIMIT 1',
             ['b' => $bookingId],
         );
+        // Annulation, intervention terminée : plus de rendez-vous « à venir »,
+        // mais le message parle quand même du dernier rendez-vous connu.
+        $job ??= $this->db->selectOne($jobSql . ' ORDER BY j.scheduled_start DESC LIMIT 1', ['b' => $bookingId]);
 
-        $jobStart = $job['scheduled_start'] ?? null;
-        $jobLocal = $jobStart !== null ? Clock::format(new \DateTimeImmutable($jobStart, new \DateTimeZone('UTC')), 'd/m/Y à H:i') : '';
-        $arrival = $job['arrival_from'] ?? null;
+        $items = $this->db->select(
+            "SELECT bi.label_snapshot, bi.quantity, s.name AS service_name, v.label AS variant_name
+               FROM booking_items bi
+               LEFT JOIN services s ON s.id = bi.service_id
+               LEFT JOIN service_variants v ON v.id = bi.variant_id
+              WHERE bi.booking_id = :b" . ($job !== null ? ' AND (bi.job_id = :j OR bi.job_id IS NULL)' : '') . '
+              ORDER BY bi.id',
+            $job !== null ? ['b' => $bookingId, 'j' => (int) $job['id']] : ['b' => $bookingId],
+        );
+
+        $utc = new \DateTimeZone('UTC');
+        $start = $job !== null ? new \DateTimeImmutable((string) $job['scheduled_start'], $utc) : null;
+        $arrivalFrom = $job !== null && $job['arrival_from'] !== null ? new \DateTimeImmutable((string) $job['arrival_from'], $utc) : $start;
+        $arrivalTo = $job !== null && $job['arrival_to'] !== null ? new \DateTimeImmutable((string) $job['arrival_to'], $utc) : null;
+        $isWorkshop = $job !== null && $job['mode'] === 'workshop';
+
+        $address = '';
+        if ($job !== null && !$isWorkshop && $job['street'] !== null) {
+            $address = trim($job['street'] . ' ' . ($job['number'] ?? '') . ($job['box'] ? ' bte ' . $job['box'] : ''))
+                . ', ' . $job['postal_code'] . ' ' . $job['city'];
+        } elseif ($isWorkshop) {
+            $address = trim(implode(', ', array_filter([
+                $job['loc_name'] ?? '',
+                $job['loc_address'] ?? '',
+                trim(($job['loc_postal'] ?? '') . ' ' . ($job['loc_city'] ?? '')),
+            ])));
+        }
+
+        $hour = static fn (?\DateTimeImmutable $d): string => $d !== null ? Clock::format($d, 'H:i') : '';
+        $day = '';
+        if ($start !== null) {
+            $local = Clock::toDisplay($start);
+            $sameYear = $local->format('Y') === Clock::toDisplay(Clock::nowUtc())->format('Y');
+            $day = 'le ' . DateFmt::long($local, !$sameYear) . ' à ' . $hour($isWorkshop ? $start : $arrivalFrom);
+        }
+
+        $whereSentence = '';
+        if ($start !== null) {
+            $whereSentence = $isWorkshop
+                ? 'Rendez-vous à l\'atelier' . ($address !== '' ? ' : ' . $address : '') . ', à ' . $hour($start) . '.'
+                : 'Le technicien arrivera entre ' . $hour($arrivalFrom) . ' et ' . $hour($arrivalTo ?? $arrivalFrom?->modify('+120 minutes'))
+                    . ($address !== '' ? ', à l\'adresse ' . $address : '') . '.';
+        }
 
         return [
-            '_job_start' => $jobStart,
+            '_job_start' => $job['scheduled_start'] ?? null,
+            '_booking_status' => $booking['status'],
             'booking' => [
                 'reference' => $booking['reference'],
-                'total' => number_format(((int) $booking['total_cents']) / 100, 2, ',', ' ') . ' €',
+                'total' => $this->money((int) $booking['total_cents']),
                 'manage_url' => rtrim((string) $this->config->get('app.url', ''), '/') . '/rdv/' . $booking['manage_token'],
             ],
             'customer' => [
@@ -186,43 +632,142 @@ final class NotificationService
                 'last_name' => $booking['last_name'],
                 'email' => $booking['email'],
                 'phone' => $booking['phone'],
+                'company' => $booking['company_name'] ?? '',
             ],
             'job' => [
-                'date' => $jobLocal,
-                'arrival_from' => $arrival !== null ? Clock::format(new \DateTimeImmutable($arrival, new \DateTimeZone('UTC')), 'H:i') : '',
+                'date' => $start !== null ? Clock::format($start, 'd/m/Y à H:i') : '',
+                'day' => $day,
+                'arrival_from' => $hour($arrivalFrom),
+                'arrival_to' => $hour($arrivalTo ?? $arrivalFrom?->modify('+120 minutes')),
+                'services' => $this->servicesLabel($items),
+                'mode' => $job === null ? '' : ($isWorkshop ? 'à l\'atelier' : 'à domicile'),
+                'address' => $address,
+                'where_sentence' => $whereSentence,
+                // Court, pour le SMS : « arrivée entre 09:00 et 11:00 » ou « dépôt à l'atelier ».
+                'slot_label' => $start === null ? '' : ($isWorkshop
+                    ? 'dépôt à l\'atelier' . (!empty($job['loc_city']) ? ' de ' . $job['loc_city'] : '')
+                    : 'arrivée entre ' . $hour($arrivalFrom) . ' et ' . $hour($arrivalTo ?? $arrivalFrom?->modify('+120 minutes'))),
             ],
             'technician' => [
                 'first_name' => $job['tech_first'] ?? '',
             ],
+            'company' => $this->companyContext(),
             // Lien public où déposer un avis (Google, Trustpilot…), réglé une
-            // fois dans /admin/reglages. Une demande d'avis sans lien cliquable
-            // n'a aucun intérêt : c'est la seule variable dont le modèle
-            // `review_request` a réellement besoin.
+            // fois dans /admin/reglages.
             'review' => [
-                'url' => (string) ($this->db->scalar(
-                    "SELECT `value` FROM settings WHERE `key` = 'company.review_url'",
-                ) ?? ''),
+                'url' => $this->setting('company.review_url'),
             ],
         ];
     }
 
     /**
+     * Contexte de rendu d'un panier (relance de panier abandonné).
+     *
+     * @return array<string, mixed>|null
+     */
+    public function cartContext(int $cartId): ?array
+    {
+        $cart = $this->db->selectOne('SELECT * FROM carts WHERE id = :id', ['id' => $cartId]);
+        if ($cart === null || $cart['email'] === null) {
+            return null;
+        }
+        $items = $this->db->select(
+            'SELECT ci.label_snapshot, ci.quantity, ci.unit_price_cents, s.name AS service_name, v.label AS variant_name
+               FROM cart_items ci
+               LEFT JOIN services s ON s.id = ci.service_id
+               LEFT JOIN service_variants v ON v.id = ci.variant_id
+              WHERE ci.cart_id = :c ORDER BY ci.sort_order, ci.id',
+            ['c' => $cartId],
+        );
+        $totalHt = 0;
+        foreach ($items as $it) {
+            $totalHt += (int) $it['unit_price_cents'] * (int) $it['quantity'];
+        }
+        $vatBp = (int) ($this->setting('finance.vat_rate_bp') ?: 2100);
+
+        // Le formulaire vit sur le site (page qui intègre widget.js), pas sur
+        // l'application : sans cette adresse, aucun lien de reprise possible.
+        $page = trim($this->setting('company.booking_page_url'));
+        $resume = $page === '' ? '' : $page . (str_contains($page, '?') ? '&' : '?') . 'kn_cart=' . rawurlencode((string) $cart['token']);
+
+        return [
+            '_cart_status' => $cart['status'],
+            '_item_count' => count($items),
+            '_captured_at' => $cart['contact_captured_at'],
+            'customer' => [
+                'first_name' => (string) ($cart['first_name'] ?? ''),
+                'last_name' => '',
+                'email' => (string) $cart['email'],
+                'phone' => (string) ($cart['phone'] ?? ''),
+            ],
+            'cart' => [
+                'services' => $this->servicesLabel($items),
+                'total' => $this->money((int) round($totalHt * (10000 + $vatBp) / 10000)),
+                'resume_url' => $resume,
+            ],
+            'company' => $this->companyContext(),
+        ];
+    }
+
+    /**
+     * « Nettoyage de canapé (3 places), Nettoyage de matelas ».
+     *
+     * @param list<array<string, mixed>> $items
+     */
+    private function servicesLabel(array $items): string
+    {
+        $labels = [];
+        foreach ($items as $it) {
+            $label = (string) ($it['label_snapshot'] ?? '');
+            if ($label === '') {
+                $label = trim((string) ($it['service_name'] ?? ''));
+                if (!empty($it['variant_name'])) {
+                    $label .= ' (' . $it['variant_name'] . ')';
+                }
+            }
+            if ($label === '') {
+                continue;
+            }
+            $qty = (int) ($it['quantity'] ?? 1);
+            $labels[] = $qty > 1 ? $qty . ' × ' . $label : $label;
+        }
+
+        return implode(', ', $labels);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function companyContext(): array
+    {
+        return [
+            'name' => $this->setting('company.name') ?: 'Keepnew',
+            'phone' => $this->setting('company.phone'),
+            'email' => $this->setting('company.email'),
+        ];
+    }
+
+    private function money(int $cents): string
+    {
+        return number_format($cents / 100, 2, ',', ' ') . ' €';
+    }
+
+    private function setting(string $key): string
+    {
+        return (string) ($this->db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => $key]) ?? '');
+    }
+
+    /**
      * Signature HTML commune ajoutée en fin de chaque email (réglage
      * `company.email_signature_html`, éditée une seule fois dans
-     * /admin/reglages plutôt que dupliquée dans chacun des 9 modèles).
-     * Rendue avec le même contexte que le corps du message (mêmes variables
-     * disponibles, ex. {{booking.manage_url}}) ; vide si non configurée.
+     * /admin/reglages plutôt que dupliquée dans chacun des modèles).
+     * Rendue avec le même contexte que le corps du message ; vide si non
+     * configurée.
      */
     private function emailSignature(array $context): string
     {
-        $html = (string) ($this->db->scalar(
-            "SELECT `value` FROM settings WHERE `key` = 'company.email_signature_html'",
-        ) ?? '');
+        $html = $this->setting('company.email_signature_html');
 
-        if ($html === '') {
-            return '';
-        }
-
-        return "\n" . $this->renderer->render($html, $context, true);
+        return $html === '' ? '' : "\n" . $this->renderer->render($html, $context, true);
     }
 }

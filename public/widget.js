@@ -77,6 +77,49 @@
       localStorage.removeItem(STORAGE_KEY);
     } catch (e) {}
   }
+  // --- Origine de la visite (UTM, identifiants de clic) ----------------------
+  // Mémorisée à part de `state` (qui est effacé après chaque réservation) :
+  // le visiteur arrivé d'une campagne lundi et qui réserve jeudi doit être
+  // attribué à cette campagne. Une nouvelle arrivée par campagne remplace
+  // l'ancienne ; une visite directe ne l'efface pas.
+  var SOURCE_KEY = "kn_source";
+  var CAMPAIGN_KEYS = ["utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "gclid", "fbclid", "msclkid"];
+  function urlParam(name) {
+    try {
+      return new URLSearchParams(window.location.search).get(name);
+    } catch (e) {
+      return null;
+    }
+  }
+  function captureSource() {
+    var found = {};
+    var any = false;
+    CAMPAIGN_KEYS.forEach(function (k) {
+      var v = urlParam(k);
+      if (v) {
+        found[k] = v.slice(0, 300);
+        any = true;
+      }
+    });
+    var stored = readSource();
+    if (!any && stored) return;
+    found.landing = (window.location.origin + window.location.pathname).slice(0, 300);
+    if (document.referrer && document.referrer.indexOf(window.location.origin) !== 0) {
+      found.referrer = document.referrer.slice(0, 300);
+    }
+    found.first_seen = new Date().toISOString();
+    try {
+      localStorage.setItem(SOURCE_KEY, JSON.stringify(found));
+    } catch (e) {}
+  }
+  function readSource() {
+    try {
+      return JSON.parse(localStorage.getItem(SOURCE_KEY)) || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   function euro(cents) {
     return (cents / 100).toFixed(2).replace(".", ",") + " €";
   }
@@ -220,7 +263,7 @@
       number_label: "Numéro",
       postal_label: "Code postal",
       city_label: "Ville",
-      privacy_reassurance: "Vos données servent uniquement à organiser votre rendez-vous. Conservées le temps légal. Voir notre politique de confidentialité.",
+      privacy_reassurance: "Vos données servent à organiser votre rendez-vous et à vous recontacter au sujet de nos services (désinscription en un clic). Si vous n'allez pas au bout, un e-mail vous permettra de reprendre votre réservation.",
       consent_label: "J'accepte les conditions générales et la politique de confidentialité.",
       consent_link_label: "Lire les conditions générales",
       continue_button: "Choisir un créneau",
@@ -1394,6 +1437,13 @@
     );
     body.appendChild(honeypot);
 
+    // Coordonnées transmises dès leur saisie (et non à la toute fin) : si le
+    // client s'arrête au choix du créneau, une seule relance lui permettra de
+    // reprendre où il en était. `change` = champ quitté, pas chaque touche.
+    body.addEventListener("change", function (e) {
+      if (e.target && e.target.closest && e.target.closest('[data-field^="customer."]')) captureContact();
+    });
+
     var actions = el('<div class="kn-actions"></div>');
     var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(isQuoteCart() ? t("contact.continue_quote_button") : t("contact.continue_button")) + "</button>");
     cont.addEventListener("click", function () {
@@ -1409,11 +1459,26 @@
         return;
       }
       state._consent = true;
+      captureContact();
       goto(isQuoteCart() ? "recap" : "slot");
     });
     actions.appendChild(cont);
     body.appendChild(actions);
     body.appendChild(helpLine());
+  }
+
+  var lastContactSent = "";
+  function captureContact() {
+    var c = state.customer || {};
+    var email = (c.email || "").trim();
+    if (!state.token || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return;
+    var body = { email: email, first_name: (c.first_name || "").trim(), phone: (c.phone || "").trim(), postal_code: state.postal || "" };
+    var sig = JSON.stringify(body);
+    if (sig === lastContactSent) return;
+    lastContactSent = sig;
+    api("/cart/" + state.token + "/contact", { method: "POST", body: body }).catch(function () {
+      lastContactSent = ""; // réessayé au prochain changement
+    });
   }
 
   // Mêmes règles que le serveur (BookingService::assertCustomerAndAddress) :
@@ -1947,6 +2012,7 @@
       answers: state.answers,
       consent_terms: !!state._consent,
       event_id: eventId,
+      source: readSource() || {},
       hp: honeypotValue(),
     };
     api("/bookings", { method: "POST", body: payload })
@@ -2293,8 +2359,57 @@
   }
 
   // --- Démarrage -------------------------------------------------------------
+  captureSource();
   mountShell();
-  replaySession();
+  // Lien « reprendre ma réservation » de la relance : ?kn_cart=<jeton>.
+  var resumeToken = urlParam("kn_cart");
+  if (resumeToken && resumeToken !== state.token) {
+    api("/cart/" + encodeURIComponent(resumeToken) + "/resume")
+      .then(applyResume)
+      .catch(function () {}) // panier converti ou expiré : on repart normalement
+      .then(function () {
+        cleanResumeParam();
+        replaySession();
+      });
+  } else {
+    if (resumeToken) cleanResumeParam();
+    replaySession();
+  }
+
+  function applyResume(d) {
+    if (!d || !d.cart || !d.cart.item_count) return;
+    var first = d.cart.items[0];
+    state = {
+      step: "cart",
+      token: d.cart.token,
+      postal: d.postal_code || "",
+      mode: first.mode,
+      categoryId: null,
+      serviceId: null,
+      variantId: null,
+      extraIds: [],
+      quantity: 1,
+      cart: d.cart,
+      answers: {},
+      customer: {
+        first_name: d.contact.first_name || "",
+        email: d.contact.email || "",
+        phone: d.contact.phone || "",
+      },
+      address: { postal_code: d.postal_code || "" },
+      slots: {},
+      availability: null,
+      booking: null,
+    };
+    save();
+  }
+  function cleanResumeParam() {
+    try {
+      var u = new URL(window.location.href);
+      u.searchParams.delete("kn_cart");
+      window.history.replaceState(null, "", u.toString());
+    } catch (e) {}
+  }
   // Préchargement en arrière-plan (non bloquant) : renderWhere() a besoin de
   // catalog.contact pour outOfZoneMessage() dès l'étape 1 ; renderWhat()
   // garde son propre filet de sécurité si l'utilisateur va plus vite que ce

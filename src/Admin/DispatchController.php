@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Booking\BookingService;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Request;
@@ -30,6 +31,7 @@ final class DispatchController
         private readonly ZoneRepository $zones,
         private readonly TechnicianRepository $technicians,
         private readonly Database $db,
+        private readonly BookingService $bookings,
     ) {
     }
 
@@ -94,12 +96,22 @@ final class DispatchController
      */
     public function reassign(Request $request): Response
     {
+        $jobId = $request->int('job_id');
+        $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $jobId]) ?? 0);
+        $previousStart = $bookingId > 0 ? $this->bookings->nextAppointmentStart($bookingId) : null;
+
         $result = $this->dispatch->reassign(
-            $request->int('job_id'),
+            $jobId,
             $request->int('technician_id'),
             $request->string('start_utc') ?: null,
             $this->session->userId(),
         );
+
+        // Statut de la commande, confirmation d'une demande planifiée,
+        // « rendez-vous déplacé », rappels : tout suit le planning.
+        if ($result['ok'] && $bookingId > 0) {
+            $this->bookings->afterScheduleChange($bookingId, $previousStart, $this->session->userId());
+        }
 
         $status = $result['ok'] ? 200 : 409;
 

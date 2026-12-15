@@ -233,6 +233,7 @@ final class BookingService
     {
         $booking = $this->findByManageToken($manageToken);
         $this->assertWithinSelfServiceWindow((int) $booking['id']);
+        $previousStart = $this->nextAppointmentStart((int) $booking['id']);
 
         $this->db->transaction(function (Database $db) use ($booking, $slots): void {
             $jobs = $db->select('SELECT * FROM jobs WHERE booking_id = :b', ['b' => (int) $booking['id']]);
@@ -282,6 +283,111 @@ final class BookingService
                 'new_status' => 'confirmed', 'note' => 'Créneau choisi par le client',
             ]);
         });
+
+        $this->notifyScheduleChange((int) $booking['id'], (string) $booking['status'], $previousStart);
+    }
+
+    /**
+     * À appeler après tout changement de planning fait depuis le back-office
+     * (dispatch, fiche du rendez-vous). Aligne le statut de la commande sur ses
+     * rendez-vous, puis prévient le client :
+     *   - demande (devis, « être rappelé ») planifiée → « réservation confirmée » ;
+     *   - rendez-vous confirmé dont l'horaire change → « rendez-vous déplacé ».
+     * Un simple changement de technicien, à horaire égal, ne prévient personne.
+     * Les rappels sont recalculés dans tous les cas.
+     *
+     * `$previousStart` : prochain horaire AVANT le changement
+     * (nextAppointmentStart() lu par l'appelant).
+     */
+    public function afterScheduleChange(int $bookingId, ?string $previousStart, ?int $userId = null): void
+    {
+        $statusBefore = (string) ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) ?? '');
+        $this->syncStatusFromJobs($bookingId, $userId);
+        $this->notifyScheduleChange($bookingId, $statusBefore, $previousStart);
+    }
+
+    /** Clés d'origine acceptées depuis le tunnel (tout le reste est ignoré). */
+    private const SOURCE_KEYS = [
+        'utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content',
+        'gclid', 'fbclid', 'msclkid', 'landing', 'referrer', 'first_seen',
+    ];
+
+    /**
+     * Trace de l'accord aux CGV (date, version, IP, navigateur) et origine de
+     * la réservation (UTM, identifiants de clic, page d'arrivée).
+     *
+     * La table `consents` existait depuis le début, mais rien n'y écrivait :
+     * en cas de litige, aucune preuve de l'acceptation des conditions. Après
+     * la création de la commande, hors transaction : un échec ici ne doit
+     * jamais faire perdre une réservation.
+     *
+     * @param array<string, mixed> $source
+     */
+    public function recordConsentAndOrigin(int $bookingId, array $source, string $ip, ?string $userAgent): void
+    {
+        try {
+            $booking = $this->db->selectOne(
+                'SELECT b.customer_id, tv.version FROM bookings b LEFT JOIN terms_versions tv ON tv.id = b.terms_version_id WHERE b.id = :id',
+                ['id' => $bookingId],
+            );
+            if ($booking === null) {
+                return;
+            }
+            $this->db->run(
+                'INSERT INTO consents (customer_id, booking_id, consent_type, policy_version, granted, ip_address, user_agent, granted_at)
+                 VALUES (:c, :b, \'terms\', :v, 1, INET6_ATON(:ip), :ua, UTC_TIMESTAMP())',
+                [
+                    'c' => (int) $booking['customer_id'],
+                    'b' => $bookingId,
+                    'v' => $booking['version'],
+                    'ip' => filter_var($ip, FILTER_VALIDATE_IP) !== false ? $ip : null,
+                    'ua' => $userAgent !== null ? mb_substr($userAgent, 0, 255) : null,
+                ],
+            );
+
+            $clean = [];
+            foreach (self::SOURCE_KEYS as $key) {
+                $value = $source[$key] ?? null;
+                if (is_string($value) && trim($value) !== '') {
+                    $clean[$key] = mb_substr(trim($value), 0, 300);
+                }
+            }
+            if ($clean !== []) {
+                $this->db->run(
+                    'UPDATE bookings SET source = :s WHERE id = :id',
+                    ['s' => json_encode($clean, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), 'id' => $bookingId],
+                );
+            }
+        } catch (\Throwable) {
+            // Volontairement silencieux : la réservation est faite.
+        }
+    }
+
+    /**
+     * Prochain horaire planifié d'une commande (UTC, 'Y-m-d H:i:s'), ou null.
+     */
+    public function nextAppointmentStart(int $bookingId): ?string
+    {
+        $start = $this->db->scalar(
+            "SELECT MIN(scheduled_start) FROM jobs
+              WHERE booking_id = :b AND scheduled_start IS NOT NULL AND status IN ('scheduled','en_route','in_progress')",
+            ['b' => $bookingId],
+        );
+
+        return $start !== null ? (string) $start : null;
+    }
+
+    private function notifyScheduleChange(int $bookingId, string $statusBefore, ?string $previousStart): void
+    {
+        $statusAfter = (string) ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) ?? '');
+        $newStart = $this->nextAppointmentStart($bookingId);
+
+        if ($statusBefore === 'pending' && $statusAfter === 'confirmed') {
+            $this->notifications->trigger('booking_confirmed', $bookingId);
+        } elseif ($statusAfter === 'confirmed' && $previousStart !== null && $newStart !== null && $newStart !== $previousStart) {
+            $this->notifications->trigger(NotificationService::RESCHEDULED, $bookingId);
+        }
+        $this->notifications->reconcileReminders($bookingId);
     }
 
     /**
@@ -380,6 +486,10 @@ final class BookingService
         // verrou. NotificationService::trigger() n'échoue pas bruyamment (un
         // envoi raté est journalisé en 'failed'), l'annulation reste acquise.
         $this->notifications->trigger('booking_cancelled', (int) $booking['id']);
+        // Les rappels déjà programmés sont écartés tout de suite (le cron le
+        // ferait aussi, et l'envoi lui-même revérifie, mais autant ne rien
+        // laisser traîner dans la file).
+        $this->notifications->reconcileReminders((int) $booking['id']);
     }
 
     /**

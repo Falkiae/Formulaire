@@ -1,0 +1,112 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Support;
+
+use Keepnew\Booking\HoldService;
+use Keepnew\Core\Container;
+use Keepnew\Core\Database;
+use Keepnew\Invoice\InvoiceService;
+use Keepnew\Notification\NotificationService;
+
+/**
+ * Tâches planifiées, partagées par le cron CLI (cron/cron.php) et par l'URL
+ * de secours /cron/{clé} (hébergement sans cron à la minute : un service
+ * externe comme cron-job.org l'appelle).
+ *
+ * Un verrou de fichier empêche deux exécutions simultanées (un appel HTTP qui
+ * tombe pendant le cron CLI ne doit pas envoyer deux fois le même rappel).
+ */
+final class CronTasks
+{
+    public function __construct(private readonly Container $container)
+    {
+    }
+
+    /**
+     * @param callable(string):void $log
+     * @return bool false si une autre exécution est en cours
+     */
+    public function run(callable $log): bool
+    {
+        $lockDir = dirname(__DIR__, 2) . '/storage';
+        if (!is_dir($lockDir)) {
+            @mkdir($lockDir, 0775, true);
+        }
+        $lock = @fopen($lockDir . '/cron.lock', 'c');
+        if ($lock !== false && !flock($lock, LOCK_EX | LOCK_NB)) {
+            $log('Une autre exécution est en cours : rien à faire.');
+            fclose($lock);
+
+            return false;
+        }
+
+        try {
+            $container = $this->container;
+            // 1. Rappels alignés sur le planning réel (créés, reprogrammés, ou
+            //    écartés si le rendez-vous a bougé ou a été annulé), relance des
+            //    paniers abandonnés, puis expédition de tout ce qui est dû.
+            $notifications = $container->get(NotificationService::class);
+            $r = $notifications->reconcileReminders();
+            $log("Rappels : {$r['created']} créés, {$r['updated']} reprogrammés, {$r['cancelled']} écartés");
+            $carts = $notifications->remindAbandonedCarts();
+            $log("Paniers relancés : {$carts}");
+            $sent = $notifications->dispatchDue();
+            $log("Notifications expédiées : {$sent}");
+
+            // 2. Purge des holds expirés. Hygiène seulement : le moteur de
+            //    disponibilité filtre déjà `expires_at > now`, un hold périmé n'a
+            //    jamais bloqué un créneau.
+            $purged = $container->get(HoldService::class)->purgeExpired();
+            $log("Holds purgés : {$purged}");
+
+            // 3. Facturation des commandes terminées non facturées.
+            //
+            //    Après un DÉLAI DE GRÂCE (24 h par défaut, réglage
+            //    `invoice.auto_delay_hours`) : une commande reste retouchable tant
+            //    qu'elle n'est pas facturée (BookingEditService), et facturer dans les
+            //    minutes qui suivent la fin de l'intervention priverait l'équipe de
+            //    toute correction de prix. Le repère est l'entrée d'historique posée au
+            //    passage en « terminée ».
+            $db = $container->get(Database::class);
+            $delayHours = (int) ($db->scalar(
+            "SELECT `value` FROM settings WHERE `key` = 'invoice.auto_delay_hours'",
+            ) ?? 24);
+
+            // Coupure calculée en PHP plutôt qu'avec « INTERVAL :delay HOUR » : un
+            // paramètre lié dans une expression INTERVAL est un terrain glissant selon
+            // le mode de préparation, et une date passée en paramètre reste lisible
+            // par n'importe quel moteur (donc testable hors MySQL).
+            $cutoff = Clock::nowUtc()->modify('-' . max(0, $delayHours) . ' hours')->format('Y-m-d H:i:s');
+
+            $toInvoice = $db->select(
+            "SELECT b.id
+               FROM bookings b
+               LEFT JOIN invoices i ON i.booking_id = b.id
+              WHERE i.id IS NULL
+                AND b.status = 'completed'
+                AND (
+                    SELECT MAX(h.created_at) FROM booking_status_history h
+                     WHERE h.booking_id = b.id AND h.new_status = 'completed'
+                ) <= :cutoff
+              LIMIT 100",
+            ['cutoff' => $cutoff],
+            );
+
+            $invoiced = 0;
+            foreach ($toInvoice as $row) {
+            $container->get(InvoiceService::class)->createFromBooking((int) $row['id']);
+            $invoiced++;
+            }
+            $log("Factures générées : {$invoiced} (délai de grâce {$delayHours} h)");
+        } finally {
+            if ($lock !== false) {
+                flock($lock, LOCK_UN);
+                fclose($lock);
+            }
+        }
+
+        return true;
+    }
+}

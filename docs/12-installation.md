@@ -70,16 +70,22 @@ chmod -R 775 storage
 
 ## 7. Cron
 
-Ajouter au cron (toutes les 5 minutes) :
+Le cron programme et envoie les rappels, relance les paniers abandonnés, purge
+les créneaux temporaires et facture les commandes terminées. Il doit tourner
+**chaque minute** : un rappel « 2 h avant » ou un « rendez-vous déplacé » ne
+doit pas attendre une heure.
+
+Si l'hébergeur le permet :
 
 ```
-*/5 * * * * php /chemin/vers/keepnew/cron/cron.php >> /chemin/vers/keepnew/storage/logs/cron.log 2>&1
+* * * * * php /chemin/vers/keepnew/cron/cron.php >> /chemin/vers/keepnew/storage/logs/cron.log 2>&1
 ```
 
-Le cron expédie les notifications dues, purge les créneaux temporaires (holds) et
-facture les commandes terminées. **Fallback pseudo-cron** : si l'hébergeur ne
-fournit pas de cron CLI, appeler `cron/cron.php` via une URL protégée déclenchée
-par un service externe (ex. cron-job.org).
+Sinon (hébergement mutualisé limité à une exécution par heure) : renseigner
+`CRON_KEY` dans `.env` (24 caractères ou plus, aléatoires) et faire appeler
+`https://votre-domaine/cron/<CRON_KEY>` chaque minute par un service externe
+(cron-job.org, gratuit). Les deux peuvent coexister : un verrou empêche deux
+exécutions simultanées.
 
 ## 8. Comptes
 

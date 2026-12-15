@@ -60,6 +60,8 @@ final class SettingsController
             'help' => 'Sans ce lien, la case de consentement du tunnel ne renvoie vers rien.'],
         ['section' => 'Liens publics', 'key' => 'company.review_url', 'name' => 'company_review_url', 'label' => 'Page de dépôt d\'avis', 'type' => 'url',
             'help' => 'Utilisée par le message « demande d\'avis » ({{review.url}}).'],
+        ['section' => 'Liens publics', 'key' => 'company.booking_page_url', 'name' => 'company_booking_page_url', 'label' => 'Page de réservation', 'type' => 'url',
+            'help' => 'La page de votre site qui contient le formulaire. Sert au lien « reprendre ma réservation » de la relance de panier : sans elle, aucune relance ne part.'],
 
         // --- E-mails ---
         ['section' => 'E-mails', 'key' => 'company.email_signature_html', 'name' => 'company_email_signature_html', 'label' => 'Signature (HTML)', 'type' => 'textarea',

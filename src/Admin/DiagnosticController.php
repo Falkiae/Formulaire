@@ -187,6 +187,27 @@ final class DiagnosticController
                     . '. Un modèle doit être ajouté en base — /admin/notifications ne sait qu\'éditer les modèles existants.',
         ];
 
+        // 5. Le cron tourne-t-il assez souvent ? Un rappel « 2 h avant » ne
+        //    doit pas partir avec une heure de retard.
+        $cronKey = (string) $this->config->get('cron.key', '');
+        $out['Cron par adresse web'] = [
+            'etat' => strlen($cronKey) >= 24 ? 'activé' : 'désactivé',
+            'ok' => true,
+            'detail' => strlen($cronKey) >= 24
+                ? 'Un service externe peut appeler ' . rtrim((string) $this->config->get('app.url', ''), '/') . '/cron/<CRON_KEY> chaque minute.'
+                : 'Si votre hébergeur ne lance pas cron/cron.php chaque minute, renseignez CRON_KEY (24 caractères ou plus) dans .env et faites appeler /cron/<CRON_KEY> chaque minute par un service comme cron-job.org.',
+        ];
+
+        // 6. Relance de panier : sans page de réservation, pas de lien de reprise.
+        $page = (string) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'company.booking_page_url'") ?? '');
+        $out['Relance de panier'] = [
+            'etat' => $page !== '' ? 'prête' : 'INACTIVE',
+            'ok' => $page !== '',
+            'detail' => $page !== ''
+                ? 'Lien de reprise : ' . $page . '?kn_cart=…'
+                : 'Renseignez « Page de réservation » dans Réglages → Liens publics : sans elle, aucune relance ne part.',
+        ];
+
         $out['SMS'] = [
             'etat' => $this->sms->name() === 'null' ? 'AUCUN ENVOI RÉEL' : $this->sms->name(),
             'ok' => $this->sms->name() !== 'null',

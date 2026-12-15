@@ -31,6 +31,10 @@ return [
         'widget_prefix' => '/widget',
         'timezone_display' => $get('APP_TIMEZONE_DISPLAY', 'Europe/Brussels'),
     ],
+    // Clé de l'URL /cron/{clé} (24 caractères minimum ; vide = URL désactivée).
+    'cron' => [
+        'key' => $get('CRON_KEY', ''),
+    ],
     'db' => [
         'host' => $get('DB_HOST', '127.0.0.1'),
         'port' => $get('DB_PORT', '3306'),

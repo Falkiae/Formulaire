@@ -565,6 +565,12 @@ CREATE TABLE carts (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     token         CHAR(40)        NOT NULL,   -- token anonyme (URL/localStorage)
     customer_id   BIGINT UNSIGNED NULL,
+    -- coordonnées saisies dans le tunnel (relance unique si non terminé)
+    email         VARCHAR(190)    NULL,
+    first_name    VARCHAR(100)    NULL,
+    phone         VARCHAR(40)     NULL,
+    contact_captured_at DATETIME  NULL,
+    reminded_at   DATETIME        NULL,
     -- adresse & mode saisis au fil du tunnel (dénormalisés le temps du panier)
     postal_code   VARCHAR(12)     NULL,
     address_id    BIGINT UNSIGNED NULL,
@@ -577,6 +583,7 @@ CREATE TABLE carts (
     PRIMARY KEY (id),
     UNIQUE KEY uq_carts_token (token),
     KEY idx_carts_status (status, expires_at),
+    KEY idx_carts_contact (contact_captured_at, reminded_at),
     CONSTRAINT fk_carts_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL,
     CONSTRAINT fk_carts_address  FOREIGN KEY (address_id)  REFERENCES addresses(id) ON DELETE SET NULL,
     CONSTRAINT fk_carts_coupon   FOREIGN KEY (coupon_id)   REFERENCES coupons(id)   ON DELETE SET NULL
@@ -651,6 +658,8 @@ CREATE TABLE bookings (
     -- Lien de gestion client (report/annulation) via token signé, sans compte.
     manage_token       CHAR(48)        NULL,
     notes              TEXT            NULL,
+    -- origine (UTM, identifiants de clic Google/Meta, page d'arrivée), JSON
+    source             TEXT            NULL,
     created_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
@@ -1065,17 +1074,21 @@ CREATE TABLE notification_templates (
 CREATE TABLE notifications_log (
     id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     booking_id     BIGINT UNSIGNED NULL,
+    cart_id        BIGINT UNSIGNED NULL,       -- relance de panier (sans réservation)
     event_key      VARCHAR(80)     NOT NULL,
+    template_id    BIGINT UNSIGNED NULL,       -- modèle qui a produit l'envoi
     channel        ENUM('email','sms') NOT NULL,
     recipient      VARCHAR(190)    NOT NULL,
     status         ENUM('queued','sent','failed','skipped') NOT NULL DEFAULT 'queued',
     provider_ref   VARCHAR(120)    NULL,
     error          VARCHAR(255)    NULL,
     scheduled_at   DATETIME        NULL,
+    anchor_at      DATETIME        NULL,       -- rappel : horaire du RDV pour lequel il a été calculé
     sent_at        DATETIME        NULL,
     created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_notiflog_booking (booking_id),
+    KEY idx_notiflog_booking_event (booking_id, event_key),
     KEY idx_notiflog_status (status, scheduled_at),
     CONSTRAINT fk_notiflog_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
