@@ -400,6 +400,13 @@ return static function (Router $router, Container $container): void {
     $container->singleton(DemoDataService::class, static fn (Container $c): DemoDataService => new DemoDataService(
         $c->get(Database::class),
     ));
+    // OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service.
+    $container->singleton(\Keepnew\Admin\DevResetController::class, static fn (Container $c): \Keepnew\Admin\DevResetController => new \Keepnew\Admin\DevResetController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        new \Keepnew\Admin\DevResetService($c->get(Database::class)),
+    ));
     $container->singleton(DiagnosticController::class, static fn (Container $c): DiagnosticController => new DiagnosticController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -559,6 +566,9 @@ return static function (Router $router, Container $container): void {
             // le groupe qui contient ces routes.
             $r->post('/diagnostic/demo', [DiagnosticController::class, 'generateDemo'], [CsrfMiddleware::class]);
             $r->post('/diagnostic/demo/supprimer', [DiagnosticController::class, 'purgeDemo'], [CsrfMiddleware::class]);
+            // OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service.
+            $r->get('/reinitialiser', [\Keepnew\Admin\DevResetController::class, 'show']);
+            $r->post('/reinitialiser', [\Keepnew\Admin\DevResetController::class, 'wipe'], [CsrfMiddleware::class]);
 
             // Réglages généraux (contact, CGV, délai libre-service client)
             $r->get('/reglages', [SettingsController::class, 'index']);

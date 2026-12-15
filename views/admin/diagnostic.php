@@ -122,6 +122,13 @@ $badge = static function (string $state): string {
             </div>
         </section>
 
+        <!-- OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service. -->
+        <section class="kn-card kn-mt-sm">
+            <h2>Zone de développement</h2>
+            <p class="kn-muted">Pour repartir d'une base propre pendant les essais : supprime <strong>tous</strong> les rendez-vous, pas seulement ceux de démonstration. Sera retiré avant la mise en service.</p>
+            <a class="kn-btn kn-btn-danger" href="/admin/reinitialiser">Supprimer tous les rendez-vous…</a>
+        </section>
+
         <section class="kn-card kn-mt-sm">
             <h2>Routes reconnues par l'application</h2>
             <div class="kn-table-wrap">
