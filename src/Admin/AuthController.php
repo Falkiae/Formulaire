@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Http\Middleware\RoleMiddleware;
 use Keepnew\Auth\UserRepository;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
@@ -36,7 +37,7 @@ final class AuthController
     public function showLogin(Request $request): Response
     {
         if ($this->session->isAuthenticated()) {
-            return Response::redirect('/admin/catalogue');
+            return Response::redirect(RoleMiddleware::landingFor((string) $this->session->get('user_role')));
         }
 
         return $this->view->render('admin/login', [
@@ -76,8 +77,19 @@ final class AuthController
         $this->session->set('user_role', $user['role']);
         $this->session->set('user_name', $user['first_name'] . ' ' . $user['last_name']);
 
-        // Les techniciens vont vers leur app terrain ; les autres au back-office.
-        return Response::redirect($user['role'] === 'technician' ? '/tech' : '/admin/catalogue');
+        // Chacun arrive sur son écran. Tout le monde était envoyé sur le
+        // catalogue, réservé à l'admin : un compte dispatch ou compta voyait
+        // « Vous n'avez pas accès à cette section » dès la connexion.
+        return Response::redirect(RoleMiddleware::landingFor((string) $user['role']));
+    }
+
+    /**
+     * GET /admin — il n'y avait aucune page à cette adresse (404). Renvoie
+     * chacun vers son écran d'accueil.
+     */
+    public function home(Request $request): Response
+    {
+        return Response::redirect(RoleMiddleware::landingFor((string) $this->session->get('user_role')));
     }
 
     public function logout(Request $request): Response

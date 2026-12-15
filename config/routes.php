@@ -471,6 +471,8 @@ return static function (Router $router, Container $container): void {
 
     // --- Back-office (authentifié) -----------------------------------------
     $router->group('/admin', [AuthMiddleware::class], static function (Router $r) use ($adminOnly, $ops, $accounting, $opsAccounting): void {
+        // /admin seul : accueil selon le rôle (était un 404).
+        $r->get('', [AuthController::class, 'home']);
 
         // ===== Sections réservées à l'administrateur =====
         $r->group('', [$adminOnly], static function (Router $r): void {
