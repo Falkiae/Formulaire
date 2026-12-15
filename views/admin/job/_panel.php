@@ -121,7 +121,7 @@ $title = $data['items'] !== []
             <div>
                 <h3 style="margin:0;">Date et heure</h3>
                 <p style="margin:4px 0 0;font-size:1.1rem;font-weight:600;">
-                    <?= $j['scheduled_start'] !== null ? $e(\Keepnew\Support\Clock::format(new \DateTimeImmutable((string) $j['scheduled_start'] . ' UTC'), 'l d/m/Y à H:i')) : 'Non planifié' ?>
+                    <?php if ($j['scheduled_start'] !== null): $startLocal = \Keepnew\Support\Clock::toDisplay(new \DateTimeImmutable((string) $j['scheduled_start'] . ' UTC')); ?><?= $e(ucfirst(\Keepnew\Support\DateFmt::long($startLocal)) . ' à ' . $startLocal->format('H:i')) ?><?php else: ?>Non planifié<?php endif; ?>
                 </p>
             </div>
             <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="kn-open-resched">Replanifier</button>
@@ -408,14 +408,14 @@ $title = $data['items'] !== []
             <button type="submit" class="kn-btn kn-btn-ghost">Ajouter la note</button>
         </form>
         <?php foreach ($data['notes'] as $n): ?>
-            <p class="kn-muted"><?= $e($n['created_at']) ?> — <?= $e($n['first_name'] ?? '?') ?> : <?= $e($n['body']) ?></p>
+            <p class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($n['created_at'], true)) ?> — <?= $e($n['first_name'] ?? '?') ?> : <?= $e($n['body']) ?></p>
         <?php endforeach; ?>
     </section>
 
     <section class="kn-card" style="margin-top:12px;margin-bottom:12px;">
         <h3 style="margin-top:0;">Historique</h3>
         <?php foreach ($data['history'] as $h): ?>
-            <p class="kn-muted"><?= $e($h['created_at']) ?> — <?= $e($h['old_status'] ?? '∅') ?> → <strong><?= $e($h['new_status']) ?></strong> <?= $e($h['note'] ?? '') ?></p>
+            <p class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($h['created_at'], true)) ?> — <?php if (!empty($h['old_status'])): ?><?= $e(\Keepnew\Support\StatusLabel::booking($h['old_status'])) ?> → <?php endif; ?><strong><?= $e(\Keepnew\Support\StatusLabel::booking($h['new_status'])) ?></strong> · <?= $e($h['note'] ?? '') ?></p>
         <?php endforeach; ?>
     </section>
 </div>

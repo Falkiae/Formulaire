@@ -59,7 +59,7 @@ $roleLabels = [
                                         <span class="kn-badge kn-badge-off">inactif</span>
                                     <?php endif; ?>
                                 </td>
-                                <td class="kn-muted"><?= $e($u['last_login_at'] ? substr((string) $u['last_login_at'], 0, 16) : '—') ?></td>
+                                <td class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::utc($u['last_login_at'])) ?></td>
                                 <td>
                                     <?php if ((int) $u['id'] !== (int) ($data['self_id'] ?? 0)): ?>
                                         <form method="post" action="/admin/utilisateurs/<?= (int) $u['id'] ?>/actif" style="display:inline;">

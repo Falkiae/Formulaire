@@ -58,7 +58,7 @@ $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
                                 <td><span class="kn-badge"><?= $c['type'] === 'b2b' ? 'Professionnel' : 'Particulier' ?></span></td>
                                 <td class="kn-num"><?= (int) $c['bookings_count'] ?></td>
                                 <td class="kn-num"><?= $e($eur((int) $c['ltv_cents'])) ?> €</td>
-                                <td class="kn-muted"><?= $e($c['last_booking'] ? substr((string) $c['last_booking'], 0, 10) : '—') ?></td>
+                                <td class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($c['last_booking'])) ?></td>
                             </tr>
                         <?php endforeach; ?>
                         <?php if ($data['customers'] === []): ?>

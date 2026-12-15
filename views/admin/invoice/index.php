@@ -68,7 +68,7 @@ $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
                     <tbody>
                         <?php foreach ($data['invoices'] as $i): ?>
                             <tr>
-                                <td><?= $e($i['number']) ?><br><span class="kn-muted"><?= $e(substr((string) $i['issued_at'], 0, 10)) ?></span></td>
+                                <td><?= $e($i['number']) ?><br><span class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($i['issued_at'])) ?></span></td>
                                 <td><?= $e($i['customer']) ?></td>
                                 <td><span class="kn-badge"><?= $i['invoice_type'] === 'simplified' ? 'simplifiée' : 'complète' ?></span></td>
                                 <td class="kn-num"><?= $e($eur((int) $i['total_cents'])) ?> €</td>

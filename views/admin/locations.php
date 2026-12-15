@@ -47,7 +47,7 @@
                 <h3 style="margin-top:16px;">Fermetures exceptionnelles</h3>
                 <ul>
                     <?php foreach ($loc['closures'] as $cl): ?>
-                        <li><?= $e(substr((string) $cl['starts_at'], 0, 10)) ?> → <?= $e(substr((string) $cl['ends_at'], 0, 10)) ?> <?= $e($cl['reason'] ?? '') ?></li>
+                        <li><?= $e(\Keepnew\Support\DateFmt::eu($cl['starts_at'])) ?> → <?= $e(\Keepnew\Support\DateFmt::eu($cl['ends_at'])) ?> <?= $e($cl['reason'] ?? '') ?></li>
                     <?php endforeach; ?>
                     <?php if ($loc['closures'] === []): ?><li class="kn-muted">Aucune.</li><?php endif; ?>
                 </ul>

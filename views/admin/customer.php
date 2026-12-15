@@ -68,7 +68,7 @@ $addressFields = static function (array $a, callable $e): string {
                         <?php foreach ($data['bookings'] as $b): ?>
                             <tr>
                                 <td>
-                                    <?= $e($b['reference']) ?><br><span class="kn-muted"><?= $e(substr((string) $b['created_at'], 0, 10)) ?></span>
+                                    <?= $e($b['reference']) ?><br><span class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($b['created_at'])) ?></span>
                                     <?php if ($b['jobs'] !== []): ?>
                                         <div style="margin-top:4px;">
                                             <?php foreach ($b['jobs'] as $j): ?>
@@ -131,7 +131,7 @@ $addressFields = static function (array $a, callable $e): string {
 
                 <h3>Notes</h3>
                 <?php foreach ($data['notes'] as $n): ?>
-                    <p class="kn-muted"><?= $e(substr((string) $n['created_at'], 0, 10)) ?> (<?= $e($n['first_name'] ?? 'système') ?>) : <?= $e($n['body']) ?></p>
+                    <p class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($n['created_at'])) ?> (<?= $e($n['first_name'] ?? 'système') ?>) : <?= $e($n['body']) ?></p>
                 <?php endforeach; ?>
                 <?php if ($data['notes'] === []): ?><p class="kn-muted">Aucune note.</p><?php endif; ?>
 

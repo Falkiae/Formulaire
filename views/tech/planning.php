@@ -21,7 +21,7 @@
 </head>
 <body>
     <div class="kn-tech-head">
-        <div><strong>Bonjour <?= $e($data['tech']['first_name']) ?></strong><br><span class="kn-muted"><?= $e($data['date']) ?></span></div>
+        <div><strong>Bonjour <?= $e($data['tech']['first_name']) ?></strong><br><span class="kn-muted"><?= $e(ucfirst(\Keepnew\Support\DateFmt::long($data['date']))) ?></span></div>
         <a class="kn-btn kn-btn-ghost" href="/admin/deconnexion" style="min-height:40px;">Quitter</a>
     </div>
 

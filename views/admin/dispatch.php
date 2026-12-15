@@ -75,7 +75,7 @@ $summary = $data['summary'];
     <main class="kn-wrap" style="max-width:100%;">
         <div class="kn-daynav">
             <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/dispatch?date=<?= $e($data['prev']) . $qs ?>">← Jour précédent</a>
-            <h1 style="margin:0;font-size:var(--kn-fs-2);"><?= $e($data['date']) ?></h1>
+            <h1 style="margin:0;font-size:var(--kn-fs-2);"><?= $e(ucfirst(\Keepnew\Support\DateFmt::long($data['date']))) ?></h1>
             <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/dispatch?date=<?= $e($data['next']) . $qs ?>">Jour suivant →</a>
         </div>
 

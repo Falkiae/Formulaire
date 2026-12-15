@@ -60,8 +60,8 @@ $badge = static function (string $state): string {
         <section class="kn-card kn-mt-sm">
             <h2>Jeu de rendez-vous de démonstration</h2>
             <p class="kn-muted">
-                Remplit le planning du <strong><?= $e($data['demo_from']) ?></strong> au
-                <strong><?= $e($data['demo_to']) ?></strong> avec des rendez-vous fictifs répartis
+                Remplit le planning du <strong><?= $e(\Keepnew\Support\DateFmt::eu($data['demo_from'])) ?></strong> au
+                <strong><?= $e(\Keepnew\Support\DateFmt::eu($data['demo_to'])) ?></strong> avec des rendez-vous fictifs répartis
                 sur vos techniciens actifs, aux heures ouvrées, avec des statuts cohérents
                 (terminés dans le passé, en cours aujourd'hui, planifiés ensuite).
             </p>
@@ -105,7 +105,7 @@ $badge = static function (string $state): string {
 
             <div class="kn-row">
                 <form method="post" action="/admin/diagnostic/demo"
-                      onsubmit="return confirm('Créer des rendez-vous fictifs du <?= $e($data['demo_from']) ?> au <?= $e($data['demo_to']) ?> dans la base ? Ils seront marqués et retirables d\'un clic.');">
+                      onsubmit="return confirm('Créer des rendez-vous fictifs du <?= $e(\Keepnew\Support\DateFmt::eu($data['demo_from'])) ?> au <?= $e(\Keepnew\Support\DateFmt::eu($data['demo_to'])) ?> dans la base ? Ils seront marqués et retirables d\'un clic.');">
                     <?= $data['csrf'] ?>
                     <button type="submit" class="kn-btn kn-btn-primary"<?= $data['demo_blockers'] !== [] ? ' disabled' : '' ?>>
                         Créer le jeu de démonstration
