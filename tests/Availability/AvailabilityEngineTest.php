@@ -156,4 +156,92 @@ final class AvailabilityEngineTest extends TestCase
         $slotsNoBay = $engine->workshopSlots($job, [$tech], [new BayContext(1, [self::DATE => [$window]])], $from, $to, $this->now);
         self::assertSame([], $slotsNoBay);
     }
+
+    /**
+     * Techniciens disponibles 08:00–17:00 tous les jours ouvrés d'août 2026.
+     *
+     * @return list<TechnicianContext>
+     */
+    private function augustTeam(int $count): array
+    {
+        $windows = [];
+        for ($d = 1; $d <= 31; $d++) {
+            $date = sprintf('2026-08-%02d', $d);
+            if ((int) (new \DateTimeImmutable($date))->format('N') <= 5) {
+                $windows[$date] = [ScheduleBuilder::windowForDate($date, '08:00', '17:00')];
+            }
+        }
+        $team = [];
+        for ($i = 1; $i <= $count; $i++) {
+            $team[] = new TechnicianContext($i, [1], $this->home, $windows, []);
+        }
+
+        return $team;
+    }
+
+    /** @return list<string> */
+    private function days(array $slots): array
+    {
+        $days = [];
+        foreach ($slots as $s) {
+            $days[$s->start->setTimezone(new \DateTimeZone('Europe/Brussels'))->format('Y-m-d')] = true;
+        }
+
+        return array_keys($days);
+    }
+
+    /**
+     * Régression : avec un créneau PAR technicien, la limite anti-énumération
+     * était atteinte dès le premier jour ouvert et le calendrier mensuel
+     * n'affichait qu'un ou deux jours.
+     */
+    public function testMonthlyCalendarShowsEveryWorkingDay(): void
+    {
+        $team = $this->augustTeam(5);
+        $job = new JobDraft('onsite', 90, 0, [1], $this->jobA);
+        $from = new \DateTimeImmutable('2026-07-31 22:00', $this->utc); // 1er août 00:00 Bruxelles
+        $to = new \DateTimeImmutable('2026-08-31 22:00', $this->utc);   // 1er septembre 00:00
+
+        $old = new AvailabilityEngine(new EngineConfig(30, 24, 90, 15, 360, 120, 60), $this->stubGeo([]));
+        self::assertLessThanOrEqual(2, count($this->days($old->onsiteSlots($job, $team, $from, $to, $this->now))));
+
+        $engine = new AvailabilityEngine(new EngineConfig(30, 24, 90, 15, 360, 120, 1500, true), $this->stubGeo([]));
+        $slots = $engine->onsiteSlots($job, $team, $from, $to, $this->now);
+        self::assertCount(21, $this->days($slots), '21 jours ouvrés en août 2026');
+
+        $starts = array_map(static fn ($s): int => $s->start->getTimestamp(), $slots);
+        self::assertSame(count($starts), count(array_unique($starts)), 'une seule proposition par heure');
+    }
+
+    public function testHourGoesToLeastLoadedTechnician(): void
+    {
+        $busy = $this->win('08:00', '09:00');
+        $loaded = new TechnicianContext(1, [1], $this->home, [self::DATE => [$this->win('08:00', '17:00')]], [self::DATE => [new BusyBlock($busy, $this->jobA)]]);
+        $free = new TechnicianContext(2, [1], $this->home, [self::DATE => [$this->win('08:00', '17:00')]], [self::DATE => []]);
+        $engine = new AvailabilityEngine(new EngineConfig(30, 24, 90, 15, 360, 120, 1500, true), $this->stubGeo([]));
+        [$from, $to] = $this->range();
+
+        $slots = $engine->onsiteSlots(new JobDraft('onsite', 60, 0, [1], $this->jobA), [$loaded, $free], $from, $to, $this->now);
+
+        self::assertNotEmpty($slots);
+        foreach ($slots as $s) {
+            self::assertSame(2, $s->technicianId);
+        }
+    }
+
+    /**
+     * Régression : le jour où tombe la fin de fenêtre (le 1er du mois
+     * suivant) était proposé en entier et gonflait le « 1er » affiché.
+     */
+    public function testNoSlotAfterWindowEnd(): void
+    {
+        $team = $this->augustTeam(1);
+        $engine = new AvailabilityEngine(new EngineConfig(30, 24, 90, 15, 360, 120, 1500, true), $this->stubGeo([]));
+        $from = new \DateTimeImmutable('2026-08-02 22:00', $this->utc); // lundi 3 août 00:00 Bruxelles
+        $to = new \DateTimeImmutable('2026-08-03 22:00', $this->utc);   // mardi 4 août 00:00
+
+        $slots = $engine->onsiteSlots(new JobDraft('onsite', 60, 0, [1], $this->jobA), $team, $from, $to, $this->now);
+
+        self::assertSame(['2026-08-03'], $this->days($slots));
+    }
 }

@@ -57,7 +57,8 @@ final class AvailabilityEngine
         $slots = [];
 
         foreach ($this->eachLocalDate($fromDate, $toDate) as $dateStr) {
-            foreach ($technicians as $tech) {
+            $seen = [];
+            foreach ($this->techniciansForDate($technicians, $dateStr) as $tech) {
                 if (!$tech->hasSkills($job->requiredSkillIds)) {
                     continue;
                 }
@@ -68,7 +69,7 @@ final class AvailabilityEngine
 
                 foreach ($tech->windows($dateStr) as $window) {
                     $busy = $tech->busy($dateStr);
-                    foreach ($this->gridStarts($window, $blockMin, $minBookable) as $start) {
+                    foreach ($this->gridStarts($window, $blockMin, $minBookable, $fromDate, $toDate) as $start) {
                         $blockEnd = $start->modify("+{$blockMin} minutes");
                         $candidate = new Interval($start, $blockEnd);
 
@@ -92,6 +93,13 @@ final class AvailabilityEngine
                             : 0;
                         if ($next !== null && $blockEnd->modify("+{$travelOut} minutes") > $next->interval->start) {
                             continue;
+                        }
+
+                        if ($this->config->oneSlotPerStart) {
+                            if (isset($seen[$start->getTimestamp()])) {
+                                continue;
+                            }
+                            $seen[$start->getTimestamp()] = true;
                         }
 
                         $slots[] = new TimeSlot(
@@ -141,13 +149,14 @@ final class AvailabilityEngine
         $slots = [];
 
         foreach ($this->eachLocalDate($fromDate, $toDate) as $dateStr) {
-            foreach ($technicians as $tech) {
+            $seen = [];
+            foreach ($this->techniciansForDate($technicians, $dateStr) as $tech) {
                 if (!$tech->hasSkills($job->requiredSkillIds)) {
                     continue;
                 }
                 foreach ($tech->windows($dateStr) as $window) {
                     $techBusy = $tech->busy($dateStr);
-                    foreach ($this->gridStarts($window, $occupancy, $minBookable) as $start) {
+                    foreach ($this->gridStarts($window, $occupancy, $minBookable, $fromDate, $toDate) as $start) {
                         $techBlock = new Interval($start, $start->modify("+{$active} minutes"));
                         $bayBlock = new Interval($start, $start->modify("+{$occupancy} minutes"));
 
@@ -160,6 +169,13 @@ final class AvailabilityEngine
                         $bayId = $this->firstFreeBay($bays, $bayBlock, $dateStr);
                         if ($bayId === null) {
                             continue;
+                        }
+
+                        if ($this->config->oneSlotPerStart) {
+                            if (isset($seen[$start->getTimestamp()])) {
+                                continue;
+                            }
+                            $seen[$start->getTimestamp()] = true;
                         }
 
                         $slots[] = new TimeSlot(
@@ -191,8 +207,13 @@ final class AvailabilityEngine
      *
      * @return \Generator<\DateTimeImmutable>
      */
-    private function gridStarts(Interval $window, int $durationMin, \DateTimeImmutable $minBookable): \Generator
-    {
+    private function gridStarts(
+        Interval $window,
+        int $durationMin,
+        \DateTimeImmutable $minBookable,
+        \DateTimeImmutable $fromDate,
+        \DateTimeImmutable $toDate,
+    ): \Generator {
         $step = $this->config->slotStepMin;
         $cursor = $window->start;
 
@@ -201,7 +222,11 @@ final class AvailabilityEngine
             if ($end > $window->end) {
                 break;
             }
-            if ($cursor >= $minBookable) {
+            // Bornes de la fenêtre demandée : eachLocalDate() parcourt des
+            // journées entières, si bien que le jour où tombe $toDate (le 1er
+            // du mois suivant, pour un calendrier mensuel) était proposé en
+            // entier — ses créneaux s'ajoutaient au « 1er » du mois affiché.
+            if ($cursor >= $minBookable && $cursor >= $fromDate && $cursor < $toDate) {
                 yield $cursor;
             }
             $cursor = $cursor->modify("+{$step} minutes");
@@ -279,6 +304,28 @@ final class AvailabilityEngine
      * @param list<TimeSlot> $slots
      * @return list<TimeSlot>
      */
+    /**
+     * En mode « un créneau par heure », les techniciens les moins chargés ce
+     * jour-là passent en premier : c'est à eux que revient l'heure. Sinon,
+     * ordre d'origine.
+     *
+     * @param list<TechnicianContext> $technicians
+     * @return list<TechnicianContext>
+     */
+    private function techniciansForDate(array $technicians, string $dateStr): array
+    {
+        if (!$this->config->oneSlotPerStart) {
+            return $technicians;
+        }
+        $indexed = [];
+        foreach ($technicians as $i => $t) {
+            $indexed[] = [count($t->busy($dateStr)), $i, $t];
+        }
+        usort($indexed, static fn (array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
+
+        return array_map(static fn (array $x): TechnicianContext => $x[2], $indexed);
+    }
+
     private function sortSlots(array $slots): array
     {
         usort($slots, static fn (TimeSlot $a, TimeSlot $b): int => $a->start <=> $b->start);

@@ -184,6 +184,11 @@ final class AvailabilityService
             horizonDays: (int) ($s['availability.horizon_days'] ?? 90),
             setupBufferMin: (int) ($s['availability.setup_buffer_min'] ?? 15),
             maxJobDurationMin: (int) ($s['availability.max_job_duration_min'] ?? 360),
+            // Un mois entier de calendrier : ~31 jours × une heure de départ
+            // toutes les 30 min. La limite reste un garde-fou, plus un
+            // plafond qui coupe le mois au premier jour.
+            maxSlotsPerJob: 1500,
+            oneSlotPerStart: true,
         );
     }
 }
