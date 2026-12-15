@@ -437,7 +437,7 @@ final class BrevoSync implements NotificationListener
             : 'Champs de fiche créés : ' . implode(', ', $created) . '.';
 
         $folderId = null;
-        foreach (($this->client->get('/contacts/folders?limit=50&offset=0')['folders'] ?? []) as $f) {
+        foreach ($this->existing('/contacts/folders?limit=50&offset=0', 'folders') as $f) {
             if ($f['name'] === 'Keepnew') {
                 $folderId = (int) $f['id'];
             }
@@ -446,7 +446,7 @@ final class BrevoSync implements NotificationListener
             $folderId = (int) ($this->client->post('/contacts/folders', ['name' => 'Keepnew'])['id'] ?? 0);
         }
         $lists = [];
-        foreach (($this->client->get('/contacts/lists?limit=50&offset=0')['lists'] ?? []) as $l) {
+        foreach ($this->existing('/contacts/lists?limit=50&offset=0', 'lists') as $l) {
             $lists[(string) $l['name']] = (int) $l['id'];
         }
         foreach (['brevo.list_id' => 'Clients Keepnew', 'brevo.prospect_list_id' => 'Prospects Keepnew (panier non terminé)'] as $key => $name) {
@@ -455,12 +455,12 @@ final class BrevoSync implements NotificationListener
             $report[] = 'Liste « ' . $name . ' » : n° ' . $id . '.';
         }
 
-        $hooks = $this->client->get('/webhooks')['webhooks'] ?? [];
         foreach ([
             'transactional' => ['delivered', 'hardBounce', 'softBounce', 'blocked', 'spam', 'invalid', 'opened', 'click', 'unsubscribed'],
             'marketing' => ['hardBounce', 'spam', 'unsubscribed'],
         ] as $type => $events) {
-            $exists = array_filter($hooks, fn (array $h): bool => ($h['url'] ?? '') === $this->webhookUrl && ($h['type'] ?? '') === $type) !== [];
+            $hooks = $this->existing('/webhooks?type=' . $type, 'webhooks');
+            $exists = array_filter($hooks, fn (array $h): bool => ($h['url'] ?? '') === $this->webhookUrl) !== [];
             if (!$exists) {
                 $this->client->post('/webhooks', [
                     'url' => $this->webhookUrl,
@@ -478,6 +478,26 @@ final class BrevoSync implements NotificationListener
     public static function isDemoEmail(string $email): bool
     {
         return str_ends_with(mb_strtolower(trim($email)), '@demo.invalid');
+    }
+
+    /**
+     * Liste d'objets existants. Sur un compte neuf, Brevo répond 404
+     * (« Webhook record does not exist ») au lieu d'une liste vide.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function existing(string $path, string $key): array
+    {
+        try {
+            $items = $this->client->get($path)[$key] ?? [];
+        } catch (BrevoException $e) {
+            if ($e->status === 404) {
+                return [];
+            }
+            throw $e;
+        }
+
+        return is_array($items) ? array_values($items) : [];
     }
 
     /** @return array{first:string, last:string} */

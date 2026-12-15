@@ -297,4 +297,72 @@ final class BrevoSyncTest extends TestCase
         self::assertNotNull($this->db->scalar('SELECT unsubscribed_at FROM customers WHERE id = :c', ['c' => $b['customer']]));
         self::assertSame(0, $hook->handle(['event' => 'delivered']), 'événement sans message ni adresse : ignoré');
     }
+
+    public function testSetupWorksOnABrandNewAccountAndIsReplayable(): void
+    {
+        // Faux compte Brevo neuf : aucun webhook (Brevo répond alors 404),
+        // dossiers et listes vides, champs PRENOM/NOM présents d'office.
+        $state = ['attrs' => ['EMAIL', 'PRENOM', 'NOM', 'SMS'], 'folders' => [], 'lists' => [], 'hooks' => [], 'n' => 100];
+        $posts = [];
+        $client = new BrevoClient('xkeysib-test', function (string $m, string $url, ?string $body) use (&$state, &$posts): array {
+            $path = substr($url, strlen(BrevoClient::BASE));
+            $b = $body !== null ? json_decode($body, true) : null;
+            if ($m === 'POST') {
+                $posts[] = preg_replace('#/normal/.*#', '/normal/*', $path);
+            }
+            if ($m === 'GET' && $path === '/contacts/attributes') {
+                return [200, json_encode(['attributes' => array_map(static fn ($a) => ['name' => $a], $state['attrs'])])];
+            }
+            if ($m === 'POST' && str_starts_with($path, '/contacts/attributes/normal/')) {
+                $state['attrs'][] = substr($path, 28);
+
+                return [201, ''];
+            }
+            if ($m === 'GET' && str_starts_with($path, '/contacts/folders')) {
+                return [200, json_encode(['folders' => $state['folders'], 'count' => count($state['folders'])])];
+            }
+            if ($m === 'POST' && $path === '/contacts/folders') {
+                $state['folders'][] = ['id' => ++$state['n'], 'name' => $b['name']];
+
+                return [201, json_encode(['id' => $state['n']])];
+            }
+            if ($m === 'GET' && str_starts_with($path, '/contacts/lists')) {
+                return [200, json_encode(['lists' => $state['lists'], 'count' => count($state['lists'])])];
+            }
+            if ($m === 'POST' && $path === '/contacts/lists') {
+                $state['lists'][] = ['id' => ++$state['n'], 'name' => $b['name']];
+
+                return [201, json_encode(['id' => $state['n']])];
+            }
+            if ($m === 'GET' && str_starts_with($path, '/webhooks')) {
+                parse_str((string) parse_url($path, PHP_URL_QUERY), $q);
+                $hooks = array_values(array_filter($state['hooks'], static fn ($h) => $h['type'] === ($q['type'] ?? 'transactional')));
+
+                return $hooks === []
+                    ? [404, '{"code":"document_not_found","message":"Webhook record does not exist"}']
+                    : [200, json_encode(['webhooks' => $hooks])];
+            }
+            if ($m === 'POST' && $path === '/webhooks') {
+                $state['hooks'][] = $b;
+
+                return [201, json_encode(['id' => ++$state['n']])];
+            }
+
+            return [404, '{"message":"inattendu ' . $m . ' ' . $path . '"}'];
+        });
+        $sync = new BrevoSync($this->db, $client, new ContactProfile($this->db), 'https://booking.test/webhooks/brevo/k');
+
+        $report = $sync->setup();
+        self::assertCount(2, $state['hooks'], 'retours e-mails et campagnes branchés');
+        self::assertSame(['transactional', 'marketing'], array_column($state['hooks'], 'type'));
+        self::assertCount(2, $state['lists']);
+        self::assertContains('KEEPNEW_ID', $state['attrs']);
+        self::assertContains('DERNIER_CANAPE', $state['attrs']);
+        self::assertStringContainsString('branchés', implode(' ', $report));
+
+        // Rejouer : rien de nouveau n'est créé.
+        $posts = [];
+        $sync->setup();
+        self::assertSame([], $posts, 'une préparation rejouée ne crée rien en double');
+    }
 }
