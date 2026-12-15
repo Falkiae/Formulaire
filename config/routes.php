@@ -400,6 +400,12 @@ return static function (Router $router, Container $container): void {
     $container->singleton(DemoDataService::class, static fn (Container $c): DemoDataService => new DemoDataService(
         $c->get(Database::class),
     ));
+    $container->singleton(\Keepnew\Admin\JobListController::class, static fn (Container $c): \Keepnew\Admin\JobListController => new \Keepnew\Admin\JobListController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        new \Keepnew\Admin\JobSearch($c->get(Database::class)),
+    ));
+
     // OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service.
     $container->singleton(\Keepnew\Admin\DevResetController::class, static fn (Container $c): \Keepnew\Admin\DevResetController => new \Keepnew\Admin\DevResetController(
         $c->get(View::class),
@@ -662,6 +668,8 @@ return static function (Router $router, Container $container): void {
             $r->get('/client/{id}', [CustomerController::class, 'show']);
             // Fiche job (lecture)
             $r->get('/job/{id}', [JobController::class, 'show']);
+            // Prestations : toutes les interventions, recherche et onglets
+            $r->get('/prestations', [\Keepnew\Admin\JobListController::class, 'index']);
             // Calendrier (lecture, mensuel / hebdomadaire, avec filtres)
             $r->get('/calendrier', [CalendarController::class, 'month']);
             $r->get('/calendrier/semaine', [CalendarController::class, 'week']);

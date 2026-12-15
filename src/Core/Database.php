@@ -57,10 +57,58 @@ final class Database
      */
     public function run(string $sql, array $params = []): \PDOStatement
     {
+        [$sql, $params] = self::expandRepeatedPlaceholders($sql, $params);
         $statement = $this->pdo->prepare($sql);
         $statement->execute($params);
 
         return $statement;
+    }
+
+    /**
+     * Les vraies requêtes préparées (ATTR_EMULATE_PREPARES = false) refusent
+     * qu'un même paramètre nommé apparaisse deux fois (« SQLSTATE[HY093]:
+     * Invalid parameter number ») : la recherche de la liste Clients, qui
+     * cherche « :q » dans le nom, le prénom et l'e-mail, plantait ainsi à
+     * chaque saisie. Chaque répétition reçoit ici son propre nom.
+     *
+     * @param array<int|string, mixed> $params
+     * @return array{0:string, 1:array<int|string, mixed>}
+     */
+    public static function expandRepeatedPlaceholders(string $sql, array $params): array
+    {
+        if ($params === [] || array_is_list($params)) {
+            return [$sql, $params];
+        }
+        $seen = [];
+        $sql = (string) preg_replace_callback(
+            '/(?<![:\w]):([A-Za-z_]\w*)/',
+            static function (array $m) use (&$seen, &$params): string {
+                $name = $m[1];
+                $key = array_key_exists($name, $params) ? $name : (array_key_exists(':' . $name, $params) ? ':' . $name : null);
+                if ($key === null) {
+                    return $m[0];
+                }
+                $seen[$name] = ($seen[$name] ?? 0) + 1;
+                if ($seen[$name] === 1) {
+                    return $m[0];
+                }
+                $alias = $name . '__' . $seen[$name];
+                $params[$alias] = $params[$key];
+
+                return ':' . $alias;
+            },
+            $sql,
+        );
+
+        // Un paramètre fourni mais absent de la requête est refusé de la même
+        // façon (« parameter was not defined ») : on l'écarte.
+        foreach (array_keys($params) as $key) {
+            if (is_string($key) && !isset($seen[ltrim($key, ':')]) && !str_contains($key, '__')) {
+                unset($params[$key]);
+            }
+        }
+
+        return [$sql, $params];
     }
 
     /**

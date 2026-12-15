@@ -40,6 +40,7 @@ $_knGroups = [
             ['label' => 'Jour',    'href' => '/admin/dispatch',           'match' => '/admin/dispatch',           'roles' => ['admin', 'dispatcher']],
             ['label' => 'Semaine', 'href' => '/admin/calendrier/semaine', 'match' => '/admin/calendrier/semaine', 'roles' => ['admin', 'dispatcher', 'accountant']],
             ['label' => 'Mois',    'href' => '/admin/calendrier',         'match' => '/admin/calendrier',         'roles' => ['admin', 'dispatcher', 'accountant']],
+            ['label' => 'Prestations', 'href' => '/admin/prestations',    'match' => '/admin/prestations',        'roles' => ['admin', 'dispatcher', 'accountant']],
         ],
     ],
     [
