@@ -124,4 +124,15 @@ final class BrevoUnitTest extends TestCase
         self::assertSame('hardbounce', BrevoWebhook::normalize('hard_bounce'));
         self::assertSame('hardbounce', BrevoWebhook::normalize('hardBounce'));
     }
+
+    public function testRefusalsSayWhereToFixThem(): void
+    {
+        $ip = \Keepnew\Admin\BrevoController::explain(new BrevoException('Brevo : We have detected you are using an unrecognised IP address 51.91.12.34. Add it here.', 401));
+        self::assertStringContainsString('IP autorisées', $ip);
+        self::assertStringContainsString('51.91.12.34', $ip);
+
+        $key = \Keepnew\Admin\BrevoController::explain(new BrevoException('Brevo : Key not found', 401));
+        self::assertStringContainsString('xkeysib-', $key);
+        self::assertStringContainsString('Key not found', $key);
+    }
 }

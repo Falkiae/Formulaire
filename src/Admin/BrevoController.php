@@ -42,9 +42,7 @@ final class BrevoController
             try {
                 $account = $this->client->get('/account');
             } catch (BrevoException $e) {
-                $accountError = $e->status === 401
-                    ? 'La clé BREVO_API_KEY est refusée par Brevo (révoquée, ou mal copiée dans .env).'
-                    : $e->getMessage();
+                $accountError = self::explain($e);
             }
         }
 
@@ -99,9 +97,7 @@ final class BrevoController
                 default => $this->session->flash('brevo_error', 'Action inconnue.'),
             };
         } catch (BrevoException $e) {
-            $this->session->flash('brevo_error', $e->status === 401
-                ? 'Brevo refuse la clé API : vérifiez BREVO_API_KEY dans .env.'
-                : $e->getMessage());
+            $this->session->flash('brevo_error', self::explain($e));
         }
 
         return Response::redirect('/admin/brevo');
@@ -196,6 +192,34 @@ final class BrevoController
             );
         }
         $this->ok('Délais de relance enregistrés. Si vous avez changé un code, relancez « Préparer le compte Brevo » pour créer son champ.');
+    }
+
+    /**
+     * Refus de Brevo expliqué, avec sa réponse exacte : une clé invalide et
+     * une adresse IP de serveur non autorisée donnent toutes deux un 401,
+     * mais ne se corrigent pas au même endroit.
+     */
+    public static function explain(BrevoException $e): string
+    {
+        $raw = preg_replace('/^Brevo : /', '', $e->getMessage()) ?? $e->getMessage();
+        if ($e->status !== 401 && $e->status !== 403) {
+            return $e->getMessage();
+        }
+        if (preg_match('/\bIP\b/', $raw) === 1) {
+            preg_match('/\b(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7})\b/i', $raw, $m);
+            $ip = $m[1] ?? '';
+
+            return 'La clé est bonne, mais Brevo bloque l\'adresse IP du serveur' . ($ip !== '' ? ' (' . $ip . ')' : '')
+                . '. Dans Brevo : Paramètres → Sécurité → IP autorisées, ajoutez cette adresse (ou désactivez le blocage). '
+                . 'Réponse de Brevo : « ' . $raw . ' »';
+        }
+        if (stripos($raw, 'not enabled') !== false || stripos($raw, 'not activated') !== false || stripos($raw, 'suspend') !== false) {
+            return 'Brevo n\'autorise pas encore ce compte à utiliser l\'API (compte en cours de validation ou suspendu). '
+                . 'Réponse de Brevo : « ' . $raw . ' »';
+        }
+
+        return 'Brevo ne reconnaît pas la clé BREVO_API_KEY du fichier .env (mal copiée, clé SMTP « xsmtpsib- » au lieu d\'une clé API « xkeysib- », ou clé supprimée). '
+            . 'Réponse de Brevo : « ' . $raw . ' »';
     }
 
     private function ok(string $message): void
