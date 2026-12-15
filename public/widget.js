@@ -620,7 +620,7 @@
   // Reconstruit l'historique des panneaux au chargement (reprise localStorage) :
   // rejoue chaque étape de "where" jusqu'à l'étape sauvegardée, pour que le
   // défilement arrière fonctionne aussi après un rechargement de page.
-  function replaySession() {
+  function replaySession(opts) {
     var targetIdx = STEPS.findIndex(function (s) {
       return s.key === state.step;
     });
@@ -633,11 +633,26 @@
     }
     updateProgressBar(state.step);
     updateQuoteBar();
-    if (lastPanel) {
-      requestAnimationFrame(function () {
-        lastPanel.scrollIntoView({ behavior: "auto", block: "start" });
-      });
-    }
+    if (lastPanel) keepInView(lastPanel, opts && opts.settle);
+  }
+
+  // Amène le panneau en haut de l'écran. Avec « settle », on le réaligne
+  // encore pendant quelques secondes : les photos des étapes précédentes
+  // finissent de charger et poussent le panneau vers le bas (Safari iOS ne
+  // compense pas ce décalage). On arrête dès que la personne fait défiler.
+  function keepInView(panel, settle) {
+    function align() { panel.scrollIntoView({ behavior: "auto", block: "start" }); }
+    requestAnimationFrame(align);
+    if (!settle) return;
+    var stopped = false;
+    function stop() { stopped = true; }
+    ["wheel", "touchstart", "keydown", "mousedown"].forEach(function (ev) {
+      window.addEventListener(ev, stop, { once: true, passive: true });
+    });
+    [400, 1200, 2500].forEach(function (ms) {
+      setTimeout(function () { if (!stopped) align(); }, ms);
+    });
+    window.addEventListener("load", function () { if (!stopped) align(); }, { once: true });
   }
 
   // --- Étape 1 : OÙ (mode d'abord ; code postal seulement pour le domicile) --
@@ -924,6 +939,10 @@
 
   // --- Étape 3 : DÉTAILS (variante + extras + prix live) --------------------
   function renderDetails(body) {
+    // Reprise d'un panier : aucune prestation « en cours de configuration ».
+    // On masque ce panneau plutôt que d'afficher un chargement sans fin.
+    body.hidden = !state.serviceId;
+    if (!state.serviceId) return;
     body.appendChild(stepTitle(body, t("details.title")));
     var cfg = state._serviceConfig;
     if (!cfg || cfg.id !== state.serviceId) {
@@ -2363,13 +2382,16 @@
   mountShell();
   // Lien « reprendre ma réservation » de la relance : ?kn_cart=<jeton>.
   var resumeToken = urlParam("kn_cart");
-  if (resumeToken && resumeToken !== state.token) {
+  if (resumeToken) {
+    // Lien de relance : on ouvre toujours le panier (étape 4), y compris quand
+    // ce navigateur avait gardé la session et l'aurait rouverte plus loin.
+    var resumed = false;
     api("/cart/" + encodeURIComponent(resumeToken) + "/resume")
-      .then(applyResume)
+      .then(function (d) { resumed = applyResume(d); })
       .catch(function () {}) // panier converti ou expiré : on repart normalement
       .then(function () {
         cleanResumeParam();
-        replaySession();
+        replaySession({ settle: resumed });
       });
   } else {
     if (resumeToken) cleanResumeParam();
@@ -2377,7 +2399,19 @@
   }
 
   function applyResume(d) {
-    if (!d || !d.cart || !d.cart.item_count) return;
+    if (!d || !d.cart || !d.cart.item_count) return false;
+    if (state.token && state.token === d.cart.token) {
+      // Même navigateur : on garde tout ce qui a été saisi (adresse,
+      // questions, nom…) et on se place simplement sur le panier à jour.
+      state.cart = d.cart;
+      state.step = "cart";
+      state.customer = state.customer || {};
+      ["first_name", "email", "phone"].forEach(function (k) {
+        if (!state.customer[k] && d.contact[k]) state.customer[k] = d.contact[k];
+      });
+      save();
+      return true;
+    }
     var first = d.cart.items[0];
     state = {
       step: "cart",
@@ -2402,6 +2436,7 @@
       booking: null,
     };
     save();
+    return true;
   }
   function cleanResumeParam() {
     try {
