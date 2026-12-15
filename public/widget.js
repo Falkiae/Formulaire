@@ -116,6 +116,26 @@
   }
 
   // --- Shadow DOM & styles ---------------------------------------------------
+  // Polices : déclarées dans la PAGE, pas dans le Shadow DOM. Les navigateurs
+  // ignorent les @font-face d'un shadow root : l'ancien @import placé dans le
+  // style du widget ne chargeait rien, et le tunnel s'affichait en Georgia et
+  // Century Gothic (les polices de secours). Une police déclarée dans la page
+  // est utilisable par son nom à l'intérieur du shadow root.
+  var FONTS_URL = "https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,600;0,700;1,500&family=Jost:ital,wght@0,400..700;1,400&display=swap";
+  if (!document.querySelector('link[data-kn-fonts]')) {
+    ["https://fonts.googleapis.com", "https://fonts.gstatic.com"].forEach(function (origin) {
+      var pc = document.createElement("link");
+      pc.rel = "preconnect";
+      pc.href = origin;
+      if (origin.indexOf("gstatic") >= 0) pc.crossOrigin = "anonymous";
+      document.head.appendChild(pc);
+    });
+    var fontLink = document.createElement("link");
+    fontLink.rel = "stylesheet";
+    fontLink.href = FONTS_URL;
+    fontLink.setAttribute("data-kn-fonts", "");
+    document.head.appendChild(fontLink);
+  }
   var shadow = mount.attachShadow ? mount.attachShadow({ mode: "open" }) : mount;
   var root = document.createElement("div");
   root.className = "kn";
@@ -720,16 +740,28 @@
       return;
     }
     var cards = el('<div class="kn-cards"></div>');
-    if (!state.categoryId) {
+    // Une catégorie qui ne contient qu'une prestation (Matelas, Canapés…) ne
+    // mérite pas un écran « choisissez la prestation » à une seule carte :
+    // c'est une étape qui ne pose aucune question. On reste alors sur la liste
+    // des catégories, carte choisie en surbrillance, et on passe aux détails.
+    var single = state.categoryId ? soleService(findCategory(state.categoryId)) : null;
+    if (!state.categoryId || single) {
       var dispo = catalog.categories.filter(function (cat) {
         return categoryHasCompatibleService(cat);
       });
 
       // Une seule catégorie proposée : un écran entier pour une carte unique
       // est une étape qui ne pose aucune question. On passe directement aux
-      // prestations, sans la faire cliquer.
-      if (dispo.length === 1) {
+      // prestations, sans la faire cliquer. (Sauf si cette catégorie n'a
+      // elle-même qu'une prestation : on la choisit, une seule fois.)
+      if (dispo.length === 1 && !state.categoryId) {
         state.categoryId = dispo[0].id;
+        var only = soleService(dispo[0]);
+        if (only) {
+          renderStepInto(clear(body), body.dataset.step);
+          if (!state.serviceId) chooseService(only);
+          return;
+        }
         renderStepInto(clear(body), body.dataset.step);
         return;
       }
@@ -741,55 +773,86 @@
           // rien, alors que le champ existait en base sans jamais être lu.
           choiceCard(cat.icon || "📦", cat.name, cat.description || "", function () {
             state.categoryId = cat.id;
+            leaveLaterSteps();
+            var svc = soleService(cat);
             // Descend d'un niveau si sous-catégories, sinon services.
             renderStepInto(clear(body), body.dataset.step);
-          }, false, imgUrl(cat.image_path), null, categoryPriceLabel(cat))
+            if (svc) chooseService(svc);
+          }, single && cat.id === state.categoryId, imgUrl(cat.image_path), null, categoryPriceLabel(cat))
         );
       });
     } else {
       var cat = findCategory(state.categoryId);
-      (cat && cat.children && cat.children.length ? cat.children : [cat]).forEach(function (c) {
-        catalog.services
-          .filter(function (s) {
-            return s.category_id === c.id && serviceSupportsMode(s, state.mode);
-          })
-          .forEach(function (svc) {
-            cards.appendChild(
-              choiceCard("", svc.name, svc.short_description || "", function () {
-                state.serviceId = svc.id;
-                state.variantId = null;
-                state.extraIds = [];
-                state._serviceConfig = null;
-                api("/services/" + svc.id)
-                  .then(function (cfg) {
-                    state._serviceConfig = cfg;
-                    setTimeout(function () {
-                      if (cfg.variants.length === 0 && cfg.extras.length === 0) {
-                        // Rien à configurer : on ajoute directement au panier,
-                        // l'étape Détails n'apparaît jamais pour ce produit.
-                        addToCart();
-                      } else {
-                        goto("details");
-                      }
-                    }, 300);
-                  })
-                  .catch(function () {
-                    // Filet de sécurité réseau : comportement normal,
-                    // renderDetails() gère elle-même son propre chargement/erreur.
-                    setTimeout(function () {
-                      goto("details");
-                    }, 300);
-                  });
-              }, false, imgUrl(svc.image_path), svc.badge_label, servicePriceLabel(svc))
-            );
-          });
+      servicesIn(cat).forEach(function (svc) {
+        cards.appendChild(
+          choiceCard("", svc.name, svc.short_description || "", function () {
+            chooseService(svc);
+          }, svc.id === state.serviceId, imgUrl(svc.image_path), svc.badge_label, servicePriceLabel(svc))
+        );
       });
       body.appendChild(backLink(function () {
         state.categoryId = null;
+        leaveLaterSteps();
         renderStepInto(clear(body), body.dataset.step);
       }, t("what.back_link")));
     }
     body.appendChild(cards);
+  }
+  // Changer de catégorie invalide les détails déjà affichés plus bas : sans
+  // ça, passer de Canapés à Véhicules laissait la configuration du canapé
+  // sous la liste des formules. Même effet que « Ajouter une autre
+  // prestation » (goto("what")) : le panier reste en mémoire, seul son
+  // panneau est retiré, et il revient à l'ajout suivant.
+  function leaveLaterSteps() {
+    truncateAfter("what");
+    state.serviceId = null;
+    state._serviceConfig = null;
+    state.step = "what";
+    save();
+    updateProgressBar(state.step);
+    updateQuoteBar();
+  }
+  // Prestations compatibles avec le mode choisi, dans la catégorie et ses
+  // sous-catégories directes.
+  function servicesIn(cat) {
+    if (!cat) return [];
+    var out = [];
+    (cat.children && cat.children.length ? cat.children : [cat]).forEach(function (c) {
+      catalog.services.forEach(function (s) {
+        if (s.category_id === c.id && serviceSupportsMode(s, state.mode)) out.push(s);
+      });
+    });
+    return out;
+  }
+  function soleService(cat) {
+    var list = servicesIn(cat);
+    return list.length === 1 ? list[0] : null;
+  }
+  function chooseService(svc) {
+    state.serviceId = svc.id;
+    state.variantId = null;
+    state.extraIds = [];
+    state._serviceConfig = null;
+    api("/services/" + svc.id)
+      .then(function (cfg) {
+        state._serviceConfig = cfg;
+        setTimeout(function () {
+          if (cfg.variants.length === 0 && cfg.extras.length === 0) {
+            // Rien à configurer : on ajoute directement au panier,
+            // l'étape Détails n'apparaît jamais pour ce produit.
+            addToCart();
+          } else {
+            goto("details");
+          }
+        }, 300);
+      })
+      .catch(function () {
+        // Filet de sécurité réseau : comportement normal,
+        // renderDetails() gère elle-même son propre chargement/erreur.
+        setTimeout(function () {
+          goto("details");
+        }, 300);
+      });
   }
   // Une prestation sans info de mode (API pas encore à jour) est considérée
   // compatible par défaut, pour ne jamais masquer le catalogue par erreur.
@@ -1029,6 +1092,9 @@
       var actions = el('<div class="kn-actions"></div>');
       var more = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("cart.add_another_button")) + "</button>");
       more.addEventListener("click", function () {
+        // Catégorie à prestation unique : rien à proposer en restant dedans,
+        // et sa carte resterait en surbrillance sans rien en dessous.
+        if (state.categoryId && soleService(findCategory(state.categoryId))) state.categoryId = null;
         goto("what");
       });
       var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(isQuoteCart() ? t("cart.checkout_quote_button") : t("cart.checkout_button")) + "</button>");
@@ -2257,7 +2323,6 @@
       // interne overflow:auto) : c'est le seul modèle sur lequel Safari iOS
       // rétracte fiablement sa barre d'adresse. La barre de progression et le
       // bouton panier sont donc en position:fixed, ancrés au vrai viewport.
-      "@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Jost:ital,wght@0,400..700;1,400&display=swap');" +
       ".kn{--navy:#24355C;--navy-deep:#1B2A4A;--ink:#1B2A4A;--muted:#5C6479;--paper:#F7F4EC;--cream:#FBF9F4;--surface:#fff;--line:#E4DECF;" +
       "--a:#4A63E7;--ai:#2F40A3;--royal-soft:#E5E9FB;--rose:#F8E7E9;--blush:#EFC6CB;--rose-ink:#8E4A57;--gold:#8A631A;--ok:#2F6640;--alert:#A23830;" +
       "--shadow:0 1px 2px rgba(27,42,74,.06),0 8px 24px rgba(27,42,74,.08);" +
