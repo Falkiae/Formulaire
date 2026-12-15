@@ -459,17 +459,27 @@ final class BrevoSync implements NotificationListener
             'transactional' => ['delivered', 'hardBounce', 'softBounce', 'blocked', 'spam', 'invalid', 'opened', 'click', 'unsubscribed'],
             'marketing' => ['hardBounce', 'spam', 'unsubscribed'],
         ] as $type => $events) {
-            $hooks = $this->existing('/webhooks?type=' . $type, 'webhooks');
-            $exists = array_filter($hooks, fn (array $h): bool => ($h['url'] ?? '') === $this->webhookUrl) !== [];
-            if (!$exists) {
-                $this->client->post('/webhooks', [
-                    'url' => $this->webhookUrl,
-                    'type' => $type,
-                    'events' => $events,
-                    'description' => 'Keepnew : retours ' . ($type === 'transactional' ? 'des e-mails envoyés' : 'des campagnes'),
-                ]);
+            $label = 'Retours ' . ($type === 'transactional' ? 'e-mails' : 'campagnes');
+            // Les retours sont utiles mais pas indispensables : un refus ici
+            // n'empêche ni la synchronisation ni l'envoi des messages.
+            $step = 'lecture des webhooks existants';
+            try {
+                $hooks = $this->existing('/webhooks?type=' . $type, 'webhooks');
+                $exists = array_filter($hooks, fn (array $h): bool => ($h['url'] ?? '') === $this->webhookUrl) !== [];
+                if (!$exists) {
+                    $step = 'création du webhook';
+                    $this->client->post('/webhooks', [
+                        'url' => $this->webhookUrl,
+                        'type' => $type,
+                        'events' => $events,
+                        'description' => 'Keepnew : retours ' . ($type === 'transactional' ? 'des e-mails envoyés' : 'des campagnes'),
+                    ]);
+                }
+                $report[] = $label . ' : ' . ($exists ? 'déjà branchés.' : 'branchés.');
+            } catch (BrevoException $e) {
+                $report[] = $label . ' : NON BRANCHÉS — ' . $step . ' refusée par Brevo (HTTP ' . $e->status
+                    . ($e->brevoCode !== '' ? ', ' . $e->brevoCode : '') . ') : ' . preg_replace('/^Brevo : /', '', $e->getMessage());
             }
-            $report[] = 'Retours ' . ($type === 'transactional' ? 'e-mails' : 'campagnes') . ' : ' . ($exists ? 'déjà branchés.' : 'branchés.');
         }
 
         return $report;
@@ -491,7 +501,7 @@ final class BrevoSync implements NotificationListener
         try {
             $items = $this->client->get($path)[$key] ?? [];
         } catch (BrevoException $e) {
-            if ($e->status === 404) {
+            if ($e->status === 404 || $e->brevoCode === 'document_not_found' || stripos($e->getMessage(), 'does not exist') !== false) {
                 return [];
             }
             throw $e;

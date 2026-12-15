@@ -365,4 +365,32 @@ final class BrevoSyncTest extends TestCase
         $sync->setup();
         self::assertSame([], $posts, 'une préparation rejouée ne crée rien en double');
     }
+
+    public function testRefusedWebhooksDoNotBlockTheRestOfTheSetup(): void
+    {
+        $client = new BrevoClient('xkeysib-test', static function (string $m, string $url): array {
+            $path = substr($url, strlen(BrevoClient::BASE));
+            if (str_starts_with($path, '/webhooks')) {
+                // Variante : Brevo répond 400 « document_not_found » à la
+                // lecture, puis refuse la création.
+                return $m === 'GET'
+                    ? [400, '{"code":"document_not_found","message":"Webhook record does not exist"}']
+                    : [400, '{"code":"invalid_parameter","message":"url is not valid"}'];
+            }
+            if ($m === 'GET' && $path === '/contacts/attributes') {
+                return [200, '{"attributes":[{"name":"PRENOM"},{"name":"NOM"}]}'];
+            }
+            if ($m === 'GET') {
+                return [200, '{"count":0}'];
+            }
+
+            return [201, '{"id":55}'];
+        });
+        $sync = new BrevoSync($this->db, $client, new ContactProfile($this->db), 'https://booking.test/webhooks/brevo/k');
+
+        $report = implode("\n", $sync->setup());
+        self::assertStringContainsString('Liste « Clients Keepnew » : n° 55', $report);
+        self::assertStringContainsString('NON BRANCHÉS — création du webhook refusée par Brevo (HTTP 400, invalid_parameter) : url is not valid', $report);
+        self::assertSame('55', $this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'brevo.list_id'"));
+    }
 }

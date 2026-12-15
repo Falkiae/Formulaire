@@ -97,7 +97,7 @@ final class BrevoController
                 default => $this->session->flash('brevo_error', 'Action inconnue.'),
             };
         } catch (BrevoException $e) {
-            $this->session->flash('brevo_error', self::explain($e));
+            $this->session->flash('brevo_error', self::explain($e) . ($e->status > 0 ? ' (HTTP ' . $e->status . ($e->brevoCode !== '' ? ', ' . $e->brevoCode : '') . ')' : ''));
         }
 
         return Response::redirect('/admin/brevo');
@@ -133,6 +133,11 @@ final class BrevoController
         }
         $report = $this->sync->setup();
         $this->session->flash('brevo_report', implode("\n", $report));
+        if (str_contains(implode(' ', $report), 'NON BRANCHÉS')) {
+            $this->session->flash('brevo_error', 'Compte préparé (champs et listes), mais les retours de livraison n\'ont pas pu être branchés : voir le compte rendu. Vous pouvez quand même continuer.');
+
+            return;
+        }
         $this->ok('Compte Brevo préparé.');
     }
 
