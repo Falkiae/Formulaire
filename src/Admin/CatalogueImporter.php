@@ -214,27 +214,20 @@ final class CatalogueImporter
             ]);
         }
 
-        foreach ($svc['variants'] as $i => $v) {
-            $row = [
+        // Toujours en écarts : c'est ce que l'éditeur de l'admin sait modifier.
+        foreach (KeepnewCatalogue::normalizedVariants($svc) as $i => $v) {
+            $db->insert('service_variants', [
                 'service_id' => $serviceId,
                 'code' => $v['code'],
                 'label' => $v['label'],
-                'price_delta_cents' => 0,
-                'duration_delta_min' => 0,
+                'price_delta_cents' => self::sharedDelta($modes, $v['delta'], $vat),
+                'duration_delta_min' => $v['duration_delta'],
                 'price_override_cents' => null,
                 'duration_override_min' => null,
-                'is_default' => !empty($v['default']) ? 1 : 0,
+                'is_default' => $v['default'] ? 1 : 0,
                 'is_active' => 1,
                 'sort_order' => $i,
-            ];
-            if (isset($v['price'])) {
-                $row['price_override_cents'] = self::htNotAbove((int) $v['price'] * 100, $vat);
-                $row['duration_override_min'] = $v['duration'] ?? null;
-            } else {
-                $row['price_delta_cents'] = self::sharedDelta($modes, (int) $v['delta'], $vat);
-                $row['duration_delta_min'] = (int) ($v['duration_delta'] ?? 0);
-            }
-            $db->insert('service_variants', $row);
+            ]);
         }
     }
 
@@ -253,14 +246,9 @@ final class CatalogueImporter
                 $out[] = ['label' => '—', 'mode' => $mode, 'advertised' => (int) $tvac * 100, 'charged' => Money::addVat($baseHt, $vat)];
                 continue;
             }
-            foreach ($svc['variants'] as $v) {
-                if (isset($v['price'])) {
-                    $advertised = (int) $v['price'] * 100;
-                    $charged = Money::addVat(self::htNotAbove($advertised, $vat), $vat);
-                } else {
-                    $advertised = ((int) $tvac + (int) $v['delta']) * 100;
-                    $charged = Money::addVat($baseHt + self::sharedDelta($svc['modes'], (int) $v['delta'], $vat), $vat);
-                }
+            foreach (KeepnewCatalogue::normalizedVariants($svc) as $v) {
+                $advertised = ((int) $tvac + $v['delta']) * 100;
+                $charged = Money::addVat($baseHt + self::sharedDelta($svc['modes'], $v['delta'], $vat), $vat);
                 $out[] = ['label' => $v['label'], 'mode' => $mode, 'advertised' => $advertised, 'charged' => $charged];
             }
         }

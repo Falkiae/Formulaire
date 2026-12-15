@@ -22,9 +22,9 @@ final class FormValidator
      * @param list<array<string, mixed>> $conditions
      * @return array<string, string>  Erreurs par field_key (vide si tout est valide)
      */
-    public function validate(array $answers, array $fields, array $conditions): array
+    public function validate(array $answers, array $fields, array $conditions, bool $hasOnsite = true): array
     {
-        $visibility = $this->resolve($fields, $conditions, $answers);
+        $visibility = $this->resolve($fields, $conditions, $answers, $hasOnsite);
         $errors = [];
 
         foreach ($fields as $field) {
@@ -50,7 +50,7 @@ final class FormValidator
      * @param array<string, mixed> $answers
      * @return array<string, array{visible:bool, required:bool}>
      */
-    public function resolve(array $fields, array $conditions, array $answers): array
+    public function resolve(array $fields, array $conditions, array $answers, bool $hasOnsite = true): array
     {
         // État par défaut.
         $byId = [];
@@ -58,7 +58,13 @@ final class FormValidator
         foreach ($fields as $field) {
             $byId[(int) $field['id']] = $field;
             $state[(string) $field['field_key']] = [
-                'visible' => true,
+                // Question réservée au domicile (accès à l'eau, à
+                // l'électricité…) : invisible — donc jamais exigée — pour une
+                // commande à l'atelier. Le tunnel la masquait déjà, mais le
+                // serveur l'exigeait quand même : TOUTE réservation à
+                // l'atelier échouait en « Formulaire incomplet », sur des
+                // questions que le client n'avait jamais vues.
+                'visible' => $hasOnsite || !self::onsiteOnly($field),
                 'required' => (int) $field['is_required'] === 1,
             ];
         }
@@ -120,5 +126,21 @@ final class FormValidator
         }
 
         return false;
+    }
+
+    /**
+     * @param array<string, mixed> $field
+     */
+    private static function onsiteOnly(array $field): bool
+    {
+        $config = $field['config'] ?? null;
+        if (is_string($config)) {
+            $config = json_decode($config, true);
+        }
+        if ($config === null && isset($field['config_json']) && is_string($field['config_json'])) {
+            $config = json_decode($field['config_json'], true);
+        }
+
+        return is_array($config) && !empty($config['onsite_only']);
     }
 }

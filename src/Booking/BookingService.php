@@ -64,6 +64,15 @@ final class BookingService
         // le technicien recevait un rendez-vous sans adresse.
         self::assertCustomerAndAddress($customer, $address, $lines);
 
+        // Prestation sur devis : jamais de créneau ferme, même si on en reçoit
+        // un. Le prix et la durée restent à confirmer, et une seule date est
+        // choisie par commande — la commande entière devient une demande. Le
+        // serveur décide, pas le widget.
+        $isQuote = $this->requiresQuote($lines);
+        if ($isQuote) {
+            $slots = [];
+        }
+
         $couponCode = $cart['coupon_id'] !== null
             ? $this->db->scalar('SELECT code FROM coupons WHERE id = :id', ['id' => (int) $cart['coupon_id']])
             : null;
@@ -100,7 +109,7 @@ final class BookingService
             $fieldIdByKey[$f['field_key']] = $f['id'];
         }
 
-        return $this->db->transaction(function (Database $db) use ($cart, $lines, $customer, $address, $slots, $answers, $quote, $jobDurations, $fieldIdByKey): array {
+        return $this->db->transaction(function (Database $db) use ($cart, $lines, $customer, $address, $slots, $answers, $quote, $jobDurations, $fieldIdByKey, $isQuote): array {
             // 1. Verrou : vérifier que les créneaux choisis sont toujours libres.
             foreach (['onsite', 'workshop'] as $mode) {
                 if (!isset($slots[$mode], $jobDurations[$mode])) {
@@ -146,9 +155,11 @@ final class BookingService
             $db->insert('booking_status_history', [
                 'booking_id' => $bookingId,
                 'new_status' => $initialStatus,
-                'note' => $slots === []
-                    ? 'Demande sans créneau depuis le tunnel (rappel à planifier)'
-                    : 'Réservation créée depuis le tunnel',
+                'note' => $isQuote
+                    ? 'Demande de devis depuis le tunnel (prix et date à confirmer)'
+                    : ($slots === []
+                        ? 'Demande sans créneau depuis le tunnel (rappel à planifier)'
+                        : 'Réservation créée depuis le tunnel'),
             ]);
 
             // 6. Conversion du panier + libération des holds.
@@ -158,7 +169,16 @@ final class BookingService
             $reference = $this->reference($db, $bookingId);
             $manageToken = (string) $db->scalar('SELECT manage_token FROM bookings WHERE id = :id', ['id' => $bookingId]);
 
-            return ['reference' => $reference, 'manage_token' => $manageToken, 'booking_id' => $bookingId];
+            return [
+                'reference' => $reference,
+                'manage_token' => $manageToken,
+                'booking_id' => $bookingId,
+                // Ce qui a RÉELLEMENT été fait, et non ce qui a été demandé : un
+                // créneau reçu pour une prestation sur devis est ignoré. Le
+                // contrôleur s'en sert pour choisir les notifications.
+                'scheduled' => $slots !== [],
+                'is_quote' => $isQuote,
+            ];
         });
     }
 
@@ -585,7 +605,16 @@ final class BookingService
                 : (int) ($service['base_duration_min'] ?? 60);
             if ($variantId !== null) {
                 $variant = $this->catalog->findVariant((int) $variantId);
-                $active += $variant !== null ? (int) $variant['duration_delta_min'] : 0;
+                // Une durée forcée REMPLACE la base, comme dans PriceCalculator
+                // — qui sert au calcul des créneaux. Ici, elle était ignorée :
+                // la disponibilité vérifiait 2 h libres pour un canapé 4 places,
+                // mais le rendez-vous n'en bloquait qu'1 h 30, et la
+                // demi-heure restante pouvait être revendue à un autre client.
+                if ($variant !== null) {
+                    $active = $variant['duration_override_min'] !== null
+                        ? (int) $variant['duration_override_min']
+                        : $active + (int) $variant['duration_delta_min'];
+                }
             }
             $active *= max(1, (int) ($line['quantity'] ?? 1));
             $occupancy = $modeRow !== null && $modeRow['occupancy_duration_min'] !== null
@@ -603,6 +632,25 @@ final class BookingService
         }
 
         return $out;
+    }
+
+    /**
+     * Le panier contient-il une prestation sur devis (`booking_mode = request`) ?
+     *
+     * @param list<array<string, mixed>> $lines
+     */
+    public function requiresQuote(array $lines): bool
+    {
+        $ids = array_values(array_unique(array_map(static fn (array $l): int => (int) $l['service_id'], $lines)));
+        if ($ids === []) {
+            return false;
+        }
+        $in = implode(',', array_fill(0, count($ids), '?'));
+
+        return (int) $this->db->scalar(
+            "SELECT COUNT(*) FROM services WHERE booking_mode = 'request' AND id IN ({$in})",
+            $ids,
+        ) > 0;
     }
 
     /**

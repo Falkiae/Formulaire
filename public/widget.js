@@ -143,20 +143,20 @@
   // les mêmes valeurs par défaut (src/Support/TunnelTexts.php).
   var TEXT_DEFAULTS = {
     where: {
-      title: "Où souhaitez-vous être nettoyé ?",
+      title: "À domicile ou à l'atelier ?",
       onsite_title: "Je veux qu'on vienne chez moi",
-      onsite_subtitle: "Un technicien se déplace à votre adresse.",
+      onsite_subtitle: "Un technicien vient chez vous. Déplacement offert.",
       workshop_title: "Je viens à l'atelier",
-      workshop_subtitle: "Vous déposez, nous nettoyons. Souvent moins cher.",
+      workshop_subtitle: "À notre atelier de Visé. Moins cher pour les véhicules.",
       postal_label: "Votre code postal",
       postal_placeholder: "Ex. 4000",
       continue_button: "Continuer",
-      zone_reassurance: "Oui, nous intervenons à Liège et dans un rayon de 25 km.",
+      zone_reassurance: "Déplacement offert dans toute notre zone d'intervention.",
       postal_required_error: "Indiquez d'abord votre code postal.",
       zone_check_error: "Impossible de vérifier votre zone pour le moment.",
     },
     what: {
-      title: "Quelle prestation ?",
+      title: "Que souhaitez-vous nettoyer ?",
       back_link: "← Revenir",
     },
     details: {
@@ -168,9 +168,10 @@
       price_duration_label: "TVAC · durée estimée",
       unavailable_mode_error: "Indisponible dans ce mode.",
       add_to_cart_error: "Impossible d'ajouter cette prestation au panier.",
+      quote_reassurance: "Prix indicatif, confirmé dans votre devis gratuit et sans engagement.",
     },
     cart: {
-      title: "Votre devis",
+      title: "Votre sélection",
       empty_message: "Votre panier est vide. Ajoutez une prestation pour commencer.",
       empty_button: "Choisir une prestation",
       onsite_badge: "À domicile",
@@ -179,6 +180,8 @@
       total_label: "Total TVAC",
       add_another_button: "Ajouter une autre prestation",
       checkout_button: "Finaliser ma réservation",
+      checkout_quote_button: "Demander mon devis",
+      quote_notice: "Votre sélection contient une prestation sur devis : nous confirmons le prix et la date avec vous, avant toute intervention.",
     },
     intake: {
       title: "Quelques précisions",
@@ -190,7 +193,7 @@
       title: "Vos coordonnées",
       first_name_label: "Prénom",
       last_name_label: "Nom",
-      email_label: "Email",
+      email_label: "E-mail",
       phone_label: "Téléphone",
       address_heading: "Adresse d'intervention",
       street_label: "Rue",
@@ -203,6 +206,7 @@
       continue_button: "Choisir un créneau",
       required_error: "Merci d'indiquer au moins votre prénom et votre email.",
       consent_error: "Merci d'accepter les conditions pour continuer.",
+      continue_quote_button: "Vérifier ma demande",
     },
     slot: {
       title: "Choisissez votre créneau",
@@ -230,24 +234,39 @@
       workshop_slot_reprise: " · reprise ~",
     },
     recap: {
-      title: "Récapitulatif",
+      title: "Vérifiez votre rendez-vous",
       discount_label: "Remise groupée",
       total_label: "Total TVAC",
       promo_label: "Code promo",
       promo_button: "Appliquer le code",
       cancellation_reassurance: "Annulation sans frais jusqu'à 24 h avant. Vous payez après l'intervention.",
-      confirm_button: "Confirmer la demande",
+      confirm_button: "Confirmer mon rendez-vous",
       slot_taken_error: "Ce créneau vient d'être réservé. Merci d'en choisir un autre.",
+      quote_title: "Votre demande de devis",
+      quote_button: "Envoyer ma demande de devis",
+      quote_reassurance: "Gratuit et sans engagement · réponse personnelle sous 24 h ouvrées.",
+      quote_total_label: "Estimation TVAC",
+      when_label: "Quand",
+      where_label: "Où",
+      who_label: "Vos coordonnées",
+      date_to_agree: "Date à convenir avec vous",
+      arrival_window_prefix: "Arrivée entre ",
+      arrival_window_and: " et ",
+      workshop_pickup_prefix: "Reprise vers ",
+      promo_toggle: "J'ai un code promo",
+      edit_link: "Modifier",
     },
     done: {
-      title: "C'est confirmé",
+      title: "C'est réservé !",
       message_prefix: "Votre demande ",
       message_suffix: " est bien enregistrée.",
       subtext: "Vous recevez un email de confirmation. Vous payez après l'intervention.",
       pending_subtext: "Nous revenons vers vous très vite avec une proposition de date. Vous payez après l'intervention.",
       contact_prefix: "Une question ? Appelez-nous au ",
-      contact_fallback_phone: "+32 4 000 00 00",
+      contact_fallback_phone: "+32 (0)4 55 13 84 19",
       restart_button: "Réserver une autre prestation",
+      quote_title: "Demande envoyée !",
+      quote_subtext: "Nous revenons vers vous sous 24 h ouvrées avec votre devis. Aucun paiement en ligne.",
     },
     shared: {
       loading: "Chargement…",
@@ -258,6 +277,21 @@
       generic_error: "Une erreur est survenue.",
       out_of_zone_message: "Nous n'intervenons pas encore automatiquement à cette adresse. Contactez-nous pour un devis sur mesure :",
       out_of_zone_fallback: "Contactez-nous depuis notre site.",
+      step_prefix: "Étape",
+      trust_rating: "4,9/5 · 162 avis Google",
+      trust_travel: "Déplacement offert",
+      trust_payment: "Paiement après la prestation",
+      price_eyebrow: "Votre prix tout compris",
+      price_note: "TVA comprise · déplacement offert · paiement après la prestation",
+      from_prefix: "dès ",
+      on_quote: "Sur devis",
+      help_prefix: "Une question ? ",
+      whatsapp_label: "WhatsApp",
+      review_quote: "Exceptionnel et professionnel ! Absolument rien à redire.",
+      review_author: "France Degryse · avis Google",
+      eyebrow_where: "Réservation en ligne · 2 minutes",
+      mode_onsite: "À domicile",
+      mode_workshop: "À l'atelier de Visé",
     },
   };
   // Résout "étape.clé" depuis catalog.texts (édité en admin), avec repli sur
@@ -273,7 +307,7 @@
   }
 
   // Éléments persistants du « chrome » (montés une fois par mountShell()).
-  var scroller, progressFillEl, progressLabelEl, quoteBarSlot, stepObserver;
+  var scroller, progressFillEl, progressLabelEl, quoteBarSlot, stepObserver, trustEl;
 
   // --- Montage du chrome (barre de progression + scroller + panier) ---------
   function mountShell() {
@@ -284,7 +318,14 @@
     track.appendChild(progressFillEl);
     progressInner.appendChild(track);
     progressLabelEl = el('<div class="kn-progress-label"></div>');
-    progressInner.appendChild(progressLabelEl);
+    var meta = el('<div class="kn-progress-meta"></div>');
+    meta.appendChild(progressLabelEl);
+    // Les trois arguments que le site met en tête de chaque page : ils
+    // répondent aux objections au moment où elles se posent (combien
+    // d'avis ? le déplacement est-il facturé ? faut-il payer d'avance ?).
+    trustEl = el('<div class="kn-trust" aria-label="Nos engagements"></div>');
+    meta.appendChild(trustEl);
+    progressInner.appendChild(meta);
     progress.appendChild(progressInner);
     root.appendChild(progress);
 
@@ -366,11 +407,20 @@
     return STEPS.filter(function (s) {
       if (s.key === "done") return false;
       if (s.key === "intake" && state._form && state._form.fields && state._form.fields.length === 0) return false;
+      // Une demande de devis n'a pas de créneau : le prix et la durée sont
+      // confirmés par l'équipe, qui fixe la date avec le client.
+      if (s.key === "slot" && isQuoteCart()) return false;
       return true;
     });
   }
 
   function updateProgressBar(step) {
+    if (trustEl && !trustEl.firstChild) {
+      trustEl.innerHTML =
+        '<span class="kn-trust-star" aria-hidden="true">★</span> <strong>' + esc(t("shared.trust_rating")) + "</strong>" +
+        '<span class="kn-trust-sep kn-trust-more" aria-hidden="true">·</span><span class="kn-trust-more">' + esc(t("shared.trust_travel")) + "</span>" +
+        '<span class="kn-trust-sep kn-trust-more" aria-hidden="true">·</span><span class="kn-trust-more">' + esc(t("shared.trust_payment")) + "</span>";
+    }
     var path = pathSteps();
     var idx = path.findIndex(function (s) {
       return s.key === step;
@@ -379,7 +429,8 @@
     // Sur l'écran de confirmation, le parcours est terminé : barre pleine.
     if (step === "done") {
       progressFillEl.style.width = "100%";
-      progressLabelEl.textContent = STEPS[STEPS.length - 1].label;
+      // Un devis n'est pas « confirmé » : il est envoyé.
+      progressLabelEl.textContent = state.booking && state.booking.is_quote ? t("done.quote_title").replace(/\s*!$/, "") : STEPS[STEPS.length - 1].label;
       return;
     }
 
@@ -528,7 +579,7 @@
 
   // --- Étape 1 : OÙ (mode d'abord ; code postal seulement pour le domicile) --
   function renderWhere(body) {
-    body.appendChild(el('<h2 class="kn-h">' + esc(t("where.title")) + "</h2>"));
+    body.appendChild(stepTitle(body, t("where.title")));
 
     var cards = el('<div class="kn-cards"></div>');
     var onsiteCard = choiceCard("🏠", t("where.onsite_title"), t("where.onsite_subtitle"), function () {
@@ -659,7 +710,7 @@
 
   // --- Étape 2 : QUOI (catégorie → service) ---------------------------------
   function renderWhat(body) {
-    body.appendChild(el('<h2 class="kn-h">' + esc(t("what.title")) + "</h2>"));
+    body.appendChild(stepTitle(body, t("what.title")));
     if (!catalog) {
       body.appendChild(loading());
       api("/catalog").then(function (d) {
@@ -692,7 +743,7 @@
             state.categoryId = cat.id;
             // Descend d'un niveau si sous-catégories, sinon services.
             renderStepInto(clear(body), body.dataset.step);
-          }, false, imgUrl(cat.image_path))
+          }, false, imgUrl(cat.image_path), null, categoryPriceLabel(cat))
         );
       });
     } else {
@@ -704,7 +755,7 @@
           })
           .forEach(function (svc) {
             cards.appendChild(
-              choiceCard("🧽", svc.name, svc.short_description || "", function () {
+              choiceCard("", svc.name, svc.short_description || "", function () {
                 state.serviceId = svc.id;
                 state.variantId = null;
                 state.extraIds = [];
@@ -729,7 +780,7 @@
                       goto("details");
                     }, 300);
                   });
-              }, false, imgUrl(svc.image_path), svc.badge_label)
+              }, false, imgUrl(svc.image_path), svc.badge_label, servicePriceLabel(svc))
             );
           });
       });
@@ -767,7 +818,7 @@
 
   // --- Étape 3 : DÉTAILS (variante + extras + prix live) --------------------
   function renderDetails(body) {
-    body.appendChild(el('<h2 class="kn-h">' + esc(t("details.title")) + "</h2>"));
+    body.appendChild(stepTitle(body, t("details.title")));
     var cfg = state._serviceConfig;
     if (!cfg || cfg.id !== state.serviceId) {
       body.appendChild(loading());
@@ -792,11 +843,17 @@
       body.appendChild(el('<h3 class="kn-h3">' + esc(t("details.variants_heading")) + "</h3>"));
       var vcards = el('<div class="kn-cards kn-cards-sm"></div>');
       cfg.variants.forEach(function (v) {
+        // Le prix de chaque taille, pour le lieu choisi : le site les affiche
+        // toutes, le tunnel obligeait à cliquer pour les découvrir.
+        var vp = v.prices && v.prices[state.mode] != null ? v.prices[state.mode] : null;
+        // « dès » : arrondi à l'euro (le client paie au plus ce montant). Prix
+        // ferme : montant exact, au centime, comme sur la carte de prix.
+        var vLabel = vp == null ? null : cfg.booking_mode === "request" ? t("shared.from_prefix") + tvacShort(vp) : tvacExact(vp);
         vcards.appendChild(
           choiceCard("", v.label, "", function () {
             state.variantId = v.id;
             renderDetails(clear(body));
-          }, state.variantId === v.id)
+          }, state.variantId === v.id, null, null, vLabel)
         );
       });
       body.appendChild(vcards);
@@ -832,7 +889,7 @@
       body.appendChild(list);
     }
 
-    body.appendChild(reassure(t("details.price_reassurance")));
+    body.appendChild(reassure(cfg.booking_mode === "request" ? t("details.quote_reassurance") : t("details.price_reassurance")));
 
     var live = el('<div class="kn-live"></div>');
     body.appendChild(live);
@@ -873,12 +930,16 @@
     };
     api("/quote", { method: "POST", body: { lines: [line] } })
       .then(function (q) {
-        liveEl.innerHTML =
-          '<div class="kn-live-price">' +
-          q.total_tvac_formatted +
-          '</div><div class="kn-muted">' + esc(t("details.price_duration_label")) + " " +
-          q.total_active_duration_min +
-          " min</div>";
+        var cfg = state._serviceConfig || {};
+        var isQuote = cfg.booking_mode === "request";
+        liveEl.innerHTML = "";
+        liveEl.appendChild(
+          priceCard(
+            isQuote ? t("recap.quote_total_label") : t("shared.price_eyebrow"),
+            isQuote && !q.total_tvac_cents ? t("shared.on_quote") : (isQuote ? t("shared.from_prefix") : "") + q.total_tvac_formatted,
+            isQuote ? t("details.quote_reassurance") : t("shared.price_note")
+          )
+        );
       })
       .catch(function (err) {
         liveEl.innerHTML =
@@ -915,10 +976,10 @@
 
   // --- Étape 4 : PANIER ------------------------------------------------------
   function renderCart(body) {
-    body.appendChild(el('<h2 class="kn-h">' + esc(t("cart.title")) + "</h2>"));
+    body.appendChild(stepTitle(body, t("cart.title")));
     refreshCart().then(function () {
       clear(body);
-      body.appendChild(el('<h2 class="kn-h">' + esc(t("cart.title")) + "</h2>"));
+      body.appendChild(stepTitle(body, t("cart.title")));
       if (!state.cart || state.cart.item_count === 0) {
         body.appendChild(el('<p class="kn-muted">' + esc(t("cart.empty_message")) + "</p>"));
         var add0 = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("cart.empty_button")) + "</button>");
@@ -963,13 +1024,14 @@
         ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(t("cart.total_label")) + "</span><span>" + p.total_tvac_formatted + "</span></div>"));
       }
       body.appendChild(ticket);
+      if (isQuoteCart()) body.appendChild(reassure(t("cart.quote_notice")));
 
       var actions = el('<div class="kn-actions"></div>');
       var more = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("cart.add_another_button")) + "</button>");
       more.addEventListener("click", function () {
         goto("what");
       });
-      var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("cart.checkout_button")) + "</button>");
+      var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(isQuoteCart() ? t("cart.checkout_quote_button") : t("cart.checkout_button")) + "</button>");
       cont.addEventListener("click", function () {
         var p = state.cart && state.cart.pricing ? state.cart.pricing : null;
         dl("begin_checkout", { currency: "EUR", value: p ? p.total_tvac_cents / 100 : undefined, items: cartItemsForTracking() });
@@ -987,15 +1049,17 @@
             goto(state._form.fields.length === 0 ? "contact" : "intake");
           });
       });
-      actions.appendChild(more);
+      // Le bouton qui fait avancer d'abord : en colonne sur mobile, c'est lui
+      // que le pouce trouve sans chercher.
       actions.appendChild(cont);
+      actions.appendChild(more);
       body.appendChild(actions);
     });
   }
 
   // --- Étape 5 : QUESTIONS D'INTAKE (formulaire dynamique) ------------------
   function renderIntake(body) {
-    body.appendChild(el('<h2 class="kn-h">' + esc(t("intake.title")) + "</h2>"));
+    body.appendChild(stepTitle(body, t("intake.title")));
     if (!state._form) {
       body.appendChild(loading());
       api("/form?token=" + encodeURIComponent(state.token))
@@ -1189,7 +1253,7 @@
 
   // --- Étape 6 : COORDONNÉES -------------------------------------------------
   function renderContact(body) {
-    body.appendChild(el('<h2 class="kn-h">' + esc(t("contact.title")) + "</h2>"));
+    body.appendChild(stepTitle(body, t("contact.title")));
     var hasOnsite = cartHasMode("onsite");
     var fields = [
       ["first_name", t("contact.first_name_label"), "given-name", "text", {}],
@@ -1265,7 +1329,7 @@
     body.appendChild(honeypot);
 
     var actions = el('<div class="kn-actions"></div>');
-    var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("contact.continue_button")) + "</button>");
+    var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(isQuoteCart() ? t("contact.continue_quote_button") : t("contact.continue_button")) + "</button>");
     cont.addEventListener("click", function () {
       var errors = validateContact(hasOnsite);
       if (Object.keys(errors).length) {
@@ -1279,10 +1343,11 @@
         return;
       }
       state._consent = true;
-      goto("slot");
+      goto(isQuoteCart() ? "recap" : "slot");
     });
     actions.appendChild(cont);
     body.appendChild(actions);
+    body.appendChild(helpLine());
   }
 
   // Mêmes règles que le serveur (BookingService::assertCustomerAndAddress) :
@@ -1458,7 +1523,7 @@
       };
 
       clear(body);
-      body.appendChild(el('<h2 class="kn-h">' + esc(t("slot.title")) + "</h2>"));
+      body.appendChild(stepTitle(body, t("slot.title")));
       body.appendChild(loading());
 
       api("/availability", {
@@ -1485,7 +1550,7 @@
           }
 
           clear(body);
-          body.appendChild(el('<h2 class="kn-h">' + esc(t("slot.title")) + "</h2>"));
+          body.appendChild(stepTitle(body, t("slot.title")));
           body.appendChild(monthNav(win));
 
           var outOfZone = false;
@@ -1557,7 +1622,7 @@
         .catch(function (err) {
           if (stale()) return;
           clear(body);
-          body.appendChild(el('<h2 class="kn-h">' + esc(t("slot.title")) + "</h2>"));
+          body.appendChild(stepTitle(body, t("slot.title")));
           body.appendChild(el('<p class="kn-alert">' + esc(t("slot.load_error")) + "</p>"));
           var retry = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("slot.retry_button")) + "</button>");
           retry.addEventListener("click", function () {
@@ -1726,7 +1791,7 @@
           // start_local n'est pas envoyé au serveur (normaliseSlots ne lit que
           // start_utc / technician_id / bay_id) : il sert à rappeler au client
           // la date qu'il a retenue quand il regarde un autre mois.
-          state.slots[mode] = { start_utc: pick.start_utc, technician_id: pick.technician_id, bay_id: pick.bay_id || null, start_local: pick.start_local };
+          state.slots[mode] = { start_utc: pick.start_utc, technician_id: pick.technician_id, bay_id: pick.bay_id || null, start_local: pick.start_local, pickup_local: pick.pickup_local || null };
           // Le choix n'était mémorisé qu'au changement d'étape : recharger la
           // page à cet écran le perdait, alors que le tunnel promet de
           // retrouver le client là où il s'était arrêté.
@@ -1743,22 +1808,27 @@
 
   // --- Étape 8 : RÉCAPITULATIF ----------------------------------------------
   function renderRecap(body) {
-    body.appendChild(el('<h2 class="kn-h">' + esc(t("recap.title")) + "</h2>"));
+    body.appendChild(stepTitle(body, isQuoteCart() ? t("recap.quote_title") : t("recap.title")));
     refreshCart().then(function () {
       clear(body);
-      body.appendChild(el('<h2 class="kn-h">' + esc(t("recap.title")) + "</h2>"));
+      body.appendChild(stepTitle(body, isQuoteCart() ? t("recap.quote_title") : t("recap.title")));
       var p = state.cart.pricing;
       var ticket = el('<div class="kn-ticket"></div>');
       state.cart.items.forEach(function (it) {
         ticket.appendChild(el('<div class="kn-line"><span>' + esc(it.label) + " ×" + it.quantity + "</span><span>" + tvac(it.unit_price_cents * it.quantity) + "</span></div>"));
       });
       if (p.cumul_discount_cents > 0) ticket.appendChild(el('<div class="kn-line kn-ok"><span>' + esc(t("recap.discount_label")) + "</span><span>−" + tvac(p.cumul_discount_cents) + "</span></div>"));
-      ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(t("recap.total_label")) + "</span><span>" + p.total_tvac_formatted + "</span></div>"));
+      ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(isQuoteCart() ? t("recap.quote_total_label") : t("recap.total_label")) + "</span><span>" + (isQuoteCart() && !p.total_tvac_cents ? esc(t("shared.on_quote")) : p.total_tvac_formatted) + "</span></div>"));
+      body.appendChild(recapInfo());
       body.appendChild(ticket);
 
-      // Coupon.
-      var cf = el('<div class="kn-field"><label>' + esc(t("recap.promo_label")) + '</label><input id="kn-coupon" value="' + esc(state.cart.coupon_code || "") + '"></div>');
-      body.appendChild(cf);
+      // Code promo REPLIÉ : un champ vide et grand ouvert au moment de payer
+      // invite à quitter la page pour aller chercher un code — et à ne pas
+      // revenir. Ceux qui en ont un savent le trouver.
+      var promo = el('<details class="kn-promo"' + (state.cart.coupon_code ? " open" : "") + '><summary>' + esc(t("recap.promo_toggle")) + "</summary></details>");
+      var cf = el('<div class="kn-field"><label for="kn-coupon">' + esc(t("recap.promo_label")) + '</label><input id="kn-coupon" value="' + esc(state.cart.coupon_code || "") + '"></div>');
+      promo.appendChild(cf);
+      body.appendChild(promo);
       var applyC = el('<button class="kn-link" type="button">' + esc(t("recap.promo_button")) + "</button>");
       applyC.addEventListener("click", function () {
         api("/cart/" + state.token + "/coupon", { method: "POST", body: { code: cf.querySelector("input").value } }).then(function (snap) {
@@ -1766,15 +1836,24 @@
           goto("recap");
         });
       });
-      body.appendChild(applyC);
+      promo.appendChild(applyC);
 
-      body.appendChild(reassure(t("recap.cancellation_reassurance")));
+      var quote = isQuoteCart();
+      body.appendChild(reassure(quote ? t("recap.quote_reassurance") : t("recap.cancellation_reassurance")));
+      // La preuve sociale au moment exact où l'on hésite : juste avant le
+      // bouton qui engage.
+      body.appendChild(reviewCard());
 
       var actions = el('<div class="kn-actions"></div>');
-      var confirm = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("recap.confirm_button")) + "</button>");
-      confirm.addEventListener("click", submitBooking);
+      var confirm = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(quote ? t("recap.quote_button") : t("recap.confirm_button")) + "</button>");
+      confirm.addEventListener("click", function () {
+        // Pour un devis, aucun créneau n'est transmis : le serveur crée une
+        // demande (« pending ») et n'envoie ni confirmation ni rappel.
+        submitBooking({ dateless: quote });
+      });
       actions.appendChild(confirm);
       body.appendChild(actions);
+      body.appendChild(helpLine());
     });
   }
   // Valeur du piège, lue dans le champ vivant au moment de l'envoi et jamais
@@ -1868,13 +1947,14 @@
     var ref = state.booking ? state.booking.reference : "";
     var contact = (catalog && catalog.contact) || {};
     var phone = contact.phone || t("done.contact_fallback_phone");
-    var phoneHref = "tel:" + phone.replace(/\s+/g, "");
+    var phoneHref = telHref(phone);
+    var quoteDone = state.booking && state.booking.is_quote;
     body.appendChild(el('<div class="kn-done"><div class="kn-done-mark">✓</div>' +
-      '<h2 class="kn-h">' + esc(t("done.title")) + "</h2>" +
+      '<h2 class="kn-h">' + esc(quoteDone ? t("done.quote_title") : t("done.title")) + "</h2>" +
       '<p>' + esc(t("done.message_prefix")) + '<strong>' + esc(ref) + '</strong>' + esc(t("done.message_suffix")) + '</p>' +
       // Une demande de rappel n'est pas une réservation confirmée : le dire,
       // sinon le client attend un rendez-vous dont personne n'a posé la date.
-      '<p class="kn-muted">' + esc(state.booking && state.booking.scheduled === false ? t("done.pending_subtext") : t("done.subtext")) + '</p>' +
+      '<p class="kn-muted">' + esc(quoteDone ? t("done.quote_subtext") : state.booking && state.booking.scheduled === false ? t("done.pending_subtext") : t("done.subtext")) + '</p>' +
       '<p>' + esc(t("done.contact_prefix")) + '<a href="' + esc(phoneHref) + '">' + esc(phone) + '</a>.</p></div>'));
     var again = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("done.restart_button")) + "</button>");
     again.addEventListener("click", function () {
@@ -1886,7 +1966,7 @@
   }
 
   // --- Composants réutilisables ---------------------------------------------
-  function choiceCard(icon, title, desc, onClick, active, imageUrl, badge) {
+  function choiceCard(icon, title, desc, onClick, active, imageUrl, badge, price) {
     // Média à gauche : image (vignette) si disponible, sinon emoji/icône.
     var media = imageUrl
       ? '<img class="kn-card-img" src="' + esc(imageUrl) + '" alt="" loading="lazy">'
@@ -1904,7 +1984,9 @@
         (badge ? ' <span class="kn-badge">' + esc(badge) + "</span>" : "") +
         "</span>" +
         (desc ? '<span class="kn-card-desc">' + esc(desc) + "</span>" : "") +
+        (price ? '<span class="kn-card-price">' + esc(price) + "</span>" : "") +
         "</span>" +
+        '<span class="kn-card-arrow" aria-hidden="true">›</span>' +
         "</button>"
     );
     c.addEventListener("click", onClick);
@@ -1913,6 +1995,154 @@
   function reassure(text) {
     return el('<p class="kn-reassure">' + esc(text) + "</p>");
   }
+
+  // Étiquette « Étape N · Libellé » au-dessus du titre, comme les sections du
+  // site : on sait où l'on est sans chercher la barre de progression.
+  function stepTitle(panel, text) {
+    var frag = document.createDocumentFragment();
+    var key = panel && panel.dataset ? panel.dataset.step : null;
+    var eyebrow = null;
+    if (key === "where") eyebrow = t("shared.eyebrow_where");
+    // Rappel du choix précédent, là où on le perd de vue.
+    else if (key === "what" && state.mode) eyebrow = modeLabel(state.mode) + (state.mode === "onsite" && state.postal ? " · " + state.postal : "");
+    else if (key === "details" && catalog && state.categoryId) {
+      var c = findCategory(state.categoryId);
+      if (c) eyebrow = c.name;
+    }
+    if (eyebrow) frag.appendChild(el('<p class="kn-eyebrow">' + esc(eyebrow) + "</p>"));
+    frag.appendChild(el('<h2 class="kn-h">' + esc(text) + "</h2>"));
+    return frag;
+  }
+  function modeLabel(mode) {
+    return mode === "workshop" ? t("shared.mode_workshop") : t("shared.mode_onsite");
+  }
+  var DAYS_FR = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+  // « 16/12/2026 10:00 » → « mercredi 16 décembre à 10:00 ».
+  function longDate(startLocal) {
+    var m = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}:\d{2})/.exec(startLocal || "");
+    if (!m) return startLocal || "";
+    var d = new Date(+m[3], +m[2] - 1, +m[1]);
+    return DAYS_FR[d.getDay()] + " " + (+m[1]) + " " + MONTHS_FR[+m[2] - 1].toLowerCase() + " à " + m[4];
+  }
+  function addMinutes(hhmm, min) {
+    var p = hhmm.split(":"), t0 = +p[0] * 60 + +p[1] + min;
+    return pad2(Math.floor(t0 / 60) % 24) + ":" + pad2(t0 % 60);
+  }
+  // Ce que le client vérifie avant de confirmer : QUAND, OÙ, et comment le
+  // joindre. Le récapitulatif ne montrait que des lignes de prix — on
+  // confirmait un rendez-vous sans revoir ni sa date ni son adresse.
+  function recapInfo() {
+    var box = el('<dl class="kn-recap-info"></dl>');
+    var mode = state.mode || (state.cart && state.cart.items[0] && state.cart.items[0].mode) || "onsite";
+    var when;
+    var slot = state.slots && state.slots[mode];
+    if (isQuoteCart() || !slot) {
+      when = '<strong>' + esc(t("recap.date_to_agree")) + "</strong>";
+    } else {
+      var hhmm = (slot.start_local || "").split(" ")[1] || "";
+      var sub = mode === "onsite"
+        ? t("recap.arrival_window_prefix") + hhmm + t("recap.arrival_window_and") + addMinutes(hhmm, 120)
+        : (slot.pickup_local ? t("recap.workshop_pickup_prefix") + slot.pickup_local : "");
+      when = '<strong>' + esc(longDate(slot.start_local)) + "</strong>" + (sub ? "<small>" + esc(sub) + "</small>" : "");
+    }
+    var a = state.address || {};
+    var where = mode === "onsite"
+      ? esc([[a.street, a.number].filter(Boolean).join(" "), [a.postal_code, a.city].filter(Boolean).join(" ")].filter(Boolean).join(", "))
+      : esc((catalog && catalog.contact && catalog.contact.workshop_address) || t("shared.mode_workshop"));
+    var c = state.customer || {};
+    var who = "<strong>" + esc([c.first_name, c.last_name].filter(Boolean).join(" ")) + "</strong>" +
+      "<small>" + esc([c.phone, c.email].filter(Boolean).join(" · ")) + "</small>";
+    [[t("recap.when_label"), when, "slot"], [t("recap.where_label"), "<strong>" + modeLabel(mode) + "</strong><small>" + where + "</small>", "contact"], [t("recap.who_label"), who, "contact"]]
+      .forEach(function (row) {
+        var item = el('<div class="kn-recap-row"><dt>' + esc(row[0]) + "</dt><dd>" + row[1] + "</dd></div>");
+        if (!(row[2] === "slot" && (isQuoteCart() || !slot))) {
+          var edit = el('<button type="button" class="kn-recap-edit">' + esc(t("recap.edit_link")) + "</button>");
+          edit.addEventListener("click", function () {
+            goto(row[2]);
+          });
+          item.appendChild(edit);
+        }
+        box.appendChild(item);
+      });
+    return box;
+  }
+  function isQuoteCart() {
+    return !!(state.cart && state.cart.requires_quote);
+  }
+  // Prix d'appel des cartes, en euros ronds quand l'écart est d'un centime :
+  // la base stocke du HTVA, et 80 € TVAC n'a pas d'équivalent exact (6 611 c
+  // donnent 79,99 €). Afficher « dès 80 € » reste honnête — le client paie
+  // au plus ce montant — et colle au site. Le prix détaillé, lui, est exact.
+  function tvacShort(centsHt) {
+    var bp = (catalog && catalog.vat_rate_bp) || 2100;
+    var c = Math.round((centsHt * (10000 + bp)) / 10000);
+    if (c % 100 === 99) c += 1;
+    return c % 100 === 0 ? (c / 100).toLocaleString("fr-BE") + " €" : euro(c);
+  }
+  function tvacExact(centsHt) {
+    var bp = (catalog && catalog.vat_rate_bp) || 2100;
+    var c = Math.round((centsHt * (10000 + bp)) / 10000);
+    return c % 100 === 0 ? (c / 100).toLocaleString("fr-BE") + " €" : euro(c);
+  }
+  function servicePriceLabel(svc) {
+    var cents = svc.from_prices && svc.from_prices[state.mode] != null ? svc.from_prices[state.mode] : svc.from_price_cents;
+    if (svc.booking_mode === "request" && !cents) return t("shared.on_quote");
+    if (cents == null) return null;
+    return t("shared.from_prefix") + tvacShort(cents);
+  }
+  function categoryPriceLabel(cat) {
+    var ids = [];
+    (function walk(c) {
+      ids.push(c.id);
+      (c.children || []).forEach(walk);
+    })(cat);
+    var best = null, allQuote = true;
+    catalog.services.forEach(function (s) {
+      if (ids.indexOf(s.category_id) < 0 || !serviceSupportsMode(s, state.mode)) return;
+      var c = s.from_prices && s.from_prices[state.mode] != null ? s.from_prices[state.mode] : s.from_price_cents;
+      if (c) {
+        allQuote = false;
+        best = best == null ? c : Math.min(best, c);
+      }
+    });
+    if (best == null) return allQuote ? t("shared.on_quote") : null;
+    return t("shared.from_prefix") + tvacShort(best);
+  }
+  // Carte de prix navy « Votre prix tout compris », reprise du simulateur
+  // du site.
+  function priceCard(eyebrow, amount, note) {
+    return el(
+      '<div class="kn-price-card"><p class="kn-price-eyebrow">' + esc(eyebrow) + "</p>" +
+        '<p class="kn-price-amount">' + esc(amount) + "</p>" +
+        (note ? '<p class="kn-price-note">' + esc(note) + "</p>" : "") +
+        "</div>"
+    );
+  }
+  function reviewCard() {
+    return el(
+      '<figure class="kn-review"><div class="kn-review-stars" aria-label="5 étoiles sur 5">★★★★★</div>' +
+        "<blockquote>« " + esc(t("shared.review_quote")) + " »</blockquote>" +
+        "<figcaption>" + esc(t("shared.review_author")) + "</figcaption></figure>"
+    );
+  }
+  // « +32 (0)4 55 13 84 19 » → tel:+32455138419. Le « (0) » belge, recopié
+  // tel quel dans le lien, le rendait inutilisable.
+  function telHref(phone) {
+    var p = String(phone || "").replace(/\(0\)/g, "").replace(/[^\d+]/g, "");
+    return "tel:" + p;
+  }
+  // Une issue humaine sous les étapes qui engagent : appeler ou écrire sur
+  // WhatsApp plutôt que d'abandonner.
+  function helpLine() {
+    var contact = (catalog && catalog.contact) || {};
+    var phone = contact.phone || t("done.contact_fallback_phone");
+    var html = '<p class="kn-help">' + esc(t("shared.help_prefix")) +
+      '<a href="' + esc(telHref(phone)) + '">' + esc(phone) + "</a>";
+    if (contact.whatsapp_url) {
+      html += ' · <a href="' + esc(contact.whatsapp_url) + '" target="_blank" rel="noopener">' + esc(t("shared.whatsapp_label")) + "</a>";
+    }
+    return el(html + "</p>");
+  }
   // Message affiché quand l'adresse est hors zone de service : au lieu d'un
   // cul-de-sac, propose un contact réel (téléphone/email) pour un devis sur
   // mesure. Les coordonnées viennent de /api/catalog (catalog.contact).
@@ -1920,7 +2150,7 @@
     var contact = (catalog && catalog.contact) || {};
     var links = "";
     if (contact.phone) {
-      links += '<a class="kn-link" href="tel:' + esc(contact.phone.replace(/\s+/g, "")) + '">' + esc(contact.phone) + "</a>";
+      links += '<a class="kn-link" href="' + esc(telHref(contact.phone)) + '">' + esc(contact.phone) + "</a>";
     }
     if (contact.email) {
       links += (links ? " · " : "") + '<a class="kn-link" href="mailto:' + esc(contact.email) + '">' + esc(contact.email) + "</a>";
@@ -2018,125 +2248,158 @@
   // --- CSS (tokens de marque inline, scopé au Shadow DOM) -------------------
   function CSS() {
     return (
+      // Système visuel du site keepnew (test.aforet.be) : navy, crème, rose
+      // poudré, bleu royal ; titres en Playfair Display, texte en Jost ;
+      // étiquettes en capitales espacées ; carte de prix navy. Le tunnel doit
+      // être la continuité de la page qui y mène, pas un outil tiers greffé.
+      //
       // Plein écran, mais avec défilement NATIF de la page (pas de conteneur
       // interne overflow:auto) : c'est le seul modèle sur lequel Safari iOS
-      // rétracte fiablement sa barre d'adresse/outils (le rétractement est
-      // câblé au défilement du document, pas à celui d'un enfant en scroll
-      // propre) — un conteneur interne empêchait ce rétractement, ce qui
-      // provoquait un chrome Safari toujours présent, mal comptabilisé par
-      // 100dvh, avec un bouton panier parfois masqué par la barre d'URL.
-      // La barre de progression et le bouton panier sont donc en
-      // position:fixed, ancrés au vrai viewport, indépendants de tout calcul
-      // de hauteur — .kn lui-même n'est plus qu'un conteneur en flux normal.
-      "@import url('https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..700&family=Jost:ital,wght@0,300..700;1,400&display=swap');" +
-      ".kn{--a:#4A63E7;--ai:#2F40A3;--blush:#EFC6CB;--royal-soft:#E5E9FB;--ink:#1B2A4A;--muted:#5C6479;--paper:#F7F4EC;--surface:#fff;--line:#E4DECF;--ok:#2F6640;--alert:#A23830;" +
+      // rétracte fiablement sa barre d'adresse. La barre de progression et le
+      // bouton panier sont donc en position:fixed, ancrés au vrai viewport.
+      "@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Jost:ital,wght@0,400..700;1,400&display=swap');" +
+      ".kn{--navy:#24355C;--navy-deep:#1B2A4A;--ink:#1B2A4A;--muted:#5C6479;--paper:#F7F4EC;--cream:#FBF9F4;--surface:#fff;--line:#E4DECF;" +
+      "--a:#4A63E7;--ai:#2F40A3;--royal-soft:#E5E9FB;--rose:#F8E7E9;--blush:#EFC6CB;--rose-ink:#8E4A57;--gold:#8A631A;--ok:#2F6640;--alert:#A23830;" +
+      "--shadow:0 1px 2px rgba(27,42,74,.06),0 8px 24px rgba(27,42,74,.08);" +
       "font-family:'Jost','Century Gothic',Futura,system-ui,sans-serif;font-size:16px;line-height:1.55;color:var(--ink);background:var(--paper);" +
-      "display:block;width:100%;min-height:100vh;margin:0;position:relative}" +
+      "display:block;width:100%;min-height:100vh;margin:0;position:relative;-webkit-font-smoothing:antialiased}" +
       "@supports (height:100dvh){.kn{min-height:100dvh}}" +
       ".kn *{box-sizing:border-box}" +
-      ".kn-h{font-family:'Bodoni Moda',Didot,serif;font-weight:600;font-size:1.6rem;margin:8px 0 16px}.kn-h3{font-family:'Bodoni Moda',Didot,serif;font-weight:600;font-size:1.15rem;margin:16px 0 8px}" +
+      ".kn a{color:var(--ai)}" +
+      // Titres : serif du site, étiquette d'étape au-dessus.
+      ".kn-eyebrow{margin:0 0 6px;font-size:.72rem;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--rose-ink)}" +
+      ".kn-h{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:clamp(1.7rem,5.2vw,2.2rem);line-height:1.15;color:var(--navy);margin:0 0 18px;letter-spacing:-.01em}" +
+      ".kn-h3{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:1.2rem;color:var(--navy);margin:20px 0 10px}" +
       ".kn-muted{color:var(--muted);font-size:.875rem}" +
-      // Barre de progression : fixe en haut du vrai viewport (jamais dans le
-      // flux du défilement de page), fond opaque pour ne rien laisser passer
-      // dessous, padding sensible à l'encoche/notch (viewport-fit=cover côté
-      // page hôte). --kn-vv-top (posé par setupViewportGuard(), via
-      // window.visualViewport) corrige un éventuel écart entre viewport de
-      // layout et viewport visuel sous Safari iOS ; 0px par défaut ailleurs.
-      ".kn-progress{position:fixed;top:var(--kn-vv-top,0px);left:0;right:0;z-index:20;background:var(--paper);border-bottom:1px solid var(--line);" +
-      "padding:max(12px,env(safe-area-inset-top)) 16px 12px}" +
-      ".kn-progress-inner{margin:0 auto;width:100%;max-width:560px}" +
-      ".kn-progress-track{height:8px;background:var(--line);border-radius:999px;overflow:hidden}" +
-      ".kn-progress-fill{height:100%;background:var(--a);border-radius:999px;transition:width .35s ease}" +
-      ".kn-progress-label{font-size:.78rem;color:var(--muted);font-weight:600;margin-top:6px}" +
-      // Le "scroller" n'est plus un conteneur de défilement : simple bloc en
-      // flux normal, la page défile nativement. padding-top réserve l'espace
-      // sous la barre de progression fixe ; padding-bottom réserve l'espace
-      // au-dessus du bouton panier fixe uniquement quand il est affiché
-      // (classe .has-quotebar posée/retirée par updateQuoteBar()).
-      ".kn-scroller{display:block;padding:96px 16px 24px}" +
-      ".kn.has-quotebar .kn-scroller{padding-bottom:96px}" +
-      ".kn-step-panel{min-height:calc(100vh - 96px);display:flex;flex-direction:column;justify-content:center;padding:8px 0;margin:0 auto;width:100%;max-width:560px;outline:none}" +
-      "@supports (height:100dvh){.kn-step-panel{min-height:calc(100dvh - 96px)}}" +
+      // En-tête fixe navy : progression + engagements (comme le bandeau du site).
+      ".kn-progress{position:fixed;top:var(--kn-vv-top,0px);left:0;right:0;z-index:20;background:var(--navy);color:#fff;" +
+      "padding:max(12px,env(safe-area-inset-top)) 16px 10px;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
+      ".kn-progress-inner{margin:0 auto;width:100%;max-width:600px}" +
+      ".kn-progress-track{height:6px;background:rgba(255,255,255,.18);border-radius:999px;overflow:hidden}" +
+      ".kn-progress-fill{height:100%;background:var(--blush);border-radius:999px;transition:width .35s ease}" +
+      ".kn-progress-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:.78rem}" +
+      ".kn-progress-label{font-weight:600;color:#fff;white-space:nowrap}" +
+      ".kn-trust{color:#DCE2F2;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+      ".kn-trust strong{color:#fff;font-weight:600}.kn-trust-star{color:var(--blush)}.kn-trust-sep{margin:0 6px;opacity:.6}" +
+      "@media(max-width:560px){.kn-trust-more{display:none}}" +
+      ".kn-scroller{display:block;padding:104px 16px 32px}" +
+      ".kn.has-quotebar .kn-scroller{padding-bottom:104px}" +
+      ".kn-step-panel{scroll-margin-top:104px;min-height:calc(100vh - 104px);display:flex;flex-direction:column;justify-content:center;padding:12px 0;margin:0 auto;width:100%;max-width:600px;outline:none}" +
+      "@supports (height:100dvh){.kn-step-panel{min-height:calc(100dvh - 104px)}}" +
       ".kn-postal-wrap{display:flex;flex-direction:column;gap:8px;margin-top:4px}" +
       ".kn-postal-wrap[hidden]{display:none}" +
-      ".kn-cards{display:grid;gap:12px;margin:12px 0}.kn-cards-sm{grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}" +
-      ".kn-card{display:flex;flex-direction:row;align-items:center;gap:14px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:14px;min-height:48px;cursor:pointer;font:inherit;color:inherit}" +
-      ".kn-card.on{border-color:var(--a);box-shadow:0 0 0 2px var(--a) inset}" +
+      // Cartes de choix : photo, titre, prix d'appel à droite.
+      ".kn-cards{display:grid;gap:12px;margin:12px 0}.kn-cards-sm{grid-template-columns:1fr}" +
+      ".kn-card{display:flex;flex-direction:row;align-items:center;gap:14px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:64px;cursor:pointer;font:inherit;color:inherit;transition:border-color .15s,box-shadow .15s,transform .15s}" +
+      ".kn-card:hover{border-color:#C9C2AF;box-shadow:var(--shadow)}" +
+      ".kn-card:focus-visible{outline:2px solid var(--a);outline-offset:2px}" +
+      ".kn-card.on{border-color:var(--navy);box-shadow:0 0 0 1px var(--navy) inset,var(--shadow)}" +
       ".kn-card-media{flex:0 0 auto;display:flex;align-items:center;justify-content:center}" +
-      ".kn-card-img{width:64px;height:64px;object-fit:cover;border-radius:4px;display:block}" +
-      ".kn-card-body{display:flex;flex-direction:column;gap:2px;min-width:0}" +
-      ".kn-card-icon{font-size:1.6rem;width:44px;text-align:center}.kn-card-title{font-weight:700}.kn-card-desc{color:var(--muted);font-size:.85rem}" +
-      ".kn-extra-img{width:48px;height:48px;object-fit:cover;border-radius:4px;flex:0 0 auto}.kn-extra-txt{flex:1;min-width:0}" +
-      ".kn-field{margin:12px 0}.kn-field label,.kn-field-label{display:block;font-size:.85rem;color:var(--muted);margin-bottom:4px}" +
-      // Astérisque de champ requis, message d'erreur sous le champ et
-      // bordure rouge : l'erreur se lit là où elle se corrige.
-      ".kn-req{color:var(--danger,#B3261E)}" +
-      ".kn-field-error{margin:4px 0 0;font-size:.82rem;color:var(--danger,#B3261E)}" +
-      ".kn-field.has-error input,.kn-field.has-error textarea,.kn-field.has-error select{border-color:var(--danger,#B3261E);outline-color:var(--danger,#B3261E)}" +
-      ".kn-field.has-error .kn-choice-row{outline:1px solid var(--danger,#B3261E);outline-offset:4px;border-radius:8px}" +
-      // Honeypot : hors écran plutôt que display:none — un robot remplit
-      // un champ masqué en CSS, pas un champ absent du rendu.
-      // display:none, et non un simple décalage hors écran : un champ
-      // seulement déplacé reste remplissable par le navigateur.
+      ".kn-card-img{width:76px;height:60px;object-fit:cover;border-radius:8px;display:block}" +
+      ".kn-card-body{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}" +
+      ".kn-card-icon{font-size:1.7rem;width:48px;height:48px;line-height:48px;text-align:center;background:var(--rose);border-radius:50%}" +
+      ".kn-card-title{font-weight:600;font-size:1.02rem;color:var(--navy)}.kn-card-desc{color:var(--muted);font-size:.86rem;line-height:1.4}" +
+      ".kn-card-price{font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:.95rem;margin-top:2px}" +
+      // Variantes : pas de description, le prix se lit mieux à droite.
+      ".kn-cards-sm .kn-card-body{flex-direction:row;align-items:center;justify-content:space-between;gap:12px}" +
+      ".kn-cards-sm .kn-card-price{margin-top:0}" +
+      ".kn-card-arrow{flex:0 0 auto;color:#6B7184;font-size:1.4rem;line-height:1;margin-left:-4px}" +
+      ".kn-card.on .kn-card-arrow{color:var(--navy)}" +
+      ".kn-extra-img{width:48px;height:48px;object-fit:cover;border-radius:6px;flex:0 0 auto}.kn-extra-txt{flex:1;min-width:0}" +
+      // Champs : fond crème, comme le simulateur du site.
+      ".kn-field{margin:12px 0}.kn-field label,.kn-field-label{display:block;font-size:.86rem;font-weight:600;color:var(--ink);margin-bottom:6px}" +
+      ".kn-req{color:var(--alert)}" +
+      ".kn-field-error{margin:6px 0 0;font-size:.84rem;color:var(--alert)}" +
+      ".kn-field.has-error input,.kn-field.has-error textarea,.kn-field.has-error select{border-color:var(--alert);outline-color:var(--alert)}" +
+      ".kn-field.has-error .kn-choice-row{outline:1px solid var(--alert);outline-offset:4px;border-radius:8px}" +
+      // Honeypot : display:none, et non un simple décalage hors écran — un
+      // champ seulement déplacé reste remplissable par le navigateur.
       ".kn-hp{display:none}" +
-      ".kn input[type=text],.kn input[type=email],.kn input[type=tel],.kn input:not([type]){width:100%;min-height:48px;padding:0 12px;font-size:16px;font-family:inherit;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink)}" +
-      ".kn input:focus{outline:2px solid var(--a);outline-offset:2px}" +
+      ".kn input[type=text],.kn input[type=email],.kn input[type=tel],.kn input:not([type]),.kn textarea,.kn select{width:100%;min-height:52px;padding:0 14px;font-size:16px;font-family:inherit;border:1px solid var(--line);border-radius:6px;background:var(--cream);color:var(--ink);transition:border-color .15s,background .15s}" +
+      ".kn textarea{padding:12px 14px;min-height:96px}" +
+      ".kn input:hover,.kn textarea:hover{border-color:#C9C2AF}" +
+      ".kn input:focus,.kn textarea:focus,.kn select:focus{outline:2px solid var(--a);outline-offset:1px;background:#fff;border-color:var(--a)}" +
       ".kn-extras{display:flex;flex-direction:column;gap:8px}" +
-      ".kn-extra{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:4px;padding:12px;min-height:48px;cursor:pointer}" +
-      ".kn-extra input{width:22px;height:22px}" +
+      ".kn-extra{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:56px;cursor:pointer;background:var(--surface)}" +
+      ".kn-extra input{width:22px;height:22px;accent-color:var(--navy)}" +
       ".kn-choice-row{display:flex;gap:8px;flex-wrap:wrap}" +
-      ".kn-chip{min-height:48px;padding:0 20px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:inherit;font:inherit;cursor:pointer}" +
-      ".kn-chip.on{border-color:var(--a);background:var(--a);color:#fff}" +
-      ".kn-live{margin:16px 0;text-align:center}.kn-live-price{font-size:2rem;font-weight:700;font-variant-numeric:tabular-nums}" +
-      ".kn-actions{display:flex;flex-direction:column;gap:8px;margin:16px 0}" +
-      ".kn-btn{min-height:48px;padding:0 24px;border-radius:4px;font:inherit;font-weight:600;border:1px solid transparent;cursor:pointer;text-transform:uppercase;letter-spacing:.04em}" +
-      ".kn-btn-primary{background:var(--a);color:#fff}.kn-btn-primary:hover{background:var(--ai)}" +
-      ".kn-btn-ghost{background:transparent;color:var(--ai);border-color:var(--line)}" +
+      ".kn-chip{min-height:48px;padding:0 20px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--navy);font:inherit;font-weight:500;cursor:pointer}" +
+      ".kn-chip.on{border-color:var(--navy);background:var(--navy);color:#fff}" +
+      // Carte de prix navy : « Votre prix tout compris ».
+      ".kn-live{margin:18px 0}" +
+      ".kn-price-card{background:var(--navy);color:#fff;border-radius:10px;padding:18px 20px;box-shadow:var(--shadow)}" +
+      ".kn-price-eyebrow{margin:0 0 4px;font-size:.72rem;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--blush)}" +
+      ".kn-price-amount{margin:0;font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:2.4rem;line-height:1.1;font-variant-numeric:tabular-nums}" +
+      ".kn-price-note{margin:6px 0 0;font-size:.85rem;color:#DCE2F2}" +
+      // Boutons : action principale navy en pilule, comme « Prendre RDV ».
+      ".kn-actions{display:flex;flex-direction:column;gap:10px;margin:18px 0 8px}" +
+      ".kn-btn{min-height:54px;padding:0 28px;border-radius:999px;font:inherit;font-weight:600;font-size:1.02rem;border:1px solid transparent;cursor:pointer;transition:background .15s,box-shadow .15s,transform .1s}" +
+      ".kn-btn:active{transform:translateY(1px)}" +
+      ".kn-btn:focus-visible{outline:2px solid var(--a);outline-offset:3px}" +
+      ".kn-btn-primary{background:var(--navy);color:#fff;box-shadow:0 2px 6px rgba(27,42,74,.10),0 12px 32px rgba(27,42,74,.14)}" +
+      ".kn-btn-primary::after{content:' →'}" +
+      ".kn-btn-primary:hover{background:var(--navy-deep)}" +
+      ".kn-btn-ghost{background:transparent;color:var(--navy);border-color:#C9C2AF}" +
+      ".kn-btn-ghost:hover{background:var(--surface)}" +
       ".kn-link{background:none;border:0;color:var(--ai);text-decoration:underline;cursor:pointer;font:inherit;padding:4px 0}" +
       ".kn-back{background:none;border:0;color:var(--muted);cursor:pointer;font:inherit;margin-top:8px}" +
-      ".kn-badge{display:inline-block;font-size:.72rem;background:var(--blush);color:var(--ai);border-radius:20px;padding:1px 8px}" +
-      ".kn-reassure{background:var(--royal-soft);border-left:3px solid var(--a);padding:8px 12px;border-radius:0 4px 4px 0;font-size:.875rem;color:var(--ai)}" +
-      ".kn-alert{background:#F7E4E2;color:var(--alert);padding:12px;border-radius:4px}" +
-      ".kn-ticket{font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:6px;padding:12px;background:var(--surface)}" +
-      ".kn-line{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px dashed var(--line)}" +
+      ".kn-badge{display:inline-block;vertical-align:2px;font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;background:var(--blush);color:var(--navy-deep);border-radius:999px;padding:2px 8px;margin-left:4px}" +
+      ".kn-reassure{display:flex;gap:8px;align-items:flex-start;background:var(--royal-soft);padding:10px 14px;border-radius:8px;font-size:.88rem;color:var(--ai);margin:14px 0}" +
+      ".kn-reassure::before{content:'✓';font-weight:700}" +
+      ".kn-alert{background:#F7E4E2;color:var(--alert);padding:12px;border-radius:8px}" +
+      // Avis client au moment de s'engager.
+      ".kn-review{margin:16px 0 4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px}" +
+      ".kn-review-stars{color:var(--gold);letter-spacing:2px;font-size:.9rem}" +
+      ".kn-review blockquote{margin:6px 0;font-family:'Playfair Display',Georgia,serif;font-style:italic;font-size:1.05rem;color:var(--navy);line-height:1.4}" +
+      ".kn-review figcaption{font-size:.82rem;color:var(--muted)}" +
+      ".kn-help{text-align:center;font-size:.88rem;color:var(--muted);margin:10px 0 0}" +
+      ".kn a[href^='tel:']{white-space:nowrap}" +
+      ".kn-ticket{font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:10px;padding:6px 16px;background:var(--surface);box-shadow:var(--shadow)}" +
+      ".kn-line{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line)}" +
+      ".kn-line>span:last-child,.kn-line-r>span{white-space:nowrap}" +
+      // Récapitulatif : quand / où / qui, chacun modifiable.
+      ".kn-recap-info{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:4px 16px}" +
+      ".kn-recap-row{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:12px 0;border-bottom:1px solid var(--line)}" +
+      ".kn-recap-row:last-child{border-bottom:0}" +
+      ".kn-recap-row dt{grid-column:1/-1;font-size:.72rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--rose-ink)}" +
+      ".kn-recap-row dd{margin:0;display:flex;flex-direction:column;gap:2px;color:var(--navy)}" +
+      ".kn-recap-row dd small{color:var(--muted);font-size:.86rem}" +
+      ".kn-recap-edit{align-self:center;background:none;border:0;color:var(--ai);text-decoration:underline;font:inherit;font-size:.86rem;cursor:pointer;padding:8px 0 8px 8px}" +
+      ".kn-promo{margin:14px 0 0}.kn-promo summary{cursor:pointer;color:var(--ai);font-size:.92rem;text-decoration:underline;padding:6px 0}" +
       ".kn-line-r{display:flex;flex-direction:column;align-items:flex-end;gap:4px}" +
-      ".kn-total{border-bottom:0;border-top:2px solid var(--ink);font-weight:700;font-size:1.15rem;margin-top:4px}" +
+      ".kn-total{border-bottom:0;border-top:2px solid var(--navy);color:var(--navy);font-weight:700;font-size:1.2rem;margin-top:4px;padding-top:12px}" +
       ".kn-ok{color:var(--ok)}" +
-      // Calendrier mensuel. Les flèches et les jours gardent la cible de 48 px
-      // du reste du tunnel ; un jour fermé est barré plutôt que simplement
-      // pâle, pour qu'il reste lisible sans dépendre uniquement de la couleur.
+      // Calendrier mensuel. Un jour fermé est barré plutôt que simplement
+      // pâle, pour rester lisible sans dépendre uniquement de la couleur.
       ".kn-month-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 12px}" +
-      ".kn-month-arrow{width:48px;height:48px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font-size:1.5rem;line-height:1;cursor:pointer}" +
+      ".kn-month-arrow{width:48px;height:48px;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--navy);font-size:1.5rem;line-height:1;cursor:pointer}" +
       ".kn-month-arrow:disabled{opacity:.35;cursor:default}" +
-      ".kn-month-label{flex:1;text-align:center;font-weight:700;font-size:1.05rem}" +
-      ".kn-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--surface)}" +
-      ".kn-cal-wd{text-align:center;font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;padding-bottom:4px}" +
+      ".kn-month-label{flex:1;text-align:center;font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:1.2rem;color:var(--navy)}" +
+      ".kn-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface);box-shadow:var(--shadow)}" +
+      ".kn-cal-wd{text-align:center;font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;padding-bottom:4px}" +
       ".kn-cal-pad{min-height:44px}" +
-      ".kn-cal-day{min-height:44px;border:0;border-radius:50%;background:transparent;color:var(--ink);font:inherit;font-weight:600;cursor:pointer}" +
-      ".kn-cal-day:hover:not(.off):not(.on){background:var(--royal-soft)}" +
-      ".kn-cal-day.off{color:var(--muted);opacity:.55;text-decoration:line-through;cursor:default}" +
-      ".kn-cal-day.on{background:var(--a);color:#fff}" +
-      // Hauteur plafonnée + défilement interne : une journée avec beaucoup de
-      // créneaux libres reste scannable sans faire défiler toute la page (le
-      // sélecteur de date et le bouton Continuer restent visibles).
-      ".kn-slot-list{display:grid;gap:8px;margin-top:8px;max-height:min(50vh,420px);overflow-y:auto;padding-right:2px}" +
-      ".kn-slot-heading{font-size:.78rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;margin:8px 0 2px}" +
+      ".kn-cal-day{min-height:44px;border:0;border-radius:50%;background:transparent;color:var(--navy);font:inherit;font-weight:600;cursor:pointer}" +
+      ".kn-cal-day:hover:not(.off):not(.on){background:var(--rose)}" +
+      ".kn-cal-day.off{color:var(--muted);opacity:.55;text-decoration:line-through;cursor:default;font-weight:400}" +
+      ".kn-cal-day.on{background:var(--navy);color:#fff}" +
+      // Hauteur plafonnée + défilement interne : une journée chargée reste
+      // scannable sans faire défiler toute la page.
+      ".kn-slot-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:10px;max-height:min(50vh,420px);overflow-y:auto;padding-right:2px}" +
+      ".kn-slot-heading{grid-column:1/-1;font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.12em;margin:8px 0 2px}" +
       ".kn-slot-heading:first-child{margin-top:0}" +
-      ".kn-slot{min-height:48px;border:1px solid var(--line);border-radius:4px;background:var(--surface);font:inherit;cursor:pointer}" +
-      ".kn-slot.on{border-color:var(--a);background:var(--a);color:#fff}" +
-      // Barre panier : fixe en bas du vrai viewport, ancrée indépendamment de
-      // tout calcul de hauteur (voir note .kn-scroller ci-dessus). pointer-
-      // events:none sur le conteneur (vide la plupart du temps) pour ne
-      // jamais bloquer de clics sous lui ; ré-activés sur le bouton lui-même.
-      // --kn-vv-bottom (setupViewportGuard()) compense la barre d'outils
-      // dynamique de Safari iOS, qu'env(safe-area-inset-bottom) ne couvre pas.
-      ".kn-quotebar-slot{position:fixed;left:0;right:0;bottom:var(--kn-vv-bottom,0px);z-index:20;padding:8px 16px max(8px,env(safe-area-inset-bottom));pointer-events:none}" +
+      ".kn-slot{min-height:48px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--navy);font:inherit;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}" +
+      ".kn-slot:hover:not(.on){border-color:var(--navy)}" +
+      ".kn-slot.on{border-color:var(--navy);background:var(--navy);color:#fff}" +
+      // Barre panier : fixe en bas du vrai viewport. --kn-vv-bottom
+      // (setupViewportGuard()) compense la barre d'outils de Safari iOS.
+      ".kn-quotebar-slot{position:fixed;left:0;right:0;bottom:var(--kn-vv-bottom,0px);z-index:20;padding:8px 16px max(10px,env(safe-area-inset-bottom));pointer-events:none}" +
       ".kn-quotebar-slot:empty{display:none}" +
-      ".kn-quotebar{pointer-events:auto;width:100%;max-width:560px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;min-height:56px;padding:0 16px;background:var(--ink);color:#fff;border:0;border-radius:6px;font:inherit;cursor:pointer;box-shadow:0 4px 16px rgba(27,42,74,.25)}" +
+      ".kn-quotebar{pointer-events:auto;width:100%;max-width:600px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;min-height:58px;padding:0 22px;background:var(--navy);color:#fff;border:0;border-radius:999px;font:inherit;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(27,42,74,.28)}" +
       ".kn-quotebar-total{font-weight:700;font-size:1.15rem;font-variant-numeric:tabular-nums}" +
-      ".kn-flash{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:12px 20px;border-radius:4px;z-index:9999}" +
-      ".kn-done{text-align:center;padding:24px 0}.kn-done-mark{width:64px;height:64px;line-height:64px;border-radius:50%;background:var(--ok);color:#fff;font-size:2rem;margin:0 auto 16px}" +
-      "@media(prefers-reduced-motion:reduce){.kn *{scroll-behavior:auto!important}}"
+      ".kn-flash{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--navy-deep);color:#fff;padding:12px 20px;border-radius:999px;z-index:9999;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}" +
+      ".kn-done{text-align:center;padding:24px 0}.kn-done-mark{width:72px;height:72px;line-height:72px;border-radius:50%;background:var(--navy);color:var(--blush);font-size:2rem;margin:0 auto 18px;box-shadow:0 0 0 8px var(--rose)}" +
+      ".kn-done p{margin:8px 0}" +
+      "@media(prefers-reduced-motion:reduce){.kn *{scroll-behavior:auto!important;transition:none!important}}"
     );
   }
 })();

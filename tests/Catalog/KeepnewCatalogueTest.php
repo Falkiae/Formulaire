@@ -49,13 +49,10 @@ final class KeepnewCatalogueTest extends TestCase
         foreach ($this->services() as $svc) {
             foreach ($svc['modes'] as $mode => $tvac) {
                 $baseHt = CatalogueImporter::htNotAbove($tvac * 100, self::VAT);
-                foreach ($svc['variants'] ?: [null] as $v) {
+                foreach (KeepnewCatalogue::normalizedVariants($svc) ?: [null] as $v) {
                     if ($v === null) {
                         $advertised = $tvac * 100;
                         $charged = Money::addVat($baseHt, self::VAT);
-                    } elseif (isset($v['price'])) {
-                        $advertised = $v['price'] * 100;
-                        $charged = Money::addVat(CatalogueImporter::htNotAbove($advertised, self::VAT), self::VAT);
                     } else {
                         $advertised = ($tvac + $v['delta']) * 100;
                         $charged = Money::addVat($baseHt + CatalogueImporter::sharedDelta($svc['modes'], $v['delta'], self::VAT), self::VAT);
@@ -91,6 +88,25 @@ final class KeepnewCatalogueTest extends TestCase
             unset($grid[$svc['slug']]);
         }
         self::assertSame([], $grid, 'formules véhicule absentes de la grille');
+    }
+
+    /**
+     * La conversion en écarts (ce que l'admin sait éditer) doit restituer
+     * exactement les prix et durées de la grille.
+     */
+    public function testVariantDeltasRebuildTheWebsitePricesAndDurations(): void
+    {
+        foreach ($this->services() as $svc) {
+            $norm = KeepnewCatalogue::normalizedVariants($svc);
+            foreach ($svc['variants'] as $i => $v) {
+                if (!isset($v['price'])) {
+                    continue;
+                }
+                $base = (int) reset($svc['modes']);
+                self::assertSame($v['price'], $base + $norm[$i]['delta'], "{$svc['slug']} {$v['code']} prix");
+                self::assertSame($v['duration'], $svc['duration'] + $norm[$i]['duration_delta'], "{$svc['slug']} {$v['code']} durée");
+            }
+        }
     }
 
     public function testSlugsAreUniqueAndNamespaced(): void

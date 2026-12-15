@@ -450,7 +450,7 @@ final class DispatchService
             'SELECT bi.quantity, bi.variant_id,
                     sdm.id AS mode_id, sdm.active_duration_min AS mode_active, sdm.occupancy_duration_min AS mode_occ,
                     s.base_duration_min,
-                    sv.duration_delta_min AS variant_delta
+                    sv.duration_delta_min AS variant_delta, sv.duration_override_min AS variant_override
                FROM booking_items bi
                JOIN services s ON s.id = bi.service_id
                LEFT JOIN service_delivery_modes sdm ON sdm.service_id = bi.service_id AND sdm.mode = :mode
@@ -471,7 +471,13 @@ final class DispatchService
                 return null;
             }
             $active = $row['mode_active'] !== null ? (int) $row['mode_active'] : (int) $row['base_duration_min'];
-            $active += $row['variant_delta'] !== null ? (int) $row['variant_delta'] : 0;
+            // Durée forcée de la variante : elle remplace la base (même règle
+            // que PriceCalculator et BookingService::jobDurations).
+            if ($row['variant_override'] !== null) {
+                $active = (int) $row['variant_override'];
+            } else {
+                $active += $row['variant_delta'] !== null ? (int) $row['variant_delta'] : 0;
+            }
             $active *= max(1, (int) $row['quantity']);
             $occupancy = $row['mode_occ'] !== null ? (int) $row['mode_occ'] : $active;
 

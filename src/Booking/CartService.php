@@ -246,8 +246,14 @@ final class CartService
             $couponCode = $this->db->scalar('SELECT code FROM coupons WHERE id = :id', ['id' => (int) $cart['coupon_id']]);
         }
 
-        $items = $this->db->select('SELECT * FROM cart_items WHERE cart_id = :c ORDER BY sort_order', ['c' => (int) $cart['id']]);
+        $items = $this->db->select(
+            'SELECT ci.*, s.booking_mode FROM cart_items ci
+             LEFT JOIN services s ON s.id = ci.service_id
+             WHERE ci.cart_id = :c ORDER BY ci.sort_order',
+            ['c' => (int) $cart['id']],
+        );
         $displayItems = [];
+        $requiresQuote = false;
         foreach ($items as $item) {
             $extras = $this->db->select('SELECT label_snapshot, unit_price_cents FROM cart_item_extras WHERE cart_item_id = :i', ['i' => (int) $item['id']]);
             $displayItems[] = [
@@ -258,7 +264,12 @@ final class CartService
                 'unit_price_cents' => (int) $item['unit_price_cents'],
                 'unit_duration_min' => (int) $item['unit_duration_min'],
                 'extras' => array_map(static fn (array $e): array => ['label' => $e['label_snapshot'], 'price_cents' => (int) $e['unit_price_cents']], $extras),
+                'service_id' => (int) $item['service_id'],
+                'booking_mode' => (string) ($item['booking_mode'] ?? 'instant'),
             ];
+            if (($item['booking_mode'] ?? 'instant') === 'request') {
+                $requiresQuote = true;
+            }
         }
 
         $pricing = $lines !== []
@@ -269,6 +280,11 @@ final class CartService
             'token' => $token,
             'item_count' => count($displayItems),
             'items' => $displayItems,
+            // Une seule prestation sur devis suffit à faire de la commande une
+            // DEMANDE : un seul créneau est choisi par commande, et on ne peut
+            // pas réserver ferme une date pour un travail dont le prix et la
+            // durée restent à confirmer.
+            'requires_quote' => $requiresQuote,
             'coupon_code' => $couponCode,
             'pricing' => $pricing,
         ];

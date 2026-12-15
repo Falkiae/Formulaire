@@ -233,6 +233,46 @@ final class KeepnewCatalogue
     }
 
     /**
+     * Variantes exprimées en ÉCARTS par rapport à la base de la prestation.
+     *
+     * La grille se lit mieux en prix absolus (« canapé 4 à 5 places : 150 € »),
+     * mais le catalogue de l'admin ne sait éditer que des écarts (Δ prix,
+     * Δ durée) : une variante importée en prix forcé y serait invisible et
+     * intouchable. On convertit donc ici, une fois, et l'importeur comme les
+     * tests passent par cette seule conversion.
+     *
+     * @param array<string, mixed> $svc
+     * @return list<array{code:string, label:string, delta:int, duration_delta:int, default:bool}>
+     */
+    public static function normalizedVariants(array $svc): array
+    {
+        $out = [];
+        foreach ($svc['variants'] as $v) {
+            if (isset($v['price'])) {
+                // Un prix absolu n'a de sens que pour une prestation à un seul
+                // lieu : l'écart se calcule contre le prix de ce lieu.
+                if (count($svc['modes']) !== 1) {
+                    throw new \LogicException("Prix absolu de variante sur plusieurs lieux : {$svc['slug']}");
+                }
+                $delta = (int) $v['price'] - (int) reset($svc['modes']);
+                $durationDelta = (int) ($v['duration'] ?? $svc['duration']) - (int) $svc['duration'];
+            } else {
+                $delta = (int) $v['delta'];
+                $durationDelta = (int) ($v['duration_delta'] ?? 0);
+            }
+            $out[] = [
+                'code' => (string) $v['code'],
+                'label' => (string) $v['label'],
+                'delta' => $delta,
+                'duration_delta' => $durationDelta,
+                'default' => !empty($v['default']),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
      * Formule de nettoyage véhicule : prix à domicile et en atelier pour une
      * citadine, puis l'écart par gabarit (identique aux deux lieux).
      *

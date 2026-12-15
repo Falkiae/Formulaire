@@ -28,6 +28,32 @@ final class FormValidatorTest extends TestCase
         ];
     }
 
+    /**
+     * Le défaut qui bloquait TOUTE réservation à l'atelier : une question
+     * « domicile seulement » (accès à l'eau…) restait exigée par le serveur,
+     * alors que le tunnel ne l'avait jamais montrée au client.
+     */
+    public function testOnsiteOnlyQuestionIsNotRequiredForAWorkshopOrder(): void
+    {
+        $fields = [
+            ['id' => 1, 'field_key' => 'water_access', 'field_type' => 'radio', 'is_required' => 1, 'config' => ['onsite_only' => true]],
+            ['id' => 2, 'field_key' => 'dirt_level', 'field_type' => 'cards', 'is_required' => 1],
+        ];
+
+        $workshop = $this->v->validate(['dirt_level' => 'light'], $fields, [], false);
+        self::assertSame([], $workshop, 'question domicile exigée pour l\'atelier');
+
+        $onsite = $this->v->validate(['dirt_level' => 'light'], $fields, [], true);
+        self::assertArrayHasKey('water_access', $onsite, 'question domicile non exigée à domicile');
+    }
+
+    public function testOnsiteOnlyFlagIsReadFromRawJsonToo(): void
+    {
+        $fields = [['id' => 1, 'field_key' => 'water_access', 'field_type' => 'radio', 'is_required' => 1, 'config_json' => '{"onsite_only":true}']];
+
+        self::assertSame([], $this->v->validate([], $fields, [], false));
+    }
+
     public function testRequiredFieldMissingProducesError(): void
     {
         $errors = $this->v->validate([], $this->fields(), []);

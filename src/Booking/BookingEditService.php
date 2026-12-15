@@ -134,8 +134,14 @@ final class BookingEditService
         if ($variantId !== null) {
             $variant = $this->catalog->findVariant($variantId);
             if ($variant !== null && (int) $variant['service_id'] === $serviceId) {
-                $unitPrice += (int) $variant['price_delta_cents'];
-                $unitDuration += (int) $variant['duration_delta_min'];
+                // Même règle que PriceCalculator : un prix ou une durée forcés
+                // REMPLACENT la base, un écart s'y ajoute.
+                $unitPrice = $variant['price_override_cents'] !== null
+                    ? (int) $variant['price_override_cents']
+                    : $unitPrice + (int) $variant['price_delta_cents'];
+                $unitDuration = $variant['duration_override_min'] !== null
+                    ? (int) $variant['duration_override_min']
+                    : $unitDuration + (int) $variant['duration_delta_min'];
                 $label .= ' — ' . (string) $variant['label'];
             } else {
                 $variantId = null;

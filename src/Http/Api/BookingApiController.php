@@ -51,13 +51,17 @@ final class BookingApiController
         // client a vu, ni plus (champ non pertinent) ni moins.
         $answers = $request->array('answers');
         $cartToken = $request->string('token');
+        $cartLines = $this->cart->lines($cartToken);
         $serviceIds = array_values(array_unique(array_map(
             static fn (array $line): int => (int) $line['service_id'],
-            $this->cart->lines($cartToken),
+            $cartLines,
         )));
+        // Même règle que le tunnel : une question « domicile seulement » ne
+        // s'applique qu'à une commande qui comporte du domicile.
+        $hasOnsite = array_filter($cartLines, static fn (array $l): bool => $l['mode'] === 'onsite') !== [];
         $form = $serviceIds === [] ? $this->forms->publishedForm() : $this->forms->publishedFormForServices($serviceIds);
         if ($form !== null) {
-            $errors = $this->validator->validate($answers, $form['fields'], $form['conditions']);
+            $errors = $this->validator->validate($answers, $form['fields'], $form['conditions'], $hasOnsite);
             if ($errors !== []) {
                 return Response::json(['error' => 'Formulaire incomplet.', 'fields' => $errors], 422);
             }
@@ -76,9 +80,14 @@ final class BookingApiController
         // disponibilité), il n'y a rien à confirmer ni à rappeler : on accuse
         // réception. Programmer des rappels sur un rendez-vous inexistant
         // enverrait des SMS sans date.
-        $events = $slots === []
-            ? ['booking_created']
-            : ['booking_confirmed', 'reminder_48h', 'reminder_2h'];
+        // On se fie à ce que le service a fait, pas aux créneaux reçus : pour
+        // une prestation sur devis, un créneau éventuellement envoyé est
+        // ignoré, et confirmer ou programmer des rappels annoncerait un
+        // rendez-vous qui n'existe pas.
+        $scheduled = (bool) ($result['scheduled'] ?? $slots !== []);
+        $events = $scheduled
+            ? ['booking_confirmed', 'reminder_48h', 'reminder_2h']
+            : ['booking_created'];
         foreach ($events as $event) {
             $this->notifications->trigger($event, $result['booking_id']);
         }
@@ -92,7 +101,7 @@ final class BookingApiController
             $request->header('user-agent'),
         );
 
-        return Response::json($result + ['event_id' => $eventId, 'scheduled' => $slots !== []], 201);
+        return Response::json($result + ['event_id' => $eventId, 'scheduled' => $scheduled], 201);
     }
 
     /**
