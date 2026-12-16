@@ -145,7 +145,15 @@ final class BrevoSync implements NotificationListener
         $this->enqueueContact((int) $b['customer_id']);
     }
 
-    /** NotificationListener : panier abandonné (prospect ou client). */
+    /**
+     * NotificationListener : panier abandonné.
+     *
+     * Seulement pour quelqu'un qui est déjà client. Un prospect (personne qui
+     * n'a jamais réservé) n'entre jamais dans Brevo : sa relance part comme un
+     * e-mail ponctuel, sans fiche contact, pour qu'il ne puisse recevoir
+     * aucune campagne, et ses coordonnées sont effacées peu après (RGPD,
+     * CartService::forgetStaleContacts).
+     */
     public function onCartEvent(string $eventKey, int $cartId, array $context): void
     {
         if (!$this->enabled() || $eventKey !== 'cart_abandoned') {
@@ -155,22 +163,18 @@ final class BrevoSync implements NotificationListener
         if ($email === '') {
             return;
         }
-        $customerId = $this->db->scalar('SELECT id FROM customers WHERE email = :e ORDER BY id DESC LIMIT 1', ['e' => $email]);
-        $contact = [];
+        $customerId = $this->db->scalar(
+            'SELECT id FROM customers WHERE email = :e AND anonymized_at IS NULL ORDER BY id DESC LIMIT 1',
+            ['e' => $email],
+        );
         if ($customerId === null) {
-            // Prospect : on ne connaît que ce qu'il a saisi.
-            $names = $this->nameAttributes();
-            $contact = [$names['first'] => (string) ($context['customer']['first_name'] ?? ''), 'TYPE_CLIENT' => 'prospect'];
-            $sms = Phone::e164($context['customer']['phone'] ?? null);
-            if ($sms !== null) {
-                $contact['SMS'] = $sms;
-            }
+            return;
         }
-        $this->enqueueEvent($customerId !== null ? (int) $customerId : null, $email, self::EVENTS['cart_abandoned'], [
+        $this->enqueueEvent((int) $customerId, $email, self::EVENTS['cart_abandoned'], [
             'prestations' => (string) ($context['cart']['services'] ?? ''),
             'montant' => (string) ($context['cart']['total'] ?? ''),
             'lien_reprise' => (string) ($context['cart']['resume_url'] ?? ''),
-        ], $contact);
+        ]);
     }
 
     /**
@@ -382,23 +386,10 @@ final class BrevoSync implements NotificationListener
     private function pushEvent(array $row): void
     {
         $payload = json_decode((string) $row['payload'], true) ?: [];
-        // Un prospect (panier) doit exister comme contact avant son événement,
-        // dans la liste des prospects s'il y en a une.
-        if ($row['customer_id'] === null && !empty($payload['contact'])) {
-            $body = ['email' => $row['email'], 'attributes' => $payload['contact'], 'updateEnabled' => true];
-            $prospects = (int) $this->setting('brevo.prospect_list_id');
-            if ($prospects > 0) {
-                $body['listIds'] = [$prospects];
-            }
-            try {
-                $this->client->post('/contacts', $body);
-            } catch (BrevoException $e) {
-                if ($e->status !== 400) {
-                    throw $e;
-                }
-                unset($body['attributes']['SMS']);
-                $this->client->post('/contacts', $body);
-            }
+        // Un événement sans client (ancien panier de prospect mis en file
+        // avant le cloisonnement) n'est pas envoyé : Brevo créerait le contact.
+        if ($row['customer_id'] === null) {
+            return;
         }
         $event = [
             'event_name' => (string) $row['event_name'],
@@ -462,7 +453,8 @@ final class BrevoSync implements NotificationListener
         foreach ($this->existing('/contacts/lists?limit=50&offset=0', 'lists') as $l) {
             $lists[(string) $l['name']] = (int) $l['id'];
         }
-        foreach (['brevo.list_id' => 'Clients Keepnew', 'brevo.prospect_list_id' => 'Prospects Keepnew (panier non terminé)'] as $key => $name) {
+        // Une seule liste : les prospects n'entrent pas dans Brevo.
+        foreach (['brevo.list_id' => 'Clients Keepnew'] as $key => $name) {
             $id = $lists[$name] ?? (int) ($this->client->post('/contacts/lists', ['name' => $name, 'folderId' => $folderId])['id'] ?? 0);
             $this->saveSetting($key, (string) $id);
             $report[] = 'Liste « ' . $name . ' » : n° ' . $id . '.';

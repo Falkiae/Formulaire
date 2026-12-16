@@ -24,7 +24,7 @@ minutes, jusqu'à 6 h d'écart, 8 essais).
    ```
 4. Admin → Réglages → Brevo :
    - « Préparer le compte » crée les champs de fiche, le dossier Keepnew, les
-     listes Clients et Prospects, et branche les retours (webhooks) ;
+     la liste Clients, et branche les retours (webhooks) ;
    - cocher « Synchroniser » (et « Envoyer les e-mails par Brevo » si voulu) ;
    - « Envoyer tous les clients existants » une fois.
 
@@ -43,10 +43,17 @@ minutes, jusqu'à 6 h d'écart, 8 essais).
 **Événements** (déclencheurs de scénarios) : `demande_recue`,
 `reservation_confirmee`, `rendez_vous_deplace`, `reservation_annulee`,
 `prestation_terminee`, `avis_demande`, `panier_abandonne` (avec
-`lien_reprise`), `relance_prestation` (délai de la catégorie atteint, une seule
+`lien_reprise`, seulement pour quelqu'un qui est déjà client), `relance_prestation` (délai de la catégorie atteint, une seule
 fois, jamais si un rendez-vous de la même catégorie est déjà prévu).
 
 Les données de démonstration (`KN-DEMO-…`, `@demo.invalid`) ne partent jamais.
+
+**Prospects (RGPD).** Une personne qui abandonne une réservation sans être
+cliente n'entre jamais dans Brevo : ni fiche, ni liste, ni événement. Sa
+relance unique part comme un e-mail ponctuel. Ses coordonnées sont effacées du
+panier 7 jours après la relance (ou après leur saisie s'il n'y a pas eu de
+relance), et son adresse disparaît du journal des envois au même moment
+(`CartService::forgetStaleContacts`, lancé par le cron).
 
 ## Éviter les doublons
 
@@ -54,8 +61,8 @@ Un message envoyé par l'application ET par un scénario Brevo arrive deux fois.
 Pour chaque message, choisir un seul expéditeur :
 - confirmations, rappels, déplacement, annulation : l'application (délais
   réglés dans Admin → Notifications, recalculés si le rendez-vous bouge) ;
-- relance de panier : soit le modèle « Panier abandonné » de l'application,
-  soit un scénario Brevo sur `panier_abandonne` (désactiver alors le modèle) ;
+- relance de panier : le modèle « Panier abandonné » de l'application (un
+  scénario Brevo ne toucherait que les clients déjà connus, pas les prospects) ;
 - relances à 4 / 12 mois, avis, offres : scénarios Brevo.
 
 ## Modèles Brevo

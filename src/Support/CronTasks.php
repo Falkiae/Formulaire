@@ -76,6 +76,13 @@ final class CronTasks
             $purged = $container->get(HoldService::class)->purgeExpired();
             $log("Holds purgés : {$purged}");
 
+            // 2 bis. RGPD : coordonnées des paniers non terminés effacées
+            //        7 jours après la relance (ou la saisie, sans relance).
+            $forgotten = $container->get(\Keepnew\Booking\CartService::class)->forgetStaleContacts();
+            if ($forgotten > 0) {
+                $log("Paniers : coordonnées effacées sur {$forgotten} panier(s)");
+            }
+
             // 3. Facturation des commandes terminées non facturées.
             //
             //    Après un DÉLAI DE GRÂCE (24 h par défaut, réglage

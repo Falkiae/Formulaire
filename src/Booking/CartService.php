@@ -322,6 +322,47 @@ final class CartService
         return true;
     }
 
+    /** Durée de conservation des coordonnées d'un panier (RGPD). */
+    public const CONTACT_RETENTION_DAYS = 7;
+
+    /**
+     * Efface les coordonnées laissées dans les paniers (e-mail, prénom,
+     * téléphone) une fois qu'elles ne servent plus : 7 jours après la relance,
+     * ou 7 jours après leur saisie si aucune relance n'est partie. C'est aussi
+     * la durée de vie du lien de reprise. Une personne qui a réservé est
+     * devenue cliente : ses coordonnées vivent dans sa fiche, la copie du
+     * panier part de la même façon.
+     *
+     * Efface aussi l'adresse e-mail du journal des relances et les événements
+     * Brevo restés en file pour un prospect.
+     *
+     * @return int nombre de paniers effacés
+     */
+    public function forgetStaleContacts(?\DateTimeImmutable $now = null): int
+    {
+        $now ??= Clock::nowUtc();
+        $cutoff = $now->modify('-' . self::CONTACT_RETENTION_DAYS . ' days')->format('Y-m-d H:i:s');
+        $ids = array_map('intval', array_column($this->db->select(
+            'SELECT id FROM carts
+              WHERE (email IS NOT NULL OR first_name IS NOT NULL OR phone IS NOT NULL)
+                AND COALESCE(reminded_at, contact_captured_at, updated_at) < :cutoff
+              LIMIT 500',
+            ['cutoff' => $cutoff],
+        ), 'id'));
+        if ($ids === []) {
+            return 0;
+        }
+        $in = implode(',', $ids);
+        $this->db->run("UPDATE carts SET email = NULL, first_name = NULL, phone = NULL WHERE id IN ({$in})");
+        $this->db->run(
+            "UPDATE notifications_log SET recipient = 'effacé (RGPD)'
+              WHERE cart_id IN ({$in}) AND booking_id IS NULL",
+        );
+        $this->db->run("DELETE FROM brevo_sync_queue WHERE kind = 'event' AND customer_id IS NULL");
+
+        return count($ids);
+    }
+
     /**
      * Ce qu'il faut au tunnel pour reprendre un panier depuis le lien de la
      * relance : le contenu, le code postal et les coordonnées déjà saisies.

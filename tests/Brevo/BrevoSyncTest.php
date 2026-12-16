@@ -87,7 +87,7 @@ final class BrevoSyncTest extends TestCase
         $this->notifications->addListener($this->sync);
         $this->bookings = new BookingService($this->db, $this->cart, $catalog, $pricing, new HoldService($this->db), new FormRepository($this->db), new \Keepnew\Geo\NominatimGeocoder(), $this->notifications);
 
-        foreach (['brevo.sync_enabled' => '1', 'brevo.list_id' => '7', 'brevo.prospect_list_id' => '8'] as $k => $v) {
+        foreach (['brevo.sync_enabled' => '1', 'brevo.list_id' => '7'] as $k => $v) {
             $this->savedSettings[$k] = (string) ($this->db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => $k]) ?? '');
             $this->db->run('UPDATE settings SET `value` = :v WHERE `key` = :k', ['v' => $v, 'k' => $k]);
         }
@@ -256,7 +256,7 @@ final class BrevoSyncTest extends TestCase
         self::assertSame([], $this->queued($b['email']));
     }
 
-    public function testAbandonedCartCreatesProspectBeforeItsEvent(): void
+    public function testAbandonedCartOfAProspectNeverReachesBrevo(): void
     {
         $email = 'prospect-' . uniqid() . '@keepnew.be';
         $this->sync->onCartEvent('cart_abandoned', 1, [
@@ -264,15 +264,24 @@ final class BrevoSyncTest extends TestCase
             'cart' => ['services' => 'Matelas 1 personne', 'total' => '89,00 €', 'resume_url' => 'https://keepnew.be/reserver?kn_cart=abc'],
         ]);
         $this->sync->process(50);
-        [, $p1, $contact] = $this->calls[0];
-        self::assertSame('/contacts', $p1);
-        self::assertSame([8], $contact['listIds'], 'liste des prospects');
-        self::assertSame('prospect', $contact['attributes']['TYPE_CLIENT']);
-        self::assertSame('+32499112233', $contact['attributes']['SMS']);
-        [, $p2, $event] = $this->calls[1];
-        self::assertSame('/events', $p2);
-        self::assertSame('panier_abandonne', $event['event_name']);
-        self::assertSame('https://keepnew.be/reserver?kn_cart=abc', $event['event_properties']['lien_reprise']);
+        self::assertSame([], array_filter($this->calls, static fn (array $c): bool => in_array($c[1], ['/contacts', '/events'], true)),
+            'ni fiche ni événement pour quelqu\'un qui n\'est pas client');
+        self::assertSame(0, (int) $this->db->scalar('SELECT COUNT(*) FROM brevo_sync_queue WHERE email = :e', ['e' => $email]));
+    }
+
+    public function testAbandonedCartOfACustomerIsAnEventOnItsContact(): void
+    {
+        $b = $this->book();
+        $this->calls = [];
+        $this->db->run("DELETE FROM brevo_sync_queue");
+        $this->sync->onCartEvent('cart_abandoned', 1, [
+            'customer' => ['email' => $b['email'], 'first_name' => 'Zoé'],
+            'cart' => ['services' => 'Matelas 1 personne', 'total' => '89,00 €', 'resume_url' => 'https://keepnew.be/reserver?kn_cart=abc'],
+        ]);
+        $this->sync->process(50);
+        $events = array_values(array_filter($this->calls, static fn (array $c): bool => $c[1] === '/events'));
+        self::assertCount(1, $events);
+        self::assertSame('panier_abandonne', $events[0][2]['event_name']);
     }
 
     public function testWebhookRecordsDeliveryAndBadAddresses(): void
@@ -355,7 +364,7 @@ final class BrevoSyncTest extends TestCase
         $report = $sync->setup();
         self::assertCount(2, $state['hooks'], 'retours e-mails et campagnes branchés');
         self::assertSame(['transactional', 'marketing'], array_column($state['hooks'], 'type'));
-        self::assertCount(2, $state['lists']);
+        self::assertCount(1, $state['lists'], 'liste des clients seulement');
         self::assertContains('KEEPNEW_ID', $state['attrs']);
         self::assertContains('DERNIER_CANAPE', $state['attrs']);
         self::assertStringContainsString('branchés', implode(' ', $report));

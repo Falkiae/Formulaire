@@ -354,4 +354,33 @@ final class ReminderLifecycleTest extends TestCase
             $this->db->run("UPDATE settings SET `value` = :v WHERE `key` = 'company.booking_page_url'", ['v' => $page]);
         }
     }
+
+    public function testCartContactsAreErasedSevenDaysAfterTheReminder(): void
+    {
+        $mk = function (string $who): array {
+            $token = $this->cart->create();
+            $this->cart->addItem($token, 4, 'onsite', 21, [], 1);
+            $email = $who . '-' . uniqid() . '@keepnew.be';
+            $this->cart->captureContact($token, $email, 'Lou', '0470 11 22 33', '4000');
+
+            return [(int) $this->db->scalar('SELECT id FROM carts WHERE token = :t', ['t' => $token]), $email];
+        };
+        [$old] = $mk('relance-ancienne');
+        [$recent] = $mk('relance-recente');
+        [$silent] = $mk('sans-relance');
+        $this->db->run('UPDATE carts SET reminded_at = UTC_TIMESTAMP() - INTERVAL 8 DAY WHERE id = :id', ['id' => $old]);
+        $this->db->run('UPDATE carts SET reminded_at = UTC_TIMESTAMP() - INTERVAL 6 DAY WHERE id = :id', ['id' => $recent]);
+        $this->db->run('UPDATE carts SET contact_captured_at = UTC_TIMESTAMP() - INTERVAL 8 DAY WHERE id = :id', ['id' => $silent]);
+        $logId = $this->db->insert('notifications_log', [
+            'cart_id' => $old, 'event_key' => 'cart_abandoned', 'channel' => 'email', 'recipient' => 'x@keepnew.be', 'status' => 'sent',
+        ]);
+
+        self::assertGreaterThanOrEqual(2, $this->cart->forgetStaleContacts());
+
+        $row = fn (int $id): array => $this->db->selectOne('SELECT email, first_name, phone FROM carts WHERE id = :id', ['id' => $id]);
+        self::assertSame(['email' => null, 'first_name' => null, 'phone' => null], $row($old), 'relancé il y a 8 jours : effacé');
+        self::assertSame(['email' => null, 'first_name' => null, 'phone' => null], $row($silent), 'saisi il y a 8 jours sans relance : effacé');
+        self::assertNotNull($row($recent)['email'], 'relancé il y a 6 jours : gardé, le lien de reprise vit encore');
+        self::assertSame('effacé (RGPD)', $this->db->scalar('SELECT recipient FROM notifications_log WHERE id = :id', ['id' => $logId]));
+    }
 }

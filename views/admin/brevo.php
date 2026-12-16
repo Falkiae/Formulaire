@@ -73,10 +73,12 @@ $setupDone = $data['list_id'] !== '';
         <section class="kn-card kn-mt-sm">
             <h2>2. Préparer le compte</h2>
             <p>Crée dans Brevo, s'ils n'existent pas : les <?= count($data['attributes']) ?> champs de fiche client et un champ
-                « dernière prestation » par catégorie, le dossier « Keepnew » avec les listes <em>Clients</em> et
-                <em>Prospects (panier non terminé)</em>, et les retours de livraison. Rejouable sans risque.</p>
+                « dernière prestation » par catégorie, le dossier « Keepnew » avec la liste <em>Clients Keepnew</em>,
+                et les retours de livraison. Rejouable sans risque.</p>
+            <p class="kn-muted">Les personnes qui abandonnent une réservation sans être clientes n'entrent jamais dans Brevo :
+                leur relance part comme un e-mail ponctuel, et leurs coordonnées sont effacées 7 jours plus tard.</p>
             <?php if ($setupDone): ?>
-                <p class="kn-muted">Fait : liste clients n° <?= $e($data['list_id']) ?>, prospects n° <?= $e($data['prospect_list_id']) ?>,
+                <p class="kn-muted">Fait : liste clients n° <?= $e($data['list_id']) ?>,
                     champs de nom <?= $e($data['names']['first']) ?> / <?= $e($data['names']['last']) ?>.</p>
             <?php endif; ?>
             <form method="post" action="/admin/brevo">

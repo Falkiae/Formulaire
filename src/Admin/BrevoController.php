@@ -53,7 +53,6 @@ final class BrevoController
             'sync_enabled' => $this->setting('brevo.sync_enabled') === '1',
             'send_email' => $this->setting('brevo.send_email') === '1',
             'list_id' => $this->setting('brevo.list_id'),
-            'prospect_list_id' => $this->setting('brevo.prospect_list_id'),
             'names' => $this->sync->nameAttributes(),
             'sms_provider' => (string) $this->config->get('sms.provider', 'none'),
             'from' => (string) $this->config->get('mail.from_address', ''),
