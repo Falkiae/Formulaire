@@ -1,32 +1,96 @@
 <?php
 /**
- * Vue : fiche client (lecture + édition si autorisé).
+ * Vue : fiche client — contact, chiffres clés, prestations, adresses, notes
+ * et messages envoyés.
+ *
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Support\Clock;
+use Keepnew\Support\DateFmt;
+use Keepnew\Support\TechColor;
+
 $c = $data['customer'];
-$eur = static fn (int $v): string => number_format($v / 100, 2, ',', ' ');
-$name = $c['type'] === 'b2b' && $c['company_name'] ? $c['company_name'] : trim(($c['first_name'] ?? '') . ' ' . ($c['last_name'] ?? ''));
+$p = $data['profile'];
+$eur = static function (int $v): string {
+    return $v % 100 === 0 ? number_format($v / 100, 0, ',', ' ') . ' €' : number_format($v / 100, 2, ',', ' ') . ' €';
+};
+$name = $c['type'] === 'b2b' && $c['company_name'] ? (string) $c['company_name'] : trim(($c['first_name'] ?? '') . ' ' . ($c['last_name'] ?? ''));
 $canEdit = !empty($data['can_edit']);
 $cid = (int) $c['id'];
+$now = Clock::toDisplay(Clock::nowUtc());
+$todayYmd = $now->format('Y-m-d');
+$local = static fn (string $utc): \DateTimeImmutable => Clock::toDisplay(new \DateTimeImmutable($utc . ' UTC'));
+// « 12 mars », « 12 mars 2025 » hors de l'année en cours.
+$short = static function (\DateTimeImmutable $d) use ($now): string {
+    $parts = explode(' ', DateFmt::long($d, $d->format('Y') !== $now->format('Y')));
+    array_shift($parts);
+
+    return implode(' ', $parts);
+};
+$months = [1 => 'janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+$since = (new \DateTimeImmutable($c['created_at'] . ' UTC'));
+$initials = mb_strtoupper(mb_substr((string) ($c['first_name'] ?: $name), 0, 1) . mb_substr((string) ($c['last_name'] ?? ''), 0, 1));
+$tel = preg_replace('/[^\d+]/', '', (string) $c['phone']);
+
+// Libellé lisible même pour un ancien type de message sans libellé en base.
+$msgLabel = static function (array $m): string {
+    if (!empty($m['label'])) {
+        return (string) $m['label'];
+    }
+    $k = (string) $m['event_key'];
+
+    return match (true) {
+        str_starts_with($k, 'reminder') => 'Rappel avant le rendez-vous',
+        str_contains($k, 'review') => 'Demande d\'avis',
+        str_contains($k, 'cancel') => 'Annulation',
+        str_contains($k, 'resched') => 'Rendez-vous déplacé',
+        default => ucfirst(str_replace('_', ' ', $k)),
+    };
+};
+$status = static function (array $j): array {
+    return match ($j['status']) {
+        'unscheduled' => ['À planifier', 'todo'],
+        'scheduled' => ['Planifiée', 'plan'],
+        'en_route' => ['En route', 'route'],
+        'in_progress' => ['En cours', 'live'],
+        'completed' => ['Terminée', 'done'],
+        'no_show' => ['Client absent', 'off'],
+        default => ['Annulée', 'off'],
+    };
+};
+$dayLabel = static function (?string $utc) use ($local, $short, $todayYmd): string {
+    if ($utc === null) {
+        return 'Sans date';
+    }
+    $d = $local($utc);
+    $diff = (int) (new \DateTimeImmutable($todayYmd))->diff(new \DateTimeImmutable($d->format('Y-m-d')))->format('%r%a');
+
+    return match ($diff) {
+        0 => 'Aujourd\'hui',
+        1 => 'Demain',
+        -1 => 'Hier',
+        default => $short($d),
+    };
+};
 
 /** Rend les champs d'une adresse (partagé entre ajout et édition). */
 $addressFields = static function (array $a, callable $e): string {
     ob_start();
     ?>
     <div class="kn-grid kn-grid-2">
-        <div class="kn-field" style="margin-bottom:8px;"><label>Libellé</label><input type="text" name="label" value="<?= $e($a['label'] ?? '') ?>" placeholder="Domicile, Garage…" aria-label="Libellé"></div>
-        <div class="kn-field" style="margin-bottom:8px;"><label>Rue</label><input type="text" name="street" value="<?= $e($a['street'] ?? '') ?>" required aria-label="Rue"></div>
+        <div class="kn-field"><label>Libellé</label><input type="text" name="label" value="<?= $e($a['label'] ?? '') ?>" placeholder="Domicile, seconde résidence…"></div>
+        <div class="kn-field"><label>Rue</label><input type="text" name="street" value="<?= $e($a['street'] ?? '') ?>" required></div>
     </div>
     <div class="kn-grid kn-grid-2">
-        <div class="kn-field" style="margin-bottom:8px;"><label>Numéro</label><input type="text" name="number" value="<?= $e($a['number'] ?? '') ?>" aria-label="Numéro"></div>
-        <div class="kn-field" style="margin-bottom:8px;"><label>Boîte</label><input type="text" name="box" value="<?= $e($a['box'] ?? '') ?>" aria-label="Boîte"></div>
+        <div class="kn-field"><label>Numéro</label><input type="text" name="number" value="<?= $e($a['number'] ?? '') ?>"></div>
+        <div class="kn-field"><label>Boîte</label><input type="text" name="box" value="<?= $e($a['box'] ?? '') ?>"></div>
     </div>
     <div class="kn-grid kn-grid-2">
-        <div class="kn-field" style="margin-bottom:8px;"><label>Code postal</label><input type="text" name="postal_code" value="<?= $e($a['postal_code'] ?? '') ?>" required aria-label="Code postal"></div>
-        <div class="kn-field" style="margin-bottom:8px;"><label>Ville</label><input type="text" name="city" value="<?= $e($a['city'] ?? '') ?>" required aria-label="Ville"></div>
+        <div class="kn-field"><label>Code postal</label><input type="text" name="postal_code" value="<?= $e($a['postal_code'] ?? '') ?>" required inputmode="numeric"></div>
+        <div class="kn-field"><label>Localité</label><input type="text" name="city" value="<?= $e($a['city'] ?? '') ?>" required></div>
     </div>
-    <div class="kn-field" style="margin-bottom:8px;"><label>Notes d'accès</label><input type="text" name="access_notes" value="<?= $e($a['access_notes'] ?? '') ?>" placeholder="Étage, parking, digicode…" aria-label="Notes d'accès"></div>
+    <div class="kn-field"><label>Accès</label><input type="text" name="access_notes" value="<?= $e($a['access_notes'] ?? '') ?>" placeholder="Étage, parking, digicode…"></div>
     <?php
     return (string) ob_get_clean();
 };
@@ -36,118 +100,181 @@ $addressFields = static function (array $a, callable $e): string {
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= $e($name) ?> — Keepnew</title>
+    <title><?= $e($name ?: (string) $c['email']) ?> — Keepnew</title>
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="/assets/admin.css">
 </head>
 <body>
     <?php include __DIR__ . '/_nav.php'; ?>
 
-    <main class="kn-wrap">
-        <p><a href="/admin/clients">← Clients</a></p>
+    <main class="kn-wrap kn-cf">
+        <p class="kn-cf-back"><a href="/admin/clients">‹ Clients</a></p>
         <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
+        <?php if ($c['anonymized_at'] !== null): ?><p class="kn-alert">Fiche anonymisée (RGPD) : elle ne peut plus être modifiée.</p><?php endif; ?>
 
-        <div class="kn-daynav">
-            <h1 style="margin:0;"><?= $e($name ?: $c['email']) ?></h1>
-            <?php if ($canEdit): ?>
-                <a class="kn-btn kn-btn-primary kn-btn-sm" href="/admin/prestations/nouvelle?client=<?= $cid ?>">+ Nouvelle prestation</a>
-                <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/client/<?= $cid ?>/editer">Modifier la fiche</a>
-            <?php endif; ?>
-        </div>
-        <p>
-            <span class="kn-badge"><?= strtoupper($e($c['type'])) ?></span>
-            · <?= $e($c['email']) ?> · <?= $e($c['phone'] ?? '') ?>
-            <?php if ($c['vat_number']): ?> · TVA <?= $e($c['vat_number']) ?><?php endif; ?>
-        </p>
-        <p><strong>LTV :</strong> <?= $e($eur((int) $data['ltv_cents'])) ?> € · <strong><?= count($data['bookings']) ?></strong> commande(s)</p>
+        <header class="kn-cf-head">
+            <span class="kn-cf-avatar" aria-hidden="true"><?= $e($initials !== '' ? $initials : '?') ?></span>
+            <div class="kn-cf-id">
+                <h1><?= $e($name ?: (string) $c['email']) ?><?php if ($c['type'] === 'b2b'): ?> <span class="kn-cl-tag">Entreprise</span><?php endif; ?></h1>
+                <p class="kn-cf-contact"><?= $e(implode(' · ', array_filter([(string) $c['phone'], (string) $c['email'], $c['vat_number'] ? 'TVA ' . $c['vat_number'] : '']))) ?></p>
+                <p class="kn-cf-since">
+                    Client depuis <?= $e($months[(int) $since->format('n')] . ' ' . $since->format('Y')) ?><?php if ($p['origin'] !== null): ?> · venu par <?= $e($p['origin']) ?><?php endif; ?>
+                    <?php if ($c['unsubscribed_at'] !== null): ?> · <span class="kn-cf-warn">ne reçoit plus les e-mails promotionnels</span><?php endif; ?>
+                </p>
+            </div>
+            <div class="kn-cf-actions">
+                <?php if ($tel !== ''): ?><a class="kn-btn kn-btn-ghost" href="tel:<?= $e($tel) ?>">Appeler</a><?php endif; ?>
+                <?php if ((string) $c['email'] !== ''): ?><a class="kn-btn kn-btn-ghost" href="mailto:<?= $e((string) $c['email']) ?>">E-mail</a><?php endif; ?>
+                <?php if ($canEdit): ?>
+                    <a class="kn-btn kn-btn-primary" href="/admin/prestations/nouvelle?client=<?= $cid ?>">+ Nouvelle prestation</a>
+                    <a class="kn-btn kn-btn-ghost" href="/admin/client/<?= $cid ?>/editer">Modifier</a>
+                <?php endif; ?>
+            </div>
+        </header>
 
-        <div class="kn-grid kn-grid-2">
-            <section class="kn-card">
-                <h2>Commandes</h2>
-                <div class="kn-table-wrap">
-                    <table class="kn-table">
-                        <?php foreach ($data['bookings'] as $b): ?>
-                            <tr>
-                                <td>
-                                    <?= $e($b['reference']) ?><br><span class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($b['created_at'])) ?></span>
-                                    <?php if ($b['jobs'] !== []): ?>
-                                        <div style="margin-top:4px;">
-                                            <?php foreach ($b['jobs'] as $j): ?>
-                                                <a href="/admin/job/<?= (int) $j['id'] ?>" class="kn-badge kn-badge-<?= $e($j['mode']) ?>" style="text-decoration:none;">
-                                                    <?= $j['mode'] === 'onsite' ? 'Domicile' : 'Atelier' ?>
-                                                    <?= $j['scheduled_start'] !== null ? ' · ' . $e(\Keepnew\Support\Clock::format(new \DateTimeImmutable((string) $j['scheduled_start'] . ' UTC'), 'd/m H:i')) : '' ?>
-                                                </a>
-                                            <?php endforeach; ?>
-                                        </div>
-                                    <?php endif; ?>
-                                </td>
-                                <td><span class="kn-badge"><?= $e($b['status']) ?></span></td>
-                                <td class="kn-num"><?= $e($eur((int) $b['total_cents'])) ?> €</td>
-                            </tr>
+        <dl class="kn-cf-kpis">
+            <div><dt>Prestations</dt><dd><?= (int) $p['done'] ?></dd></div>
+            <div><dt>Total dépensé</dt><dd><?= $e($eur((int) $p['spent_cents'])) ?></dd></div>
+            <div><dt>Dernière fois</dt><dd><?= $p['last_done'] !== null ? $e(ucfirst($months[(int) $local($p['last_done'])->format('n')]) . ' ' . $local($p['last_done'])->format('Y')) : '—' ?></dd></div>
+            <div><dt>Prochain RDV</dt><dd<?= $p['next_start'] !== null ? ' class="is-next"' : '' ?>><?= $p['next_start'] !== null ? $e($dayLabel($p['next_start'])) : '—' ?></dd></div>
+        </dl>
+
+        <div class="kn-cf-grid">
+            <section class="kn-cf-card kn-cf-jobs" aria-labelledby="cf-jobs">
+                <h2 id="cf-jobs">Prestations</h2>
+                <?php if ($p['jobs'] === []): ?>
+                    <p class="kn-muted">Aucune prestation pour l'instant.</p>
+                <?php else: ?>
+                    <div class="kn-cf-table" role="table" aria-label="Prestations du client">
+                        <div class="kn-cf-row kn-jl-th" role="row">
+                            <span role="columnheader">Date</span>
+                            <span role="columnheader">Prestation</span>
+                            <span role="columnheader">Statut</span>
+                            <span role="columnheader" class="kn-jl-num">Montant</span>
+                        </div>
+                        <?php foreach ($p['jobs'] as $j): ?>
+                            <?php
+                            [$stLabel, $stKind] = $status($j);
+                            $services = array_map(static function (string $s): string {
+                                $parts = explode(' — ', $s, 2);
+
+                                return $parts[1] ?? $parts[0];
+                            }, array_filter(explode(' + ', (string) $j['services'])));
+                            $sub = [];
+                            if ($j['scheduled_start'] !== null) {
+                                $sub[] = $local($j['scheduled_start'])->format('G:i');
+                            }
+                            if ($j['tech_first'] !== null) {
+                                $sub[] = TechColor::shortName((string) $j['tech_first'], (string) $j['tech_last']);
+                            } elseif ($j['mode'] === 'workshop') {
+                                $sub[] = 'Atelier';
+                            }
+                            // Le montant est celui de la commande ; partagé si elle a plusieurs passages.
+                            $amount = (int) $j['jobs_in_booking'] > 1 ? null : (int) $j['total_cents'];
+                            $off = in_array($j['status'], ['cancelled', 'no_show'], true);
+                            ?>
+                            <a class="kn-cf-row<?= $off ? ' is-off' : '' ?>" role="row" href="/admin/job/<?= (int) $j['id'] ?>">
+                                <span role="cell"><b><?= $e($dayLabel($j['scheduled_start'])) ?></b><small><?= $e(implode(' · ', $sub) ?: (string) $j['reference']) ?></small></span>
+                                <span role="cell"><b><?= $e($services !== [] ? implode(' + ', $services) : '—') ?></b><small><?= $j['mode'] === 'workshop' ? 'À l\'atelier' : 'À domicile' ?></small></span>
+                                <span role="cell"><span class="kn-st kn-st-<?= $e($stKind) ?>"><?= $e($stLabel) ?></span></span>
+                                <span role="cell" class="kn-jl-num"><?= $off ? '—' : ($amount === null ? '<small>commande</small> ' . $e($eur((int) $j['total_cents'])) : ($amount > 0 ? $e($eur($amount)) : '—')) ?></span>
+                            </a>
                         <?php endforeach; ?>
-                        <?php if ($data['bookings'] === []): ?><tr><td class="kn-muted">Aucune commande.</td></tr><?php endif; ?>
-                    </table>
-                </div>
+                    </div>
+                <?php endif; ?>
             </section>
 
-            <section class="kn-card">
-                <h2>Adresses</h2>
-                <?php foreach ($data['addresses'] as $a): ?>
-                    <div style="padding:8px 0;border-bottom:1px solid var(--kn-line);">
-                        <p style="margin:0;">
-                            <?php if (($a['label'] ?? '') !== ''): ?><strong><?= $e($a['label']) ?></strong> — <?php endif; ?>
-                            <?= $e(trim(($a['street'] ?? '') . ' ' . ($a['number'] ?? '') . (($a['box'] ?? '') !== '' ? '/' . $a['box'] : '') . ', ' . ($a['postal_code'] ?? '') . ' ' . ($a['city'] ?? ''))) ?>
-                        </p>
-                        <?php if (($a['access_notes'] ?? '') !== ''): ?><p class="kn-muted" style="margin:2px 0 0;font-size:.85rem;">Accès : <?= $e($a['access_notes']) ?></p><?php endif; ?>
-                        <?php if ($canEdit): ?>
-                            <div style="display:flex;gap:8px;margin-top:6px;">
-                                <details>
-                                    <summary class="kn-muted" style="font-size:.85rem;cursor:pointer;">Modifier</summary>
-                                    <form method="post" action="/admin/client/<?= $cid ?>/adresse/<?= (int) $a['id'] ?>" style="margin-top:8px;">
+            <div class="kn-cf-side">
+                <section class="kn-cf-card" aria-labelledby="cf-addr">
+                    <div class="kn-cf-card-head">
+                        <h2 id="cf-addr">Adresses</h2>
+                        <?php if ($canEdit): ?><a href="#cf-addr-new" class="kn-cf-link" data-kn-open="cf-addr-new">+ Ajouter</a><?php endif; ?>
+                    </div>
+                    <?php foreach ($data['addresses'] as $i => $a): ?>
+                        <div class="kn-cf-addr">
+                            <b><?= $e(($a['label'] ?? '') !== '' ? (string) $a['label'] : ($i === 0 ? 'Principale' : 'Adresse ' . ($i + 1))) ?></b>
+                            <p><?= $e(trim(($a['street'] ?? '') . ' ' . ($a['number'] ?? '') . (($a['box'] ?? '') !== '' ? '/' . $a['box'] : '')) . ', ' . trim(($a['postal_code'] ?? '') . ' ' . ($a['city'] ?? ''))) ?></p>
+                            <?php if (($a['access_notes'] ?? '') !== ''): ?><small><?= $e((string) $a['access_notes']) ?></small><?php endif; ?>
+                            <?php if ($canEdit): ?>
+                                <details class="kn-cf-edit">
+                                    <summary>Modifier</summary>
+                                    <form method="post" action="/admin/client/<?= $cid ?>/adresse/<?= (int) $a['id'] ?>">
                                         <?= $data['csrf'] ?>
                                         <?= $addressFields($a, $e) ?>
-                                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Enregistrer</button>
+                                        <div class="kn-cf-edit-actions">
+                                            <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Enregistrer</button>
+                                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm kn-cf-del" formaction="/admin/client/<?= $cid ?>/adresse/<?= (int) $a['id'] ?>/supprimer" formnovalidate onclick="return confirm('Supprimer cette adresse ?');">Supprimer l'adresse</button>
+                                        </div>
                                     </form>
                                 </details>
-                                <form method="post" action="/admin/client/<?= $cid ?>/adresse/<?= (int) $a['id'] ?>/supprimer" onsubmit="return confirm('Supprimer cette adresse ?');">
-                                    <?= $data['csrf'] ?>
-                                    <button type="submit" class="kn-btn kn-btn-danger kn-btn-sm">Supprimer</button>
-                                </form>
-                            </div>
-                        <?php endif; ?>
-                    </div>
-                <?php endforeach; ?>
-                <?php if ($data['addresses'] === []): ?><p class="kn-muted">Aucune.</p><?php endif; ?>
-
-                <?php if ($canEdit): ?>
-                    <details style="margin-top:12px;">
-                        <summary>Ajouter une adresse</summary>
-                        <form method="post" action="/admin/client/<?= $cid ?>/adresse" style="margin-top:12px;">
-                            <?= $data['csrf'] ?>
-                            <?= $addressFields([], $e) ?>
-                            <button type="submit" class="kn-btn kn-btn-ghost">Ajouter l'adresse</button>
-                        </form>
-                    </details>
-                <?php endif; ?>
-
-                <h3>Notes</h3>
-                <?php foreach ($data['notes'] as $n): ?>
-                    <p class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($n['created_at'])) ?> (<?= $e($n['first_name'] ?? 'système') ?>) : <?= $e($n['body']) ?></p>
-                <?php endforeach; ?>
-                <?php if ($data['notes'] === []): ?><p class="kn-muted">Aucune note.</p><?php endif; ?>
-
-                <?php if ($canEdit): ?>
-                    <form method="post" action="/admin/client/<?= $cid ?>/note" style="margin-top:12px;">
-                        <?= $data['csrf'] ?>
-                        <div class="kn-field">
-                            <label for="note">Nouvelle note</label>
-                            <textarea id="note" name="body" rows="2" style="width:100%;padding:8px;border:1px solid var(--kn-line);border-radius:4px;resize:vertical;"></textarea>
+                            <?php endif; ?>
                         </div>
-                        <button type="submit" class="kn-btn kn-btn-ghost">Ajouter la note</button>
-                    </form>
-                <?php endif; ?>
-            </section>
+                    <?php endforeach; ?>
+                    <?php if ($data['addresses'] === []): ?><p class="kn-muted">Aucune adresse.</p><?php endif; ?>
+                    <?php if ($canEdit): ?>
+                        <details class="kn-cf-edit" id="cf-addr-new">
+                            <summary class="kn-visually-hidden">Ajouter une adresse</summary>
+                            <form method="post" action="/admin/client/<?= $cid ?>/adresse">
+                                <?= $data['csrf'] ?>
+                                <?= $addressFields([], $e) ?>
+                                <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Ajouter l'adresse</button>
+                            </form>
+                        </details>
+                    <?php endif; ?>
+                </section>
+
+                <section class="kn-cf-card" aria-labelledby="cf-notes">
+                    <div class="kn-cf-card-head">
+                        <h2 id="cf-notes">Notes</h2>
+                        <span class="kn-cf-hint">Visibles par toute l'équipe</span>
+                    </div>
+                    <?php if ($canEdit): ?>
+                        <form method="post" action="/admin/client/<?= $cid ?>/note" class="kn-cf-noteform">
+                            <?= $data['csrf'] ?>
+                            <label for="note" class="kn-visually-hidden">Nouvelle note</label>
+                            <textarea id="note" name="body" rows="2" placeholder="Préférences, accès, animaux…" required></textarea>
+                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Ajouter la note</button>
+                        </form>
+                    <?php endif; ?>
+                    <?php foreach ($data['notes'] as $n): ?>
+                        <div class="kn-cf-note">
+                            <p><?= nl2br($e((string) $n['body'])) ?></p>
+                            <small><?= $e($short($local((string) $n['created_at']))) ?> · <?= $e($n['first_name'] ?? 'enregistré automatiquement') ?></small>
+                        </div>
+                    <?php endforeach; ?>
+                    <?php if ($data['notes'] === [] && !$canEdit): ?><p class="kn-muted">Aucune note.</p><?php endif; ?>
+                </section>
+
+                <section class="kn-cf-card" aria-labelledby="cf-msg">
+                    <h2 id="cf-msg">Messages envoyés</h2>
+                    <?php if ($p['messages'] === []): ?>
+                        <p class="kn-muted">Aucun message pour l'instant.</p>
+                    <?php else: ?>
+                        <ul class="kn-cf-msgs">
+                            <?php foreach ($p['messages'] as $m): ?>
+                                <?php $failed = $m['status'] === 'failed' || in_array($m['delivery_status'], ['bounced', 'blocked', 'hard_bounce', 'invalid'], true); ?>
+                                <li<?= $failed ? ' class="is-failed"' : '' ?>>
+                                    <span class="kn-chan kn-chan-<?= $e((string) $m['channel']) ?>"><?= $m['channel'] === 'sms' ? 'SMS' : 'E-mail' ?></span>
+                                    <span class="kn-cf-msg-l"><?= $e($msgLabel($m)) ?><?= $failed ? ' · non remis' : '' ?></span>
+                                    <time><?= $e($short($local((string) $m['at']))) ?></time>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    <?php endif; ?>
+                </section>
+            </div>
         </div>
     </main>
+    <script>
+        document.querySelectorAll("[data-kn-open]").forEach(function (a) {
+            a.addEventListener("click", function (ev) {
+                var d = document.getElementById(a.getAttribute("data-kn-open"));
+                if (!d) return;
+                ev.preventDefault();
+                d.open = !d.open;
+                if (d.open) { var f = d.querySelector("input:not([type=hidden])"); if (f) f.focus(); }
+            });
+        });
+    </script>
 </body>
 </html>

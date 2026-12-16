@@ -56,7 +56,7 @@ ses onglets — un admin voit les six, un dispatcher trois, un comptable trois.
 | Entrée | Onglets |
 |---|---|
 | **Planning** | Jour · Semaine · Mois |
-| **Clients** | Liste · Simulateur |
+| **Clients** | Tous les clients · Doublons · Simulateur |
 | **Services** | Catalogue · Extras |
 | **Équipe** | Techniciens · Compétences · Zones · Ateliers |
 | **Finances** | Factures · Rapports |
@@ -89,8 +89,24 @@ Cliquer une carte ouvre la **fiche job** (statut, note, photos, historique).
 
 ## Clients (`/admin/clients`)
 
-Liste avec LTV, fréquence et segment B2B/B2C ; fiche client (commandes, adresses,
-notes).
+- **Liste** : recherche par nom, téléphone (quel que soit le format), e-mail ou
+  commune ; tri par dernière prestation, prochain RDV, total dépensé, nom ou
+  date d'ajout ; filtres *RDV à venir*, *Fidèles* (3 prestations terminées et
+  plus) et *Sans prestation depuis 1 an* (aucune prestation terminée depuis un
+  an et rien de prévu : la liste à relancer).
+- **Chiffres** : « Prestations » compte les rendez-vous terminés ; « Total
+  dépensé » additionne les commandes terminées, TVA comprise.
+- **Fiche** : contact (Appeler, E-mail), origine du client, prestations avec
+  leur statut, adresses, notes de l'équipe et derniers messages envoyés.
+- **Doublons** (`/admin/clients/doublons`) : fiches qui partagent un e-mail
+  (sans tenir compte des majuscules) ou un téléphone (sans tenir compte du
+  format). On choisit la fiche à garder et on décoche celles qui ne sont pas la
+  même personne. La fusion déplace commandes, adresses, notes, factures,
+  consentements et paniers, complète les champs vides de la fiche gardée,
+  garde un éventuel désabonnement, laisse une note et une trace dans le journal,
+  puis supprime les doublons. Elle est **irréversible**. Le contact Brevo de la
+  fiche gardée est remis à jour ; l'ancien contact (autre e-mail) reste dans
+  Brevo et peut y être supprimé à la main.
 
 ## Ateliers (`/admin/ateliers`)
 

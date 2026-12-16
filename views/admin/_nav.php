@@ -60,8 +60,9 @@ $_knSections = [
             ['label' => 'Nouvelle prestation',    'href' => '/admin/prestations/nouvelle', 'match' => '/admin/prestations/nouvelle', 'roles' => $_knOps],
         ]],
         ['label' => 'Clients', 'icon' => 'users', 'children' => [
-            ['label' => 'Liste',      'href' => '/admin/clients',    'match' => '/admin/client',     'roles' => $_knAll],
-            ['label' => 'Simulateur', 'href' => '/admin/simulateur', 'match' => '/admin/simulateur', 'roles' => $_knOps],
+            ['label' => 'Tous les clients', 'href' => '/admin/clients',          'match' => '/admin/client',           'roles' => $_knAll],
+            ['label' => 'Doublons',         'href' => '/admin/clients/doublons', 'match' => '/admin/clients/doublons', 'roles' => $_knOps],
+            ['label' => 'Simulateur',       'href' => '/admin/simulateur',       'match' => '/admin/simulateur',       'roles' => $_knOps],
         ]],
     ],
     'config' => [

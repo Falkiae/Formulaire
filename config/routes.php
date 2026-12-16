@@ -444,7 +444,10 @@ return static function (Router $router, Container $container): void {
         $c->get(Session::class),
         $c->get(Csrf::class),
         $c->get(CustomerRepository::class),
+        $c->get(\Keepnew\Customer\CustomerDirectory::class),
+        $c->get(\Keepnew\Brevo\BrevoSync::class),
     ));
+    $container->singleton(\Keepnew\Customer\CustomerDirectory::class, static fn (Container $c): \Keepnew\Customer\CustomerDirectory => new \Keepnew\Customer\CustomerDirectory($c->get(Database::class)));
     $container->singleton(LocationController::class, static fn (Container $c): LocationController => new LocationController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -730,6 +733,8 @@ return static function (Router $router, Container $container): void {
 
             // Clients — édition (lecture partagée plus bas)
             $r->get('/clients/nouveau', [CustomerController::class, 'createForm']);
+            $r->get('/clients/doublons', [CustomerController::class, 'duplicates']);
+            $r->post('/clients/fusionner', [CustomerController::class, 'merge'], [CsrfMiddleware::class]);
             $r->post('/clients', [CustomerController::class, 'create'], [CsrfMiddleware::class]);
             $r->get('/client/{id}/editer', [CustomerController::class, 'edit']);
             $r->post('/client/{id}', [CustomerController::class, 'update'], [CsrfMiddleware::class]);

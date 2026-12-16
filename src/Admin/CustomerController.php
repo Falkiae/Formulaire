@@ -10,6 +10,8 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Brevo\BrevoSync;
+use Keepnew\Customer\CustomerDirectory;
 use Keepnew\Customer\CustomerRepository;
 
 /**
@@ -25,6 +27,8 @@ final class CustomerController
         private readonly Session $session,
         private readonly Csrf $csrf,
         private readonly CustomerRepository $customers,
+        private readonly CustomerDirectory $directory,
+        private readonly ?BrevoSync $brevo = null,
     ) {
     }
 
@@ -33,16 +37,28 @@ final class CustomerController
     public function index(Request $request): Response
     {
         $q = $request->string('q');
+        $filter = $request->string('filtre', 'tous');
+        if (!isset(CustomerDirectory::FILTERS[$filter])) {
+            $filter = 'tous';
+        }
+        $sort = $request->string('tri', 'derniere');
+        if (!isset(CustomerDirectory::SORTS[$sort])) {
+            $sort = 'derniere';
+        }
         $page = max(1, $request->int('page', 1));
-        $result = $this->customers->list($q, $page, self::PER_PAGE);
+        $result = $this->directory->page($q, $filter, $sort, $page, self::PER_PAGE);
         $pages = max(1, (int) ceil($result['total'] / self::PER_PAGE));
 
         return $this->view->render('admin/customers', [
             'customers' => $result['rows'],
             'total' => $result['total'],
+            'counts' => $this->directory->counts(),
+            'duplicates' => $this->directory->duplicateCount(),
             'page' => min($page, $pages),
             'pages' => $pages,
             'q' => $q,
+            'filter' => $filter,
+            'sort' => $sort,
             'can_edit' => $this->canEdit(),
             'flash' => $this->session->pullFlash('customer_ok'),
             'user_name' => $this->session->get('user_name'),
@@ -60,14 +76,49 @@ final class CustomerController
         return $this->view->render('admin/customer', [
             'csrf' => $this->csrf->field(),
             'customer' => $customer,
-            'bookings' => $this->customers->bookingsFor($id),
-            'ltv_cents' => $this->customers->ltvFor($id),
+            'profile' => $this->directory->profile($id),
             'addresses' => $this->customers->addressesFor($id),
             'notes' => $this->customers->notesFor($id),
             'can_edit' => $this->canEdit() && $customer['anonymized_at'] === null,
             'flash' => $this->session->pullFlash('customer_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    // --- Doublons ----------------------------------------------------------------
+
+    public function duplicates(Request $request): Response
+    {
+        return $this->view->render('admin/customer/duplicates', [
+            'csrf' => $this->csrf->field(),
+            'groups' => $this->directory->duplicates(),
+            'can_edit' => $this->canEdit(),
+            'flash' => $this->session->pullFlash('customer_ok'),
+            'error' => $this->session->pullFlash('customer_error'),
+            'user_name' => $this->session->get('user_name'),
+        ]);
+    }
+
+    public function merge(Request $request): Response
+    {
+        $keep = $request->int('garder');
+        $ids = array_map('intval', $request->array('fiches'));
+        if ($keep <= 0 || !in_array($keep, $ids, true) || count($ids) < 2) {
+            $this->session->flash('customer_error', 'Cochez au moins deux fiches et choisissez celle à garder.');
+
+            return Response::redirect('/admin/clients/doublons');
+        }
+        try {
+            $merged = $this->directory->merge($keep, $ids, $this->session->userId());
+        } catch (\RuntimeException $e) {
+            $this->session->flash('customer_error', $e->getMessage());
+
+            return Response::redirect('/admin/clients/doublons');
+        }
+        $this->brevo?->enqueueContact($keep);
+        $this->session->flash('customer_ok', $merged === 1 ? '1 fiche fusionnée dans celle-ci.' : $merged . ' fiches fusionnées dans celle-ci.');
+
+        return Response::redirect('/admin/client/' . $keep);
     }
 
     // --- Création / édition du client ------------------------------------------
