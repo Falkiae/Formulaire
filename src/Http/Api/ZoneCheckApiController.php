@@ -8,6 +8,7 @@ use Keepnew\Availability\AvailabilityRepository;
 use Keepnew\Availability\ZoneResolver;
 use Keepnew\Core\Request;
 use Keepnew\Core\Response;
+use Keepnew\Geo\AddressDirectory;
 use Keepnew\Geo\GeoPoint;
 
 /**
@@ -21,6 +22,7 @@ final class ZoneCheckApiController
     public function __construct(
         private readonly AvailabilityRepository $availabilityRepo,
         private readonly ZoneResolver $zoneResolver,
+        private readonly AddressDirectory $addresses,
     ) {
     }
 
@@ -37,6 +39,11 @@ final class ZoneCheckApiController
         $point = new GeoPoint(null, null, $postal);
         $result = $this->zoneResolver->resolve($point, $this->availabilityRepo->zones());
 
-        return Response::json(['ok' => $result->inZone && !$result->refused]);
+        // Localités du code postal (BeST Address) : le client choisit la
+        // sienne dès le premier écran, elle préremplit l'adresse.
+        return Response::json([
+            'ok' => $result->inZone && !$result->refused,
+            'localities' => $this->addresses->localities($postal),
+        ]);
     }
 }

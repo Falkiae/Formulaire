@@ -1194,6 +1194,27 @@ CREATE TABLE rate_limits (
 
 SET FOREIGN_KEY_CHECKS = 1;
 
+-- Adresses belges (BeST Address) : voir database/migrations/010_adresses_best.sql
+
+CREATE TABLE geo_localities (
+    postal_code    CHAR(4)        NOT NULL,
+    name           VARCHAR(80)    NOT NULL,
+    municipality   VARCHAR(80)    NOT NULL,
+    address_count  INT UNSIGNED   NOT NULL DEFAULT 0,
+    PRIMARY KEY (postal_code, name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE geo_streets (
+    id             INT UNSIGNED   NOT NULL AUTO_INCREMENT,
+    postal_code    CHAR(4)        NOT NULL,
+    name           VARCHAR(120)   NOT NULL,
+    locality       VARCHAR(80)    NOT NULL,
+    address_count  INT UNSIGNED   NOT NULL DEFAULT 0,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_geo_street (postal_code, name),
+    KEY idx_geo_street_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- =============================================================================
 --  FIN DU SCHÉMA
 -- =============================================================================

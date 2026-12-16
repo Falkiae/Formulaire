@@ -179,7 +179,10 @@ return static function (Router $router, Container $container): void {
     $container->singleton(ZoneCheckApiController::class, static fn (Container $c): ZoneCheckApiController => new ZoneCheckApiController(
         $c->get(AvailabilityRepository::class),
         $c->get(ZoneResolver::class),
+        $c->get(\Keepnew\Geo\AddressDirectory::class),
     ));
+    $container->singleton(\Keepnew\Geo\AddressDirectory::class, static fn (Container $c): \Keepnew\Geo\AddressDirectory => new \Keepnew\Geo\AddressDirectory($c->get(Database::class)));
+    $container->singleton(\Keepnew\Http\Api\AddressApiController::class, static fn (Container $c): \Keepnew\Http\Api\AddressApiController => new \Keepnew\Http\Api\AddressApiController($c->get(\Keepnew\Geo\AddressDirectory::class)));
     $container->singleton(FormRepository::class, static fn (Container $c): FormRepository => new FormRepository($c->get(Database::class)));
     $container->singleton(FormValidator::class, static fn (): FormValidator => new FormValidator());
 
@@ -775,8 +778,10 @@ return static function (Router $router, Container $container): void {
     // plusieurs par minute) mais non nul — créer un panier insère une ligne,
     // c'était jusqu'ici illimité.
     $cartLimit = new RateLimitMiddleware($db, 'api_cart', 60, 60);
+    // Suggestions de rues : une requête par pause de frappe.
+    $addressLimit = new RateLimitMiddleware($db, 'api_addresses', 120, 60);
 
-    $router->group('/api', [], static function (Router $r) use ($availabilityLimit, $bookingLimit, $zoneCheckLimit, $cartLimit): void {
+    $router->group('/api', [], static function (Router $r) use ($availabilityLimit, $bookingLimit, $zoneCheckLimit, $cartLimit, $addressLimit): void {
         // Catalogue (lecture)
         $r->get('/catalog', [CatalogApiController::class, 'index']);
         $r->get('/services/{id}', [CatalogApiController::class, 'service']);
@@ -802,6 +807,9 @@ return static function (Router $router, Container $container): void {
 
         // Vérification de zone légère (étape 1 du tunnel, avant tout panier)
         $r->get('/zones/check', [ZoneCheckApiController::class, 'check'], [$zoneCheckLimit]);
+
+        // Suggestions de rues (BeST Address) à l'étape Coordonnées
+        $r->get('/addresses/streets', [\Keepnew\Http\Api\AddressApiController::class, 'streets'], [$addressLimit]);
 
         // Réservation (rate-limité)
         $r->post('/bookings', [BookingApiController::class, 'create'], [$bookingLimit]);

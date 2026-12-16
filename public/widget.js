@@ -220,6 +220,7 @@
       choose_hint: "Choisissez un lieu pour continuer",
       postal_hint: "Indiquez votre code postal pour continuer",
       zone_ok: "Nous intervenons chez vous, déplacement offert.",
+      locality_label: "Votre localité",
       out_of_zone_title: "Nous ne venons pas encore à cette adresse.",
       out_of_zone_workshop_button: "Choisir l'atelier de Visé",
       trust_price: "Prix ferme, connu avant de réserver",
@@ -727,6 +728,7 @@
     // Choix en cours (pas encore validé : state.mode n'est posé qu'au bouton).
     var sel = state._whereSel || state.mode || null;
     var zone = "unknown"; // unknown | checking | ok | out
+    var localities = [];
 
     var group = el('<div class="kn-opts" role="radiogroup"></div>');
     group.setAttribute("aria-label", t("where.title"));
@@ -806,6 +808,7 @@
         return;
       }
       if (zone === "ok") {
+        if (localities.length > 1) msg.appendChild(localityChooser());
         msg.appendChild(el('<p class="kn-ok-line">' + icon("check", 16) + "<span>" + esc(t("where.zone_ok")) + "</span></p>"));
         foot.setDisabled(false);
         foot.setHint("");
@@ -823,10 +826,51 @@
       }
     }
 
+    // Localités du code postal (BeST Address) : pastilles, ou liste
+    // déroulante quand il y en a beaucoup (6700 Arlon en compte 23).
+    function localityChooser() {
+      var wrap = el('<div class="kn-localities"><p class="kn-field-label" id="kn-loc-label"></p></div>');
+      wrap.firstChild.textContent = t("where.locality_label");
+      if (localities.length > 6) {
+        var select = el('<select aria-labelledby="kn-loc-label"></select>');
+        localities.forEach(function (name) {
+          var o = document.createElement("option");
+          o.value = o.textContent = name;
+          if (name === state.address.city) o.selected = true;
+          select.appendChild(o);
+        });
+        select.addEventListener("change", function () {
+          state.address.city = select.value;
+          save();
+        });
+        wrap.appendChild(select);
+        return wrap;
+      }
+      var row = el('<div class="kn-choice-row" role="radiogroup" aria-labelledby="kn-loc-label"></div>');
+      localities.forEach(function (name) {
+        var on = name === state.address.city;
+        var b = el('<button type="button" class="kn-chip' + (on ? " on" : "") + '" role="radio" aria-checked="' + on + '"></button>');
+        b.textContent = name;
+        b.addEventListener("click", function () {
+          state.address.city = name;
+          save();
+          row.querySelectorAll(".kn-chip").forEach(function (c) {
+            var me = c === b;
+            c.classList.toggle("on", me);
+            c.setAttribute("aria-checked", me ? "true" : "false");
+          });
+        });
+        row.appendChild(b);
+      });
+      wrap.appendChild(row);
+      return wrap;
+    }
+
     var checkTimer = null;
     var checkSeq = 0;
     function check() {
       clearTimeout(checkTimer);
+      localities = [];
       if ((state.postal || "").length !== 4) {
         zone = "unknown";
         sync();
@@ -837,9 +881,14 @@
       var mine = ++checkSeq;
       var postal = state.postal;
       checkTimer = setTimeout(function () {
-        checkPostalZone(postal).then(function (ok) {
+        checkPostalZone(postal).then(function (res) {
           if (mine !== checkSeq || !body.isConnected) return;
-          zone = ok ? "ok" : "out";
+          zone = res.ok ? "ok" : "out";
+          localities = res.localities;
+          // Localité : celle déjà choisie si elle existe pour ce code, sinon
+          // la principale (le client change d'un toucher).
+          if (localities.length && localities.indexOf(state.address.city) < 0) state.address.city = localities[0];
+          save();
           sync();
         });
       }, 250);
@@ -848,6 +897,8 @@
       var v = input.value.replace(/\D/g, "").slice(0, 4);
       if (v !== input.value) input.value = v;
       state.postal = v;
+      // Autre code postal : l'ancienne localité ne vaut plus.
+      if (v !== state.address.postal_code) state.address.city = "";
       save();
       check();
     });
@@ -882,11 +933,13 @@
   function checkPostalZone(postal) {
     return api("/zones/check?postal=" + encodeURIComponent(postal))
       .then(function (r) {
-        return !!r.ok;
+        var list = Array.isArray(r.localities) ? r.localities : [];
+        state._localities = { postal: postal, list: list };
+        return { ok: !!r.ok, localities: list };
       })
       .catch(function () {
         flash(t("where.zone_check_error"));
-        return true;
+        return { ok: true, localities: [] };
       });
   }
 
@@ -1548,7 +1601,8 @@
     if (hasOnsite) {
       body.appendChild(sectionTitle(t("contact.address_heading")));
       var street = el('<div class="kn-grid-31"></div>');
-      street.appendChild(textField("address", "street", t("contact.street_label"), "address-line1", "text", { required: true }));
+      var streetField = textField("address", "street", t("contact.street_label"), "address-line1", "text", { required: true });
+      street.appendChild(streetField);
       street.appendChild(textField("address", "number", t("contact.number_label"), "address-line2", "text", { required: true }));
       body.appendChild(street);
       // Repris du premier écran, où il a été vérifié. Le client peut le
@@ -1556,8 +1610,11 @@
       if (!state.address.postal_code) state.address.postal_code = state.postal;
       var town = el('<div class="kn-grid-12"></div>');
       town.appendChild(textField("address", "postal_code", t("contact.postal_label"), "postal-code", "text", { required: true, inputmode: "numeric" }));
-      town.appendChild(textField("address", "city", t("contact.city_label"), "address-level2", "text", { required: true }));
+      var cityField = textField("address", "city", t("contact.city_label"), "address-level2", "text", { required: true });
+      town.appendChild(cityField);
       body.appendChild(town);
+      localityList(cityField);
+      streetSuggest(streetField, street.lastChild, cityField);
     }
 
     body.appendChild(intakeSection(hasOnsite));
@@ -1689,6 +1746,148 @@
       clearFieldError(f); // l'erreur s'effacera dès la correction
     });
     return f;
+  }
+
+  // Localités connues du code postal (premier écran) : proposées dans le
+  // champ, sans l'imposer.
+  function localityList(cityField) {
+    var known = state._localities;
+    if (!known || known.postal !== state.address.postal_code || known.list.length < 2) return;
+    var input = cityField.querySelector("input");
+    var id = input.id + "-list";
+    var dl = document.createElement("datalist");
+    dl.id = id;
+    known.list.forEach(function (name) {
+      var o = document.createElement("option");
+      o.value = name;
+      dl.appendChild(o);
+    });
+    cityField.appendChild(dl);
+    input.setAttribute("list", id);
+  }
+
+  // Suggestions de rues (BeST Address) pendant la saisie. La saisie libre
+  // reste possible : une rue toute neuve peut manquer à la liste.
+  function streetSuggest(streetField, numberField, cityField) {
+    var input = streetField.querySelector("input");
+    var listId = input.id + "-suggest";
+    var combo = el('<div class="kn-combo"></div>');
+    input.parentNode.insertBefore(combo, input);
+    combo.appendChild(input);
+    var list = el('<ul class="kn-suggest" role="listbox" hidden></ul>');
+    list.id = listId;
+    combo.appendChild(list);
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-autocomplete", "list");
+    input.setAttribute("aria-expanded", "false");
+    input.setAttribute("aria-controls", listId);
+    input.setAttribute("autocomplete", "off");
+
+    var items = [];
+    var active = -1;
+    var timer = null;
+    var seq = 0;
+
+    function close() {
+      list.hidden = true;
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+      active = -1;
+    }
+    function highlight(i) {
+      active = i;
+      [].forEach.call(list.children, function (li, j) {
+        li.setAttribute("aria-selected", j === i ? "true" : "false");
+      });
+      if (i >= 0) input.setAttribute("aria-activedescendant", listId + "-" + i);
+      else input.removeAttribute("aria-activedescendant");
+    }
+    function choose(i) {
+      var it = items[i];
+      if (!it) return;
+      input.value = it.name;
+      state.address.street = it.name;
+      clearFieldError(streetField);
+      if (it.locality && cityField) {
+        var city = cityField.querySelector("input");
+        city.value = it.locality;
+        state.address.city = it.locality;
+        clearFieldError(cityField);
+      }
+      save();
+      close();
+      var num = numberField && numberField.querySelector("input");
+      if (num) num.focus();
+    }
+    function show(found) {
+      items = found;
+      clear(list);
+      var focused = (shadow && shadow.activeElement) || document.activeElement;
+      if (!found.length || focused !== input) {
+        close();
+        return;
+      }
+      found.forEach(function (it, i) {
+        var li = el('<li role="option" aria-selected="false"><span class="kn-suggest-name"></span><small></small></li>');
+        li.id = listId + "-" + i;
+        li.firstChild.textContent = it.name;
+        li.lastChild.textContent = it.locality;
+        li.addEventListener("pointerdown", function (e) {
+          e.preventDefault(); // garde le focus dans le champ
+          choose(i);
+        });
+        list.appendChild(li);
+      });
+      list.hidden = false;
+      input.setAttribute("aria-expanded", "true");
+      highlight(-1);
+      // Liste cachée par la barre du bas (ou le clavier) : on remonte le
+      // champ juste sous l'en-tête.
+      var footH = footEl && !footEl.hidden ? footEl.offsetHeight : 0;
+      var viewH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+      if (list.getBoundingClientRect().bottom > viewH - footH) {
+        var headH = headEl ? headEl.offsetHeight : 0;
+        window.scrollBy(0, combo.getBoundingClientRect().top - headH - 12);
+      }
+    }
+    input.addEventListener("input", function () {
+      clearTimeout(timer);
+      var q = input.value.trim();
+      var postal = (state.address.postal_code || "").trim();
+      if (q.length < 2 || !/^\d{4}$/.test(postal)) {
+        close();
+        return;
+      }
+      var mine = ++seq;
+      timer = setTimeout(function () {
+        api("/addresses/streets?postal=" + encodeURIComponent(postal) + "&q=" + encodeURIComponent(q))
+          .then(function (r) {
+            if (mine !== seq || !input.isConnected) return;
+            show((r && r.streets) || []);
+          })
+          .catch(function () {
+            close();
+          });
+      }, 180);
+    });
+    input.addEventListener("keydown", function (e) {
+      if (list.hidden) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        highlight(Math.min(items.length - 1, active + 1));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        highlight(Math.max(-1, active - 1));
+      } else if (e.key === "Enter" && active >= 0) {
+        e.preventDefault();
+        choose(active);
+      } else if (e.key === "Escape") {
+        close();
+      }
+    });
+    input.addEventListener("blur", function () {
+      setTimeout(close, 120);
+    });
   }
 
   // --- Erreurs de saisie ----------------------------------------------------
@@ -2808,6 +3007,12 @@
       ".kn-grid-31{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr);gap:12px}" +
       ".kn-grid-12{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px}" +
       ".kn-intake{display:flex;flex-direction:column;gap:14px}.kn-intake:empty{display:none}" +
+      ".kn-localities{display:flex;flex-direction:column;gap:2px}.kn-localities .kn-chip{min-height:44px;background:#fff}" +
+      ".kn-combo{position:relative}" +
+      ".kn-suggest{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;margin:0;padding:4px;list-style:none;background:#fff;border:1px solid var(--line-strong);border-radius:10px;box-shadow:var(--shadow);max-height:300px;overflow-y:auto}" +
+      ".kn-suggest li{display:flex;flex-direction:column;justify-content:center;min-height:48px;padding:6px 12px;border-radius:8px;cursor:pointer;line-height:1.3}" +
+      ".kn-suggest li:hover,.kn-suggest li[aria-selected=true]{background:var(--rose)}" +
+      ".kn-suggest-name{font-weight:500}.kn-suggest small{font-size:13px;color:var(--muted)}" +
       ".kn-intake-fields{display:flex;flex-direction:column;gap:14px}" +
       ".kn-extra{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:56px;cursor:pointer;background:var(--surface)}" +
       ".kn-extra input{width:22px;height:22px;accent-color:var(--navy)}" +

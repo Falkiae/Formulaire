@@ -40,6 +40,7 @@ $fieldMeta = [
         'choose_hint' => ['Aide au-dessus du bouton grisé (aucun lieu choisi)', 'text'],
         'postal_hint' => ['Aide au-dessus du bouton grisé (code postal manquant)', 'text'],
         'zone_ok' => ['Message quand le code postal est desservi', 'text'],
+        'locality_label' => ['Titre au-dessus des localités du code postal', 'text'],
         'out_of_zone_title' => ['Titre du message hors zone', 'text'],
         'out_of_zone_workshop_button' => ['Bouton hors zone vers l\'atelier', 'text'],
         'trust_price' => ['Engagement n° 1 (coche verte)', 'text'],

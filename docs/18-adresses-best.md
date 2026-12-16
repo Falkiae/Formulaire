@@ -1,0 +1,37 @@
+# Adresses belges (BeST Address)
+
+Le formulaire propose les **localités** du code postal (premier écran) et des
+**suggestions de rues** pendant la saisie de l'adresse (étape Coordonnées).
+La saisie libre reste toujours possible.
+
+## Source
+
+BeST Address, le registre fédéral des adresses (données ouvertes BOSA),
+fichier Wallonie : `https://opendata.bosa.be/download/best/openaddress-bewal.zip`.
+Seules les provinces couvertes sont gardées : Liège (4000-4999), Namur
+(5000-5999) et Luxembourg (6600-6999).
+
+## Installation
+
+1. phpMyAdmin → Importer `database/migrations/010_adresses_best.sql` (tables vides).
+2. phpMyAdmin → Importer `database/geo/best-liege-namur-luxembourg.sql` (données, ~1,5 Mo).
+
+La version importée est notée dans le réglage `geo.best_version`.
+
+## Mise à jour (quelques fois par an)
+
+```sh
+curl -O https://opendata.bosa.be/download/best/openaddress-bewal.zip
+unzip openaddress-bewal.zip
+php -d memory_limit=1G bin/best-import.php openaddress-bewal.csv \
+    > database/geo/best-liege-namur-luxembourg.sql
+```
+
+Puis réimporter ce fichier dans phpMyAdmin : il remplace tout le contenu des
+deux tables.
+
+## API
+
+- `GET /api/zones/check?postal=4600` renvoie aussi `localities` (la principale d'abord).
+- `GET /api/addresses/streets?postal=4600&q=rue de` renvoie au plus 8 rues
+  (insensible aux accents et aux majuscules), avec leur localité.

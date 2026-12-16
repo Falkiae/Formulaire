@@ -32,6 +32,7 @@ final class TunnelTexts
             'choose_hint' => 'Choisissez un lieu pour continuer',
             'postal_hint' => 'Indiquez votre code postal pour continuer',
             'zone_ok' => 'Nous intervenons chez vous, déplacement offert.',
+            'locality_label' => 'Votre localité',
             'out_of_zone_title' => 'Nous ne venons pas encore à cette adresse.',
             'out_of_zone_workshop_button' => "Choisir l'atelier de Visé",
             'trust_price' => 'Prix ferme, connu avant de réserver',
