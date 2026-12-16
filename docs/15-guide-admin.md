@@ -58,7 +58,7 @@ ses onglets — un admin voit les six, un dispatcher trois, un comptable trois.
 | **Planning** | Jour · Semaine · Mois |
 | **Clients** | Tous les clients · Doublons · Simulateur |
 | **Services** | Services · Options et extras |
-| **Équipe** | Techniciens · Compétences · Zones · Ateliers |
+| **Équipe et zones** | Techniciens · Zones · Ateliers · Compétences |
 | **Finances** | Factures · Rapports |
 | **Réglages** | Général · Formulaire · Textes du tunnel · Notifications · Utilisateurs · Diagnostic |
 
@@ -130,9 +130,58 @@ Cliquer une carte ouvre la **fiche job** (statut, note, photos, historique).
   fiche gardée est remis à jour ; l'ancien contact (autre e-mail) reste dans
   Brevo et peut y être supprimé à la main.
 
+## Équipe (`/admin/techniciens`)
+
+- **La semaine de chacun** : un tableau technicien × jour. Case colorée =
+  travaille (heures et nombre de RDV), hachurée = repos, pointillés orange =
+  congé ou absence (avec le motif). Flèches pour changer de semaine.
+- **Une carte par technicien** : ce qu'il fait maintenant (en route, en cours,
+  à l'atelier, journée terminée…), compétences, zones, RDV du jour, remplissage
+  de la semaine, prochain congé. Les oublis sont signalés en orange (aucune
+  compétence, aucune zone, pas d'accès à l'application terrain).
+
+### Fiche technicien
+
+Un seul bouton **Enregistrer** pour tout :
+
+- **Horaires habituels** : un jour coché = un jour travaillé, avec ses heures ;
+  « + pause » coupe la journée en deux plages ; « Copier lundi » recopie les
+  horaires du lundi sur les autres jours travaillés. Un choix indique s'il
+  travaille sur la route ou à l'atelier.
+- **Coordonnées**, **point de départ** (code postal : les coordonnées GPS sont
+  cherchées automatiquement pour le calcul des trajets), RDV maximum par jour.
+- **Ce qu'il sait faire** (compétences) et **où il intervient** (zones).
+- **Application terrain** : compte de connexion, et la case *Actif* pour le
+  retirer du planning sans perdre son historique.
+
+**Congés et absences** s'ajoutent à part, en jours entiers (du … au …
+inclus). Si des rendez-vous sont déjà planifiés pendant le congé, un message
+orange le signale avec un lien vers ses prestations, pour les confier à
+quelqu'un d'autre.
+
+## Zones d'intervention (`/admin/zones`)
+
+- **Une carte par zone** : nombre de codes postaux, déplacement (offert,
+  supplément, non desservie), techniciens. Un avertissement orange signale une
+  zone sans code postal, sans technicien ou avec un seul technicien.
+- **Tester un code postal** : montre ce que verra un client qui le tape
+  (desservi ou non, supplément, techniciens qui peuvent y aller).
+- **Fiche zone** : nom, codes postaux (une plage comme `4000-4999` ajoute tous
+  les codes postaux belges connus entre les deux), déplacement en un choix,
+  techniciens. Les remises ou pourcentages déjà en place sont gardés.
+
 ## Ateliers (`/admin/ateliers`)
 
-Adresse, postes de travail, fermetures exceptionnelles.
+Adresse, heures d'ouverture, postes de travail (autant d'objets traités en même
+temps) et **fermetures exceptionnelles** en jours entiers. Une fermeture bloque
+désormais vraiment les dépôts et reprises sur tous les postes ces jours-là
+(elle était enregistrée, mais le moteur de créneaux l'ignorait).
+
+## Compétences (`/admin/competences`)
+
+Un service qui demande une compétence n'est confié qu'aux techniciens qui l'ont.
+Chaque compétence affiche combien de techniciens et de services l'utilisent ;
+une compétence demandée par un service mais que personne n'a est signalée.
 
 ## Formulaire (`/admin/formulaire`)
 

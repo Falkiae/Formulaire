@@ -196,6 +196,16 @@ final class AvailabilityRepository
         );
         $now = Clock::nowUtc()->format('Y-m-d H:i:s');
         $contexts = [];
+        // Fermetures exceptionnelles de l'atelier : tous ses postes sont pris.
+        $closures = $this->db->select(
+            'SELECT starts_at, ends_at FROM location_closures
+              WHERE location_id = :loc AND ends_at > :f AND starts_at < :t',
+            [
+                'loc' => $locationId,
+                'f' => $from->modify('-1 day')->format('Y-m-d H:i:s'),
+                't' => $to->modify('+2 days')->format('Y-m-d H:i:s'),
+            ],
+        );
 
         foreach ($bays as $bay) {
             $bayId = (int) $bay['id'];
@@ -237,6 +247,14 @@ final class AvailabilityRepository
                         new \DateTimeImmutable((string) $hold['starts_at'], new \DateTimeZone('UTC')),
                         new \DateTimeImmutable((string) $hold['ends_at'], new \DateTimeZone('UTC')),
                     );
+                }
+
+                foreach ($closures as $cl) {
+                    $cs = new \DateTimeImmutable((string) $cl['starts_at'], new \DateTimeZone('UTC'));
+                    $ce = new \DateTimeImmutable((string) $cl['ends_at'], new \DateTimeZone('UTC'));
+                    if ($ce > $dayStart && $cs < $dayEnd) {
+                        $intervals[] = new Interval(max($cs, $dayStart), min($ce, $dayEnd));
+                    }
                 }
 
                 if ($intervals !== []) {

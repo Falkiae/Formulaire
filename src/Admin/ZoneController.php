@@ -29,12 +29,18 @@ final class ZoneController
     }
 
     /**
-     * GET /admin/zones — liste.
+     * GET /admin/zones — une carte par zone, et le test d'un code postal.
      */
     public function index(Request $request): Response
     {
+        $test = preg_replace('/\D/', '', $request->string('cp')) ?? '';
+        $test = strlen($test) === 4 ? $test : '';
+
         return $this->view->render('admin/zones/index', [
-            'zones' => $this->zones->all(),
+            'zones' => $this->zones->overview(),
+            'test' => $test,
+            'test_zones' => $test !== '' ? $this->zones->zonesForPostal($test) : [],
+            'test_place' => $test !== '' ? ($this->zones->withLocalities([$test])[0]['name'] ?? null) : null,
             'flash' => $this->session->pullFlash('zone_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
@@ -59,8 +65,14 @@ final class ZoneController
             return Response::redirect('/admin/zones/nouvelle');
         }
 
-        $id = $this->zones->create($this->fromRequest($request));
-        $this->zones->syncPostalCodes($id, $this->splitPostalCodes($request->string('postal_codes')));
+        $error = $this->validateTravel($request);
+        if ($error !== null) {
+            $this->session->flash('zone_error', $error);
+
+            return Response::redirect('/admin/zones/nouvelle');
+        }
+        $id = $this->zones->create($this->fromRequest($request, null));
+        $this->saveRelations($id, $request);
 
         $this->session->flash('zone_ok', 'Zone créée.');
 
@@ -85,8 +97,14 @@ final class ZoneController
         $zone = $this->requireZone($request);
         $id = (int) $zone['id'];
 
-        $this->zones->update($id, $this->fromRequest($request));
-        $this->zones->syncPostalCodes($id, $this->splitPostalCodes($request->string('postal_codes')));
+        $error = $request->string('name') === '' ? 'Le nom de la zone est obligatoire.' : $this->validateTravel($request);
+        if ($error !== null) {
+            $this->session->flash('zone_error', $error);
+
+            return Response::redirect('/admin/zones/' . $id);
+        }
+        $this->zones->update($id, $this->fromRequest($request, $zone));
+        $this->saveRelations($id, $request);
 
         $this->session->flash('zone_ok', 'Zone enregistrée.');
 
@@ -171,15 +189,42 @@ final class ZoneController
     }
 
     /**
+     * @param array<string, mixed>|null $current
      * @return array<string, mixed>
      */
-    private function fromRequest(Request $request): array
+    private function fromRequest(Request $request, ?array $current): array
     {
         return [
             'name' => $request->string('name'),
-            'priority' => $request->int('priority', 100),
-            'is_active' => $request->bool('is_active'),
+            'priority' => $request->has('priority') ? $request->int('priority', 100) : (int) ($current['priority'] ?? 100),
+            'is_active' => $current === null ? true : $request->bool('is_active'),
         ];
+    }
+
+    private function validateTravel(Request $request): ?string
+    {
+        if ($request->string('travel') === 'surcharge') {
+            $amount = str_replace(',', '.', $request->string('travel_amount'));
+            if (!is_numeric($amount) || (float) $amount <= 0) {
+                return 'Indiquez le montant du supplément de déplacement (par exemple 15).';
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Codes postaux, règle de déplacement et techniciens.
+     */
+    private function saveRelations(int $id, Request $request): void
+    {
+        $this->zones->syncPostalCodes($id, $this->splitPostalCodes($request->string('postal_codes')));
+        $travel = $request->string('travel');
+        if (in_array($travel, ['free', 'surcharge', 'refuse'], true)) {
+            $amount = (int) round((float) str_replace(',', '.', $request->string('travel_amount')) * 100);
+            $this->zones->setTravelRule($id, $travel, $amount);
+        }
+        $this->zones->syncTechnicians($id, array_map('intval', $request->array('technicians')));
     }
 
     /**
@@ -189,9 +234,26 @@ final class ZoneController
      */
     private function splitPostalCodes(string $raw): array
     {
-        $parts = preg_split('/[\r\n,]+/', $raw) ?: [];
+        $parts = preg_split('/[\r\n,;]+/', $raw) ?: [];
+        $out = [];
+        foreach ($parts as $part) {
+            $part = trim($part);
+            if ($part === '') {
+                continue;
+            }
+            // Plage « 4000-4999 » : tous les codes postaux connus entre les deux.
+            if (preg_match('/^(\d{4})\s*[-–à]+\s*(\d{4})$/u', $part, $m) === 1 && $m[1] <= $m[2]) {
+                $known = $this->zones->knownPostalCodesBetween($m[1], $m[2]);
+                if ($known === []) {
+                    $known = array_map('strval', range((int) $m[1], (int) $m[2]));
+                }
+                array_push($out, ...$known);
+                continue;
+            }
+            $out[] = $part;
+        }
 
-        return array_values(array_filter(array_map('trim', $parts), static fn (string $c): bool => $c !== ''));
+        return array_values(array_unique($out));
     }
 
     /**
@@ -221,6 +283,7 @@ final class ZoneController
             'csrf' => $this->csrf->field(),
             'zone' => $zone,
             'postal_codes' => $zoneId > 0 ? $this->zones->postalCodesFor($zoneId) : [],
+            'postal_preview' => $zoneId > 0 ? $this->zones->withLocalities(array_slice($this->zones->postalCodesFor($zoneId), 0, 12)) : [],
             'modifiers' => $zoneId > 0 ? $this->zones->modifiersFor($zoneId) : [],
             'technicians' => $this->zones->activeTechnicians(),
             'zone_technician_ids' => $zoneId > 0 ? $this->zones->technicianIdsFor($zoneId) : [],

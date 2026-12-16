@@ -249,6 +249,37 @@ final class TechnicianRepository
         });
     }
 
+    /**
+     * Compétences avec le nombre de techniciens et de services qui les utilisent.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function skillsWithUsage(): array
+    {
+        return $this->db->select(
+            'SELECT s.*,
+                    (SELECT COUNT(*) FROM technician_skills ts JOIN technicians t ON t.id = ts.technician_id AND t.is_active = 1 WHERE ts.skill_id = s.id) AS tech_count,
+                    (SELECT COUNT(*) FROM service_skills ss WHERE ss.skill_id = s.id) AS service_count
+               FROM skills s ORDER BY s.label',
+        );
+    }
+
+    /**
+     * Code technique tiré du nom (« Canapé cuir » → canape_cuir), unique.
+     */
+    public function uniqueSkillCode(string $label): string
+    {
+        $ascii = iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $label);
+        $base = trim((string) preg_replace('/[^a-z0-9]+/', '_', strtolower($ascii !== false ? $ascii : $label)), '_');
+        $base = $base !== '' ? substr($base, 0, 40) : 'competence';
+        $code = $base;
+        for ($i = 2; (int) $this->db->scalar('SELECT COUNT(*) FROM skills WHERE code = :c', ['c' => $code]) > 0; $i++) {
+            $code = $base . '_' . $i;
+        }
+
+        return $code;
+    }
+
     public function createSkill(string $code, string $label): void
     {
         $this->db->run(
@@ -319,6 +350,34 @@ final class TechnicianRepository
             'valid_from' => ($data['valid_from'] ?? '') !== '' ? $data['valid_from'] : null,
             'valid_until' => ($data['valid_until'] ?? '') !== '' ? $data['valid_until'] : null,
         ]);
+    }
+
+    /**
+     * Remplace les horaires habituels (plages sans date de validité) par la
+     * semaine type saisie. Les plages temporaires (avec dates) sont gardées.
+     *
+     * @param array<int, list<array{0:string,1:string}>> $days weekday (0 = dimanche) => plages [début, fin]
+     */
+    public function replaceWeeklySchedule(int $technicianId, array $days, ?int $locationId): void
+    {
+        $this->db->transaction(function (Database $db) use ($technicianId, $days, $locationId): void {
+            $db->run(
+                'DELETE FROM technician_availability
+                  WHERE technician_id = :t AND valid_from IS NULL AND valid_until IS NULL',
+                ['t' => $technicianId],
+            );
+            foreach ($days as $weekday => $ranges) {
+                foreach ($ranges as [$start, $end]) {
+                    $db->insert('technician_availability', [
+                        'technician_id' => $technicianId,
+                        'weekday' => (int) $weekday,
+                        'start_time' => $start,
+                        'end_time' => $end,
+                        'location_id' => $locationId !== null && $locationId > 0 ? $locationId : null,
+                    ]);
+                }
+            }
+        });
     }
 
     public function deleteAvailability(int $id, int $technicianId): void
@@ -410,6 +469,23 @@ final class TechnicianRepository
     }
 
     // --- Ressources annexes ----------------------------------------------------
+
+    /**
+     * Nom de la localité principale d'un code postal (adresses BeST), si connue.
+     */
+    public function localityName(string $postal): ?string
+    {
+        try {
+            $name = $this->db->scalar(
+                'SELECT name FROM geo_localities WHERE postal_code = :p ORDER BY address_count DESC LIMIT 1',
+                ['p' => $postal],
+            );
+        } catch (\Throwable) {
+            return null; // table BeST pas encore importée
+        }
+
+        return is_string($name) && $name !== '' ? $name : null;
+    }
 
     /**
      * Ateliers actifs (pour rattacher une disponibilité à un atelier).

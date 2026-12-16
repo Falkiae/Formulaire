@@ -217,4 +217,130 @@ final class ZoneRepository
             "SELECT id, first_name, last_name FROM technicians WHERE is_active = 1 ORDER BY last_name, first_name",
         );
     }
+
+    // --- Vue d'ensemble (page Zones) --------------------------------------------
+
+    /**
+     * Zones avec leurs règles, leurs techniciens et un aperçu des codes postaux
+     * (avec le nom de la localité quand les adresses BeST sont importées).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function overview(): array
+    {
+        $zones = $this->all();
+        foreach ($zones as &$z) {
+            $id = (int) $z['id'];
+            $z['modifiers'] = $this->modifiersFor($id);
+            $z['technicians'] = $this->db->select(
+                'SELECT t.id, t.first_name, t.last_name FROM technician_zones tz
+                   JOIN technicians t ON t.id = tz.technician_id AND t.is_active = 1
+                  WHERE tz.zone_id = :z ORDER BY t.first_name',
+                ['z' => $id],
+            );
+            $codes = array_slice($this->postalCodesFor($id), 0, 5);
+            $z['preview'] = $this->withLocalities($codes);
+        }
+
+        return $zones;
+    }
+
+    /**
+     * @param list<string> $codes
+     * @return list<array{code:string, name:?string}>
+     */
+    public function withLocalities(array $codes): array
+    {
+        $names = [];
+        if ($codes !== []) {
+            try {
+                $in = implode(',', array_map(static fn (int $k): string => ':c' . $k, array_keys($codes)));
+                $params = [];
+                foreach ($codes as $k => $c) {
+                    $params['c' . $k] = $c;
+                }
+                foreach ($this->db->select(
+                    "SELECT postal_code, name FROM geo_localities WHERE postal_code IN ($in) ORDER BY address_count DESC",
+                    $params,
+                ) as $r) {
+                    $names[(string) $r['postal_code']] ??= (string) $r['name'];
+                }
+            } catch (\Throwable) {
+                // Adresses BeST pas importées : codes seuls.
+            }
+        }
+
+        return array_map(static fn (string $c): array => ['code' => $c, 'name' => $names[$c] ?? null], $codes);
+    }
+
+    /**
+     * Codes postaux connus (adresses BeST) entre deux bornes, pour saisir une
+     * plage « 4000-4999 » d'un coup. Liste vide si les adresses ne sont pas importées.
+     *
+     * @return list<string>
+     */
+    public function knownPostalCodesBetween(string $from, string $to): array
+    {
+        try {
+            $rows = $this->db->select(
+                'SELECT DISTINCT postal_code FROM geo_localities WHERE postal_code BETWEEN :a AND :b ORDER BY postal_code',
+                ['a' => $from, 'b' => $to],
+            );
+        } catch (\Throwable) {
+            return [];
+        }
+
+        return array_map(static fn (array $r): string => (string) $r['postal_code'], $rows);
+    }
+
+    /**
+     * Zones actives qui contiennent un code postal, avec leurs règles et
+     * techniciens : répond à « que se passe-t-il pour un client de 4600 ? ».
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function zonesForPostal(string $postal): array
+    {
+        $zones = $this->db->select(
+            'SELECT z.* FROM service_zones z
+               JOIN zone_postal_codes zp ON zp.zone_id = z.id AND zp.postal_code = :p
+              WHERE z.is_active = 1 ORDER BY z.priority, z.name',
+            ['p' => $postal],
+        );
+        foreach ($zones as &$z) {
+            $z['modifiers'] = $this->modifiersFor((int) $z['id']);
+            $z['technicians'] = $this->db->select(
+                'SELECT t.first_name, t.last_name FROM technician_zones tz
+                   JOIN technicians t ON t.id = tz.technician_id AND t.is_active = 1
+                  WHERE tz.zone_id = :z ORDER BY t.first_name',
+                ['z' => (int) $z['id']],
+            );
+        }
+
+        return $zones;
+    }
+
+    /**
+     * Règle de déplacement simple de la zone : offert, supplément fixe ou
+     * refus. Remplace les règles « supplément fixe » et « refus » existantes ;
+     * les remises et les pourcentages éventuels sont gardés tels quels.
+     */
+    public function setTravelRule(int $zoneId, string $rule, int $amountCents): void
+    {
+        $this->db->transaction(function (Database $db) use ($zoneId, $rule, $amountCents): void {
+            $db->run(
+                "DELETE FROM zone_pricing_modifiers
+                  WHERE zone_id = :z AND (modifier_type = 'refuse' OR (modifier_type = 'surcharge' AND calc_type = 'fixed'))",
+                ['z' => $zoneId],
+            );
+            if ($rule === 'refuse') {
+                $db->insert('zone_pricing_modifiers', ['zone_id' => $zoneId, 'modifier_type' => 'refuse', 'label' => 'Zone non desservie']);
+            } elseif ($rule === 'surcharge' && $amountCents > 0) {
+                $db->insert('zone_pricing_modifiers', [
+                    'zone_id' => $zoneId, 'modifier_type' => 'surcharge', 'calc_type' => 'fixed',
+                    'calc_value' => $amountCents, 'label' => 'Supplément déplacement',
+                ]);
+            }
+        });
+    }
 }

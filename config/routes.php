@@ -466,7 +466,10 @@ return static function (Router $router, Container $container): void {
         $c->get(Session::class),
         $c->get(Csrf::class),
         $c->get(TechnicianRepository::class),
+        $c->get(\Keepnew\Admin\TeamService::class),
+        $c->get(NominatimGeocoder::class),
     ));
+    $container->singleton(\Keepnew\Admin\TeamService::class, static fn (Container $c): \Keepnew\Admin\TeamService => new \Keepnew\Admin\TeamService($c->get(Database::class)));
     $container->singleton(NotificationController::class, static fn (Container $c): NotificationController => new NotificationController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -731,6 +734,7 @@ return static function (Router $router, Container $container): void {
             $r->get('/ateliers', [LocationController::class, 'index']);
             $r->post('/ateliers/{id}/poste', [LocationController::class, 'addBay'], [CsrfMiddleware::class]);
             $r->post('/ateliers/{id}/fermeture', [LocationController::class, 'addClosure'], [CsrfMiddleware::class]);
+            $r->post('/ateliers/{id}/fermeture/{closureId}/supprimer', [LocationController::class, 'deleteClosure'], [CsrfMiddleware::class]);
 
             // Clients — édition (lecture partagée plus bas)
             $r->get('/clients/nouveau', [CustomerController::class, 'createForm']);

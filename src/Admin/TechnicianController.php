@@ -10,6 +10,9 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Geo\NominatimGeocoder;
+use Keepnew\Support\Clock;
+use Keepnew\Support\DateFmt;
 use Keepnew\Technician\TechnicianRepository;
 
 /**
@@ -24,16 +27,28 @@ final class TechnicianController
         private readonly Session $session,
         private readonly Csrf $csrf,
         private readonly TechnicianRepository $techs,
+        private readonly TeamService $team,
+        private readonly ?NominatimGeocoder $geocoder = null,
     ) {
     }
 
     /**
-     * GET /admin/techniciens — liste.
+     * GET /admin/techniciens — l'équipe : semaine de chacun et cartes.
      */
     public function index(Request $request): Response
     {
+        $week = $request->string('semaine');
+        $today = Clock::toDisplay(Clock::nowUtc())->format('Y-m-d');
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $week) !== 1) {
+            $week = $today;
+        }
+        $monday = TeamService::mondayOf($week);
+
         return $this->view->render('admin/technicians/index', [
-            'technicians' => $this->techs->all(),
+            'overview' => $this->team->overview($monday),
+            'counts' => $this->team->counts(),
+            'monday' => $monday,
+            'today' => $today,
             'flash' => $this->session->pullFlash('tech_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
@@ -48,18 +63,21 @@ final class TechnicianController
     }
 
     /**
-     * POST /admin/techniciens — création.
+     * POST /admin/techniciens — création (fiche, horaires, compétences, zones).
      */
     public function create(Request $request): Response
     {
-        if ($request->string('first_name') === '' || $request->string('last_name') === '') {
-            $this->session->flash('tech_error', 'Prénom et nom sont requis.');
+        $error = $this->validate($request);
+        if ($error !== null) {
+            $this->session->flash('tech_error', $error);
 
             return Response::redirect('/admin/techniciens/nouveau');
         }
 
-        $id = $this->techs->create($this->fromRequest($request));
-        $this->session->flash('tech_ok', 'Technicien créé. Complétez ses compétences et disponibilités.');
+        $data = $this->fromRequest($request, null);
+        $id = $this->techs->create($data);
+        $this->saveRelations($id, $request);
+        $this->session->flash('tech_ok', 'Technicien ajouté. Il apparaît maintenant dans le planning.');
 
         return Response::redirect('/admin/techniciens/' . $id);
     }
@@ -75,15 +93,25 @@ final class TechnicianController
     }
 
     /**
-     * POST /admin/techniciens/{id} — mise à jour de la fiche.
+     * POST /admin/techniciens/{id} — enregistre toute la fiche d'un coup :
+     * coordonnées, horaires habituels, compétences et zones.
      */
     public function update(Request $request): Response
     {
         $tech = $this->requireTech($request);
-        $this->techs->update((int) $tech['id'], $this->fromRequest($request));
-        $this->session->flash('tech_ok', 'Fiche technicien enregistrée.');
+        $id = (int) $tech['id'];
+        $error = $this->validate($request);
+        if ($error !== null) {
+            $this->session->flash('tech_error', $error);
 
-        return Response::redirect('/admin/techniciens/' . (int) $tech['id']);
+            return Response::redirect('/admin/techniciens/' . $id);
+        }
+
+        $this->techs->update($id, $this->fromRequest($request, $tech));
+        $this->saveRelations($id, $request);
+        $this->session->flash('tech_ok', 'Fiche enregistrée.');
+
+        return Response::redirect('/admin/techniciens/' . $id);
     }
 
     /**
@@ -157,30 +185,40 @@ final class TechnicianController
     }
 
     /**
-     * POST /admin/techniciens/{id}/absence — ajoute un congé (saisi en heure belge).
+     * POST /admin/techniciens/{id}/absence — congé en jours entiers (du … au …
+     * inclus, heure belge). Prévient si des rendez-vous tombent dedans.
      */
     public function addTimeOff(Request $request): Response
     {
         $tech = $this->requireTech($request);
-        $start = $request->string('starts_at');
-        $end = $request->string('ends_at');
+        $id = (int) $tech['id'];
+        $from = $request->string('off_from');
+        $to = $request->string('off_to') !== '' ? $request->string('off_to') : $from;
+        $valid = static fn (string $d): bool => preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1;
 
-        if ($start === '' || $end === '' || $start >= $end) {
-            $this->session->flash('tech_ok', 'Absence invalide : la fin doit suivre le début.');
+        if (!$valid($from) || !$valid($to) || $to < $from) {
+            $this->session->flash('tech_error', 'Congé non enregistré : choisissez une date de début, puis une date de fin égale ou postérieure.');
 
-            return Response::redirect('/admin/techniciens/' . (int) $tech['id']);
+            return Response::redirect('/admin/techniciens/' . $id . '#conges');
         }
 
-        // Les inputs datetime-local sont au format "Y-m-dTH:i" — on remplace le T.
-        $this->techs->addTimeOff(
-            (int) $tech['id'],
-            str_replace('T', ' ', $start),
-            str_replace('T', ' ', $end),
-            $request->string('reason'),
-        );
-        $this->session->flash('tech_ok', 'Absence enregistrée.');
+        $endExclusive = (new \DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d');
+        $this->techs->addTimeOff($id, $from . ' 00:00:00', $endExclusive . ' 00:00:00', $request->string('reason'));
 
-        return Response::redirect('/admin/techniciens/' . (int) $tech['id']);
+        $conflicts = $this->team->jobsDuring(
+            $id,
+            Clock::fromDisplay($from . ' 00:00:00')->format('Y-m-d H:i:s'),
+            Clock::fromDisplay($endExclusive . ' 00:00:00')->format('Y-m-d H:i:s'),
+        );
+        $period = $from === $to ? 'le ' . DateFmt::long($from, false) : 'du ' . DateFmt::long($from, false) . ' au ' . DateFmt::long($to, false);
+        $this->session->flash('tech_ok', 'Congé enregistré ' . $period . '. Aucun rendez-vous ne lui sera proposé pendant ces dates.');
+        if ($conflicts > 0) {
+            $this->session->flash('tech_warn', $conflicts === 1
+                ? '1 rendez-vous est déjà planifié pendant ce congé : pensez à le confier à quelqu\'un d\'autre.'
+                : $conflicts . ' rendez-vous sont déjà planifiés pendant ce congé : pensez à les confier à quelqu\'un d\'autre.');
+        }
+
+        return Response::redirect('/admin/techniciens/' . $id . '#conges');
     }
 
     /**
@@ -190,9 +228,9 @@ final class TechnicianController
     {
         $tech = $this->requireTech($request);
         $this->techs->deleteTimeOff((int) $request->attribute('offId'), (int) $tech['id']);
-        $this->session->flash('tech_ok', 'Absence supprimée.');
+        $this->session->flash('tech_ok', 'Congé retiré.');
 
-        return Response::redirect('/admin/techniciens/' . (int) $tech['id']);
+        return Response::redirect('/admin/techniciens/' . (int) $tech['id'] . '#conges');
     }
 
     /**
@@ -217,7 +255,7 @@ final class TechnicianController
     {
         return $this->view->render('admin/skills', [
             'csrf' => $this->csrf->field(),
-            'skills' => $this->techs->allSkills(),
+            'skills' => $this->techs->skillsWithUsage(),
             'flash' => $this->session->pullFlash('skill_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
@@ -228,16 +266,16 @@ final class TechnicianController
      */
     public function createSkill(Request $request): Response
     {
-        $code = $request->string('code');
         $label = $request->string('label');
-        if ($code === '' || $label === '') {
-            $this->session->flash('skill_ok', 'Code et libellé requis.');
+        $code = $request->string('code') !== '' ? $request->string('code') : $this->techs->uniqueSkillCode($label);
+        if ($label === '') {
+            $this->session->flash('skill_ok', 'Indiquez le nom de la compétence.');
 
             return Response::redirect('/admin/competences');
         }
 
         $this->techs->createSkill($code, $label);
-        $this->session->flash('skill_ok', 'Compétence créée.');
+        $this->session->flash('skill_ok', 'Compétence « ' . $label . ' » ajoutée. Cochez-la sur les techniciens et les services concernés.');
 
         return Response::redirect('/admin/competences');
     }
@@ -247,9 +285,21 @@ final class TechnicianController
      */
     public function updateSkill(Request $request): Response
     {
+        $id = (int) $request->attribute('id');
+        $current = null;
+        foreach ($this->techs->allSkills() as $sk) {
+            if ((int) $sk['id'] === $id) {
+                $current = $sk;
+            }
+        }
+        if ($current === null || $request->string('label') === '') {
+            $this->session->flash('skill_ok', 'Le nom de la compétence ne peut pas être vide.');
+
+            return Response::redirect('/admin/competences');
+        }
         $this->techs->updateSkill(
-            (int) $request->attribute('id'),
-            $request->string('code'),
+            $id,
+            $request->string('code') !== '' ? $request->string('code') : (string) $current['code'],
             $request->string('label'),
         );
         $this->session->flash('skill_ok', 'Compétence enregistrée.');
@@ -289,21 +339,116 @@ final class TechnicianController
     }
 
     /**
+     * Contrôle toute la saisie avant d'écrire quoi que ce soit.
+     */
+    private function validate(Request $request): ?string
+    {
+        if ($request->string('first_name') === '' || $request->string('last_name') === '') {
+            return 'Le prénom et le nom sont obligatoires.';
+        }
+        $postal = $request->string('home_postal');
+        if ($postal !== '' && preg_match('/^\d{4}$/', $postal) !== 1) {
+            return 'Le code postal du point de départ doit compter 4 chiffres.';
+        }
+        $schedule = $this->scheduleFromRequest($request);
+        if (is_string($schedule)) {
+            return $schedule;
+        }
+
+        return null;
+    }
+
+    /**
+     * Semaine type saisie : jours cochés, une ou deux plages par jour.
+     *
+     * @return array<int, list<array{0:string,1:string}>>|string message d'erreur
+     */
+    private function scheduleFromRequest(Request $request): array|string
+    {
+        $names = [1 => 'lundi', 2 => 'mardi', 3 => 'mercredi', 4 => 'jeudi', 5 => 'vendredi', 6 => 'samedi', 0 => 'dimanche'];
+        $raw = $request->array('days');
+        $out = [];
+        foreach ($names as $weekday => $name) {
+            $day = $raw[$weekday] ?? null;
+            if (!is_array($day) || empty($day['on'])) {
+                continue;
+            }
+            $starts = array_values((array) ($day['start'] ?? []));
+            $ends = array_values((array) ($day['end'] ?? []));
+            $ranges = [];
+            foreach ($starts as $i => $start) {
+                $start = trim((string) $start);
+                $end = trim((string) ($ends[$i] ?? ''));
+                if ($start === '' && $end === '') {
+                    continue;
+                }
+                if (preg_match('/^\d{2}:\d{2}$/', $start) !== 1 || preg_match('/^\d{2}:\d{2}$/', $end) !== 1 || $start >= $end) {
+                    return "Horaires du {$name} : l'heure de fin doit suivre l'heure de début.";
+                }
+                $ranges[] = [$start, $end];
+            }
+            if ($ranges === []) {
+                return "Horaires du {$name} : indiquez ses heures, ou décochez le jour.";
+            }
+            usort($ranges, static fn (array $a, array $b): int => strcmp($a[0], $b[0]));
+            for ($i = 1, $n = count($ranges); $i < $n; $i++) {
+                if ($ranges[$i][0] < $ranges[$i - 1][1]) {
+                    return "Horaires du {$name} : les deux plages se chevauchent.";
+                }
+            }
+            $out[$weekday] = $ranges;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Horaires, compétences et zones (la fiche elle-même est déjà écrite).
+     */
+    private function saveRelations(int $id, Request $request): void
+    {
+        $schedule = $this->scheduleFromRequest($request);
+        if (is_array($schedule)) {
+            $this->techs->replaceWeeklySchedule($id, $schedule, $request->int('work_location') ?: null);
+        }
+        $this->techs->syncSkills($id, array_map('intval', $request->array('skills')));
+        $this->techs->syncZones($id, array_map('intval', $request->array('zones')));
+    }
+
+    /**
+     * @param array<string, mixed>|null $current
      * @return array<string, mixed>
      */
-    private function fromRequest(Request $request): array
+    private function fromRequest(Request $request, ?array $current): array
     {
+        $postal = $request->string('home_postal');
+        $lat = $request->string('home_lat');
+        $lng = $request->string('home_lng');
+        // Nouveau point de départ sans coordonnées saisies : on les cherche
+        // nous-mêmes (centre de la localité), pour le calcul des trajets.
+        $postalChanged = $current === null || (string) ($current['home_postal'] ?? '') !== $postal;
+        $coordsUntouched = $current !== null
+            && $lat === (string) ($current['home_lat'] ?? '') && $lng === (string) ($current['home_lng'] ?? '');
+        if ($postal !== '' && $postalChanged && ($lat === '' || $coordsUntouched) && $this->geocoder !== null) {
+            $city = (string) ($this->techs->localityName($postal) ?? '');
+            $point = $this->geocoder->geocode($city !== '' ? $city : $postal, '', $postal, $city);
+            if ($point !== null) {
+                $lat = (string) $point['lat'];
+                $lng = (string) $point['lng'];
+            }
+        }
+
         return [
             'user_id' => $request->int('user_id'),
             'first_name' => $request->string('first_name'),
             'last_name' => $request->string('last_name'),
             'phone' => $request->string('phone'),
             'email' => $request->string('email'),
-            'home_lat' => $request->string('home_lat'),
-            'home_lng' => $request->string('home_lng'),
-            'home_postal' => $request->string('home_postal'),
+            'home_lat' => $lat,
+            'home_lng' => $lng,
+            'home_postal' => $postal,
             'max_jobs_per_day' => $request->int('max_jobs_per_day', 6),
-            'is_active' => $request->bool('is_active'),
+            'is_active' => $current === null ? true : $request->bool('is_active'),
         ];
     }
 
@@ -313,6 +458,31 @@ final class TechnicianController
     private function renderForm(?array $tech): Response
     {
         $techId = $tech !== null ? (int) $tech['id'] : 0;
+        $availability = $techId > 0 ? $this->techs->availabilityFor($techId) : [];
+
+        // Semaine type : plages sans dates, regroupées par jour.
+        $weekly = [];
+        $temporary = [];
+        $locationVotes = [];
+        foreach ($availability as $a) {
+            if ($a['valid_from'] !== null || $a['valid_until'] !== null) {
+                $temporary[] = $a;
+                continue;
+            }
+            $weekly[(int) $a['weekday']][] = [substr((string) $a['start_time'], 0, 5), substr((string) $a['end_time'], 0, 5)];
+            $loc = (int) ($a['location_id'] ?? 0);
+            $locationVotes[$loc] = ($locationVotes[$loc] ?? 0) + 1;
+        }
+        if ($tech === null) {
+            foreach ([1, 2, 3, 4, 5] as $d) {
+                $weekly[$d] = [['08:00', '17:00']];
+            }
+        }
+        arsort($locationVotes);
+        $workLocation = (int) (array_key_first($locationVotes) ?? 0);
+
+        $now = Clock::nowUtc()->format('Y-m-d H:i:s');
+        $offs = $techId > 0 ? array_reverse($this->techs->timeOffFor($techId)) : [];
 
         return $this->view->render('admin/technicians/edit', [
             'csrf' => $this->csrf->field(),
@@ -321,11 +491,17 @@ final class TechnicianController
             'tech_skill_ids' => $techId > 0 ? $this->techs->skillIdsFor($techId) : [],
             'zones' => $this->techs->activeZones(),
             'tech_zone_ids' => $techId > 0 ? $this->techs->zoneIdsFor($techId) : [],
-            'availability' => $techId > 0 ? $this->techs->availabilityFor($techId) : [],
-            'time_off' => $techId > 0 ? $this->techs->timeOffFor($techId) : [],
+            'weekly' => $weekly,
+            'temporary' => $temporary,
+            'work_location' => $workLocation,
+            'mixed_locations' => count($locationVotes) > 1,
+            'time_off' => array_values(array_filter($offs, static fn (array $o): bool => (string) $o['ends_at'] > $now)),
+            'past_time_off' => array_values(array_reverse(array_filter($offs, static fn (array $o): bool => (string) $o['ends_at'] <= $now))),
             'locations' => $this->techs->activeLocations(),
             'linkable_users' => $this->techs->linkableUsers($techId > 0 ? $techId : null),
+            'locality' => $tech !== null && (string) ($tech['home_postal'] ?? '') !== '' ? $this->techs->localityName((string) $tech['home_postal']) : null,
             'error' => $this->session->pullFlash('tech_error'),
+            'warn' => $this->session->pullFlash('tech_warn'),
             'flash' => $this->session->pullFlash('tech_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
