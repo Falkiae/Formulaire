@@ -102,6 +102,7 @@ final class NotificationController
             'variables' => self::VARIABLES,
             'cart_variables' => self::CART_VARIABLES,
             'flash' => $this->session->pullFlash('notif_ok'),
+            'open' => $request->int('ouvert'),
             'user_name' => $this->session->get('user_name'),
         ]);
     }
@@ -144,9 +145,11 @@ final class NotificationController
             );
         }
 
-        $this->session->flash('notif_ok', 'Notification enregistrée.');
+        $label = (string) $this->db->scalar('SELECT label FROM notification_events WHERE id = :id', ['id' => $eventId]);
+        $this->session->flash('notif_ok', '« ' . $label . ' » enregistré.');
 
-        return Response::redirect('/admin/notifications');
+        // Revient sur le message modifié, ouvert.
+        return Response::redirect('/admin/notifications?ouvert=' . $eventId . '#ev-' . $eventId);
     }
 
     /**
