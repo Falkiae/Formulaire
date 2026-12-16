@@ -1,29 +1,57 @@
 <?php
 /**
- * Vue : calendrier mensuel des prestations (lecture + filtres).
+ * Vue : planning du mois. Chaque jour montre son nombre de rendez-vous et
+ * sa charge (temps réservé / temps de travail prévu) ; un clic ouvre le jour.
+ *
  * @var array<string,mixed> $data
  * @var callable $e
  */
 $qs = $data['filter_qs'];
 $data['base_path'] = '/admin/calendrier';
-$initials = static fn (string $first, string $last): string =>
-    mb_strtoupper(mb_substr($first, 0, 1) . mb_substr($last, 0, 1));
-$avatarColor = static fn (int $techId): string =>
-    ['#EFC6CB', '#E5E9FB', '#E4EFE7', '#F6EDD8', '#DDE3EF', '#E4AEB7'][$techId % 6];
-$techById = [];
-foreach ($data['technicians'] as $t) {
-    $techById[(int) $t['id']] = $t;
+$initials = static fn (string $first, string $last): string => \Keepnew\Support\TechColor::initials($first, $last);
+$avatarColor = static fn (int $techId): string => \Keepnew\Support\TechColor::of($techId)['bg'];
+
+$dur = static function (int $min): string {
+    $h = intdiv($min, 60);
+    $m = $min % 60;
+
+    return $h > 0 ? ($m > 0 ? $h . ' h ' . str_pad((string) $m, 2, '0', STR_PAD_LEFT) : $h . ' h') : $m . ' min';
+};
+$link = static function (array $over) use ($data): string {
+    $p = array_filter([
+        'date' => $data['current'],
+        'mode' => $data['filters']['mode'] ?: null,
+        'tech' => $data['filters']['technician_id'] ?: null,
+        'zone_id' => $data['filters']['zone_id'] ?: null,
+        'location_id' => $data['filters']['location_id'] ?: null,
+    ], static fn ($v): bool => $v !== null && $v !== '' && $v !== 0);
+
+    return '/admin/calendrier?' . http_build_query(array_merge($p, $over));
+};
+$activeFilters = ($data['filters']['mode'] !== '' ? 1 : 0)
+    + ((int) $data['filters']['technician_id'] > 0 ? 1 : 0)
+    + ((int) $data['filters']['zone_id'] > 0 || (int) $data['filters']['location_id'] > 0 ? 1 : 0);
+
+$monthJobs = 0;
+$monthMin = 0;
+foreach ($data['weeks'] as $week) {
+    foreach ($week as $cell) {
+        if ($cell['in_month']) {
+            $monthJobs += $cell['count'];
+            $monthMin += $cell['booked_min'];
+        }
+    }
 }
+$dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
 ?>
 <!doctype html>
 <html lang="fr">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Calendrier — Keepnew</title>
+    <title>Planning du mois — Keepnew</title>
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="/assets/admin.css">
-    <link rel="stylesheet" href="/assets/vendor/leaflet/leaflet.css">
 </head>
 <body>
     <?php
@@ -34,49 +62,81 @@ foreach ($data['technicians'] as $t) {
     include dirname(__DIR__) . '/_nav.php';
     ?>
 
-    <main class="kn-wrap" style="max-width:100%;">
-        <div class="kn-daynav">
-            <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/calendrier?date=<?= $e($data['prev']) . $qs ?>">← Mois précédent</a>
-            <h1 style="margin:0;font-size:var(--kn-fs-2);text-transform:capitalize;"><?= $e($data['label']) ?></h1>
-            <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/calendrier?date=<?= $e($data['next']) . $qs ?>">Mois suivant →</a>
-        </div>
-
-        <div class="kn-cal-layout">
-            <?php include __DIR__ . '/_sidebar.php'; ?>
-
-            <div class="kn-cal-main">
-                <div class="kn-cal-grid">
-                    <?php foreach ($data['day_labels'] as $dl): ?>
-                        <div class="kn-cal-head"><?= $e($dl) ?></div>
-                    <?php endforeach; ?>
-
-                    <?php foreach ($data['weeks'] as $week): ?>
-                        <?php foreach ($week as $cell): ?>
-                            <div class="kn-cal-cell<?= $cell['in_month'] ? '' : ' is-out' ?><?= $cell['is_today'] ? ' is-today' : '' ?>">
-                                <div class="kn-cal-daynum">
-                                    <a href="/admin/calendrier/semaine?date=<?= $e($cell['date']) . $qs ?>"><?= $cell['day'] ?></a>
-                                </div>
-                                <?php foreach ($cell['jobs'] as $j): ?>
-                                    <?php $tech = $techById[(int) $j['technician_id']] ?? null; ?>
-                                    <a class="kn-cal-pill kn-pill-<?= $e($j['mode']) ?>" href="/admin/job/<?= (int) $j['id'] ?>"
-                                       title="<?= $e($j['start_local'] . ' · ' . $j['customer'] . ' · ' . $j['services']) ?>">
-                                        <?php if ($tech): ?>
-                                            <span class="kn-avatar" style="background:<?= $avatarColor((int) $j['technician_id']) ?>"><?= $e($initials($tech['first_name'], $tech['last_name'])) ?></span>
-                                        <?php endif; ?>
-                                        <span class="kn-cal-pill-body">
-                                            <span class="kn-cal-time"><?= $e($j['start_local'] ?? '') ?></span> <?= $e($j['customer']) ?>
-                                        </span>
-                                    </a>
-                                <?php endforeach; ?>
-                            </div>
-                        <?php endforeach; ?>
-                    <?php endforeach; ?>
-                </div>
+    <main class="kn-wrap kn-plan-wrap">
+        <header class="kn-plan-head">
+            <div class="kn-plan-nav">
+                <a class="kn-plan-iconbtn" href="<?= $e($link(['date' => $data['prev']])) ?>" aria-label="Mois précédent" title="Mois précédent">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+                </a>
+                <a class="kn-plan-btn<?= $data['current'] === $data['this_month'] ? ' is-current' : '' ?>" href="<?= $e($link(['date' => $data['this_month']])) ?>">Ce mois-ci</a>
+                <a class="kn-plan-iconbtn" href="<?= $e($link(['date' => $data['next']])) ?>" aria-label="Mois suivant" title="Mois suivant">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                </a>
             </div>
+            <h1><?= $e($data['label']) ?></h1>
+            <span class="kn-plan-sum"><?= $monthJobs ?> rendez-vous · <?= $e($dur($monthMin)) ?></span>
+            <div class="kn-plan-tools">
+                <button type="button" class="kn-plan-btn" data-kn-toggle="kn-plan-filters" aria-expanded="<?= $activeFilters > 0 ? 'true' : 'false' ?>" aria-controls="kn-plan-filters">
+                    Filtrer<?= $activeFilters > 0 ? ' <span class="kn-plan-count">' . $activeFilters . '</span>' : '' ?>
+                </button>
+            </div>
+        </header>
+
+        <div class="kn-plan-filters" id="kn-plan-filters"<?= $activeFilters > 0 ? '' : ' hidden' ?>>
+            <?php include __DIR__ . '/_sidebar.php'; ?>
         </div>
+
+        <section class="kn-month" aria-label="<?= $e($data['label']) ?>">
+            <div class="kn-month-head" aria-hidden="true">
+                <?php foreach ($data['day_labels'] as $dl): ?>
+                    <span><?= $e($dl) ?></span>
+                <?php endforeach; ?>
+            </div>
+            <div class="kn-month-grid">
+                <?php foreach ($data['weeks'] as $week): ?>
+                    <?php foreach ($week as $i => $cell): ?>
+                        <?php
+                        if (!$cell['in_month']) {
+                            echo '<span class="kn-month-cell is-out" aria-hidden="true"><span class="kn-month-num">' . (int) $cell['day'] . '</span></span>';
+                            continue;
+                        }
+                        $cap = (int) $cell['capacity_min'];
+                        $booked = (int) $cell['booked_min'];
+                        $closed = $cap === 0 && $cell['count'] === 0;
+                        $pct = $cap > 0 ? (int) min(100, round($booked / $cap * 100)) : ($booked > 0 ? 100 : 0);
+                        $full = !$closed && !$cell['is_past'] && $pct >= 90;
+                        $free = max(0, $cap - $booked);
+                        $state = match (true) {
+                            $closed => 'Fermé',
+                            $cell['is_past'] => 'Passé',
+                            $full => 'Presque complet',
+                            $cap > 0 => $dur($free) . ' libres',
+                            default => '',
+                        };
+                        $aria = $dayNames[$i] . ' ' . $cell['day'] . ' : ' . ($closed ? 'fermé' : $cell['count'] . ' rendez-vous' . ($state !== '' && !$cell['is_past'] ? ', ' . mb_strtolower($state) : ''));
+                        ?>
+                        <a class="kn-month-cell<?= $cell['is_today'] ? ' is-today' : '' ?><?= $cell['is_past'] ? ' is-past' : '' ?><?= $closed ? ' is-closed' : '' ?><?= $full ? ' is-full' : '' ?>"
+                           href="/admin/dispatch?date=<?= $e($cell['date']) . $qs ?>" aria-label="<?= $e($aria) ?>">
+                            <span class="kn-month-top">
+                                <span class="kn-month-num"><?= (int) $cell['day'] ?></span>
+                                <?php if ($cell['count'] > 0): ?><span class="kn-month-count"><?= (int) $cell['count'] ?> RDV</span><?php endif; ?>
+                            </span>
+                            <?php if (!$closed): ?>
+                                <span class="kn-plan-bar" aria-hidden="true"><span style="width: <?= $pct ?>%"<?= $full ? ' class="is-full"' : '' ?>></span></span>
+                            <?php endif; ?>
+                            <span class="kn-month-state"><?= $e($state) ?></span>
+                        </a>
+                    <?php endforeach; ?>
+                <?php endforeach; ?>
+            </div>
+            <p class="kn-month-legend">
+                <span><span class="kn-plan-bar" aria-hidden="true"><span style="width: 45%"></span></span> Temps réservé sur le temps de travail prévu</span>
+                <span><span class="kn-plan-bar" aria-hidden="true"><span class="is-full" style="width: 92%"></span></span> Presque complet (90 % ou plus)</span>
+                <span>Cliquez sur un jour pour l'ouvrir.</span>
+            </p>
+        </section>
     </main>
-    <script src="/assets/vendor/leaflet/leaflet.js"></script>
-    <script src="/assets/admin-job-panel.js"></script>
-    <script src="/assets/admin-reschedule.js"></script>
+
+    <script src="/assets/admin-planning.js"></script>
 </body>
 </html>

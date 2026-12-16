@@ -1,62 +1,149 @@
 <?php
 /**
- * Vue : planning du jour (liste de RDV + carte), avec la même sidebar de
- * filtres territoire/technicien que le calendrier Semaine/Mois.
+ * Vue : planning du jour — une colonne par technicien sur une grille horaire,
+ * la liste « À placer » à côté. Glisser une carte sur une colonne la place
+ * (admin-planning.js). Sur téléphone, la même journée en liste.
+ *
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Support\DateFmt;
+use Keepnew\Support\TechColor;
+
 $qs = $data['filter_qs'];
 $data['base_path'] = '/admin/dispatch';
 $data['current'] = $data['date'];
-$initials = static fn (string $first, string $last): string =>
-    mb_strtoupper(mb_substr($first, 0, 1) . mb_substr($last, 0, 1));
-$avatarColor = static fn (int $techId): string =>
-    ['#EFC6CB', '#E5E9FB', '#E4EFE7', '#F6EDD8', '#DDE3EF', '#E4AEB7'][$techId % 6];
+// Requis par calendar/_sidebar.php (filtres).
+$initials = static fn (string $first, string $last): string => TechColor::initials($first, $last);
+$avatarColor = static fn (int $techId): string => TechColor::of($techId)['bg'];
 
-$durationLabel = static function (?int $min): string {
-    if ($min === null || $min <= 0) {
+$hm = static fn (?string $t): int => $t === null ? 0 : ((int) substr($t, 0, 2)) * 60 + (int) substr($t, 3, 2);
+$dur = static function (int $min): string {
+    if ($min <= 0) {
         return '—';
     }
     $h = intdiv($min, 60);
     $m = $min % 60;
-    return $h > 0 ? ($m > 0 ? "{$h}h{$m}" : "{$h}h") : "{$m}min";
-};
-$euro = static fn (int $cents): string => number_format($cents / 100, 2, ',', ' ') . ' €';
 
-$jobCard = static function (array $j) use ($e, $durationLabel): string {
-    $badge = $j['mode'] === 'onsite' ? 'kn-badge-onsite' : 'kn-badge-workshop';
-    $time = $j['start_local'] !== null
-        ? $e($j['start_local'] . '–' . ($j['end_local'] ?? '')) . ' · ' . $e($durationLabel($j['duration_min']))
-        : 'Non planifié';
-    return '<a class="kn-schedule-card" href="/admin/job/' . (int) $j['id'] . '">'
-        . '<div class="kn-schedule-card-head">'
-        . '<span class="kn-schedule-ref">RDV n° ' . (int) $j['id'] . '</span>'
-        . '<span class="kn-badge kn-badge-' . $e($j['status_variant']) . '">' . $e($j['status_label']) . '</span>'
-        . '</div>'
-        . '<div class="kn-schedule-time">' . $time . '</div>'
-        . '<div><strong>' . $e($j['customer']) . '</strong> <span class="kn-badge ' . $badge . '" style="margin-left:4px;">' . ($j['mode'] === 'onsite' ? 'Domicile' : 'Atelier') . '</span></div>'
-        . '<div class="kn-muted" style="font-size:.85rem;margin-top:4px;">' . $e($j['services']) . '</div>'
-        . '<div class="kn-muted" style="font-size:.85rem;">' . $e($j['address']) . '</div>'
-        . '</a>';
+    return $h > 0 ? ($m > 0 ? $h . ' h ' . str_pad((string) $m, 2, '0', STR_PAD_LEFT) : $h . ' h') : $m . ' min';
+};
+$euro = static fn (int $cents): string => number_format($cents / 100, 0, ',', ' ') . ' €';
+$hour = static fn (int $min): string => intdiv($min, 60) . ':' . str_pad((string) ($min % 60), 2, '0', STR_PAD_LEFT);
+
+$isToday = $data['date'] === $data['today'];
+$jobs = $data['jobs'];
+$summary = $data['summary'];
+
+// --- Colonnes : techniciens actifs (ou celui du filtre), puis « Sans
+// technicien » si un rendez-vous planifié n'a personne.
+$techFilter = (int) $data['filters']['technician_id'];
+$columns = [];
+foreach ($data['technicians'] as $t) {
+    if ($techFilter > 0 && (int) $t['id'] !== $techFilter) {
+        continue;
+    }
+    $columns[(int) $t['id']] = [
+        'id' => (int) $t['id'],
+        'name' => TechColor::shortName($t['first_name'], $t['last_name']),
+        'initials' => TechColor::initials($t['first_name'], $t['last_name']),
+        'tint' => TechColor::of((int) $t['id']),
+        'jobs' => [],
+    ];
+}
+foreach ($jobs as $j) {
+    $tid = (int) ($j['technician_id'] ?? 0);
+    if (!isset($columns[$tid])) {
+        if ($tid > 0) {
+            continue; // technicien inactif ou hors filtre
+        }
+        $columns[0] ??= ['id' => 0, 'name' => 'Sans technicien', 'initials' => '?', 'tint' => TechColor::of(null), 'jobs' => []];
+    }
+    $columns[$tid]['jobs'][] = $j;
+}
+if (isset($columns[0])) {
+    $none = $columns[0];
+    unset($columns[0]);
+    $columns[0] = $none;
+}
+
+// --- Plage horaire : 8 h – 18 h, élargie aux rendez-vous qui débordent.
+$startMin = 8 * 60;
+$endMin = 18 * 60;
+foreach ($jobs as $j) {
+    if ($j['start_local'] !== null) {
+        $startMin = min($startMin, intdiv($hm($j['start_local']), 60) * 60);
+        $endMin = max($endMin, (int) ceil(max($hm($j['end_local'] ?? $j['start_local']), $hm($j['start_local']) + 30) / 60) * 60);
+    }
+}
+$endMin = min($endMin, 24 * 60);
+$pxPerHour = 64;
+$gridHeight = (int) (($endMin - $startMin) / 60 * $pxPerHour);
+$top = static fn (int $min): int => (int) round(($min - $startMin) / 60 * $pxPerHour);
+
+/**
+ * Couloirs : deux rendez-vous qui se chevauchent dans une colonne
+ * s'affichent côte à côte au lieu de se recouvrir.
+ *
+ * @param list<array<string,mixed>> $list
+ * @return array{0:array<int,int>, 1:int}
+ */
+$lanes = static function (array $list) use ($hm): array {
+    $laneEnd = [];
+    $lane = [];
+    foreach ($list as $i => $j) {
+        $s = $hm($j['start_local']);
+        $en = max($hm($j['end_local'] ?? $j['start_local']), $s + 30);
+        $placed = false;
+        foreach ($laneEnd as $k => $end) {
+            if ($end <= $s) {
+                $lane[$i] = $k;
+                $laneEnd[$k] = $en;
+                $placed = true;
+                break;
+            }
+        }
+        if (!$placed) {
+            $lane[$i] = count($laneEnd);
+            $laneEnd[] = $en;
+        }
+    }
+
+    return [$lane, max(1, count($laneEnd))];
+};
+
+$chip = static fn (array $j): array => match (true) {
+    $j['status'] === 'en_route' => ['En route', 'route'],
+    $j['status'] === 'in_progress' => ['En cours', 'live'],
+    $j['status'] === 'completed' => ['Terminé', 'done'],
+    $j['status'] === 'no_show' => ['Absent', 'off'],
+    $j['status_variant'] === 'late' => ['À clôturer', 'late'],
+    default => ['', ''],
+};
+$place = static function (array $j): string {
+    if ($j['mode'] !== 'workshop') {
+        return (string) ($j['city'] ?? '');
+    }
+    $name = trim((string) ($j['location_name'] ?? ''));
+
+    return $name === '' ? 'Atelier' : (stripos($name, 'atelier') === 0 ? $name : 'Atelier de ' . $name);
 };
 
 $mapJobs = [];
-foreach ($data['jobs'] as $j) {
+foreach ($jobs as $j) {
     if ($j['lat'] !== null && $j['lng'] !== null) {
-        $mapJobs[] = [
-            'lat' => (float) $j['lat'],
-            'lng' => (float) $j['lng'],
-            'label' => trim(($j['start_local'] ?? '') . ' · ' . $j['customer']),
-        ];
+        $mapJobs[] = ['lat' => (float) $j['lat'], 'lng' => (float) $j['lng'], 'label' => trim(($j['start_local'] ?? '') . ' · ' . $j['customer'])];
     }
 }
-$summary = $data['summary'];
+$activeFilters = ($data['filters']['mode'] !== '' ? 1 : 0) + ($techFilter > 0 ? 1 : 0)
+    + ((int) $data['filters']['zone_id'] > 0 || (int) $data['filters']['location_id'] > 0 ? 1 : 0);
+$toPlace = $data['unassigned'];
 ?>
 <!doctype html>
 <html lang="fr">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="<?= $e($data['csrf_token']) ?>">
     <title>Planning — Keepnew</title>
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="/assets/admin.css">
@@ -64,7 +151,7 @@ $summary = $data['summary'];
 </head>
 <body>
     <?php
-    // Sous-onglets Planning conscients de la période et des filtres affichés.
+    // Onglets Planning conscients de la période et des filtres affichés.
     $_knTabLinks = [
         '/admin/calendrier/semaine' => '/admin/calendrier/semaine?date=' . $data['week_of'] . $qs,
         '/admin/calendrier'         => '/admin/calendrier?date=' . $data['month_of'] . $qs,
@@ -72,46 +159,162 @@ $summary = $data['summary'];
     include __DIR__ . '/_nav.php';
     ?>
 
-    <main class="kn-wrap" style="max-width:100%;">
-        <div class="kn-daynav">
-            <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/dispatch?date=<?= $e($data['prev']) . $qs ?>">← Jour précédent</a>
-            <h1 style="margin:0;font-size:var(--kn-fs-2);"><?= $e(ucfirst(\Keepnew\Support\DateFmt::long($data['date']))) ?></h1>
-            <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/dispatch?date=<?= $e($data['next']) . $qs ?>">Jour suivant →</a>
+    <main class="kn-wrap kn-plan-wrap">
+        <header class="kn-plan-head">
+            <div class="kn-plan-nav">
+                <a class="kn-plan-iconbtn" href="/admin/dispatch?date=<?= $e($data['prev']) . $qs ?>" aria-label="Jour précédent" title="Jour précédent">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>
+                </a>
+                <a class="kn-plan-btn<?= $isToday ? ' is-current' : '' ?>" href="/admin/dispatch?date=<?= $e($data['today']) . $qs ?>">Aujourd'hui</a>
+                <a class="kn-plan-iconbtn" href="/admin/dispatch?date=<?= $e($data['next']) . $qs ?>" aria-label="Jour suivant" title="Jour suivant">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+                </a>
+            </div>
+            <h1><?= $e(ucfirst(mb_strtolower(DateFmt::long($data['date'], false)))) ?></h1>
+            <span class="kn-plan-sum">
+                <?php if ($summary['job_count'] === 0): ?>
+                    Aucun rendez-vous
+                <?php else: ?>
+                    <?= (int) $summary['job_count'] ?> rendez-vous · <?= $e($dur((int) $summary['total_duration_min'])) ?> · <?= $e($euro((int) $summary['total_tvac_cents'])) ?>
+                <?php endif; ?>
+            </span>
+            <div class="kn-plan-tools">
+                <?php if ($summary['route_url'] !== null): ?>
+                    <a class="kn-plan-btn" href="<?= $e($summary['route_url']) ?>" target="_blank" rel="noopener">Itinéraire</a>
+                <?php endif; ?>
+                <?php if ($mapJobs !== []): ?>
+                    <button type="button" class="kn-plan-btn" data-kn-toggle="kn-plan-map-box" aria-expanded="false" aria-controls="kn-plan-map-box">Carte</button>
+                <?php endif; ?>
+                <button type="button" class="kn-plan-btn" data-kn-toggle="kn-plan-filters" aria-expanded="<?= $activeFilters > 0 ? 'true' : 'false' ?>" aria-controls="kn-plan-filters">
+                    Filtrer<?= $activeFilters > 0 ? ' <span class="kn-plan-count">' . $activeFilters . '</span>' : '' ?>
+                </button>
+            </div>
+        </header>
+
+        <div class="kn-plan-filters" id="kn-plan-filters"<?= $activeFilters > 0 ? '' : ' hidden' ?>>
+            <?php include __DIR__ . '/calendar/_sidebar.php'; ?>
         </div>
 
-        <div class="kn-cal-layout">
-            <?php include __DIR__ . '/calendar/_sidebar.php'; ?>
-
-            <div class="kn-schedule-main">
-                <div class="kn-schedule-summary">
-                    <span><strong><?= (int) $summary['job_count'] ?></strong> rendez-vous</span>
-                    <span><strong><?= $e($durationLabel($summary['total_duration_min'])) ?></strong> estimées</span>
-                    <span><strong><?= $e($euro($summary['total_tvac_cents'])) ?></strong> estimés (TVAC)</span>
-                    <?php if ($summary['route_url'] !== null): ?>
-                        <a class="kn-btn kn-btn-ghost kn-btn-sm kn-schedule-route" href="<?= $e($summary['route_url']) ?>" target="_blank" rel="noopener">Voir l'itinéraire →</a>
-                    <?php endif; ?>
-                </div>
-
-                <div class="kn-schedule-row">
-                    <div class="kn-schedule-list">
-                        <?php if ($data['jobs'] === [] && $data['unassigned'] === []): ?>
-                            <p class="kn-muted" style="padding:8px 4px;">Aucun rendez-vous ce jour-là.</p>
-                        <?php endif; ?>
-                        <?php foreach ($data['jobs'] as $j): ?><?= $jobCard($j) ?><?php endforeach; ?>
-                        <?php if ($data['unassigned'] !== []): ?>
-                            <h3 style="font-size:var(--kn-fs-small);text-transform:uppercase;letter-spacing:.04em;color:var(--kn-muted);margin:var(--kn-space-3) 0 6px;">Non assigné</h3>
-                            <?php foreach ($data['unassigned'] as $j): ?><?= $jobCard($j) ?><?php endforeach; ?>
-                        <?php endif; ?>
-                    </div>
-                    <div class="kn-schedule-map" id="kn-schedule-map" data-jobs="<?= $e(json_encode($mapJobs, JSON_UNESCAPED_UNICODE)) ?>"></div>
-                </div>
+        <?php if ($mapJobs !== []): ?>
+            <div class="kn-plan-mapbox" id="kn-plan-map-box" hidden>
+                <div class="kn-schedule-map" id="kn-schedule-map" data-lazy="1" data-jobs="<?= $e(json_encode($mapJobs, JSON_UNESCAPED_UNICODE)) ?>"></div>
             </div>
+        <?php endif; ?>
+
+        <div class="kn-dispatch kn-plan-body">
+            <?php $trayDraggable = true; include __DIR__ . '/calendar/_tray.php'; ?>
+
+            <section class="kn-plan-board" aria-label="Rendez-vous par technicien">
+                <?php if ($columns === []): ?>
+                    <p class="kn-plan-empty">Aucun technicien actif. Ajoutez-en dans Équipe et zones.</p>
+                <?php else: ?>
+                    <div class="kn-plan-scroll">
+                        <div class="kn-plan-grid" style="--cols: <?= count($columns) ?>; --hour: <?= $pxPerHour ?>px">
+                            <div class="kn-plan-cols-head">
+                                <span></span>
+                                <?php foreach ($columns as $c): ?>
+                                    <?php $load = array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $c['jobs'])); ?>
+                                    <div class="kn-plan-colhead">
+                                        <span class="kn-plan-avatar" style="background: <?= $e($c['tint']['bg']) ?>; color: <?= $e($c['tint']['fg']) ?>" aria-hidden="true"><?= $e($c['initials']) ?></span>
+                                        <span class="kn-plan-colname">
+                                            <strong><?= $e($c['name']) ?></strong>
+                                            <span><?= $c['jobs'] === [] ? 'Libre' : $e(count($c['jobs']) . ' RDV · ' . $dur($load)) ?></span>
+                                        </span>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                            <div class="kn-plan-rows" style="height: <?= $gridHeight ?>px">
+                                <div class="kn-plan-hours" aria-hidden="true">
+                                    <?php for ($m = $startMin; $m < $endMin; $m += 60): ?>
+                                        <span style="top: <?= $top($m) ?>px"><?= $e($hour($m)) ?></span>
+                                    <?php endfor; ?>
+                                </div>
+                                <?php foreach ($columns as $c): ?>
+                                    <?php [$lane, $laneCount] = $lanes($c['jobs']); ?>
+                                    <div class="kn-plan-col<?= $c['id'] > 0 ? ' is-drop' : '' ?>"
+                                         <?php if ($c['id'] > 0): ?>data-kn-drop data-tech-id="<?= $c['id'] ?>" data-tech-name="<?= $e($c['name']) ?>"<?php endif; ?>
+                                         aria-label="<?= $e($c['name']) ?>">
+                                        <?php foreach ($c['jobs'] as $i => $j): ?>
+                                            <?php
+                                            $s = $hm($j['start_local']);
+                                            $en = max($hm($j['end_local'] ?? $j['start_local']), $s + 30);
+                                            [$chipLabel, $chipKind] = $chip($j);
+                                            $h = $top($en) - $top($s);
+                                            $workshop = $j['mode'] === 'workshop';
+                                            $canDrag = !$workshop && in_array($j['status'], ['scheduled'], true) && $c['id'] > 0;
+                                            $w = 100 / $laneCount;
+                                            ?>
+                                            <a class="kn-plan-job<?= $workshop ? ' is-workshop' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $h < 56 ? ' is-short' : '' ?>"
+                                               href="/admin/job/<?= (int) $j['id'] ?>"
+                                               style="top: <?= $top($s) + 2 ?>px; height: <?= max(24, $h - 4) ?>px; left: calc(<?= $lane[$i] * $w ?>% + 4px); width: calc(<?= $w ?>% - 8px); --bg: <?= $e($c['tint']['bg']) ?>; --fg: <?= $e($c['tint']['fg']) ?>"
+                                               <?php if ($canDrag): ?>data-kn-drag data-job-id="<?= (int) $j['id'] ?>" data-duration="<?= max(30, (int) $j['active_duration_min']) ?>" data-label="<?= $e($j['customer']) ?>" data-scheduled="1" data-from="<?= $e($j['start_local']) ?>" data-tech-id="<?= (int) $c['id'] ?>"<?php endif; ?>>
+                                                <span class="kn-plan-job-top">
+                                                    <span class="kn-plan-job-time"><?= $e(($j['start_local'] ?? '') . ($chipLabel === '' ? ' – ' . ($j['end_local'] ?? '') : '')) ?></span>
+                                                    <?php if ($chipLabel !== ''): ?><span class="kn-plan-chip kn-plan-chip-<?= $e($chipKind) ?>"><?= $e($chipLabel) ?></span><?php endif; ?>
+                                                </span>
+                                                <span class="kn-plan-job-who"><?= $e($j['customer']) ?></span>
+                                                <span class="kn-plan-job-where"><?= $e($place($j)) ?></span>
+                                                <?php if ($h >= 90): ?><span class="kn-plan-job-what"><?= $e($j['services']) ?></span><?php endif; ?>
+                                            </a>
+                                        <?php endforeach; ?>
+                                    </div>
+                                <?php endforeach; ?>
+                                <?php
+                                $nowMin = $hm($data['now_local']);
+                                if ($isToday && $nowMin >= $startMin && $nowMin <= $endMin): ?>
+                                    <div class="kn-plan-now" style="top: <?= $top($nowMin) ?>px" role="img" aria-label="Maintenant, <?= $e($data['now_local']) ?>"></div>
+                                <?php endif; ?>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Téléphone : la journée en liste, technicien par technicien. -->
+                    <div class="kn-plan-list">
+                        <?php foreach ($columns as $c): ?>
+                            <section class="kn-plan-list-tech">
+                                <h2>
+                                    <span class="kn-plan-avatar" style="background: <?= $e($c['tint']['bg']) ?>; color: <?= $e($c['tint']['fg']) ?>" aria-hidden="true"><?= $e($c['initials']) ?></span>
+                                    <?= $e($c['name']) ?>
+                                    <span><?= $c['jobs'] === [] ? 'Libre' : count($c['jobs']) . ' RDV' ?></span>
+                                </h2>
+                                <?php foreach ($c['jobs'] as $j): ?>
+                                    <?php [$chipLabel, $chipKind] = $chip($j); ?>
+                                    <a class="kn-plan-list-job<?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?>" href="/admin/job/<?= (int) $j['id'] ?>" style="--fg: <?= $e($c['tint']['fg']) ?>">
+                                        <span class="kn-plan-list-time"><?= $e($j['start_local'] ?? '') ?><small><?= $e($j['end_local'] ?? '') ?></small></span>
+                                        <span class="kn-plan-list-body">
+                                            <strong><?= $e($j['customer']) ?></strong>
+                                            <span><?= $e(trim($place($j) . ' · ' . $j['services'], ' ·')) ?></span>
+                                        </span>
+                                        <?php if ($chipLabel !== ''): ?><span class="kn-plan-chip kn-plan-chip-<?= $e($chipKind) ?>"><?= $e($chipLabel) ?></span><?php endif; ?>
+                                    </a>
+                                <?php endforeach; ?>
+                            </section>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </section>
         </div>
     </main>
 
+    <dialog class="kn-plan-dialog" id="kn-plan-dialog" aria-labelledby="kn-plan-dialog-title">
+        <form method="dialog">
+            <h2 id="kn-plan-dialog-title">Placer ce rendez-vous ?</h2>
+            <p class="kn-plan-dialog-text"></p>
+            <p class="kn-plan-dialog-note"></p>
+            <p class="kn-plan-dialog-error" role="alert" hidden></p>
+            <div class="kn-plan-dialog-actions">
+                <button type="submit" value="cancel" class="kn-btn kn-btn-ghost">Annuler</button>
+                <button type="button" class="kn-btn kn-btn-primary" data-kn-confirm>Confirmer</button>
+            </div>
+        </form>
+    </dialog>
+    <div class="kn-plan-toast" id="kn-plan-toast" role="status" aria-live="polite" hidden></div>
+
+    <script>window.KN_PLAN = <?= json_encode(['date' => $data['date'], 'start' => $startMin, 'end' => $endMin, 'hour' => $pxPerHour], JSON_UNESCAPED_UNICODE) ?>;</script>
     <script src="/assets/vendor/leaflet/leaflet.js"></script>
     <script src="/assets/admin-schedule-map.js"></script>
     <script src="/assets/admin-job-panel.js"></script>
     <script src="/assets/admin-reschedule.js"></script>
+    <script src="/assets/admin-planning.js"></script>
 </body>
 </html>

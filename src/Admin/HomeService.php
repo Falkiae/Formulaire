@@ -194,7 +194,7 @@ final class HomeService
             : trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''));
         $services = (string) ($r['services_label'] ?? '');
         $place = $r['mode'] === 'workshop'
-            ? 'Atelier' . ($r['location_name'] ? ' de ' . $r['location_name'] : '')
+            ? (($r['location_name'] ?? '') === '' ? 'Atelier' : (stripos((string) $r['location_name'], 'atelier') === 0 ? (string) $r['location_name'] : 'Atelier de ' . $r['location_name']))
             : trim(trim(($r['street'] ?? '') . ' ' . ($r['number'] ?? '')) . ($r['city'] ? ', ' . $r['city'] : ''), ', ');
         $date = static fn (?string $utc, string $f): string => $utc !== null && $utc !== ''
             ? Clock::format(new \DateTimeImmutable($utc, new \DateTimeZone('UTC')), $f) : '';

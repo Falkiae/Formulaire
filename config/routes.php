@@ -436,6 +436,7 @@ return static function (Router $router, Container $container): void {
         $c->get(DispatchService::class),
         $c->get(ZoneRepository::class),
         $c->get(TechnicianRepository::class),
+        $c->get(Csrf::class),
     ));
     $container->singleton(CustomerRepository::class, static fn (Container $c): CustomerRepository => new CustomerRepository($c->get(Database::class), $c->get(NominatimGeocoder::class)));
     $container->singleton(CustomerController::class, static fn (Container $c): CustomerController => new CustomerController(

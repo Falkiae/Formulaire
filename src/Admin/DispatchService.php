@@ -40,17 +40,21 @@ final class DispatchService
         return array_map([$this, 'formatJob'], $this->db->select(
             "SELECT j.id, j.mode, j.status, j.technician_id, j.scheduled_start, j.scheduled_end,
                     j.active_duration_min, j.travel_in_min, j.travel_out_min, j.bay_id,
+                    j.created_at, b.link_sent_at, b.total_cents AS booking_total_cents,
                     b.reference, c.first_name, c.last_name, c.phone,
                     a.postal_code, a.city, a.lat, a.lng, a.street, a.number,
                     GROUP_CONCAT(bi.label_snapshot SEPARATOR ' + ') AS services,
-                    SUM(bi.line_total_cents) AS total_ht_cents
+                    SUM(bi.line_total_cents) AS total_ht_cents,
+                    EXISTS (SELECT 1 FROM booking_items bq JOIN services sq ON sq.id = bq.service_id
+                             WHERE bq.booking_id = b.id AND sq.booking_mode = 'request') AS is_quote
              FROM jobs j
              JOIN bookings b ON b.id = j.booking_id
              JOIN customers c ON c.id = b.customer_id
              LEFT JOIN addresses a ON a.id = j.address_id
              LEFT JOIN booking_items bi ON bi.job_id = j.id
-             WHERE j.status = 'unscheduled'
-             GROUP BY j.id",
+             WHERE j.status = 'unscheduled' AND b.status NOT IN ('cancelled','draft')
+             GROUP BY j.id
+             ORDER BY j.created_at ASC, j.id ASC",
         ));
     }
 
@@ -97,6 +101,7 @@ final class DispatchService
                     j.active_duration_min, j.travel_in_min, j.travel_out_min, j.bay_id,
                     b.reference, c.first_name, c.last_name, c.phone,
                     a.street, a.number, a.postal_code, a.city, a.lat, a.lng,
+                    (SELECT lo.name FROM locations lo WHERE lo.id = j.location_id) AS location_name,
                     GROUP_CONCAT(bi.label_snapshot SEPARATOR ' + ') AS services,
                     SUM(bi.line_total_cents) AS total_ht_cents
              FROM jobs j
@@ -112,6 +117,81 @@ final class DispatchService
         );
 
         return array_map([$this, 'formatJob'], $rows);
+    }
+
+    /**
+     * Minutes de travail disponibles par jour (heure belge), d'après les
+     * horaires des techniciens actifs, moins leurs congés. Sert à la jauge
+     * de remplissage du calendrier.
+     *
+     * @return array<string,int> date (Y-m-d) => minutes
+     */
+    public function capacityByDate(string $fromDate, string $toDate, int $technicianId = 0): array
+    {
+        $params = [];
+        $techSql = '';
+        if ($technicianId > 0) {
+            $techSql = ' AND t.id = :tech';
+            $params['tech'] = $technicianId;
+        }
+        $slots = $this->db->select(
+            "SELECT ta.technician_id, ta.weekday, ta.start_time, ta.end_time, ta.valid_from, ta.valid_until
+               FROM technician_availability ta
+               JOIN technicians t ON t.id = ta.technician_id AND t.is_active = 1
+              WHERE 1 = 1{$techSql}",
+            $params,
+        );
+        $offs = $this->db->select(
+            "SELECT o.technician_id, o.starts_at, o.ends_at
+               FROM technician_time_off o
+               JOIN technicians t ON t.id = o.technician_id AND t.is_active = 1
+              WHERE o.ends_at >= :from AND o.starts_at <= :to{$techSql}",
+            $params + [
+                'from' => Clock::fromDisplay($fromDate . ' 00:00:00')->format('Y-m-d H:i:s'),
+                'to' => Clock::fromDisplay($toDate . ' 23:59:59')->format('Y-m-d H:i:s'),
+            ],
+        );
+        $utc = new \DateTimeZone('UTC');
+        $offRanges = [];
+        foreach ($offs as $o) {
+            $offRanges[(int) $o['technician_id']][] = [
+                (new \DateTimeImmutable((string) $o['starts_at'], $utc))->getTimestamp(),
+                (new \DateTimeImmutable((string) $o['ends_at'], $utc))->getTimestamp(),
+            ];
+        }
+
+        $out = [];
+        $cursor = new \DateTimeImmutable($fromDate);
+        $end = new \DateTimeImmutable($toDate);
+        while ($cursor <= $end) {
+            $date = $cursor->format('Y-m-d');
+            $weekday = (int) $cursor->format('w'); // 0 = dimanche
+            $total = 0;
+            foreach ($slots as $sl) {
+                if ((int) $sl['weekday'] !== $weekday
+                    || ($sl['valid_from'] !== null && $sl['valid_from'] > $date)
+                    || ($sl['valid_until'] !== null && $sl['valid_until'] < $date)) {
+                    continue;
+                }
+                $a = Clock::fromDisplay($date . ' ' . $sl['start_time'])->getTimestamp();
+                $b = Clock::fromDisplay($date . ' ' . $sl['end_time'])->getTimestamp();
+                if ($b <= $a) {
+                    continue;
+                }
+                $minutes = ($b - $a) / 60;
+                foreach ($offRanges[(int) $sl['technician_id']] ?? [] as [$oa, $ob]) {
+                    $overlap = min($b, $ob) - max($a, $oa);
+                    if ($overlap > 0) {
+                        $minutes -= $overlap / 60;
+                    }
+                }
+                $total += max(0, (int) round($minutes));
+            }
+            $out[$date] = $total;
+            $cursor = $cursor->modify('+1 day');
+        }
+
+        return $out;
     }
 
     /**
@@ -546,6 +626,8 @@ final class DispatchService
             'phone' => $j['phone'] ?? null,
             'services' => $j['services'] ?? '',
             'address' => trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? '')),
+            'city' => $j['city'] ?? null,
+            'location_name' => $j['location_name'] ?? null,
             'lat' => $j['lat'] ?? null,
             'lng' => $j['lng'] ?? null,
             'start_local' => $start !== null ? Clock::format($start, 'H:i') : null,
@@ -556,6 +638,10 @@ final class DispatchService
             'travel_in_min' => $j['travel_in_min'] !== null ? (int) $j['travel_in_min'] : null,
             'travel_out_min' => $j['travel_out_min'] !== null ? (int) $j['travel_out_min'] : null,
             'total_ht_cents' => (int) ($j['total_ht_cents'] ?? 0),
+            // Champs de la liste « À placer » (absents des jobs planifiés).
+            'requested_local' => isset($j['created_at']) ? Clock::format(new \DateTimeImmutable((string) $j['created_at'], new \DateTimeZone('UTC')), 'd/m') : null,
+            'link_sent' => isset($j['link_sent_at']) && $j['link_sent_at'] !== null,
+            'price_to_fix' => (bool) ($j['is_quote'] ?? false) && (int) ($j['booking_total_cents'] ?? 1) === 0,
         ];
     }
 }

@@ -16,10 +16,13 @@ use Keepnew\Technician\TechnicianRepository;
 use Keepnew\Zone\ZoneRepository;
 
 /**
- * Dispatch : vue Jour du planning (liste de RDV + carte), avec les mêmes
- * filtres territoire/technicien que le calendrier Semaine/Mois. La
- * réassignation d'un technicien se fait désormais depuis le panneau job
- * (sélecteur de créneaux), plus par glisser-déposer sur cette page.
+ * Dispatch : vue Jour du planning — une colonne par technicien sur une grille
+ * horaire, la liste « À placer » à côté, avec les mêmes filtres
+ * territoire/technicien que le calendrier Semaine/Mois.
+ *
+ * Une carte se glisse sur une colonne (POST /admin/dispatch/reassign) ; la
+ * fiche du rendez-vous garde son sélecteur de créneaux pour qui préfère le
+ * clavier ou travaille sur téléphone.
  */
 final class DispatchController
 {
@@ -71,6 +74,8 @@ final class DispatchController
         return $this->view->render('admin/dispatch', [
             'csrf_token' => $this->csrf->token(),
             'date' => $date,
+            'today' => Clock::format(Clock::nowUtc(), 'Y-m-d'),
+            'now_local' => Clock::format(Clock::nowUtc(), 'H:i'),
             'prev' => (new \DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d'),
             'next' => (new \DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d'),
             'technicians' => $this->dispatch->activeTechnicians(),

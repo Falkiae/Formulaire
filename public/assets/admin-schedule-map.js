@@ -1,8 +1,15 @@
 (function () {
   "use strict";
-  document.addEventListener("DOMContentLoaded", function () {
+
+  var done = false;
+
+  // Carte des rendez-vous du jour. Avec data-lazy, elle n'est dessinée qu'à
+  // l'ouverture (bouton « Carte ») : Leaflet a besoin d'un conteneur visible
+  // pour calculer sa taille.
+  function init() {
+    if (done) return;
     var el = document.getElementById("kn-schedule-map");
-    if (!el || !window.L) return;
+    if (!el || !window.L || el.offsetParent === null) return;
     var jobs = [];
     try {
       jobs = JSON.parse(el.getAttribute("data-jobs") || "[]");
@@ -10,6 +17,7 @@
       return;
     }
     if (jobs.length === 0) return;
+    done = true;
 
     var map = window.L.map(el);
     window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
@@ -26,5 +34,12 @@
     } else {
       map.fitBounds(window.L.featureGroup(markers).getBounds(), { padding: [24, 24] });
     }
+  }
+
+  window.KeepnewScheduleMap = { init: init };
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var el = document.getElementById("kn-schedule-map");
+    if (el && !el.hasAttribute("data-lazy")) init();
   });
 })();

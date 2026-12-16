@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Core\Csrf;
 use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
@@ -34,7 +35,14 @@ final class CalendarController
         private readonly DispatchService $dispatch,
         private readonly ZoneRepository $zones,
         private readonly TechnicianRepository $technicians,
+        private readonly Csrf $csrf,
     ) {
+    }
+
+    /** Planificateur ou admin : peut placer et déplacer (le comptable lit). */
+    private function canEdit(): bool
+    {
+        return in_array((string) $this->session->get('user_role'), ['admin', 'dispatcher'], true);
     }
 
     /**
@@ -59,6 +67,7 @@ final class CalendarController
         $filters = ScheduleFilters::parse($request);
         $jobs = $this->dispatch->range($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), $filters);
         $byDate = $this->groupByDate($jobs);
+        $capacity = $this->dispatch->capacityByDate($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), (int) $filters['technician_id']);
 
         $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
         $month = (int) $anchor->format('n');
@@ -70,12 +79,17 @@ final class CalendarController
             $week = [];
             for ($i = 0; $i < 7; $i++) {
                 $d = $cursor->format('Y-m-d');
+                $dayJobs = $byDate[$d] ?? [];
                 $week[] = [
                     'date' => $d,
                     'day' => (int) $cursor->format('j'),
                     'in_month' => (int) $cursor->format('n') === $month,
                     'is_today' => $d === $today,
-                    'jobs' => $byDate[$d] ?? [],
+                    'is_past' => $d < $today,
+                    'jobs' => $dayJobs,
+                    'count' => count(array_filter($dayJobs, static fn (array $j): bool => $j['status'] !== 'no_show')),
+                    'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)),
+                    'capacity_min' => $capacity[$d] ?? 0,
                 ];
                 $cursor = $cursor->modify('+1 day');
             }
@@ -85,7 +99,8 @@ final class CalendarController
         return $this->view->render('admin/calendar/month', [
             'weeks' => $weeks,
             'day_labels' => self::DAYS_FR,
-            'label' => self::MONTHS_FR[$month] . ' ' . $anchor->format('Y'),
+            'label' => ucfirst(self::MONTHS_FR[$month]) . ' ' . $anchor->format('Y'),
+            'this_month' => (new \DateTimeImmutable('now', $tz))->format('Y-m'),
             'current' => $anchor->format('Y-m'),
             'prev' => $anchor->modify('-1 month')->format('Y-m'),
             'next' => $anchor->modify('+1 month')->format('Y-m'),
@@ -115,26 +130,46 @@ final class CalendarController
         $sunday = $monday->modify('+6 days');
 
         $filters = ScheduleFilters::parse($request);
-        $jobs = $this->dispatch->range($monday->format('Y-m-d'), $sunday->format('Y-m-d'), $filters);
+        // Tous les techniciens d'abord, pour compter les rendez-vous de
+        // chacun sur les boutons de choix ; le filtre s'applique ensuite.
+        $all = $this->dispatch->range($monday->format('Y-m-d'), $sunday->format('Y-m-d'), ['technician_id' => 0] + $filters);
+        $perTech = [];
+        foreach ($all as $j) {
+            $perTech[(int) ($j['technician_id'] ?? 0)] = ($perTech[(int) ($j['technician_id'] ?? 0)] ?? 0) + 1;
+        }
+        $techId = (int) $filters['technician_id'];
+        $jobs = $techId > 0 ? array_values(array_filter($all, static fn (array $j): bool => (int) $j['technician_id'] === $techId)) : $all;
         $byDate = $this->groupByDate($jobs);
+        $capacity = $this->dispatch->capacityByDate($monday->format('Y-m-d'), $sunday->format('Y-m-d'), $techId);
 
         $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
         $days = [];
         $cursor = $monday;
         for ($i = 0; $i < 7; $i++) {
             $d = $cursor->format('Y-m-d');
+            $dayJobs = $byDate[$d] ?? [];
             $days[] = [
                 'date' => $d,
-                'label' => self::DAYS_FR[$i] . ' ' . $cursor->format('j') . '/' . $cursor->format('n'),
+                'label' => self::DAYS_FR[$i] . ' ' . $cursor->format('j'),
                 'is_today' => $d === $today,
-                'jobs' => $byDate[$d] ?? [],
+                'jobs' => $dayJobs,
+                'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)),
+                'capacity_min' => $capacity[$d] ?? 0,
             ];
             $cursor = $cursor->modify('+1 day');
         }
 
         return $this->view->render('admin/calendar/week', [
             'days' => $days,
-            'label' => 'Semaine du ' . $monday->format('j') . ' ' . self::MONTHS_FR[(int) $monday->format('n')] . ' ' . $monday->format('Y'),
+            'label' => $this->weekLabel($monday, $sunday),
+            'today' => $today,
+            'now_local' => Clock::format(Clock::nowUtc(), 'H:i'),
+            'this_week' => (new \DateTimeImmutable('now', $tz))->modify('monday this week')->format('Y-m-d'),
+            'per_tech' => $perTech,
+            'total_week' => count($all),
+            'unassigned' => $techId > 0 && $this->canEdit() ? $this->dispatch->unscheduledJobs() : [],
+            'can_edit' => $this->canEdit(),
+            'csrf_token' => $this->csrf->token(),
             'current' => $monday->format('Y-m-d'),
             'prev' => $monday->modify('-7 days')->format('Y-m-d'),
             'next' => $monday->modify('+7 days')->format('Y-m-d'),
@@ -146,6 +181,18 @@ final class CalendarController
             'day_link' => '/admin/dispatch?date=' . $monday->format('Y-m-d') . ScheduleFilters::queryString($filters),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    /** « 14 – 20 décembre », « 28 décembre – 3 janvier 2027 ». */
+    private function weekLabel(\DateTimeImmutable $monday, \DateTimeImmutable $sunday): string
+    {
+        $m1 = (int) $monday->format('n');
+        $m2 = (int) $sunday->format('n');
+        $year = $sunday->format('Y') !== (new \DateTimeImmutable('now', new \DateTimeZone(Clock::DISPLAY_TZ)))->format('Y') ? ' ' . $sunday->format('Y') : '';
+
+        return $m1 === $m2
+            ? $monday->format('j') . ' – ' . $sunday->format('j') . ' ' . self::MONTHS_FR[$m2] . $year
+            : $monday->format('j') . ' ' . self::MONTHS_FR[$m1] . ' – ' . $sunday->format('j') . ' ' . self::MONTHS_FR[$m2] . $year;
     }
 
     /**
