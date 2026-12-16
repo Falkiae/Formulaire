@@ -17,8 +17,9 @@ final class JobSearch
     /** Onglets, dans l'ordre d'affichage. */
     public const TABS = [
         'a-venir' => 'À venir',
-        'a-cloturer' => 'À clôturer',
         'a-planifier' => 'À planifier',
+        'attente' => 'En attente du client',
+        'a-cloturer' => 'À clôturer',
         'terminees' => 'Terminées',
         'annulees' => 'Annulées',
         'toutes' => 'Toutes',
@@ -29,14 +30,25 @@ final class JobSearch
     }
 
     /**
-     * @return array{rows:list<array<string,mixed>>, total:int, counts:array<string,int>}
+     * @param array{technician_id?:int, mode?:string} $filters
+     * @return array{rows:list<array<string,mixed>>, total:int, counts:array<string,int>, days:array<string,array{count:int,total_cents:int}>}
      */
-    public function search(string $tab, string $q, int $page, int $perPage): array
+    public function search(string $tab, string $q, int $page, int $perPage, array $filters = []): array
     {
         $tab = isset(self::TABS[$tab]) ? $tab : 'a-venir';
         [$searchSql, $params] = $this->searchClause($q);
         $now = Clock::nowUtc()->format('Y-m-d H:i:s');
         $params['now'] = $now;
+        $techId = (int) ($filters['technician_id'] ?? 0);
+        if ($techId > 0) {
+            $searchSql .= ' AND j.technician_id = :tech';
+            $params['tech'] = $techId;
+        }
+        $mode = (string) ($filters['mode'] ?? '');
+        if (in_array($mode, ['onsite', 'workshop'], true)) {
+            $searchSql .= ' AND j.mode = :mode';
+            $params['mode'] = $mode;
+        }
 
         $from = 'FROM jobs j
              JOIN bookings b ON b.id = j.booking_id
@@ -58,7 +70,8 @@ final class JobSearch
         $offset = max(0, ($page - 1) * $perPage);
 
         $rows = $this->db->select(
-            "SELECT j.id, j.status, j.mode, j.scheduled_start, j.arrival_to, j.created_at,
+            "SELECT j.id, j.status, j.mode, j.scheduled_start, j.scheduled_end, j.arrival_to, j.created_at,
+                    j.active_duration_min, j.technician_id,
                     b.id AS booking_id, b.reference, b.status AS booking_status, b.total_cents, b.link_sent_at,
                     c.id AS customer_id, c.type AS customer_type, c.first_name, c.last_name, c.company_name, c.email, c.phone,
                     a.street, a.number, a.box, a.postal_code, a.city,
@@ -80,7 +93,45 @@ final class JobSearch
             $params,
         );
 
-        return ['rows' => $rows, 'total' => $counts[$tab] ?? 0, 'counts' => $counts];
+        return [
+            'rows' => $rows,
+            'total' => $counts[$tab] ?? 0,
+            'counts' => $counts,
+            'days' => $this->daySummaries($rows, $from, $params, $tab),
+        ];
+    }
+
+    /**
+     * Nombre de prestations et montant de chaque jour présent sur la page,
+     * calculés sur tout le jour (pas seulement la partie affichée) : l'en-tête
+     * « Demain · 17 prestations · 2 260 € » reste juste avec la pagination.
+     *
+     * @param list<array<string,mixed>> $rows
+     * @param array<string,mixed> $params
+     * @return array<string,array{count:int,total_cents:int}>
+     */
+    private function daySummaries(array $rows, string $from, array $params, string $tab): array
+    {
+        $days = [];
+        foreach ($rows as $r) {
+            if ($r['scheduled_start'] !== null) {
+                $days[Clock::toDisplay(new \DateTimeImmutable($r['scheduled_start'] . ' UTC'))->format('Y-m-d')] = true;
+            }
+        }
+        $out = [];
+        $tz = new \DateTimeZone('Europe/Brussels');
+        foreach (array_keys($days) as $d) {
+            $start = (new \DateTimeImmutable($d . ' 00:00', $tz))->setTimezone(new \DateTimeZone('UTC'));
+            $end = (new \DateTimeImmutable($d . ' 00:00', $tz))->modify('+1 day')->setTimezone(new \DateTimeZone('UTC'));
+            $row = $this->db->selectOne(
+                'SELECT COUNT(*) AS n, COALESCE(SUM(b.total_cents), 0) AS t ' . $from . ' AND ' . $this->tabCondition($tab)
+                . ' AND j.scheduled_start >= :dayStart AND j.scheduled_start < :dayEnd',
+                $params + ['dayStart' => $start->format('Y-m-d H:i:s'), 'dayEnd' => $end->format('Y-m-d H:i:s')],
+            );
+            $out[$d] = ['count' => (int) ($row['n'] ?? 0), 'total_cents' => (int) ($row['t'] ?? 0)];
+        }
+
+        return $out;
     }
 
     private function tabCondition(string $tab): string
@@ -91,7 +142,10 @@ final class JobSearch
             // Planifiées dont l'heure est passée sans avoir été clôturées :
             // la liste de ce qu'il reste à marquer terminé (ou absent).
             'a-cloturer' => "(j.status = 'scheduled' AND j.scheduled_start < :now)",
-            'a-planifier' => "j.status = 'unscheduled'",
+            // À planifier : personne n'a encore proposé de date au client.
+            'a-planifier' => "(j.status = 'unscheduled' AND b.status NOT IN ('cancelled','draft') AND b.link_sent_at IS NULL)",
+            // Lien envoyé : c'est au client de choisir sa date.
+            'attente' => "(j.status = 'unscheduled' AND b.status NOT IN ('cancelled','draft') AND b.link_sent_at IS NOT NULL)",
             'terminees' => "j.status = 'completed'",
             'annulees' => "j.status IN ('cancelled','no_show')",
             default => '1 = 1',
@@ -103,7 +157,7 @@ final class JobSearch
         return match ($tab) {
             'a-venir' => 'j.scheduled_start IS NULL, j.scheduled_start ASC, j.id ASC',
             // La demande la plus ancienne attend depuis le plus longtemps.
-            'a-planifier' => 'j.created_at ASC, j.id ASC',
+            'a-planifier', 'attente' => 'j.created_at ASC, j.id ASC',
             default => 'COALESCE(j.scheduled_start, j.created_at) DESC, j.id DESC',
         };
     }

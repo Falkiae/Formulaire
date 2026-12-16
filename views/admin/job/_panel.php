@@ -1,140 +1,202 @@
 <?php
 /**
- * Contenu de la fiche job (partagé) : rendu en page complète par
- * views/admin/job.php, ou en fragment (fetch) par le panneau coulissant du
- * calendrier/dispatch (public/assets/admin-job-panel.js). Inclus via
- * View::render()/capture() — reçoit $data/$e comme toute vue.
+ * Contenu de la fiche prestation (partagé) : rendu en page complète par
+ * views/admin/job.php (`$data['as_page']`), ou en fragment (fetch) par le
+ * panneau coulissant du planning (public/assets/admin-job-panel.js).
+ *
+ * En-tête : qui, quand, où ; UNE action principale (l'étape suivante),
+ * « Déplacer », et le reste (annuler, revenir en arrière…) dans « ⋯ ».
  *
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Support\Clock;
+use Keepnew\Support\DateFmt;
+use Keepnew\Support\TechColor;
+
 $j = $data['job'];
 $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
-
-$statusFlow = [
-    'scheduled' => 'Programmé',
-    'en_route' => 'En route',
-    'in_progress' => 'Démarré',
-    'completed' => 'Terminé',
-];
-$flowKeys = array_keys($statusFlow);
-$currentIdx = array_search($j['status'], $flowKeys, true);
 $isException = in_array($j['status'], ['cancelled', 'no_show'], true);
+$jobId = (int) $j['id'];
+$customerName = trim($j['first_name'] . ' ' . $j['last_name']);
+$techName = $j['tech_first'] ? TechColor::shortName((string) $j['tech_first'], (string) $j['tech_last']) : null;
+$tint = TechColor::of($j['technician_id'] !== null ? (int) $j['technician_id'] : null);
 
-$title = $data['items'] !== []
-    ? implode(' + ', array_map(static fn (array $it): string => $it['label_snapshot'], array_slice($data['items'], 0, 2)))
-    : 'Rendez-vous ' . $j['reference'];
+$startLocal = $j['scheduled_start'] !== null ? Clock::toDisplay(new \DateTimeImmutable((string) $j['scheduled_start'] . ' UTC')) : null;
+$endLocal = $j['scheduled_end'] !== null ? Clock::toDisplay(new \DateTimeImmutable((string) $j['scheduled_end'] . ' UTC')) : null;
+$place = $j['mode'] === 'workshop' ? 'à l\'atelier' : trim((string) ($j['city'] ?? '')) . ', à domicile';
+$whenLine = $startLocal !== null
+    ? ucfirst(DateFmt::long($startLocal, $startLocal->format('Y') !== Clock::toDisplay(Clock::nowUtc())->format('Y'))) . ', ' . $startLocal->format('G:i') . ($endLocal !== null ? ' – ' . $endLocal->format('G:i') : '')
+    : 'Date à fixer';
+$late = $j['status'] === 'scheduled' && $j['scheduled_start'] !== null && $j['scheduled_start'] < Clock::nowUtc()->format('Y-m-d H:i:s');
+
+// L'étape suivante, seule action mise en avant.
+$next = match ($j['status']) {
+    'scheduled' => $late ? ['completed', 'Marquer terminée'] : ['en_route', 'Marquer en route'],
+    'en_route' => ['in_progress', 'Marquer commencée'],
+    'in_progress' => ['completed', 'Marquer terminée'],
+    default => null,
+};
+$reviewSentAt = $data['review_sent_at'] ?? null;
+$multiJob = (int) ($data['booking_job_count'] ?? 1) > 1;
+$modeLabel = $j['mode'] === 'onsite' ? 'à domicile' : 'en atelier';
+
+// Étapes : Réservée → Planifiée → En route → En cours → Terminée.
+$steps = ['booked' => 'Réservée', 'scheduled' => 'Planifiée', 'en_route' => 'En route', 'in_progress' => 'En cours', 'completed' => 'Terminée'];
+$reached = match ($j['status']) {
+    'unscheduled' => 0,
+    'scheduled' => 1,
+    'en_route' => 2,
+    'in_progress' => 3,
+    'completed' => 4,
+    default => -1,
+};
+$statusForm = static function (string $status, string $label, string $class = 'kn-jf-menu-item', string $confirm = '') use ($data, $jobId, $e): string {
+    return '<form method="post" action="/admin/job/' . $jobId . '/statut"' . ($confirm !== '' ? ' onsubmit="return confirm(\'' . $e($confirm) . '\');"' : '') . '>'
+        . $data['csrf'] . '<input type="hidden" name="status" value="' . $e($status) . '">'
+        . '<button type="submit" class="' . $class . '">' . $e($label) . '</button></form>';
+};
+$stats = $data['customer_stats'] ?? ['since' => null, 'done' => 0];
+$phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
 ?>
-<div class="kn-job-panel" data-job-id="<?= (int) $j['id'] ?>">
-    <div class="kn-job-panel-head">
-        <div>
-            <h2 class="kn-job-panel-title"><?= $e($title) ?> <span class="kn-muted">pour <?= $e($j['first_name'] . ' ' . $j['last_name']) ?></span></h2>
-            <p class="kn-muted" style="margin:2px 0 0;">Commande <?= $e($j['reference']) ?></p>
+<div class="kn-job-panel<?= !empty($data['as_page']) ? ' is-page' : '' ?>" data-job-id="<?= $jobId ?>">
+    <header class="kn-jf-head">
+        <div class="kn-jf-id">
+            <p class="kn-jf-ref"><?= $e($j['reference']) ?> · créée le <?= $e(DateFmt::utc((string) $j['booking_created_at'], false)) ?></p>
+            <h2 class="kn-jf-name"><?= $e($customerName) ?></h2>
+            <p class="kn-jf-when">
+                <strong><?= $e($whenLine) ?></strong>
+                <span>· <?= $e(ucfirst($place)) ?></span>
+                <?php if ($techName !== null): ?><span>· <?= $e($techName) ?></span><?php endif; ?>
+            </p>
         </div>
-        <button type="button" class="kn-job-panel-close" aria-label="Fermer">✕</button>
-    </div>
+        <div class="kn-jf-actions">
+            <?php if ($j['status'] === 'unscheduled'): ?>
+                <button type="button" class="kn-btn kn-btn-primary" id="kn-open-resched">Planifier</button>
+            <?php else: ?>
+                <?php if (in_array($j['status'], ['scheduled', 'en_route'], true)): ?>
+                    <button type="button" class="kn-btn kn-btn-ghost" id="kn-open-resched">Déplacer</button>
+                <?php endif; ?>
+                <?php if ($next !== null): ?>
+                    <?= $statusForm($next[0], $next[1], 'kn-btn kn-btn-primary') ?>
+                <?php elseif ($j['status'] === 'completed' && $reviewSentAt === null): ?>
+                    <form method="post" action="/admin/job/<?= $jobId ?>/demande-avis" onsubmit="return confirm('Envoyer la demande d\'avis à <?= $e($customerName) ?> ?');">
+                        <?= $data['csrf'] ?>
+                        <button type="submit" class="kn-btn kn-btn-primary">Demander un avis</button>
+                    </form>
+                <?php endif; ?>
+            <?php endif; ?>
+            <details class="kn-jf-more">
+                <summary class="kn-btn kn-btn-ghost" aria-label="Plus d'actions" title="Plus d'actions">⋯</summary>
+                <div class="kn-jf-menu" role="menu">
+                    <?php if ($j['status'] !== 'unscheduled'): ?>
+                        <p class="kn-jf-menu-label">Changer le statut</p>
+                        <?php foreach (['scheduled' => 'Planifiée', 'en_route' => 'En route', 'in_progress' => 'En cours', 'completed' => 'Terminée', 'no_show' => 'Client absent'] as $k => $label): ?>
+                            <?php if ($k !== $j['status'] && ($next === null || $k !== $next[0])): ?>
+                                <?= $statusForm($k, $label) ?>
+                            <?php endif; ?>
+                        <?php endforeach; ?>
+                    <?php endif; ?>
+                    <?php if ($j['status'] === 'completed' && $reviewSentAt !== null): ?>
+                        <p class="kn-jf-menu-note">Demande d'avis envoyée le <?= $e(DateFmt::utc((string) $reviewSentAt, false)) ?>.</p>
+                    <?php endif; ?>
+                    <?php if (!$isException && $j['status'] !== 'completed'): ?>
+                        <hr>
+                        <?php if ($multiJob): ?>
+                            <?= $statusForm('cancelled', 'Annuler ce rendez-vous (' . $modeLabel . ')', 'kn-jf-menu-item is-danger', 'Annuler le rendez-vous ' . $modeLabel . ' ? L\'autre rendez-vous de cette commande n\'est pas affecté.') ?>
+                        <?php endif; ?>
+                        <form method="post" action="/admin/job/<?= $jobId ?>/annuler-commande"
+                              onsubmit="return confirm('Annuler la prestation de <?= $e($customerName) ?> ? Le client en est prévenu.');">
+                            <?= $data['csrf'] ?>
+                            <button type="submit" class="kn-jf-menu-item is-danger">Annuler la prestation</button>
+                        </form>
+                    <?php endif; ?>
+                </div>
+            </details>
+            <button type="button" class="kn-job-panel-close" aria-label="Fermer">✕</button>
+        </div>
+    </header>
 
     <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
-
     <?php if ($isException): ?>
-        <p class="kn-alert"><?= $j['status'] === 'cancelled' ? 'Rendez-vous annulé.' : 'Client absent.' ?></p>
+        <p class="kn-alert"><?= $j['status'] === 'cancelled' ? 'Prestation annulée.' : 'Le client était absent.' ?></p>
+    <?php elseif ($late): ?>
+        <p class="kn-alert">L'heure est passée : marquez la prestation terminée (ou client absent dans « ⋯ »).</p>
     <?php endif; ?>
 
-    <div class="kn-status-stepper" role="group" aria-label="Statut">
-        <?php foreach ($statusFlow as $key => $label): ?>
-            <?php
-            $idx = array_search($key, $flowKeys, true);
-            $state = $isException ? '' : ($idx < $currentIdx ? 'is-done' : ($idx === $currentIdx ? 'is-active' : ''));
-            ?>
-            <form method="post" action="/admin/job/<?= (int) $j['id'] ?>/statut" class="kn-status-step-form">
-                <?= $data['csrf'] ?>
-                <input type="hidden" name="status" value="<?= $e($key) ?>">
-                <button type="submit" class="kn-status-step <?= $state ?>"><?= $e($label) ?></button>
-            </form>
-        <?php endforeach; ?>
-    </div>
+    <?php if (!$isException): ?>
+        <ol class="kn-jf-steps" aria-label="Avancement">
+            <?php $i = 0; foreach ($steps as $label): ?>
+                <li class="<?= $i < $reached || ($i === $reached && $i === 4) ? 'is-done' : ($i === $reached ? 'is-now' : '') ?>"<?= $i === $reached ? ' aria-current="step"' : '' ?>>
+                    <span aria-hidden="true"><?= $i < $reached || ($i === $reached && $i === 4) ? '✓' : $i + 1 ?></span><?= $e($label) ?>
+                </li>
+            <?php $i++; endforeach; ?>
+        </ol>
+    <?php endif; ?>
 
-    <?php if (!$isException && $j['status'] !== 'completed'): ?>
-        <?php
-        // Une commande = un mode = un rendez-vous. Le bouton par rendez-vous
-        // n'a de sens que sur les commandes antérieures à cette règle, qui en
-        // comptent deux (domicile + atelier) ; ailleurs il ferait doublon avec
-        // l'annulation de commande tout en laissant la commande ouverte sans
-        // aucune intervention.
-        $multiJob = (int) ($data['booking_job_count'] ?? 1) > 1;
-        $modeLabel = $j['mode'] === 'onsite' ? 'à domicile' : 'en atelier';
-        ?>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
-            <?php if ($multiJob): ?>
-                <form method="post" action="/admin/job/<?= (int) $j['id'] ?>/statut"
-                      onsubmit="return confirm('Annuler le rendez-vous <?= $e($modeLabel) ?> ? L\'autre rendez-vous de cette commande n\'est pas affecté, et la commande reste ouverte.');">
-                    <?= $data['csrf'] ?>
-                    <input type="hidden" name="status" value="cancelled">
-                    <button type="submit" class="kn-btn kn-btn-danger kn-btn-sm">Annuler ce rendez-vous (<?= $e($modeLabel) ?>)</button>
-                </form>
+    <div class="kn-jf-cols">
+    <aside class="kn-jf-side">
+        <section class="kn-card kn-jf-card">
+            <div class="kn-jf-card-head"><h3>Client</h3><a href="/admin/client/<?= (int) $j['customer_id'] ?>">Fiche client ›</a></div>
+            <p class="kn-jf-big"><?= $e($customerName) ?></p>
+            <?php if (!empty($j['phone'])): ?><p class="kn-jf-line"><?= $e($j['phone']) ?></p><?php endif; ?>
+            <?php if (!empty($j['email'])): ?><p class="kn-jf-line kn-jf-wrap"><?= $e($j['email']) ?></p><?php endif; ?>
+            <?php if ($stats['since'] !== null): ?>
+                <p class="kn-jf-muted">Client depuis <?= $e(substr((string) $stats['since'], 0, 4)) ?> · <?= (int) $stats['done'] ?> prestation<?= (int) $stats['done'] > 1 ? 's' : '' ?> faite<?= (int) $stats['done'] > 1 ? 's' : '' ?></p>
             <?php endif; ?>
-            <form method="post" action="/admin/job/<?= (int) $j['id'] ?>/annuler-commande"
-                  onsubmit="return confirm('Annuler la commande ? <?= $multiJob ? 'Tous ses rendez-vous non terminés seront annulés.' : 'Le rendez-vous et la commande seront annulés.' ?>');">
-                <?= $data['csrf'] ?>
-                <button type="submit" class="kn-btn kn-btn-danger kn-btn-sm">Annuler la commande</button>
-            </form>
-        </div>
-    <?php endif; ?>
-
-    <?php if ($j['status'] === 'completed'): ?>
-        <?php $reviewSentAt = $data['review_sent_at'] ?? null; ?>
-        <div style="margin:8px 0;">
-            <?php if ($reviewSentAt !== null): ?>
-                <p class="kn-muted" style="margin:0;">
-                    Demande d'avis envoyée le <?= $e(substr($reviewSentAt, 0, 16)) ?>.
-                </p>
-            <?php else: ?>
-                <form method="post" action="/admin/job/<?= (int) $j['id'] ?>/demande-avis"
-                      onsubmit="return confirm('Envoyer la demande d\'avis à <?= $e(trim($j['first_name'] . ' ' . $j['last_name'])) ?> ?');">
-                    <?= $data['csrf'] ?>
-                    <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Envoyer une demande d'avis</button>
-                </form>
-            <?php endif; ?>
-        </div>
-    <?php endif; ?>
-
-    <span class="kn-badge kn-badge-<?= $e($j['mode']) ?>"><?= $j['mode'] === 'onsite' ? 'À domicile' : 'Atelier' ?></span>
-    <?php if ($j['tech_first']): ?><span class="kn-muted">· Technicien : <?= $e($j['tech_first'] . ' ' . $j['tech_last']) ?></span><?php endif; ?>
-
-    <?php if ($j['mode'] === 'onsite' && $j['lat'] !== null && $j['lng'] !== null): ?>
-        <div class="kn-job-map" id="kn-job-map" data-lat="<?= $e((string) $j['lat']) ?>" data-lng="<?= $e((string) $j['lng']) ?>"></div>
-    <?php endif; ?>
-
-    <section class="kn-card" style="margin-top:12px;">
-        <h3 style="margin-top:0;">Adresse d'intervention</h3>
-        <?php if ($j['mode'] === 'onsite'): ?>
-            <p><?= $e(trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? ''))) ?></p>
-            <?php if (!empty($j['access_notes'])): ?><p class="kn-muted">Accès : <?= $e($j['access_notes']) ?></p><?php endif; ?>
-        <?php else: ?>
-            <p class="kn-muted">Intervention en atelier.</p>
-        <?php endif; ?>
-        <p><a href="/admin/client/<?= (int) $j['customer_id'] ?>"><?= $e($j['first_name'] . ' ' . $j['last_name']) ?></a> · <?= $e($j['phone'] ?? '') ?> · <?= $e($j['email'] ?? '') ?></p>
-        <?php if (!empty($j['email_status'])): ?>
-            <p class="kn-alert kn-alert-error" role="status" style="margin:0;">
-                Cette adresse e-mail ne reçoit plus nos messages
-                (<?= $e(['hard_bounce' => 'rebond définitif', 'invalid' => 'adresse invalide', 'blocked' => 'bloquée', 'spam' => 'signalé comme spam'][$j['email_status']] ?? $j['email_status']) ?>) :
-                ni confirmation ni rappel par e-mail. Vérifiez-la avec le client.
-            </p>
-        <?php endif; ?>
-    </section>
-
-    <section class="kn-card" style="margin-top:12px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-            <div>
-                <h3 style="margin:0;">Date et heure</h3>
-                <p style="margin:4px 0 0;font-size:1.1rem;font-weight:600;">
-                    <?php if ($j['scheduled_start'] !== null): $startLocal = \Keepnew\Support\Clock::toDisplay(new \DateTimeImmutable((string) $j['scheduled_start'] . ' UTC')); ?><?= $e(ucfirst(\Keepnew\Support\DateFmt::long($startLocal)) . ' à ' . $startLocal->format('H:i')) ?><?php else: ?>Non planifié<?php endif; ?>
-                </p>
+            <div class="kn-jf-contact">
+                <?php if ($phoneHref !== ''): ?>
+                    <a class="kn-btn kn-btn-ghost kn-btn-sm" href="tel:<?= $e($phoneHref) ?>">Appeler</a>
+                    <a class="kn-btn kn-btn-ghost kn-btn-sm" href="sms:<?= $e($phoneHref) ?>">SMS</a>
+                <?php endif; ?>
+                <?php if (!empty($j['email'])): ?><a class="kn-btn kn-btn-ghost kn-btn-sm" href="mailto:<?= $e($j['email']) ?>">E-mail</a><?php endif; ?>
             </div>
-            <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="kn-open-resched">Replanifier</button>
-        </div>
+            <?php if (!empty($j['email_status'])): ?>
+                <p class="kn-alert kn-alert-error" role="status" style="margin:10px 0 0;">
+                    Cette adresse e-mail ne reçoit plus nos messages
+                    (<?= $e(['hard_bounce' => 'rebond définitif', 'invalid' => 'adresse invalide', 'blocked' => 'bloquée', 'spam' => 'signalé comme spam'][$j['email_status']] ?? $j['email_status']) ?>) :
+                    ni confirmation ni rappel par e-mail. Vérifiez-la avec le client.
+                </p>
+            <?php endif; ?>
+        </section>
 
-        <div id="kn-resched-panel" hidden>
+        <section class="kn-card kn-jf-card">
+            <div class="kn-jf-card-head"><h3><?= $j['mode'] === 'onsite' ? 'Adresse' : 'Lieu' ?></h3></div>
+            <?php if ($j['mode'] === 'onsite'): ?>
+                <p class="kn-jf-line"><?= $e(trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? ''))) ?></p>
+                <p class="kn-jf-line"><?= $e(trim(($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? ''))) ?></p>
+                <?php if (!empty($j['access_notes'])): ?><p class="kn-jf-muted"><?= $e($j['access_notes']) ?></p><?php endif; ?>
+                <?php if ($j['lat'] !== null && $j['lng'] !== null): ?>
+                    <div class="kn-job-map" id="kn-job-map" data-lat="<?= $e((string) $j['lat']) ?>" data-lng="<?= $e((string) $j['lng']) ?>"></div>
+                <?php endif; ?>
+                <p style="margin:8px 0 0;"><a href="https://www.google.com/maps/dir/?api=1&amp;destination=<?= $e(rawurlencode(trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? '') . ', Belgique'))) ?>" target="_blank" rel="noopener">Itinéraire ›</a></p>
+            <?php else: ?>
+                <p class="kn-jf-line">Le client dépose et reprend son véhicule à l'atelier.</p>
+            <?php endif; ?>
+        </section>
+
+        <?php if ($j['status'] !== 'unscheduled' && !$isException): ?>
+            <section class="kn-card kn-jf-card">
+                <div class="kn-jf-card-head"><h3>Technicien</h3></div>
+                <?php if ($techName !== null): ?>
+                    <p class="kn-jf-tech">
+                        <span class="kn-plan-avatar" style="background: <?= $e($tint['bg']) ?>; color: <?= $e($tint['fg']) ?>" aria-hidden="true"><?= $e(TechColor::initials((string) $j['tech_first'], (string) $j['tech_last'])) ?></span>
+                        <span><strong><?= $e($techName) ?></strong>
+                        <small><?= (int) ($data['tech_day_count'] ?? 0) === 0 ? 'Pas d\'autre prestation ce jour' : (int) $data['tech_day_count'] . ' autre' . ((int) $data['tech_day_count'] > 1 ? 's' : '') . ' prestation' . ((int) $data['tech_day_count'] > 1 ? 's' : '') . ' ce jour' ?></small></span>
+                    </p>
+                <?php else: ?>
+                    <p class="kn-jf-muted">Pas encore de technicien.</p>
+                <?php endif; ?>
+                <?php if (in_array($j['status'], ['scheduled', 'en_route'], true)): ?>
+                    <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-kn-open-resched><?= $techName !== null ? 'Changer de technicien' : 'Choisir un technicien' ?></button>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
+    </aside>
+
+    <div class="kn-jf-main">
+    <section class="kn-card kn-jf-card" id="kn-resched-panel" hidden>
+        <div class="kn-jf-card-head"><h3><?= $j['status'] === 'unscheduled' ? 'Choisir une date' : 'Déplacer le rendez-vous' ?></h3></div>
             <p class="kn-muted">Seuls les créneaux réellement libres (horaires, congés et rendez-vous déjà posés pris en compte) sont proposés.</p>
 
             <div class="kn-mode-toggle" role="radiogroup" aria-label="Mode recherché">
@@ -185,12 +247,11 @@ $title = $data['items'] !== []
                 <input type="hidden" name="bay_id" id="kn-resched-bay-input" value="<?= (int) ($j['bay_id'] ?? 0) ?>">
                 <input type="hidden" name="address_id" id="kn-resched-address-input" value="<?= (int) ($j['address_id'] ?? 0) ?>">
             </form>
-        </div>
     </section>
 
     <?php if (!empty($data['link'])): $lk = $data['link']; ?>
-    <section class="kn-card kn-link-card" style="margin-top:12px;">
-        <h3 style="margin-top:0;">Lien pour que le client choisisse sa date</h3>
+    <section class="kn-card kn-jf-card kn-link-card">
+        <div class="kn-jf-card-head"><h3>Lien pour que le client choisisse sa date</h3></div>
         <?php if ($lk['sent_at'] === null): ?>
             <p class="kn-muted" style="margin:0 0 10px;">Pas encore envoyé. Le client ouvre le formulaire directement sur le choix du jour et de l'heure, avec ses prestations déjà prêtes.</p>
         <?php else: ?>
@@ -215,7 +276,7 @@ $title = $data['items'] !== []
             <input type="text" readonly value="<?= $e($lk['url']) ?>" aria-label="Lien de prise de rendez-vous" style="flex:1 1 240px;min-width:0;font-size:.85rem;">
             <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-kn-copy="<?= $e($lk['url']) ?>">Copier le lien</button>
         </div>
-        <p class="kn-muted" style="font-size:.85rem;margin:6px 0 0;">À coller dans WhatsApp, Messenger ou un e-mail personnel. Vous pouvez aussi fixer la date vous-même avec « Replanifier » ci-dessus.</p>
+        <p class="kn-muted" style="font-size:.85rem;margin:6px 0 0;">À coller dans WhatsApp, Messenger ou un e-mail personnel. Vous pouvez aussi fixer la date vous-même avec « Planifier », en haut.</p>
     </section>
     <?php endif; ?>
 
@@ -234,8 +295,13 @@ $title = $data['items'] !== []
     $vatBp = (int) ($bk['vat_rate_bp'] ?? 2100);
     $tvac = static fn (int $htCents): int => \Keepnew\Support\Money::addVat($htCents, $vatBp);
     ?>
-    <section class="kn-card" style="margin-top:12px;">
-        <h3 style="margin-top:0;">Prestations</h3>
+    <section class="kn-card kn-jf-card<?= $block === null ? ' kn-jf-editable' : '' ?>">
+        <div class="kn-jf-card-head">
+            <h3>Prestations</h3>
+            <?php if ($block === null): ?>
+                <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-kn-edit-toggle aria-expanded="false"><span class="kn-jf-ro">Modifier</span><span class="kn-jf-ed">Terminer</span></button>
+            <?php endif; ?>
+        </div>
 
         <?php if ($block !== null): ?>
             <p class="kn-alert"><?= $e($block) ?></p>
@@ -244,7 +310,7 @@ $title = $data['items'] !== []
         <div class="kn-table-wrap">
             <table class="kn-table">
                 <thead>
-                    <tr><th>Prestation</th><th style="width:78px;">Qté</th><th style="width:120px;">P.U. TVAC (€)</th><th class="kn-num">Total</th><th></th></tr>
+                    <tr><th>Prestation</th><th style="width:78px;">Qté</th><th style="width:120px;">P.U. TVAC</th><th class="kn-num">Total</th><?php if ($block === null): ?><th class="kn-jf-ed"></th><?php endif; ?></tr>
                 </thead>
                 <tbody>
                 <?php foreach ($data['items'] as $it): ?>
@@ -261,17 +327,19 @@ $title = $data['items'] !== []
                                 <?php endif; ?>
                             </td>
                             <td>
-                                <input form="kn-line-<?= (int) $it['id'] ?>" type="number" name="quantity" min="1" aria-label="Quantité"
+                                <span class="kn-jf-ro"><?= (int) $it['quantity'] ?></span>
+                                <input class="kn-jf-ed" form="kn-line-<?= (int) $it['id'] ?>" type="number" name="quantity" min="1" aria-label="Quantité"
                                        value="<?= (int) $it['quantity'] ?>" style="width:64px;">
                             </td>
                             <td>
-                                <input form="kn-line-<?= (int) $it['id'] ?>" type="text" name="price" inputmode="decimal"
+                                <span class="kn-jf-ro"><?= $e($eur($tvac((int) $it['unit_price_cents']))) ?> €</span>
+                                <input class="kn-jf-ed" form="kn-line-<?= (int) $it['id'] ?>" type="text" name="price" inputmode="decimal"
                                        value="<?= $e($euroInput($tvac((int) $it['unit_price_cents']))) ?>" style="width:104px;" aria-label="Prix en euros TVAC">
                             </td>
                         <?php endif; ?>
                         <td class="kn-num"><?= $e($eur($tvac((int) $it['line_total_cents']))) ?> €</td>
-                        <td>
-                            <?php if ($block === null): ?>
+                        <?php if ($block === null): ?>
+                        <td class="kn-jf-ed">
                                 <form method="post" id="kn-line-<?= (int) $it['id'] ?>"
                                       action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>" style="display:inline;">
                                     <?= $data['csrf'] ?>
@@ -282,19 +350,19 @@ $title = $data['items'] !== []
                                     <?= $data['csrf'] ?>
                                     <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Retirer</button>
                                 </form>
-                            <?php endif; ?>
                         </td>
+                        <?php endif; ?>
                     </tr>
 
                     <?php if ($it['extras'] !== [] || ($block === null && $it['attachable_extras'] !== [])): ?>
-                        <tr>
+                        <tr<?= $it['extras'] === [] ? ' class="kn-jf-ed"' : '' ?>>
                             <td colspan="5" style="padding-top:0;">
                                 <?php foreach ($it['extras'] as $ex): ?>
                                     <span class="kn-badge" style="margin-right:6px;">
                                         + <?= $e($ex['label_snapshot']) ?> · <?= $e($eur($tvac((int) $ex['unit_price_cents']))) ?> €
                                         <?php if ((int) $ex['unit_duration_min'] > 0): ?>· <?= (int) $ex['unit_duration_min'] ?> min<?php endif; ?>
                                         <?php if ($block === null): ?>
-                                            <form method="post" style="display:inline;"
+                                            <form method="post" class="kn-jf-ed" style="display:inline;"
                                                   action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>/extra/<?= (int) $ex['id'] ?>/supprimer">
                                                 <?= $data['csrf'] ?>
                                                 <button type="submit" class="kn-btn-inline-x" aria-label="Retirer l'extra <?= $e($ex['label_snapshot']) ?>">✕</button>
@@ -302,10 +370,10 @@ $title = $data['items'] !== []
                                         <?php endif; ?>
                                     </span>
                                 <?php endforeach; ?>
-                                <?php if ($it['extras'] === []): ?><span class="kn-muted" style="font-size:.8rem;">Aucun extra.</span><?php endif; ?>
+                                <?php if ($it['extras'] === []): ?><span class="kn-muted kn-jf-ed" style="font-size:.8rem;">Aucun extra.</span><?php endif; ?>
 
                                 <?php if ($block === null && $it['attachable_extras'] !== []): ?>
-                                    <form method="post" action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>/extra"
+                                    <form method="post" action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>/extra" class="kn-jf-ed"
                                           style="display:inline-flex;gap:6px;align-items:center;margin-top:6px;">
                                         <?= $data['csrf'] ?>
                                         <select name="extra_id" aria-label="Extra à ajouter">
@@ -339,21 +407,22 @@ $title = $data['items'] !== []
                     $discountTvac = max(0, $subtotalTvac + $travelTvac - $totalTvac);
                     ?>
                     <tfoot>
-                        <tr><td colspan="3">Sous-total TVAC</td><td class="kn-num"><?= $e($eur($subtotalTvac)) ?> €</td><td></td></tr>
+                        <tr><td colspan="3">Sous-total TVAC</td><td class="kn-num"><?= $e($eur($subtotalTvac)) ?> €</td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
                         <?php if ($discountTvac > 0): ?>
-                            <tr><td colspan="3">Remise</td><td class="kn-num">− <?= $e($eur($discountTvac)) ?> €</td><td></td></tr>
+                            <tr><td colspan="3">Remise</td><td class="kn-num">− <?= $e($eur($discountTvac)) ?> €</td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
                         <?php endif; ?>
                         <?php if ($travelTvac > 0): ?>
-                            <tr><td colspan="3">Déplacement</td><td class="kn-num"><?= $e($eur($travelTvac)) ?> €</td><td></td></tr>
+                            <tr><td colspan="3">Déplacement</td><td class="kn-num"><?= $e($eur($travelTvac)) ?> €</td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
                         <?php endif; ?>
-                        <tr><td colspan="3"><strong>Total à payer</strong></td><td class="kn-num"><strong><?= $e($eur($totalTvac)) ?> €</strong></td><td></td></tr>
-                        <tr><td colspan="3" class="kn-muted">dont TVA <?= $e(number_format(((int) $bk['vat_rate_bp']) / 100, 0)) ?> %</td><td class="kn-num kn-muted"><?= $e($eur((int) $bk['vat_cents'])) ?> €</td><td></td></tr>
+                        <tr><td colspan="3"><strong>Total à payer</strong></td><td class="kn-num"><strong><?= $e($eur($totalTvac)) ?> €</strong></td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
+                        <tr><td colspan="3" class="kn-muted">dont TVA <?= $e(number_format(((int) $bk['vat_rate_bp']) / 100, 0)) ?> %</td><td class="kn-num kn-muted"><?= $e($eur((int) $bk['vat_cents'])) ?> €</td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
                     </tfoot>
                 <?php endif; ?>
             </table>
         </div>
 
         <?php if ($block === null): ?>
+            <div class="kn-jf-ed">
             <details style="margin-top:12px;">
                 <summary style="cursor:pointer;font-weight:600;">Ajouter une prestation</summary>
 
@@ -418,37 +487,49 @@ $title = $data['items'] !== []
                 Tous les montants sont <strong>TVA comprise</strong>, comme dans le catalogue.
                 La remise saisie remplace la précédente (elle ne s'y ajoute pas).
             </p>
+            </div>
         <?php endif; ?>
     </section>
 
-    <section class="kn-card" style="margin-top:12px;">
-        <h3 style="margin-top:0;">Réponses au formulaire</h3>
-        <?php if ($data['answers'] === []): ?><p class="kn-muted">Aucune.</p><?php endif; ?>
-        <?php foreach ($data['answers'] as $a): ?>
-            <p><strong><?= $e($a['field_key']) ?></strong> : <?= $e($a['value_text']) ?></p>
+    <section class="kn-card kn-jf-card">
+        <div class="kn-jf-card-head"><h3>Notes</h3></div>
+        <?php if (!empty($j['booking_notes']) || $data['answers'] !== []): ?>
+            <div class="kn-jf-note is-client">
+                <p class="kn-jf-note-label">Laissé par le client</p>
+                <?php if (!empty($j['booking_notes'])): ?><p><?= nl2br($e((string) $j['booking_notes'])) ?></p><?php endif; ?>
+                <?php
+                $answerLabels = ['water_access' => 'Accès à l\'eau', 'power_access' => 'Prise électrique', 'parking' => 'Stationnement possible',
+                    'floor' => 'Étage', 'pets' => 'Animaux', 'dirt_level' => 'Niveau de saleté', 'material' => 'Matière', 'stains' => 'Taches',
+                    'elevator' => 'Ascenseur', 'notes' => 'Remarque', 'comment' => 'Remarque'];
+                $answerValues = ['yes' => 'oui', 'no' => 'non', 'light' => 'léger', 'medium' => 'moyen', 'heavy' => 'important', 'true' => 'oui', 'false' => 'non', '1' => 'oui', '0' => 'non'];
+                ?>
+                <?php foreach ($data['answers'] as $a): ?>
+                    <?php $k = (string) $a['field_key']; $v = (string) $a['value_text']; ?>
+                    <p><strong><?= $e($answerLabels[$k] ?? ucfirst(str_replace('_', ' ', $k))) ?> :</strong> <?= $e($k === 'floor' ? ($v === '0' ? 'rez-de-chaussée' : $v) : ($answerValues[strtolower($v)] ?? $v)) ?></p>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+        <?php foreach ($data['notes'] as $n): ?>
+            <div class="kn-jf-note">
+                <p class="kn-jf-note-label">Note interne · <?= $e($n['first_name'] ?? '?') ?>, <?= $e(DateFmt::eu($n['created_at'], true)) ?></p>
+                <p><?= nl2br($e($n['body'])) ?></p>
+            </div>
         <?php endforeach; ?>
-    </section>
-
-    <section class="kn-card" style="margin-top:12px;">
-        <h3 style="margin-top:0;">Photos avant / après</h3>
-        <?php if ($data['photos'] === []): ?><p class="kn-muted">Aucune photo pour le moment.</p><?php endif; ?>
-        <?php foreach ($data['photos'] as $p): ?><p><?= $e($p['kind']) ?> : <?= $e($p['file_path']) ?></p><?php endforeach; ?>
-    </section>
-
-    <section class="kn-card" style="margin-top:12px;">
-        <h3 style="margin-top:0;">Note interne</h3>
-        <form method="post" action="/admin/job/<?= (int) $j['id'] ?>/note">
+        <form method="post" action="/admin/job/<?= $jobId ?>/note" class="kn-jf-noteform">
             <?= $data['csrf'] ?>
             <input type="hidden" name="customer_id" value="<?= (int) $j['customer_id'] ?>">
-            <div class="kn-field">
-                <textarea name="body" rows="3" aria-label="Note interne" style="width:100%;padding:8px;border:1px solid var(--kn-line);border-radius:4px;resize:vertical;"></textarea>
-            </div>
-            <button type="submit" class="kn-btn kn-btn-ghost">Ajouter la note</button>
+            <label for="kn-note-<?= $jobId ?>" class="kn-jf-note-label">Ajouter une note interne (visible par l'équipe, pas par le client)</label>
+            <textarea id="kn-note-<?= $jobId ?>" name="body" rows="2" required></textarea>
+            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Ajouter la note</button>
         </form>
-        <?php foreach ($data['notes'] as $n): ?>
-            <p class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($n['created_at'], true)) ?> — <?= $e($n['first_name'] ?? '?') ?> : <?= $e($n['body']) ?></p>
-        <?php endforeach; ?>
     </section>
+
+    <?php if ($data['photos'] !== []): ?>
+    <section class="kn-card kn-jf-card">
+        <div class="kn-jf-card-head"><h3>Photos avant / après</h3></div>
+        <?php foreach ($data['photos'] as $p): ?><p><?= $e($p['kind'] === 'before' ? 'Avant' : ($p['kind'] === 'after' ? 'Après' : $p['kind'])) ?> : <?= $e($p['file_path']) ?></p><?php endforeach; ?>
+    </section>
+    <?php endif; ?>
 
     <?php if (!empty($data['messages'])): ?>
     <?php
@@ -460,8 +541,8 @@ $title = $data['items'] !== []
     ];
     $_knState = ['queued' => 'programmé', 'sent' => 'envoyé', 'failed' => 'échec', 'skipped' => 'non envoyé'];
     ?>
-    <section class="kn-card" style="margin-top:12px;">
-        <h3 style="margin-top:0;">Messages au client</h3>
+    <section class="kn-card kn-jf-card">
+        <div class="kn-jf-card-head"><h3>Messages au client</h3></div>
         <?php foreach ($data['messages'] as $m): ?>
             <?php $bad = in_array($m['status'], ['failed', 'skipped'], true) || in_array($m['delivery_status'], ['rebond définitif', 'adresse invalide', 'bloqué', 'signalé comme spam', 'erreur', 'refusé'], true); ?>
             <p class="kn-muted" style="margin:4px 0;">
@@ -475,10 +556,12 @@ $title = $data['items'] !== []
     </section>
     <?php endif; ?>
 
-    <section class="kn-card" style="margin-top:12px;margin-bottom:12px;">
-        <h3 style="margin-top:0;">Historique</h3>
+    <section class="kn-card kn-jf-card">
+        <div class="kn-jf-card-head"><h3>Historique</h3></div>
         <?php foreach ($data['history'] as $h): ?>
             <p class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($h['created_at'], true)) ?> — <?php if (!empty($h['old_status'])): ?><?= $e(\Keepnew\Support\StatusLabel::booking($h['old_status'])) ?> → <?php endif; ?><strong><?= $e(\Keepnew\Support\StatusLabel::booking($h['new_status'])) ?></strong> · <?= $e($h['note'] ?? '') ?></p>
         <?php endforeach; ?>
     </section>
+    </div>
+    </div>
 </div>

@@ -482,6 +482,7 @@ return static function (Router $router, Container $container): void {
         $c->get(View::class),
         $c->get(Session::class),
         new \Keepnew\Admin\JobSearch($c->get(Database::class)),
+        $c->get(\Keepnew\Admin\DispatchService::class),
     ));
 
     $container->singleton(\Keepnew\Admin\JobCreateController::class, static fn (Container $c): \Keepnew\Admin\JobCreateController => new \Keepnew\Admin\JobCreateController(

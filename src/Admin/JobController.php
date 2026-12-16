@@ -72,7 +72,8 @@ final class JobController
     private function jobData(int $id): array
     {
         $job = $this->db->selectOne(
-            'SELECT j.*, b.reference, b.id AS booking_id, c.id AS customer_id, c.first_name, c.last_name, c.phone, c.email, c.email_status,
+            'SELECT j.*, b.reference, b.id AS booking_id, b.created_at AS booking_created_at, b.notes AS booking_notes,
+                    b.payment_status, c.id AS customer_id, c.first_name, c.last_name, c.phone, c.email, c.email_status,
                     a.street, a.number, a.postal_code, a.city, a.access_notes, a.lat, a.lng,
                     t.first_name AS tech_first, t.last_name AS tech_last
              FROM jobs j
@@ -155,6 +156,15 @@ final class JobController
                 ['b' => $bookingId],
             ),
             'review_sent_at' => $this->reviewRequestSentAt($bookingId),
+            // Encadré client : depuis quand, combien de prestations faites.
+            'customer_stats' => $this->db->selectOne(
+                "SELECT MIN(b.created_at) AS since,
+                        COALESCE(SUM(j.status = 'completed'), 0) AS done
+                   FROM bookings b LEFT JOIN jobs j ON j.booking_id = b.id
+                  WHERE b.customer_id = :c AND b.status <> 'draft'",
+                ['c' => (int) $job['customer_id']],
+            ) ?? ['since' => null, 'done' => 0],
+            'tech_day_count' => $this->techDayCount($job),
             // Messages au client et leur sort (retours de Brevo : délivré, ouvert, rebond…).
             'messages' => $this->db->select(
                 "SELECT event_key, channel, recipient, status, delivery_status, error, scheduled_at, sent_at
@@ -203,6 +213,29 @@ final class JobController
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('job_ok'),
         ];
+    }
+
+    /**
+     * Autres rendez-vous du même technicien le même jour (heure belge).
+     *
+     * @param array<string,mixed> $job
+     */
+    private function techDayCount(array $job): int
+    {
+        if ($job['technician_id'] === null || $job['scheduled_start'] === null) {
+            return 0;
+        }
+        $day = Clock::format(new \DateTimeImmutable((string) $job['scheduled_start'] . ' UTC'), 'Y-m-d');
+        $tz = new \DateTimeZone('Europe/Brussels');
+        $from = (new \DateTimeImmutable($day . ' 00:00', $tz))->setTimezone(new \DateTimeZone('UTC'));
+        $to = $from->modify('+1 day');
+
+        return (int) $this->db->scalar(
+            "SELECT COUNT(*) FROM jobs WHERE technician_id = :t AND id <> :id
+                AND status NOT IN ('cancelled','no_show')
+                AND scheduled_start >= :f AND scheduled_start < :u",
+            ['t' => (int) $job['technician_id'], 'id' => (int) $job['id'], 'f' => $from->format('Y-m-d H:i:s'), 'u' => $to->format('Y-m-d H:i:s')],
+        );
     }
 
     /**

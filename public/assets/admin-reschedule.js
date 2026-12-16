@@ -68,14 +68,19 @@
       }
     }
 
-    toggleBtn.addEventListener("click", function () {
-      var hidden = panel.hasAttribute("hidden");
-      if (hidden) {
-        panel.removeAttribute("hidden");
-        loadMonth();
-      } else {
-        panel.setAttribute("hidden", "");
-      }
+    // « Déplacer », « Planifier », « Changer de technicien » : tous ouvrent
+    // le même choix de créneau (et le referment au second clic).
+    root.querySelectorAll("#kn-open-resched, [data-kn-open-resched]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var hidden = panel.hasAttribute("hidden");
+        if (hidden) {
+          panel.removeAttribute("hidden");
+          loadMonth();
+          if (panel.scrollIntoView) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else {
+          panel.setAttribute("hidden", "");
+        }
+      });
     });
 
     // Prestation tout juste créée « je la planifie moi-même » : on ouvre

@@ -20,6 +20,7 @@ final class JobListController
         private readonly View $view,
         private readonly Session $session,
         private readonly JobSearch $search,
+        private readonly DispatchService $dispatch,
     ) {
     }
 
@@ -33,12 +34,19 @@ final class JobListController
             $tab = $q !== '' ? 'toutes' : 'a-venir';
         }
         $page = max(1, $request->int('page', 1));
-        $result = $this->search->search($tab, $q, $page, self::PER_PAGE);
+        $filters = [
+            'technician_id' => max(0, $request->int('tech')),
+            'mode' => in_array($request->string('lieu'), ['onsite', 'workshop'], true) ? $request->string('lieu') : '',
+        ];
+        $result = $this->search->search($tab, $q, $page, self::PER_PAGE, $filters);
         $pages = max(1, (int) ceil($result['total'] / self::PER_PAGE));
 
         return $this->view->render('admin/jobs', [
             'rows' => $result['rows'],
             'counts' => $result['counts'],
+            'days' => $result['days'],
+            'filters' => $filters,
+            'technicians' => $this->dispatch->activeTechnicians(),
             'total' => $result['total'],
             'tab' => $tab,
             'tabs' => JobSearch::TABS,

@@ -126,7 +126,7 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                 <span class="v"><?= (int) $k['to_schedule'] ?></span>
                 <span class="h"><?= $k['to_schedule_old'] > 0 ? $e('Dont ' . $k['to_schedule_old'] . ' qui ' . ($k['to_schedule_old'] > 1 ? 'attendent' : 'attend') . ' depuis plus de 2 jours') : 'Voir la liste' ?> ›</span>
             </a>
-            <a class="kn-home-kpi" href="/admin/prestations?vue=a-planifier">
+            <a class="kn-home-kpi" href="/admin/prestations?vue=attente">
                 <span class="l"><span class="kn-dot kn-dot-info" aria-hidden="true"></span>En attente du client</span>
                 <span class="v"><?= (int) $k['awaiting'] ?></span>
                 <span class="h">Lien envoyé, pas encore de date choisie ›</span>
@@ -162,7 +162,7 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                     $moreLinks = [
                         'schedule' => ['/admin/prestations?vue=a-planifier', 'à planifier'],
                         'close' => ['/admin/prestations?vue=a-cloturer', 'à clôturer'],
-                        'awaiting' => ['/admin/prestations?vue=a-planifier', 'en attente du client'],
+                        'awaiting' => ['/admin/prestations?vue=attente', 'en attente du client'],
                         'cancelled' => ['/admin/prestations?vue=annulees', 'annulées'],
                     ];
                     ?>

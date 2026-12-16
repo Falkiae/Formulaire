@@ -122,6 +122,24 @@
     if (document.querySelector(".kn-job-panel")) enhance(document);
   });
 
+  // « Modifier » / « Terminer » sur les prestations de la fiche : affiche ou
+  // masque les champs de retouche (page complète et panneau).
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest && e.target.closest("[data-kn-edit-toggle]");
+    if (!btn) return;
+    var card = btn.closest(".kn-jf-editable");
+    if (!card) return;
+    var on = card.classList.toggle("is-editing");
+    btn.setAttribute("aria-expanded", on ? "true" : "false");
+  });
+
+  // Menu « ⋯ » : un clic ailleurs le referme.
+  document.addEventListener("click", function (e) {
+    document.querySelectorAll(".kn-jf-more[open]").forEach(function (d) {
+      if (!d.contains(e.target)) d.removeAttribute("open");
+    });
+  });
+
   // « Copier le lien » (fiche du rendez-vous) : page complète et panneau.
   document.addEventListener("click", function (e) {
     var btn = e.target.closest && e.target.closest("[data-kn-copy]");
