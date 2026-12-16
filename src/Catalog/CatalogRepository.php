@@ -232,6 +232,85 @@ final class CatalogRepository
     }
 
     /**
+     * Fiche service complète (écran « Modifier un service ») : identité,
+     * description détaillée et mode de réservation.
+     *
+     * @param array{name:string, category_id:int, short_description:string, badge_label:string, description:string, booking_mode:string} $data
+     */
+    public function updateServiceDetails(int $serviceId, array $data): void
+    {
+        $mode = in_array($data['booking_mode'], ['instant', 'request', 'hybrid'], true) ? $data['booking_mode'] : 'instant';
+        $this->db->run(
+            'UPDATE services SET name = :name, category_id = :cat, short_description = :sd, badge_label = :bl,
+                    description = :d, booking_mode = :bm WHERE id = :id',
+            [
+                'name' => $data['name'],
+                'cat' => $data['category_id'],
+                'sd' => $data['short_description'] !== '' ? $data['short_description'] : null,
+                'bl' => $data['badge_label'] !== '' ? $data['badge_label'] : null,
+                'd' => $data['description'] !== '' ? $data['description'] : null,
+                'bm' => $mode,
+                'id' => $serviceId,
+            ],
+        );
+    }
+
+    /**
+     * @return list<array{id:int|string, code:string, label:string}>
+     */
+    public function allSkills(): array
+    {
+        return $this->db->select('SELECT id, code, label FROM skills ORDER BY label');
+    }
+
+    /**
+     * Remplace les compétences requises d'un service.
+     *
+     * @param list<int> $skillIds
+     */
+    public function setServiceSkills(int $serviceId, array $skillIds): void
+    {
+        $this->db->transaction(function (Database $db) use ($serviceId, $skillIds): void {
+            $db->run('DELETE FROM service_skills WHERE service_id = :s', ['s' => $serviceId]);
+            foreach (array_unique(array_filter($skillIds, static fn (int $id): bool => $id > 0)) as $skillId) {
+                $db->run('INSERT INTO service_skills (service_id, skill_id) VALUES (:s, :k)', ['s' => $serviceId, 'k' => $skillId]);
+            }
+        });
+    }
+
+    /**
+     * Résumé par service pour la liste du catalogue : tailles actives (écart
+     * de prix/durée mini et maxi), lieux proposés et nombre d'options.
+     *
+     * @return array<int, array{variants:int, min_delta:int, max_delta:int, min_dur:int, max_dur:int, modes:array<string, array<string,mixed>>, extras:int}>
+     */
+    public function catalogSummary(): array
+    {
+        $out = [];
+        foreach ($this->db->select('SELECT id FROM services') as $r) {
+            $out[(int) $r['id']] = ['variants' => 0, 'min_delta' => 0, 'max_delta' => 0, 'min_dur' => 0, 'max_dur' => 0, 'modes' => [], 'extras' => 0];
+        }
+        foreach ($this->db->select(
+            'SELECT service_id, COUNT(*) n, MIN(price_delta_cents) mi, MAX(price_delta_cents) ma,
+                    MIN(duration_delta_min) di, MAX(duration_delta_min) da
+               FROM service_variants WHERE is_active = 1 GROUP BY service_id',
+        ) as $v) {
+            $out[(int) $v['service_id']] = array_merge($out[(int) $v['service_id']] ?? [], [
+                'variants' => (int) $v['n'], 'min_delta' => (int) $v['mi'], 'max_delta' => (int) $v['ma'],
+                'min_dur' => (int) $v['di'], 'max_dur' => (int) $v['da'],
+            ]);
+        }
+        foreach ($this->db->select('SELECT * FROM service_delivery_modes ORDER BY mode DESC') as $m) {
+            $out[(int) $m['service_id']]['modes'][(string) $m['mode']] = $m;
+        }
+        foreach ($this->db->select('SELECT service_id, COUNT(*) n FROM service_extras WHERE is_active = 1 GROUP BY service_id') as $x) {
+            $out[(int) $x['service_id']]['extras'] = (int) $x['n'];
+        }
+
+        return $out;
+    }
+
+    /**
      * Définit (ou retire, avec null) l'image d'une catégorie.
      */
     public function setCategoryImage(int $categoryId, ?string $path): void

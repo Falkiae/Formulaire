@@ -607,6 +607,7 @@ return static function (Router $router, Container $container): void {
             $r->get('/catalogue/service/{id}', [CatalogController::class, 'editService']);
             $r->post('/catalogue/service/{id}', [CatalogController::class, 'saveService'], [CsrfMiddleware::class]);
             $r->post('/catalogue/service/{id}/dupliquer', [CatalogController::class, 'duplicateService'], [CsrfMiddleware::class]);
+            $r->post('/catalogue/service/{id}/visibilite', [CatalogController::class, 'toggleService'], [CsrfMiddleware::class]);
             $r->post('/catalogue/service/{id}/supprimer', [CatalogController::class, 'deleteService'], [CsrfMiddleware::class]);
             $r->post('/catalogue/services/ordre', [CatalogController::class, 'reorderServices'], [CsrfMiddleware::class]);
 

@@ -67,8 +67,8 @@ $_knSections = [
     ],
     'config' => [
         ['label' => 'Services', 'icon' => 'tag', 'children' => [
-            ['label' => 'Catalogue', 'href' => '/admin/catalogue', 'match' => '/admin/catalogue', 'roles' => ['admin']],
-            ['label' => 'Extras',    'href' => '/admin/extras',    'match' => '/admin/extras',    'roles' => ['admin']],
+            ['label' => 'Services',          'href' => '/admin/catalogue', 'match' => '/admin/catalogue', 'roles' => ['admin']],
+            ['label' => 'Options et extras', 'href' => '/admin/extras',    'match' => '/admin/extras',    'roles' => ['admin']],
         ]],
         ['label' => 'Équipe et zones', 'icon' => 'team', 'children' => [
             ['label' => 'Techniciens', 'href' => '/admin/techniciens', 'match' => '/admin/technicien',  'roles' => $_knOps],

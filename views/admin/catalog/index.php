@@ -1,200 +1,257 @@
 <?php
 /**
- * Vue : catalogue back-office — catégories (CRUD + réordonnancement) et
- * prestations (création, duplication, suppression, réordonnancement).
+ * Vue : catalogue des services — un onglet par catégorie, une carte par
+ * service (photo, tailles, lieux, prix « dès », En ligne / Masqué), dans
+ * l'ordre affiché sur le formulaire client.
  *
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Support\Money;
 
-/** Rend récursivement l'arborescence des catégories avec liens d'édition. */
-$renderTree = static function (array $nodes, callable $e) use (&$renderTree): string {
-    if ($nodes === []) {
+$vat = (int) $data['vat_rate_bp'];
+$eur = static function (int $htCents) use ($vat): string {
+    $c = Money::addVat($htCents, $vat);
+    // Arrondi à l'euro pour l'affichage « dès » : 109,99 € s'affiche 110 €.
+    $r = (int) round($c / 100);
+
+    return abs($c - $r * 100) <= 1 ? $r . ' €' : number_format($c / 100, 2, ',', ' ') . ' €';
+};
+$dur = static function (int $min): string {
+    if ($min <= 0) {
         return '';
     }
-    // data-reorder : chaque niveau de l'arborescence se réordonne chez lui.
-    $html = '<ul class="kn-cat-list" data-reorder="/admin/catalogue/categories/ordre"'
-        . ' data-reorder-item="li" data-reorder-label="catégorie">';
-    foreach ($nodes as $node) {
-        $vis = ((int) $node['is_visible'] === 1) ? '' : ' <span class="kn-badge kn-badge-off">masquée</span>';
-        $html .= '<li data-id="' . (int) $node['id'] . '" data-reorder-name="' . $e($node['name']) . '">'
-            . '<a href="/admin/catalogue/categorie/' . (int) $node['id'] . '">' . $e($node['name']) . '</a>' . $vis
-            . $renderTree($node['children'] ?? [], $e)
-            . '</li>';
-    }
+    $h = intdiv($min, 60);
+    $m = $min % 60;
 
-    return $html . '</ul>';
+    return $h > 0 ? ($m > 0 ? $h . ' h ' . str_pad((string) $m, 2, '0', STR_PAD_LEFT) : $h . ' h') : $m . ' min';
 };
-
-$centsToEuros = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
-$vatRateBp = (int) $data['vat_rate_bp'];
-// Colonne stockée en HT ; affichage TVAC pour cohérence avec la fiche
-// service, où le prix est désormais saisi en TVAC.
-$tvacEuros = static fn (int $htCents): string =>
-    $centsToEuros(\Keepnew\Support\Money::addVat($htCents, $vatRateBp));
-
-// Les prestations désactivées (par exemple remplacées par l'import de la
-// grille Keepnew) ne sont plus proposées au client : on les range à part
-// pour que la liste réordonnable ne montre que ce que le client voit.
-$activeServices = array_values(array_filter($data['services'], static fn (array $s): bool => (int) $s['is_active'] === 1));
-$inactiveServices = array_values(array_filter($data['services'], static fn (array $s): bool => (int) $s['is_active'] !== 1));
+$catById = [];
+foreach ($data['categories'] as $c) {
+    $catById[(int) $c['id']] = $c;
+}
+$current = $catById[(int) $data['current']] ?? null;
+$services = $data['services'];
+$online = count(array_filter($services, static fn (array $s): bool => (int) $s['is_active'] === 1));
 ?>
 <!doctype html>
 <html lang="fr">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Catalogue — Keepnew</title>
+    <title>Services — Keepnew</title>
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="/assets/admin.css">
 </head>
 <body>
     <?php include dirname(__DIR__) . '/_nav.php'; ?>
 
-    <main class="kn-wrap">
-        <?php if (!empty($data['flash'])): ?>
-            <p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p>
+    <main class="kn-wrap kn-jl kn-svc">
+        <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
+
+        <header class="kn-jl-head">
+            <div>
+                <h1>Services</h1>
+                <p class="kn-cl-sub">Ce que vos clients peuvent réserver en ligne, dans l'ordre affiché sur le formulaire.</p>
+            </div>
+            <div class="kn-svc-head-actions">
+                <a class="kn-btn kn-btn-ghost" href="/admin/extras">Options et extras</a>
+                <button type="button" class="kn-btn kn-btn-primary" data-kn-open="svc-new">+ Nouveau service</button>
+            </div>
+        </header>
+
+        <dialog class="kn-svc-dialog" id="svc-new" aria-labelledby="svc-new-t">
+            <form method="post" action="/admin/catalogue/service">
+                <?= $data['csrf'] ?>
+                <h2 id="svc-new-t">Nouveau service</h2>
+                <div class="kn-field">
+                    <label for="svc_name">Nom affiché au client</label>
+                    <input type="text" id="svc_name" name="name" required placeholder="Ex. Nettoyage de tapis">
+                </div>
+                <div class="kn-field">
+                    <label for="svc_cat">Catégorie</label>
+                    <select id="svc_cat" name="category_id" required>
+                        <?php foreach ($data['categories'] as $c): ?>
+                            <option value="<?= (int) $c['id'] ?>"<?= (int) $c['id'] === (int) $data['current'] ? ' selected' : '' ?>><?= $e($c['name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div class="kn-grid kn-grid-2">
+                    <div class="kn-field">
+                        <label for="svc_price">Prix de départ (€ TVAC)</label>
+                        <input type="text" id="svc_price" name="base_price" inputmode="decimal" placeholder="0">
+                    </div>
+                    <div class="kn-field">
+                        <label for="svc_dur">Durée (min)</label>
+                        <input type="number" id="svc_dur" name="base_duration" min="0" step="15" value="60">
+                    </div>
+                </div>
+                <p class="kn-cf-hint">Le service reste masqué tant que vous ne l'avez pas mis en ligne. Vous complétez ensuite tailles, options et photo.</p>
+                <div class="kn-svc-dialog-actions">
+                    <button type="button" class="kn-btn kn-btn-ghost" data-kn-close>Annuler</button>
+                    <button type="submit" class="kn-btn kn-btn-primary">Créer et configurer</button>
+                </div>
+            </form>
+        </dialog>
+
+        <nav aria-label="Catégories">
+            <ul class="kn-jl-tabs kn-svc-tabs">
+                <?php foreach ($data['tabs'] as $t): ?>
+                    <li><a href="/admin/catalogue?categorie=<?= (int) $t['id'] ?>"<?= (int) $t['id'] === (int) $data['current'] ? ' aria-current="page"' : '' ?><?= (int) ($t['is_visible'] ?? 1) !== 1 ? ' class="is-hidden" title="Catégorie masquée du formulaire"' : '' ?>>
+                        <?= $e($t['name']) ?> <span class="kn-jl-n"><?= (int) ($data['counts'][(int) $t['id']] ?? 0) ?></span>
+                    </a></li>
+                <?php endforeach; ?>
+                <li><a href="#cat-new" class="kn-svc-tab-add" data-kn-open="cat-new">+ Catégorie</a></li>
+            </ul>
+        </nav>
+
+        <dialog class="kn-svc-dialog" id="cat-new" aria-labelledby="cat-new-t">
+            <form method="post" action="/admin/catalogue/categorie" enctype="multipart/form-data">
+                <?= $data['csrf'] ?>
+                <h2 id="cat-new-t">Nouvelle catégorie</h2>
+                <div class="kn-field">
+                    <label for="cat_name">Nom</label>
+                    <input type="text" id="cat_name" name="name" required placeholder="Ex. Tapis et moquettes">
+                </div>
+                <input type="hidden" name="parent_id" value="0">
+                <div class="kn-field">
+                    <label for="cat_image">Photo (facultatif)</label>
+                    <input type="file" id="cat_image" name="image" accept="image/jpeg,image/png,image/webp">
+                </div>
+                <label class="kn-check"><input type="checkbox" name="is_visible" value="1" checked> Visible sur le formulaire</label>
+                <div class="kn-svc-dialog-actions">
+                    <button type="button" class="kn-btn kn-btn-ghost" data-kn-close>Annuler</button>
+                    <button type="submit" class="kn-btn kn-btn-primary">Créer la catégorie</button>
+                </div>
+            </form>
+        </dialog>
+
+        <?php if ($current !== null): ?>
+            <div class="kn-svc-cathead">
+                <p>
+                    <b><?= $e($current['name']) ?></b>
+                    · <?= count($services) ?> service<?= count($services) > 1 ? 's' : '' ?><?= $online !== count($services) ? ', ' . $online . ' en ligne' : '' ?>
+                    <?php if ((int) ($current['is_visible'] ?? 1) !== 1): ?> · <span class="kn-cf-warn">catégorie masquée du formulaire</span><?php endif; ?>
+                </p>
+                <a href="/admin/catalogue/categorie/<?= (int) $current['id'] ?>" class="kn-cf-link">Modifier la catégorie</a>
+            </div>
         <?php endif; ?>
 
-        <div class="kn-daynav">
-            <h1 style="margin:0;">Catalogue</h1>
-            <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/catalogue/importer">Importer la grille tarifaire Keepnew</a>
-        </div>
-
-        <div class="kn-grid kn-grid-2">
-            <section class="kn-card">
-                <h2>Catégories</h2>
-                <?= $renderTree($data['tree'], $e) ?>
-
-                <details style="margin-top:16px;"<?= $data['tree'] === [] ? ' open' : '' ?>>
-                    <summary>Ajouter une catégorie</summary>
-                    <form method="post" action="/admin/catalogue/categorie" style="margin-top:12px;" enctype="multipart/form-data">
-                        <?= $data['csrf'] ?>
-                        <div class="kn-field">
-                            <label for="cat_name">Nom</label>
-                            <input type="text" id="cat_name" name="name" required>
-                        </div>
-                        <div class="kn-field">
-                            <label for="cat_parent">Catégorie parente</label>
-                            <select id="cat_parent" name="parent_id">
-                                <option value="0">— Aucune (racine) —</option>
-                                <?php foreach ($data['categories'] as $c): ?>
-                                    <option value="<?= (int) $c['id'] ?>"><?= $e($c['name']) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                        <div class="kn-field">
-                            <label for="cat_image">Image (optionnel)</label>
-                            <input type="file" id="cat_image" name="image" accept="image/jpeg,image/png,image/webp">
-                        </div>
-                        <label class="kn-check">
-                            <input type="checkbox" name="is_visible" value="1" checked>
-                            Visible côté client
-                        </label>
-                        <button type="submit" class="kn-btn kn-btn-ghost" style="margin-top:12px;">Créer la catégorie</button>
-                    </form>
-                </details>
-            </section>
-
-            <section class="kn-card">
-                <h2>Prestations</h2>
-                <p class="kn-muted">Les flèches réordonnent la liste — l'ordre est celui que verra le client. Le glisser-déposer fonctionne aussi à la souris.</p>
-                <div class="kn-table-wrap">
-                    <table class="kn-table" id="services-table">
-                        <caption class="kn-visually-hidden">Prestations du catalogue, dans l'ordre d'affichage côté client</caption>
-                        <thead>
-                            <tr>
-                                <th><span class="kn-visually-hidden">Ordre</span></th>
-                                <th>Prestation</th>
-                                <th>Catégorie</th>
-                                <th class="kn-num">Prix base (TVAC)</th>
-                                <th class="kn-num">Durée</th>
-                                <th>État</th>
-                                <th></th>
-                            </tr>
-                        </thead>
-                        <tbody id="services-body" data-reorder="/admin/catalogue/services/ordre"
-                               data-reorder-item="tr" data-reorder-label="prestation">
-                            <?php foreach ($activeServices as $s): ?>
-                                <tr draggable="true" data-id="<?= (int) $s['id'] ?>" data-reorder-name="<?= $e($s['name']) ?>">
-                                    <td><a href="/admin/catalogue/service/<?= (int) $s['id'] ?>"><?= $e($s['name']) ?></a></td>
-                                    <td class="kn-muted"><?= $e($s['category_name']) ?></td>
-                                    <td class="kn-num"><?= ($s['booking_mode'] ?? '') === 'request' && (int) $s['base_price_cents'] === 0 ? 'Sur devis' : $e($tvacEuros((int) $s['base_price_cents'])) . ' €' ?></td>
-                                    <td class="kn-num"><?= (int) $s['base_duration_min'] ?> min</td>
-                                    <td><span class="kn-badge kn-badge-on">actif</span></td>
-                                    <td>
-                                        <form method="post" action="/admin/catalogue/service/<?= (int) $s['id'] ?>/dupliquer" style="display:inline;">
-                                            <?= $data['csrf'] ?>
-                                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Dupliquer</button>
-                                        </form>
-                                    </td>
-                                </tr>
-                            <?php endforeach; ?>
-                            <?php if ($activeServices === []): ?>
-                                <tr><td colspan="7" class="kn-muted">Aucune prestation active. Créez-en une ci-dessous, ou importez la grille Keepnew : elle apparaîtra aussitôt dans le tunnel client.</td></tr>
+        <?php if ($services === []): ?>
+            <div class="kn-jl-empty">
+                <p>Aucun service dans cette catégorie.</p>
+                <p><button type="button" class="kn-btn kn-btn-primary kn-btn-sm" data-kn-open="svc-new">+ Nouveau service</button></p>
+            </div>
+        <?php else: ?>
+            <p class="kn-svc-hint">Glissez une carte par sa poignée, ou utilisez les flèches, pour changer l'ordre.</p>
+            <ol class="kn-svc-list" data-reorder="/admin/catalogue/services/ordre" data-reorder-item="li" data-reorder-label="service">
+                <?php foreach ($services as $s): ?>
+                    <?php
+                    $sid = (int) $s['id'];
+                    $sum = $data['summary'][$sid] ?? ['variants' => 0, 'min_delta' => 0, 'max_delta' => 0, 'min_dur' => 0, 'max_dur' => 0, 'modes' => [], 'extras' => 0];
+                    $modes = $sum['modes'];
+                    $quote = $s['booking_mode'] === 'request';
+                    // Prix « dès » : le moins cher des lieux, plus la plus petite taille.
+                    $starts = [];
+                    $durs = [];
+                    foreach ($modes as $m) {
+                        $starts[] = $m['price_cents'] !== null ? (int) $m['price_cents'] : (int) $s['base_price_cents'];
+                        $durs[] = $m['active_duration_min'] !== null ? (int) $m['active_duration_min'] : (int) $s['base_duration_min'];
+                    }
+                    $from = ($starts !== [] ? min($starts) : (int) $s['base_price_cents']) + ($sum['variants'] > 0 ? $sum['min_delta'] : 0);
+                    $fromDur = ($durs !== [] ? min($durs) : (int) $s['base_duration_min']) + ($sum['variants'] > 0 ? $sum['min_dur'] : 0);
+                    $fixed = $sum['variants'] === 0 || $sum['min_delta'] === $sum['max_delta'];
+                    $bits = [];
+                    if ($sum['variants'] > 0) {
+                        $bits[] = $sum['variants'] . ' taille' . ($sum['variants'] > 1 ? 's' : '');
+                    }
+                    if ($sum['extras'] > 0) {
+                        $bits[] = $sum['extras'] . ' option' . ($sum['extras'] > 1 ? 's' : '');
+                    }
+                    if ($fromDur > 0) {
+                        $bits[] = ($sum['variants'] > 0 && $sum['min_dur'] !== $sum['max_dur'] ? 'dès ' : '') . $dur($fromDur);
+                    }
+                    if ($quote) {
+                        $bits[] = 'sur devis';
+                    }
+                    $on = (int) $s['is_active'] === 1;
+                    ?>
+                    <li class="kn-svc-card<?= $on ? '' : ' is-off' ?>" id="svc-<?= $sid ?>" data-id="<?= $sid ?>" data-reorder-name="<?= $e($s['name']) ?>" draggable="true">
+                        <span class="kn-svc-grip" aria-hidden="true" title="Glisser pour déplacer">⠿</span>
+                        <a class="kn-svc-thumb" href="/admin/catalogue/service/<?= $sid ?>" tabindex="-1" aria-hidden="true">
+                            <?php if (($s['image_path'] ?? '') !== ''): ?>
+                                <img src="/uploads/<?= $e($s['image_path']) ?>" alt="" loading="lazy">
+                            <?php else: ?>
+                                <span><?= $e(mb_strtoupper(mb_substr((string) $s['name'], 0, 1))) ?></span>
                             <?php endif; ?>
-                        </tbody>
-                    </table>
-                </div>
-
-                <?php if ($inactiveServices !== []): ?>
-                    <details style="margin-top:16px;">
-                        <summary>Prestations désactivées (<?= count($inactiveServices) ?>) — invisibles pour le client</summary>
-                        <div class="kn-table-wrap">
-                            <table class="kn-table">
-                                <caption class="kn-visually-hidden">Prestations désactivées</caption>
-                                <thead>
-                                    <tr><th>Prestation</th><th>Catégorie</th><th class="kn-num">Prix base (TVAC)</th><th class="kn-num">Durée</th><th>État</th></tr>
-                                </thead>
-                                <tbody>
-                                    <?php foreach ($inactiveServices as $s): ?>
-                                        <tr>
-                                            <td><a href="/admin/catalogue/service/<?= (int) $s['id'] ?>"><?= $e($s['name']) ?></a></td>
-                                            <td class="kn-muted"><?= $e($s['category_name']) ?></td>
-                                            <td class="kn-num"><?= $e($tvacEuros((int) $s['base_price_cents'])) ?> €</td>
-                                            <td class="kn-num"><?= (int) $s['base_duration_min'] ?> min</td>
-                                            <td><span class="kn-badge kn-badge-off">inactif</span></td>
-                                        </tr>
-                                    <?php endforeach; ?>
-                                </tbody>
-                            </table>
+                        </a>
+                        <div class="kn-svc-main">
+                            <a class="kn-svc-name" href="/admin/catalogue/service/<?= $sid ?>"><?= $e($s['name']) ?></a>
+                            <?php if (($s['badge_label'] ?? '') !== ''): ?><span class="kn-cl-tag"><?= $e($s['badge_label']) ?></span><?php endif; ?>
+                            <small><?= $e(implode(' · ', $bits)) ?></small>
                         </div>
-                    </details>
-                <?php endif; ?>
-
-                <details style="margin-top:16px;"<?= $data['services'] === [] ? ' open' : '' ?>>
-                    <summary>Ajouter une prestation</summary>
-                    <form method="post" action="/admin/catalogue/service" style="margin-top:12px;">
-                        <?= $data['csrf'] ?>
-                        <div class="kn-field">
-                            <label for="svc_name">Nom</label>
-                            <input type="text" id="svc_name" name="name" required>
+                        <div class="kn-svc-where">
+                            <?php if (isset($modes['onsite'])): ?><span class="kn-svc-place">À domicile</span><?php endif; ?>
+                            <?php if (isset($modes['workshop'])): ?><span class="kn-svc-place is-shop">Atelier</span><?php endif; ?>
                         </div>
-                        <div class="kn-field">
-                            <label for="svc_cat">Catégorie</label>
-                            <select id="svc_cat" name="category_id" required>
-                                <?php foreach ($data['categories'] as $c): ?>
-                                    <option value="<?= (int) $c['id'] ?>"><?= $e($c['name']) ?></option>
-                                <?php endforeach; ?>
-                            </select>
+                        <div class="kn-svc-price">
+                            <?php if ($quote && $from <= 0): ?>
+                                <b>Sur devis</b>
+                            <?php else: ?>
+                                <?php if (!$fixed || count(array_unique($starts)) > 1): ?><small>dès</small><?php endif; ?>
+                                <b><?= $e($eur($from)) ?></b>
+                            <?php endif; ?>
                         </div>
-                        <div class="kn-grid kn-grid-2">
-                            <div class="kn-field">
-                                <label for="svc_price">Prix de base (€ TVAC)</label>
-                                <input type="text" id="svc_price" name="base_price" inputmode="decimal" value="0">
+                        <form method="post" action="/admin/catalogue/service/<?= $sid ?>/visibilite" class="kn-svc-toggle">
+                            <?= $data['csrf'] ?>
+                            <button type="submit" role="switch" aria-checked="<?= $on ? 'true' : 'false' ?>" aria-label="<?= $e(($on ? 'Masquer ' : 'Mettre en ligne ') . $s['name']) ?>">
+                                <span class="kn-svc-switch" aria-hidden="true"></span>
+                                <span><?= $on ? 'En ligne' : 'Masqué' ?></span>
+                            </button>
+                        </form>
+                        <details class="kn-svc-menu">
+                            <summary aria-label="Autres actions pour <?= $e($s['name']) ?>">⋯</summary>
+                            <div class="kn-svc-menu-pop">
+                                <a href="/admin/catalogue/service/<?= $sid ?>">Modifier</a>
+                                <form method="post" action="/admin/catalogue/service/<?= $sid ?>/dupliquer">
+                                    <?= $data['csrf'] ?>
+                                    <button type="submit">Dupliquer</button>
+                                </form>
+                                <form method="post" action="/admin/catalogue/service/<?= $sid ?>/supprimer" onsubmit="return confirm('Supprimer « <?= $e(addslashes((string) $s['name'])) ?> » ? S\'il a déjà été commandé, il sera seulement masqué.');">
+                                    <?= $data['csrf'] ?>
+                                    <button type="submit" class="is-danger">Supprimer</button>
+                                </form>
                             </div>
-                            <div class="kn-field">
-                                <label for="svc_dur">Durée de base (min)</label>
-                                <input type="number" id="svc_dur" name="base_duration" min="0" value="60">
-                            </div>
-                        </div>
-                        <button type="submit" class="kn-btn kn-btn-primary" style="margin-top:12px;">Créer la prestation</button>
-                    </form>
-                </details>
-            </section>
-        </div>
+                        </details>
+                    </li>
+                <?php endforeach; ?>
+            </ol>
+        <?php endif; ?>
+
+        <p class="kn-svc-foot"><a href="/admin/catalogue/importer">Importer la grille tarifaire Keepnew</a> · <a href="/admin/simulateur">Simulateur de prix</a></p>
     </main>
 
     <script src="/assets/admin-reorder.js" defer></script>
+    <script>
+        document.querySelectorAll("[data-kn-open]").forEach(function (b) {
+            b.addEventListener("click", function (ev) {
+                var d = document.getElementById(b.getAttribute("data-kn-open"));
+                if (!d || typeof d.showModal !== "function") return;
+                ev.preventDefault();
+                d.showModal();
+                var f = d.querySelector("input:not([type=hidden])");
+                if (f) f.focus();
+            });
+        });
+        document.querySelectorAll("[data-kn-close]").forEach(function (b) {
+            b.addEventListener("click", function () { b.closest("dialog").close(); });
+        });
+        // Un seul menu « ⋯ » ouvert à la fois, fermé par un clic ailleurs.
+        document.addEventListener("click", function (ev) {
+            document.querySelectorAll(".kn-svc-menu[open]").forEach(function (m) {
+                if (!m.contains(ev.target)) m.removeAttribute("open");
+            });
+        });
+    </script>
 </body>
 </html>

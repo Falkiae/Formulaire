@@ -57,7 +57,7 @@ ses onglets — un admin voit les six, un dispatcher trois, un comptable trois.
 |---|---|
 | **Planning** | Jour · Semaine · Mois |
 | **Clients** | Tous les clients · Doublons · Simulateur |
-| **Services** | Catalogue · Extras |
+| **Services** | Services · Options et extras |
 | **Équipe** | Techniciens · Compétences · Zones · Ateliers |
 | **Finances** | Factures · Rapports |
 | **Réglages** | Général · Formulaire · Textes du tunnel · Notifications · Utilisateurs · Diagnostic |
@@ -66,20 +66,42 @@ Sous Planning, changer d'onglet **conserve la période et les filtres affichés*
 depuis la semaine du 3 août filtrée sur un technicien, « Mois » ouvre août avec
 le même filtre, pas le mois courant.
 
-## Catalogue (`/admin/catalogue`)
+## Services (`/admin/catalogue`)
 
 Le pilier, utilisable sans aide technique.
 
-- **Catégories** : arborescence réordonnable (glisser-déposer), visibilité, slug.
-- **Prestations** : créer, éditer (prix/durée de base, **prix et durée par mode**
-  domicile/atelier), **dupliquer** en un clic, activer/désactiver (jamais
-  supprimer si déjà commandé — désactivation automatique).
-- **Variantes** : gabarits / places / dimensions, avec delta de prix/durée.
-- **Extras** (`/admin/extras`) : catalogue central ; on crée l'extra une fois
-  puis on le rattache aux prestations (surcharge de prix, exclusif ou cumulable).
+- **Onglets par catégorie** : une catégorie = un onglet, dans l'ordre vu par le
+  client. « + Catégorie » en crée une (elle s'ouvre vide, prête pour un premier
+  service).
+- **Une carte par service** : photo, nom, tailles, options, durée, lieux
+  (Domicile / Atelier), prix de départ TVAC. L'interrupteur **En ligne /
+  Masqué** retire ou remet le service dans le formulaire, sans rien supprimer.
+- **Ordre** : poignée à glisser à la souris, ou flèches ▲ ▼ au clavier et au
+  doigt ; enregistré aussitôt.
+- **Menu ⋯** : Modifier, Dupliquer (la copie arrive masquée), Supprimer (un
+  service déjà commandé est masqué au lieu d'être supprimé).
+
+### Fiche service
+
+Une seule page en quatre parties, avec un seul bouton **Enregistrer** fixé en
+bas (il signale les modifications non enregistrées) :
+
+1. **Description** : nom, catégorie, accroche, badge, description, photo.
+2. **Tailles et prix** : mode de réservation (créneau immédiat, sur demande ou
+   les deux), prix et durée de départ, puis un tableau des tailles avec leur
+   **prix final TVAC** et leur durée — plus de « Δ prix » à calculer. Une taille
+   peut être masquée ou retirée (masquée automatiquement si déjà commandée).
+3. **Options** : toutes les options du catalogue, à cocher ; prix et durée
+   modifiables pour ce service.
+4. **Lieu et équipe** : à domicile, à l'atelier ou les deux (prix propre à
+   l'atelier possible), compétences requises, visibilité.
+
+Enregistrer sans toucher à un prix ne le modifie pas, même d'un centime.
+
+- **Options et extras** (`/admin/extras`) : catalogue central ; on crée l'option
+  une fois puis on la coche sur les services.
 - **Simulateur** (`/admin/simulateur`, onglet *Clients → Simulateur*) :
-  vérifier une configuration et son prix, détail ligne par ligne — idéal pour
-  déboguer une grille.
+  vérifier une configuration et son prix, détail ligne par ligne.
 
 ## Planning → Jour (`/admin/dispatch`)
 

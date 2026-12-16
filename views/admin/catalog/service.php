@@ -1,277 +1,377 @@
 <?php
 /**
- * Vue : fiche service éditable (prix/durée de base, modes, variantes, extras).
+ * Vue : modifier un service — une seule page en quatre parties (Description,
+ * Tailles et prix, Options, Lieu et équipe) et un seul bouton Enregistrer.
+ *
+ * Les prix sont saisis TVA comprise et convertis en HT à l'enregistrement.
+ * Les tailles montrent leur prix FINAL au lieu principal ; le contrôleur en
+ * déduit l'écart que le moteur de prix applique dans chaque lieu.
  *
  * @var array<string,mixed> $data
  * @var callable $e
  */
-$service = $data['service'];
-$centsToEuros = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
-$vatRateBp = (int) $data['vat_rate_bp'];
-// Les colonnes de prix restent stockées en HT ; l'admin saisit et voit du
-// TVAC ici (converti à l'affichage, reconverti en HT à l'enregistrement
-// par CatalogController::eurosTvacToHtCents()).
-$tvacEuros = static fn (int $htCents): string =>
-    $centsToEuros(\Keepnew\Support\Money::addVat($htCents, $vatRateBp));
+use Keepnew\Support\Money;
 
-// Indexe les modes par nom pour un accès simple dans le formulaire.
-$modesByName = [];
+$s = $data['service'];
+$sid = (int) $s['id'];
+$vat = (int) $data['vat_rate_bp'];
+$money = static function (int $htCents) use ($vat): string {
+    $c = Money::addVat($htCents, $vat);
+    $r = (int) round($c / 100);
+
+    return abs($c - $r * 100) <= 1 ? (string) $r : number_format($c / 100, 2, ',', '');
+};
+$modes = [];
 foreach ($data['modes'] as $m) {
-    $modesByName[$m['mode']] = $m;
+    $modes[(string) $m['mode']] = $m;
 }
+$startPrice = static fn (string $mode): int => isset($modes[$mode]) && $modes[$mode]['price_cents'] !== null ? (int) $modes[$mode]['price_cents'] : (int) $s['base_price_cents'];
+$startDur = static fn (string $mode): int => isset($modes[$mode]) && $modes[$mode]['active_duration_min'] !== null ? (int) $modes[$mode]['active_duration_min'] : (int) $s['base_duration_min'];
+$main = isset($modes['onsite']) || !isset($modes['workshop']) ? 'onsite' : 'workshop';
+$mainPrice = $startPrice($main);
+$mainDur = $startDur($main);
+$catName = '';
+foreach ($data['categories'] as $c) {
+    if ((int) $c['id'] === (int) $s['category_id']) {
+        $catName = (string) $c['name'];
+    }
+}
+$shop = $data['workshop_name'] !== '' ? $data['workshop_name'] : 'l\'atelier';
+$shopLabel = stripos($shop, 'atelier') === 0 ? 'À l\'' . mb_strtolower(mb_substr($shop, 0, 1)) . mb_substr($shop, 1) : 'À l\'atelier de ' . $shop;
+$on = (int) $s['is_active'] === 1;
 ?>
 <!doctype html>
 <html lang="fr">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title><?= $e($service['name']) ?> — Keepnew</title>
+    <title><?= $e($s['name']) ?> — Services — Keepnew</title>
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="/assets/admin.css">
 </head>
 <body>
     <?php include dirname(__DIR__) . '/_nav.php'; ?>
 
-    <main class="kn-wrap">
-        <p><a href="/admin/catalogue">← Retour au catalogue</a></p>
+    <main class="kn-wrap kn-sv">
+        <p class="kn-cf-back"><a href="/admin/catalogue?categorie=<?= (int) $s['category_id'] ?>">‹ Services</a></p>
+        <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
+        <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error"><?= $e($data['error']) ?></p><?php endif; ?>
 
-        <?php if (!empty($data['flash'])): ?>
-            <p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p>
-        <?php endif; ?>
+        <header class="kn-sv-head">
+            <div>
+                <h1><?= $e($s['name']) ?></h1>
+                <p class="kn-cl-sub">Catégorie <?= $e($catName) ?> · <?= $on ? 'réservable en ligne' : '<span class="kn-cf-warn">masqué du formulaire</span>' ?></p>
+            </div>
+            <?php if ($data['booking_url'] !== '' && $on): ?>
+                <a class="kn-cf-link" href="<?= $e($data['booking_url']) ?>" target="_blank" rel="noopener">Voir dans le formulaire ↗</a>
+            <?php endif; ?>
+        </header>
 
-        <h1><?= $e($service['name']) ?></h1>
-        <p class="kn-muted"><?= $e($service['short_description'] ?? '') ?></p>
+        <nav class="kn-sv-nav" aria-label="Parties de la fiche">
+            <a href="#description">Description</a>
+            <a href="#tailles">Tailles et prix</a>
+            <a href="#options">Options</a>
+            <a href="#lieu">Lieu et équipe</a>
+        </nav>
 
-        <form method="post" action="/admin/catalogue/service/<?= (int) $service['id'] ?>" enctype="multipart/form-data">
+        <form method="post" action="/admin/catalogue/service/<?= $sid ?>" enctype="multipart/form-data" id="sv-form">
             <?= $data['csrf'] ?>
 
-            <section class="kn-card" style="margin-bottom:24px;">
-                <h2>Identité</h2>
-                <div class="kn-field">
-                    <label for="name">Nom de la prestation</label>
-                    <input type="text" id="name" name="name" value="<?= $e($service['name']) ?>" required>
-                </div>
-                <div class="kn-field">
-                    <label for="category_id">Catégorie</label>
-                    <select id="category_id" name="category_id" required>
-                        <?php foreach ($data['categories'] as $cat): ?>
-                            <option value="<?= (int) $cat['id'] ?>" <?= (int) $service['category_id'] === (int) $cat['id'] ? 'selected' : '' ?>>
-                                <?= $e($cat['name']) ?>
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="kn-field">
-                    <label for="short_description">Description courte</label>
-                    <input type="text" id="short_description" name="short_description" value="<?= $e($service['short_description'] ?? '') ?>">
-                </div>
-                <div class="kn-field">
-                    <label for="badge_label">Badge de mise en avant</label>
-                    <input type="text" id="badge_label" name="badge_label" list="badge-presets" maxlength="40"
-                           value="<?= $e($service['badge_label'] ?? '') ?>">
-                    <datalist id="badge-presets">
-                        <option value="Plus demandée">
-                        <option value="La plus complète">
-                        <option value="Meilleur rapport qualité-prix">
-                        <option value="Nouveauté">
-                    </datalist>
-                    <p class="kn-muted" style="font-size:.8rem;margin-top:4px;">Affiché en petit badge sur la carte de la prestation. Laisser vide pour ne rien afficher.</p>
-                </div>
-                <div class="kn-field">
-                    <label>Image (affichée dans le tunnel client)</label>
-                    <?php if (($service['image_path'] ?? '') !== ''): ?>
-                        <img src="/uploads/<?= $e($service['image_path']) ?>" alt="" style="max-width:140px;border-radius:4px;display:block;margin-bottom:8px;">
-                        <label class="kn-check"><input type="checkbox" name="remove_image" value="1"> Retirer l'image</label>
-                    <?php endif; ?>
-                    <input type="file" name="image" accept="image/jpeg,image/png,image/webp" aria-label="Image de la prestation">
-                    <p class="kn-muted" style="font-size:.8rem;margin-top:4px;">JPEG, PNG ou WebP — recadrée et ré-encodée automatiquement.</p>
-                </div>
-            </section>
-
-            <section class="kn-card" style="margin-bottom:24px;">
-                <h2>Prix et durée de base</h2>
-                <p class="kn-muted" style="font-size:.85rem;">Prix TVA comprise (<?= number_format($vatRateBp / 100, 2, ',', ' ') ?> %) — le montant hors TVA est calculé automatiquement pour la facturation.</p>
-                <div class="kn-grid kn-grid-2">
-                    <div class="kn-field">
-                        <label for="base_price">Prix de base (€ TVAC)</label>
-                        <input type="text" id="base_price" name="base_price" inputmode="decimal"
-                               value="<?= $e($tvacEuros((int) $service['base_price_cents'])) ?>">
-                    </div>
-                    <div class="kn-field">
-                        <label for="base_duration">Durée de base (min)</label>
-                        <input type="number" id="base_duration" name="base_duration" min="0"
-                               value="<?= (int) $service['base_duration_min'] ?>">
-                    </div>
-                </div>
-                <label class="kn-check">
-                    <input type="checkbox" name="is_active" value="1"
-                        <?= ((int) $service['is_active'] === 1) ? 'checked' : '' ?>>
-                    Prestation active (visible côté client)
-                </label>
-            </section>
-
-            <section class="kn-card" style="margin-bottom:24px;">
-                <h2>Modes d'exécution</h2>
-                <p class="kn-muted">Décochez « Proposé aux clients » pour retirer un mode (ex. prestation réservable uniquement à domicile, ou uniquement en atelier). Prix et durée propres à chaque mode ; laisser le prix vide pour retomber sur la base.</p>
-
-                <?php foreach (['onsite' => 'À domicile', 'workshop' => 'Atelier'] as $mode => $label): ?>
-                    <?php $m = $modesByName[$mode] ?? null; ?>
-                    <fieldset style="border:1px solid var(--kn-line);border-radius:6px;padding:16px;margin-bottom:16px;">
-                        <legend>
-                            <span class="kn-badge kn-badge-<?= $mode ?>"><?= $e($label) ?></span>
-                        </legend>
-                        <label class="kn-check">
-                            <input type="checkbox" name="mode_<?= $mode ?>" value="1" <?= $m !== null ? 'checked' : '' ?>>
-                            Proposé aux clients
-                        </label>
+            <section class="kn-set-card kn-sv-card" id="description" aria-labelledby="t-desc">
+                <h2 id="t-desc">Description</h2>
+                <div class="kn-sv-desc">
+                    <div class="kn-sv-desc-fields">
+                        <div class="kn-field">
+                            <label for="name">Nom affiché au client</label>
+                            <input type="text" id="name" name="name" value="<?= $e($s['name']) ?>" required maxlength="160">
+                        </div>
                         <div class="kn-grid kn-grid-2">
                             <div class="kn-field">
-                                <label for="price_<?= $mode ?>">Prix (€ TVAC)</label>
-                                <input type="text" id="price_<?= $mode ?>" name="price_<?= $mode ?>" inputmode="decimal"
-                                       value="<?= ($m && $m['price_cents'] !== null) ? $e($tvacEuros((int) $m['price_cents'])) : '' ?>">
+                                <label for="category_id">Catégorie</label>
+                                <select id="category_id" name="category_id" required>
+                                    <?php foreach ($data['categories'] as $c): ?>
+                                        <option value="<?= (int) $c['id'] ?>"<?= (int) $s['category_id'] === (int) $c['id'] ? ' selected' : '' ?>><?= $e($c['name']) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
                             </div>
                             <div class="kn-field">
-                                <label for="duration_<?= $mode ?>">Durée active (min)</label>
-                                <input type="number" id="duration_<?= $mode ?>" name="duration_<?= $mode ?>" min="0"
-                                       value="<?= ($m && $m['active_duration_min'] !== null) ? (int) $m['active_duration_min'] : '' ?>">
+                                <label for="badge_label">Pastille de mise en avant</label>
+                                <input type="text" id="badge_label" name="badge_label" list="badge-presets" maxlength="40" value="<?= $e($s['badge_label'] ?? '') ?>" placeholder="Aucune">
+                                <datalist id="badge-presets">
+                                    <option value="Plus demandé"><option value="Le plus complet"><option value="Meilleur rapport qualité-prix"><option value="Nouveau">
+                                </datalist>
                             </div>
                         </div>
-                        <?php if ($mode === 'workshop'): ?>
-                            <div class="kn-field">
-                                <label for="occupancy_workshop">Immobilisation du poste (min, séchage inclus)</label>
-                                <input type="number" id="occupancy_workshop" name="occupancy_workshop" min="0"
-                                       value="<?= ($m && $m['occupancy_duration_min'] !== null) ? (int) $m['occupancy_duration_min'] : '' ?>">
-                            </div>
+                        <div class="kn-field">
+                            <label for="short_description">Phrase d'accroche</label>
+                            <input type="text" id="short_description" name="short_description" value="<?= $e($s['short_description'] ?? '') ?>" maxlength="255" placeholder="Tissu, cuir, microfibre, velours">
+                            <small class="kn-cf-hint">Une ligne sous le nom, sur la carte du formulaire.</small>
+                        </div>
+                        <div class="kn-field">
+                            <label for="description">Ce qui est compris</label>
+                            <textarea id="description" name="description" rows="4" placeholder="Aspiration en profondeur, détachage, injection-extraction, désodorisation."><?= $e($s['description'] ?? '') ?></textarea>
+                        </div>
+                    </div>
+                    <div class="kn-sv-photo">
+                        <span class="kn-sv-photo-label">Photo</span>
+                        <div class="kn-sv-photo-box">
+                            <?php if (($s['image_path'] ?? '') !== ''): ?>
+                                <img src="/uploads/<?= $e($s['image_path']) ?>" alt="Photo actuelle du service" id="sv-photo-img">
+                            <?php else: ?>
+                                <span id="sv-photo-img" class="kn-sv-photo-empty">Pas de photo</span>
+                            <?php endif; ?>
+                        </div>
+                        <label class="kn-btn kn-btn-ghost kn-btn-sm kn-sv-photo-btn">
+                            <?= ($s['image_path'] ?? '') !== '' ? 'Changer la photo' : 'Ajouter une photo' ?>
+                            <input type="file" name="image" accept="image/jpeg,image/png,image/webp" class="kn-visually-hidden" id="sv-photo-input">
+                        </label>
+                        <?php if (($s['image_path'] ?? '') !== ''): ?>
+                            <label class="kn-check kn-sv-photo-rm"><input type="checkbox" name="remove_image" value="1"> Retirer la photo</label>
                         <?php endif; ?>
-                    </fieldset>
-                <?php endforeach; ?>
+                        <small class="kn-cf-hint">JPEG, PNG ou WebP. Recadrée automatiquement.</small>
+                    </div>
+                </div>
             </section>
 
-            <button type="submit" class="kn-btn kn-btn-primary">Enregistrer la prestation</button>
+            <section class="kn-set-card kn-sv-card" id="tailles" aria-labelledby="t-sizes">
+                <h2 id="t-sizes">Tailles et prix</h2>
+                <p class="kn-cf-hint">
+                    Prix TVA comprise.
+                    <?php if (isset($modes['onsite'], $modes['workshop'])): ?>
+                        Les prix ci-dessous sont ceux <b>à domicile</b> ; à l'atelier, chaque taille garde le même écart avec le prix de départ de l'atelier (voir « Lieu et équipe »).
+                    <?php endif; ?>
+                </p>
+
+                <div class="kn-sv-booking">
+                    <span>Réservation</span>
+                    <?php foreach (['instant' => 'Le client choisit sa date et réserve', 'request' => 'Sur devis : le client envoie une demande'] + ($s['booking_mode'] === 'hybrid' ? ['hybrid' => 'Réservation, devis au-delà d\'un montant'] : []) as $k => $label): ?>
+                        <label class="kn-sv-radio"><input type="radio" name="booking_mode" value="<?= $e($k) ?>"<?= $s['booking_mode'] === $k ? ' checked' : '' ?>> <?= $e($label) ?></label>
+                    <?php endforeach; ?>
+                </div>
+
+                <div class="kn-sv-start">
+                    <label for="price_<?= $main ?>">Prix de départ<?= isset($modes['onsite'], $modes['workshop']) ? ' à domicile' : '' ?></label>
+                    <span class="kn-sv-money"><input type="text" id="price_<?= $main ?>" name="price_<?= $main ?>" inputmode="decimal" value="<?= $e($money($mainPrice)) ?>" data-kn-start-price> €</span>
+                    <label for="duration_<?= $main ?>">Durée</label>
+                    <span class="kn-sv-money"><input type="number" id="duration_<?= $main ?>" name="duration_<?= $main ?>" min="0" step="5" value="<?= $mainDur ?>" data-kn-start-dur> min</span>
+                    <small class="kn-cf-hint">Sans taille, c'est le prix du service. Avec des tailles, c'est la référence.</small>
+                </div>
+
+                <div class="kn-sv-sizes" role="table" aria-label="Tailles">
+                    <div class="kn-sv-size kn-jl-th" role="row">
+                        <span role="columnheader">Par défaut</span>
+                        <span role="columnheader">Taille</span>
+                        <span role="columnheader">Prix TVAC</span>
+                        <span role="columnheader">Durée</span>
+                        <span role="columnheader"><span class="kn-visually-hidden">Actions</span></span>
+                    </div>
+                    <div id="sv-sizes">
+                        <?php foreach ($data['variants'] as $i => $v): ?>
+                            <?php
+                            $vid = (int) $v['id'];
+                            $price = $v['price_override_cents'] !== null ? (int) $v['price_override_cents'] : $mainPrice + (int) $v['price_delta_cents'];
+                            $vdur = $v['duration_override_min'] !== null ? (int) $v['duration_override_min'] : $mainDur + (int) $v['duration_delta_min'];
+                            $k = 'v' . $vid;
+                            $hidden = (int) $v['is_active'] !== 1;
+                            ?>
+                            <div class="kn-sv-size<?= $hidden ? ' is-hidden' : '' ?>" role="row">
+                                <input type="hidden" name="sizes[<?= $k ?>][id]" value="<?= $vid ?>">
+                                <span role="cell"><input type="radio" name="size_default" value="<?= $k ?>"<?= (int) $v['is_default'] === 1 ? ' checked' : '' ?> aria-label="Taille proposée par défaut : <?= $e($v['label']) ?>"></span>
+                                <span role="cell"><input type="text" name="sizes[<?= $k ?>][label]" value="<?= $e($v['label']) ?>" aria-label="Nom de la taille" required></span>
+                                <span role="cell" class="kn-sv-money"><input type="text" name="sizes[<?= $k ?>][price]" value="<?= $e($money($price)) ?>" inputmode="decimal" aria-label="Prix TVAC"> €</span>
+                                <span role="cell" class="kn-sv-money"><input type="number" name="sizes[<?= $k ?>][duration]" value="<?= $vdur ?>" min="0" step="5" aria-label="Durée en minutes"> min</span>
+                                <span role="cell" class="kn-sv-size-act">
+                                    <label class="kn-sv-mini" title="Masquer cette taille du formulaire sans la supprimer"><input type="checkbox" name="sizes[<?= $k ?>][hidden]" value="1"<?= $hidden ? ' checked' : '' ?>> Masquée</label>
+                                    <label class="kn-sv-mini is-danger"><input type="checkbox" name="sizes[<?= $k ?>][remove]" value="1" data-kn-remove> Retirer</label>
+                                </span>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <template id="sv-size-tpl">
+                        <div class="kn-sv-size is-new" role="row">
+                            <span role="cell"><input type="radio" name="size_default" value="__K__" aria-label="Taille proposée par défaut"></span>
+                            <span role="cell"><input type="text" name="sizes[__K__][label]" aria-label="Nom de la taille" placeholder="Ex. Canapé 4 à 5 places"></span>
+                            <span role="cell" class="kn-sv-money"><input type="text" name="sizes[__K__][price]" inputmode="decimal" aria-label="Prix TVAC"> €</span>
+                            <span role="cell" class="kn-sv-money"><input type="number" name="sizes[__K__][duration]" min="0" step="5" aria-label="Durée en minutes"> min</span>
+                            <span role="cell" class="kn-sv-size-act"><button type="button" class="kn-sv-mini is-danger" data-kn-drop>Retirer</button></span>
+                        </div>
+                    </template>
+                    <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="sv-add-size">+ Ajouter une taille</button>
+                </div>
+            </section>
+
+            <section class="kn-set-card kn-sv-card" id="options" aria-labelledby="t-opt">
+                <h2 id="t-opt">Options proposées</h2>
+                <p class="kn-cf-hint">Cochez les options que le client peut ajouter à ce service. Laissez le prix vide pour garder le prix habituel de l'option.</p>
+                <?php if ($data['extras'] === []): ?>
+                    <p class="kn-muted">Aucune option pour l'instant. <a href="/admin/extras">Créer une option</a>.</p>
+                <?php else: ?>
+                    <ul class="kn-sv-opts">
+                        <?php foreach ($data['extras'] as $x): ?>
+                            <?php
+                            $xid = (int) $x['id'];
+                            $raw = $data['attached_raw'][$xid] ?? null;
+                            $checked = $raw !== null && (int) $raw['is_active'] === 1;
+                            $defPrice = (int) $x['default_price_cents'];
+                            ?>
+                            <li class="kn-sv-opt<?= $checked ? ' is-on' : '' ?><?= (int) $x['is_active'] !== 1 ? ' is-retired' : '' ?>">
+                                <input type="hidden" name="extras[<?= $xid ?>][present]" value="1">
+                                <label class="kn-sv-opt-main">
+                                    <input type="checkbox" name="extras[<?= $xid ?>][on]" value="1"<?= $checked ? ' checked' : '' ?>>
+                                    <span>
+                                        <b><?= $e($x['label']) ?></b>
+                                        <small>Habituellement + <?= $e($money($defPrice)) ?> €<?= (int) $x['default_duration_min'] > 0 ? ' · + ' . (int) $x['default_duration_min'] . ' min' : '' ?><?= (int) $x['is_active'] !== 1 ? ' · option désactivée' : '' ?></small>
+                                    </span>
+                                </label>
+                                <span class="kn-sv-money kn-sv-opt-price">+ <input type="text" name="extras[<?= $xid ?>][price]" inputmode="decimal" value="<?= $raw !== null && $raw['price_cents'] !== null ? $e($money((int) $raw['price_cents'])) : '' ?>" placeholder="<?= $e($money($defPrice)) ?>" aria-label="Prix pour ce service, TVAC"> €</span>
+                                <span class="kn-sv-money kn-sv-opt-dur">+ <input type="number" name="extras[<?= $xid ?>][duration]" min="0" step="5" value="<?= $raw !== null && $raw['duration_min'] !== null ? (int) $raw['duration_min'] : '' ?>" placeholder="<?= (int) $x['default_duration_min'] ?>" aria-label="Durée ajoutée en minutes"> min</span>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                    <p class="kn-cf-hint"><a href="/admin/extras">Gérer la liste des options</a></p>
+                <?php endif; ?>
+            </section>
+
+            <section class="kn-set-card kn-sv-card" id="lieu" aria-labelledby="t-lieu">
+                <h2 id="t-lieu">Lieu et équipe</h2>
+                <fieldset class="kn-sv-fs">
+                    <legend>Où se fait ce service ?</legend>
+                    <div class="kn-sv-places">
+                        <label class="kn-sv-place-card">
+                            <input type="checkbox" name="mode_onsite" value="1"<?= isset($modes['onsite']) ? ' checked' : '' ?> data-kn-mode="onsite">
+                            <span><b>Chez le client</b><small>Le technicien se déplace.</small></span>
+                        </label>
+                        <label class="kn-sv-place-card">
+                            <input type="checkbox" name="mode_workshop" value="1"<?= isset($modes['workshop']) ? ' checked' : '' ?> data-kn-mode="workshop">
+                            <span><b><?= $e($shopLabel) ?></b><small>Le client dépose et reprend.</small></span>
+                        </label>
+                    </div>
+                    <?php if ($main === 'onsite'): ?>
+                        <div class="kn-sv-shop" data-kn-shop<?= isset($modes['workshop']) ? '' : ' hidden' ?>>
+                            <p class="kn-cf-hint">À l'atelier, le prix de départ peut être différent (pas de déplacement).</p>
+                            <div class="kn-sv-start">
+                                <label for="price_workshop">Prix de départ à l'atelier</label>
+                                <span class="kn-sv-money"><input type="text" id="price_workshop" name="price_workshop" inputmode="decimal" value="<?= $e($money($startPrice('workshop'))) ?>"> €</span>
+                                <label for="duration_workshop">Durée de travail</label>
+                                <span class="kn-sv-money"><input type="number" id="duration_workshop" name="duration_workshop" min="0" step="5" value="<?= $startDur('workshop') ?>"> min</span>
+                                <label for="occupancy_workshop">Poste occupé (séchage compris)</label>
+                                <span class="kn-sv-money"><input type="number" id="occupancy_workshop" name="occupancy_workshop" min="0" step="15" value="<?= isset($modes['workshop']) && $modes['workshop']['occupancy_duration_min'] !== null ? (int) $modes['workshop']['occupancy_duration_min'] : '' ?>"> min</span>
+                            </div>
+                        </div>
+                    <?php else: ?>
+                        <div class="kn-sv-shop">
+                            <div class="kn-sv-start">
+                                <label for="occupancy_workshop">Poste occupé à l'atelier (séchage compris)</label>
+                                <span class="kn-sv-money"><input type="number" id="occupancy_workshop" name="occupancy_workshop" min="0" step="15" value="<?= isset($modes['workshop']) && $modes['workshop']['occupancy_duration_min'] !== null ? (int) $modes['workshop']['occupancy_duration_min'] : '' ?>"> min</span>
+                            </div>
+                            <p class="kn-cf-hint">Pour proposer aussi ce service à domicile, cochez « Chez le client » puis enregistrez : son prix de départ apparaîtra dans « Tailles et prix ».</p>
+                        </div>
+                    <?php endif; ?>
+                </fieldset>
+
+                <fieldset class="kn-sv-fs">
+                    <legend>Compétence requise</legend>
+                    <div class="kn-sv-skills">
+                        <?php foreach ($data['skills'] as $sk): ?>
+                            <label class="kn-sv-chip"><input type="checkbox" name="skills[]" value="<?= (int) $sk['id'] ?>"<?= in_array((int) $sk['id'], $data['skill_ids'], true) ? ' checked' : '' ?>> <?= $e($sk['label']) ?></label>
+                        <?php endforeach; ?>
+                    </div>
+                    <small class="kn-cf-hint">Seuls les techniciens qui ont cette compétence reçoivent ce service. Sans compétence cochée, tous les techniciens peuvent le faire.</small>
+                </fieldset>
+
+                <fieldset class="kn-sv-fs">
+                    <legend>Visibilité</legend>
+                    <label class="kn-sv-chip is-wide"><input type="checkbox" name="is_active" value="1"<?= $on ? ' checked' : '' ?>> En ligne : les clients peuvent réserver ce service</label>
+                </fieldset>
+            </section>
+
+            <div class="kn-set-save kn-sv-save">
+                <span class="kn-sv-dirty" id="sv-dirty" hidden>● Modifications non enregistrées</span>
+                <a class="kn-btn kn-btn-ghost" href="/admin/catalogue/service/<?= $sid ?>" id="sv-cancel" hidden>Annuler</a>
+                <button type="submit" class="kn-btn kn-btn-primary">Enregistrer</button>
+            </div>
         </form>
 
-        <section class="kn-card" style="margin-top:24px;">
-            <h2>Variantes</h2>
-
-            <?php if ($data['variants'] === []): ?>
-                <p class="kn-muted">Aucune variante.</p>
-            <?php endif; ?>
-
-            <?php foreach ($data['variants'] as $v): ?>
-                <div style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--kn-line);">
-                    <form method="post" action="/admin/catalogue/service/<?= (int) $service['id'] ?>/variante/<?= (int) $v['id'] ?>"
-                          style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;">
-                        <?= $data['csrf'] ?>
-                        <div class="kn-field" style="margin:0;"><label>Libellé <?= ((int) $v['is_default'] === 1) ? '<span class="kn-badge">★ Par défaut</span>' : '' ?></label><input type="text" name="label" value="<?= $e($v['label']) ?>" style="max-width:180px;" aria-label="Libellé"></div>
-                        <div class="kn-field" style="margin:0;"><label>Δ prix (€ TVAC)</label><input type="text" name="price_delta" value="<?= $e($tvacEuros((int) $v['price_delta_cents'])) ?>" inputmode="decimal" style="max-width:100px;" aria-label="Écart de prix en euros TVAC"></div>
-                        <div class="kn-field" style="margin:0;"><label>Δ durée (min)</label><input type="number" name="duration_delta" value="<?= (int) $v['duration_delta_min'] ?>" style="max-width:90px;" aria-label="Écart de durée en minutes"></div>
-                        <label class="kn-check" style="margin-bottom:12px;">
-                            <input type="checkbox" name="is_active" value="1" <?= ((int) $v['is_active'] === 1) ? 'checked' : '' ?>> active
-                        </label>
-                        <label class="kn-check" style="margin-bottom:12px;">
-                            <input type="checkbox" name="is_default" value="1" <?= ((int) $v['is_default'] === 1) ? 'checked' : '' ?>> défaut
-                        </label>
-                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm" style="margin-bottom:12px;">Enregistrer</button>
-                    </form>
-                    <form method="post" action="/admin/catalogue/service/<?= (int) $service['id'] ?>/variante/<?= (int) $v['id'] ?>/supprimer"
-                          onsubmit="return confirm('Supprimer cette variante ?');" style="margin-bottom:12px;">
-                        <?= $data['csrf'] ?>
-                        <button type="submit" class="kn-btn kn-btn-danger kn-btn-sm">Supprimer</button>
-                    </form>
-                </div>
-            <?php endforeach; ?>
-
-            <details style="margin-top:12px;">
-                <summary>Ajouter une variante</summary>
-                <form method="post" action="/admin/catalogue/service/<?= (int) $service['id'] ?>/variante"
-                      style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:12px;">
+        <details class="kn-sv-danger">
+            <summary>Dupliquer ou supprimer ce service</summary>
+            <div>
+                <form method="post" action="/admin/catalogue/service/<?= $sid ?>/dupliquer">
                     <?= $data['csrf'] ?>
-                    <div class="kn-field" style="margin:0;"><label>Libellé</label><input type="text" name="label" required style="max-width:200px;" aria-label="Libellé"></div>
-                    <div class="kn-field" style="margin:0;"><label>Δ prix (€ TVAC)</label><input type="text" name="price_delta" inputmode="decimal" value="0" style="max-width:100px;" aria-label="Écart de prix en euros TVAC"></div>
-                    <div class="kn-field" style="margin:0;"><label>Δ durée (min)</label><input type="number" name="duration_delta" value="0" style="max-width:90px;" aria-label="Écart de durée en minutes"></div>
-                    <button type="submit" class="kn-btn kn-btn-ghost">Ajouter</button>
+                    <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Dupliquer</button>
                 </form>
-            </details>
-        </section>
-
-        <section class="kn-card" style="margin-top:24px;">
-            <h2>Extras rattachés</h2>
-            <div class="kn-table-wrap">
-                <table class="kn-table">
-                    <thead><tr><th>Extra</th><th>Sélection</th><th class="kn-num">Prix effectif (TVAC)</th><th class="kn-num">Durée</th><th></th></tr></thead>
-                    <tbody>
-                        <?php foreach ($data['extras'] as $x): ?>
-                            <tr>
-                                <td><?= $e($x['label']) ?></td>
-                                <td class="kn-muted"><?= $x['selection_type'] === 'radio' ? 'exclusif' : 'cumulable' ?><?= $x['exclusive_group'] ? ' · ' . $e($x['exclusive_group']) : '' ?></td>
-                                <td class="kn-num"><?= $e($tvacEuros((int) $x['eff_price_cents'])) ?> €</td>
-                                <td class="kn-num"><?= (int) $x['eff_duration_min'] ?> min</td>
-                                <td>
-                                    <form method="post" action="/admin/catalogue/service/<?= (int) $service['id'] ?>/extras/<?= (int) $x['extra_id'] ?>/detacher">
-                                        <?= $data['csrf'] ?>
-                                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Détacher</button>
-                                    </form>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                        <?php if ($data['extras'] === []): ?>
-                            <tr><td colspan="5" class="kn-muted">Aucun extra rattaché.</td></tr>
-                        <?php endif; ?>
-                    </tbody>
-                </table>
-            </div>
-
-            <?php if ($data['available_extras'] !== []): ?>
-                <details style="margin-top:12px;">
-                    <summary>Rattacher un extra existant</summary>
-                    <form method="post" action="/admin/catalogue/service/<?= (int) $service['id'] ?>/extras"
-                          style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-top:12px;">
-                        <?= $data['csrf'] ?>
-                        <div class="kn-field" style="margin:0;">
-                            <label>Extra</label>
-                            <select name="extra_id" aria-label="Extra à ajouter">
-                                <?php foreach ($data['available_extras'] as $ax): ?>
-                                    <option value="<?= (int) $ax['id'] ?>"><?= $e($ax['label']) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </div>
-                        <div class="kn-field" style="margin:0;">
-                            <label>Prix surchargé (€ TVAC, vide = défaut)</label>
-                            <input type="text" name="price" inputmode="decimal" style="max-width:120px;" aria-label="Prix en euros TVAC">
-                        </div>
-                        <div class="kn-field" style="margin:0;">
-                            <label>Sélection</label>
-                            <select name="selection_type" aria-label="Type de sélection">
-                                <option value="checkbox">Cumulable</option>
-                                <option value="radio">Exclusif</option>
-                            </select>
-                        </div>
-                        <div class="kn-field" style="margin:0;">
-                            <label>Groupe exclusif (optionnel)</label>
-                            <input type="text" name="exclusive_group" style="max-width:120px;" aria-label="Groupe d'exclusivité">
-                        </div>
-                        <button type="submit" class="kn-btn kn-btn-ghost">Rattacher</button>
-                    </form>
-                </details>
-            <?php else: ?>
-                <p class="kn-muted">Tous les extras actifs sont déjà rattachés. <a href="/admin/extras">Créer un nouvel extra</a>.</p>
-            <?php endif; ?>
-        </section>
-
-        <section class="kn-card" style="margin-top:24px;">
-            <h2>Actions</h2>
-            <div style="display:flex;gap:12px;flex-wrap:wrap;">
-                <form method="post" action="/admin/catalogue/service/<?= (int) $service['id'] ?>/dupliquer">
+                <form method="post" action="/admin/catalogue/service/<?= $sid ?>/supprimer" onsubmit="return confirm('Supprimer ce service ? S\'il a déjà été commandé, il sera seulement masqué.');">
                     <?= $data['csrf'] ?>
-                    <button type="submit" class="kn-btn kn-btn-ghost">Dupliquer la prestation</button>
-                </form>
-                <form method="post" action="/admin/catalogue/service/<?= (int) $service['id'] ?>/supprimer"
-                      onsubmit="return confirm('Supprimer cette prestation ? Si elle a déjà été commandée, elle sera désactivée.');">
-                    <?= $data['csrf'] ?>
-                    <button type="submit" class="kn-btn kn-btn-danger">Supprimer / désactiver</button>
+                    <button type="submit" class="kn-btn kn-btn-danger kn-btn-sm">Supprimer</button>
                 </form>
             </div>
-        </section>
+        </details>
     </main>
+
+    <script>
+    (function () {
+        var form = document.getElementById("sv-form");
+        var dirty = false;
+        function markDirty() {
+            if (dirty) return;
+            dirty = true;
+            document.getElementById("sv-dirty").hidden = false;
+            document.getElementById("sv-cancel").hidden = false;
+        }
+        form.addEventListener("input", markDirty);
+        form.addEventListener("change", markDirty);
+        form.addEventListener("submit", function () { dirty = false; });
+        window.addEventListener("beforeunload", function (ev) {
+            if (dirty) { ev.preventDefault(); ev.returnValue = ""; }
+        });
+
+        // Tailles : ajout et retrait de lignes.
+        var n = 0;
+        var list = document.getElementById("sv-sizes");
+        document.getElementById("sv-add-size").addEventListener("click", function () {
+            var html = document.getElementById("sv-size-tpl").innerHTML.replace(/__K__/g, "n" + (n++));
+            list.insertAdjacentHTML("beforeend", html);
+            var row = list.lastElementChild;
+            var start = form.querySelector("[data-kn-start-price]");
+            var dur = form.querySelector("[data-kn-start-dur]");
+            row.querySelector("[name$='[price]']").value = start ? start.value : "";
+            row.querySelector("[name$='[duration]']").value = dur ? dur.value : "";
+            row.querySelector("[name$='[label]']").focus();
+            markDirty();
+        });
+        list.addEventListener("click", function (ev) {
+            var b = ev.target.closest("[data-kn-drop]");
+            if (b) { b.closest(".kn-sv-size").remove(); markDirty(); }
+        });
+        list.addEventListener("change", function (ev) {
+            if (ev.target.matches("[data-kn-remove]")) {
+                var row = ev.target.closest(".kn-sv-size");
+                row.classList.toggle("is-removed", ev.target.checked);
+                row.querySelectorAll("input[type=text],input[type=number]").forEach(function (i) { i.required = false; i.readOnly = ev.target.checked; });
+            }
+        });
+
+        // Options : la ligne s'allume quand elle est cochée.
+        form.querySelectorAll(".kn-sv-opt input[type=checkbox]").forEach(function (c) {
+            c.addEventListener("change", function () { c.closest(".kn-sv-opt").classList.toggle("is-on", c.checked); });
+        });
+
+        // Atelier : le bloc de prix n'apparaît que si le lieu est coché.
+        var shop = form.querySelector("[data-kn-shop]");
+        var shopBox = form.querySelector("[data-kn-mode=workshop]");
+        if (shop && shopBox) shopBox.addEventListener("change", function () { shop.hidden = !shopBox.checked; });
+
+        // Aperçu de la nouvelle photo.
+        var input = document.getElementById("sv-photo-input");
+        input.addEventListener("change", function () {
+            if (!input.files || !input.files[0]) return;
+            var box = document.querySelector(".kn-sv-photo-box");
+            var img = document.createElement("img");
+            img.alt = "Nouvelle photo (pas encore enregistrée)";
+            img.src = URL.createObjectURL(input.files[0]);
+            box.innerHTML = "";
+            box.appendChild(img);
+        });
+    })();
+    </script>
 </body>
 </html>

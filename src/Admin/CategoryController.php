@@ -73,9 +73,9 @@ final class CategoryController
             $this->catalog->setCategoryImage($id, $image);
         }
 
-        $this->session->flash('catalog_ok', 'Catégorie créée.');
+        $this->session->flash('catalog_ok', 'Catégorie créée. Ajoutez-y un premier service.');
 
-        return Response::redirect('/admin/catalogue');
+        return Response::redirect('/admin/catalogue?categorie=' . $id);
     }
 
     /**
