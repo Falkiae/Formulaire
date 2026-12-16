@@ -30,182 +30,281 @@ img { max-width: 100%; }
 .kn-mt       { margin-top: var(--kn-space-5); }
 .kn-mt-sm    { margin-top: var(--kn-space-4); }
 
-/* --- Navigation ------------------------------------------------------------ */
-.kn-header {
+/* --- Navigation : menu latéral ------------------------------------------- */
+/* Ordinateur (≥ 1024 px) : colonne bleu marine fixe à gauche, le contenu est
+   décalé d'autant. Téléphone et tablette : barre du haut (logo, menu,
+   « + ») et menu en tiroir par la gauche, au-dessus d'un voile. */
+:root { --kn-side-w: 248px; }
+
+.kn-topbar {
     position: sticky;
     top: 0;
     z-index: 200;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
-    padding: var(--kn-space-3) var(--kn-space-4);
-    background: var(--kn-surface);
-    border-bottom: 1px solid var(--kn-line);
     gap: var(--kn-space-2);
+    height: 56px;
+    padding: 0 var(--kn-space-2);
+    background: var(--kn-navy-deep, #1B2A4A);
+    color: #fff;
 }
-
-.kn-logo {
+.kn-topbar-logo {
+    color: #fff;
     text-decoration: none;
-    color: var(--kn-ink);
     font-family: var(--kn-font-display);
-    font-size: var(--kn-fs-body);
-    font-weight: 600;
+    font-weight: 700;
+    font-size: 1rem;
+    letter-spacing: 0.3em;
     text-transform: uppercase;
-    letter-spacing: 0.22em;
 }
-
-/* Bouton hamburger */
-.kn-nav-btn {
-    display: flex;
-    flex-direction: column;
+.kn-topbar-btn,
+.kn-topbar-spacer {
+    display: inline-flex;
+    align-items: center;
     justify-content: center;
-    gap: 5px;
     width: 44px;
     height: 44px;
-    padding: 0 10px;
-    background: none;
-    border: 1.5px solid var(--kn-line);
-    border-radius: var(--kn-radius-control);
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: #fff;
     cursor: pointer;
-    flex-shrink: 0;
 }
-.kn-nav-btn span {
-    display: block;
-    height: 2px;
-    background: var(--kn-ink);
-    border-radius: 2px;
-    transition: transform 0.2s ease, opacity 0.2s ease;
-}
-.kn-header.is-open .kn-nav-btn span:nth-child(1) { transform: translateY(7px) rotate(45deg); }
-.kn-header.is-open .kn-nav-btn span:nth-child(2) { opacity: 0; transform: scaleX(0); }
-.kn-header.is-open .kn-nav-btn span:nth-child(3) { transform: translateY(-7px) rotate(-45deg); }
+.kn-topbar-btn:hover { background: rgba(255, 255, 255, .1); }
+.kn-topbar-btn:focus-visible { outline: 2px solid #fff; outline-offset: -2px; }
 
-/* Navigation mobile : drawer sous le header */
-.kn-nav {
-    display: none;
+.kn-side {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 400;
+    width: min(var(--kn-side-w), 86vw);
+    display: flex;
     flex-direction: column;
-    width: 100%;
-    order: 10;
-    border-top: 1px solid var(--kn-line);
-    padding: var(--kn-space-2) 0;
-    gap: 2px;
+    gap: 16px;
+    padding: 20px 14px 14px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--kn-navy-deep, #1B2A4A);
+    color: #E9ECF5;
+    transform: translateX(-105%);
+    transition: transform .22s ease;
+    visibility: hidden;
 }
-.kn-header.is-open .kn-nav { display: flex; }
+.kn-side.is-open { transform: none; visibility: visible; box-shadow: 0 0 40px rgba(0, 0, 0, .3); }
+.kn-side-veil {
+    position: fixed;
+    inset: 0;
+    z-index: 390;
+    background: rgba(17, 25, 44, .45);
+}
+.kn-side-locked, .kn-side-locked body { overflow: hidden; }
 
-.kn-nav a {
+.kn-side-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 10px; }
+.kn-side-logo {
+    color: #fff;
+    text-decoration: none;
+    font-family: var(--kn-font-display);
+    font-weight: 700;
+    font-size: 1.1rem;
+    letter-spacing: 0.3em;
+    text-transform: uppercase;
+}
+.kn-side-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: #C9D0E2;
+    cursor: pointer;
+}
+.kn-side-close:hover { background: rgba(255, 255, 255, .1); color: #fff; }
+
+.kn-side-search {
+    position: relative;
     display: flex;
     align-items: center;
-    min-height: var(--kn-touch);
-    padding: 0 var(--kn-space-4);
-    text-decoration: none;
-    color: var(--kn-ink);
-    font-weight: 500;
-    font-size: var(--kn-fs-body);
-    border-radius: var(--kn-radius-control);
-    transition: background 0.12s;
+    gap: 8px;
+    height: 44px;
+    padding: 0 10px 0 12px;
+    border: 1px solid rgba(255, 255, 255, .18);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, .06);
+    color: #C9D0E2;
 }
-.kn-nav a:hover { background: var(--kn-paper); }
-.kn-nav a[aria-current="page"] {
-    color: var(--kn-accent-ink);
+.kn-side-search:focus-within { border-color: rgba(255, 255, 255, .55); background: rgba(255, 255, 255, .1); }
+.kn-side-search svg { flex-shrink: 0; }
+.kn-side .kn-side-search input[type="search"] {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: #fff;
+    font: inherit;
+    font-size: 15px;
+    outline: none;
+    box-shadow: none;
+}
+.kn-side-search input::placeholder { color: #C9D0E2; opacity: 1; }
+.kn-side-search input::-webkit-search-cancel-button { filter: invert(1); }
+.kn-side-search kbd {
+    font: inherit;
+    font-size: 12px;
+    padding: 1px 6px;
+    border: 1px solid rgba(255, 255, 255, .25);
+    border-radius: 5px;
+}
+.kn-side-search:focus-within kbd { display: none; }
+
+.kn-side-new {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-height: 44px;
+    border-radius: 10px;
+    background: #fff;
+    color: var(--kn-navy-deep, #1B2A4A);
     font-weight: 600;
-    background: var(--kn-blush);
+    font-size: 15px;
+    text-decoration: none;
 }
-.kn-nav-logout {
-    margin-top: var(--kn-space-2) !important;
-    padding-top: var(--kn-space-2) !important;
-    border-top: 1px solid var(--kn-line);
-    color: var(--kn-muted) !important;
-    font-weight: 400 !important;
-}
+.kn-side-new:hover { background: #EEF0F7; color: var(--kn-navy-deep, #1B2A4A); }
 
-/* Desktop : nav horizontale */
-@media (min-width: 768px) {
-    .kn-nav-btn { display: none; }
-    .kn-nav {
-        display: flex !important;
-        flex-direction: row;
-        width: auto;
-        order: 0;
-        border-top: none;
-        padding: 0;
-        gap: 2px;
-    }
-    .kn-nav a {
-        min-height: auto;
-        padding: var(--kn-space-2) var(--kn-space-3);
-        font-size: var(--kn-fs-small);
-        border-radius: var(--kn-radius-pill);
-    }
-    .kn-nav-logout {
-        margin-top: 0 !important;
-        padding-top: 0 !important;
-        border-top: none;
-    }
+.kn-side-group { display: flex; flex-direction: column; gap: 2px; }
+.kn-side-title {
+    padding: 0 12px 6px;
+    font-size: 12px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: #9AA5C2;
 }
+.kn-side-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 10px;
+    color: #C9D0E2;
+    font-size: 15px;
+    font-weight: 500;
+    text-decoration: none;
+    transition: background .12s, color .12s;
+}
+.kn-side-link svg { flex-shrink: 0; }
+.kn-side-link:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+.kn-side-link[aria-current="page"] { background: rgba(255, 255, 255, .14); color: #fff; font-weight: 600; }
+.kn-side-link:focus-visible,
+.kn-side-new:focus-visible,
+.kn-side-quit:focus-visible,
+.kn-side-close:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.kn-side-label { flex: 1; }
+.kn-side-badge {
+    min-width: 22px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 11px;
+    background: #F5C9A3;
+    color: #5E2C06;
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+}
+.kn-side-badge[hidden] { display: none; }
 
-/* --- Sous-navigation (niveau 2) -------------------------------------------- */
-/* Barre d'onglets du groupe courant, sous l'en-tête. C'est elle qui remplace
-   un menu déroulant : la structure reste lisible et on voit où l'on est.
-   Délibérément NON collante — la caler sous un en-tête lui-même collant
-   imposerait un `top` en pixels, faux dès que la hauteur de l'en-tête change
-   (police, zoom, retour à la ligne). Seul l'en-tête reste collant. */
+.kn-side-user {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 4px 0;
+    border-top: 1px solid rgba(255, 255, 255, .12);
+}
+.kn-side-avatar {
+    width: 34px;
+    height: 34px;
+    flex-shrink: 0;
+    border-radius: 50%;
+    background: #F2C6CE;
+    color: var(--kn-navy-deep, #1B2A4A);
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.kn-side-who { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.25; font-size: 14px; }
+.kn-side-name { color: #fff; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kn-side-role { color: #9AA5C2; font-size: 12px; }
+.kn-side-quit { color: #C9D0E2; font-size: 13px; padding: 6px; border-radius: 6px; }
+.kn-side-quit:hover { color: #fff; }
+
+@media (min-width: 1024px) {
+    .kn-topbar, .kn-side-veil, .kn-side-close { display: none !important; }
+    .kn-side {
+        width: var(--kn-side-w);
+        transform: none;
+        visibility: visible;
+        transition: none;
+        box-shadow: none !important;
+    }
+    body.kn-has-side, body:has(> .kn-side) { padding-left: var(--kn-side-w); }
+    .kn-side-locked, .kn-side-locked body { overflow: visible; }
+}
+@media (prefers-reduced-motion: reduce) { .kn-side { transition: none; } }
+
+/* --- Onglets de la rubrique ------------------------------------------------ */
+/* Les pages d'une rubrique (Jour / Semaine / Mois…) en onglets soulignés, en
+   haut du contenu. Défilement horizontal sur téléphone plutôt qu'un retour à
+   la ligne : la barre garde la même hauteur quel que soit le nombre d'onglets. */
 .kn-subnav {
-    background: var(--kn-paper);
+    background: var(--kn-surface);
     border-bottom: 1px solid var(--kn-line);
 }
-
-/* Défilement horizontal en mobile plutôt qu'un retour à la ligne : la barre
-   garde une hauteur constante quel que soit le nombre d'onglets (six sous
-   Réglages). */
 .kn-subnav-inner {
     display: flex;
-    gap: var(--kn-space-1);
+    gap: var(--kn-space-4);
     max-width: 1100px;
     margin: 0 auto;
-    padding: var(--kn-space-2) var(--kn-space-4);
+    padding: 0 var(--kn-space-4);
     overflow-x: auto;
     scrollbar-width: none;
 }
+@media (min-width: 640px) { .kn-subnav-inner { padding: 0 var(--kn-space-5); gap: var(--kn-space-5); } }
 .kn-subnav-inner::-webkit-scrollbar { display: none; }
-
 .kn-subnav a {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
-    min-height: 36px;
-    padding: 0 var(--kn-space-3);
+    min-height: 48px;
     text-decoration: none;
     white-space: nowrap;
     color: var(--kn-muted);
     font-size: var(--kn-fs-small);
     font-weight: 500;
-    border-radius: var(--kn-radius-pill);
-    transition: background 0.12s, color 0.12s;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    transition: color .12s, border-color .12s;
 }
-.kn-subnav a:hover {
-    background: var(--kn-surface);
-    color: var(--kn-ink);
-}
+.kn-subnav a:hover { color: var(--kn-ink); }
 .kn-subnav a[aria-current="page"] {
-    background: var(--kn-surface);
-    color: var(--kn-accent-ink);
+    color: var(--kn-ink);
     font-weight: 600;
-    box-shadow: inset 0 0 0 1px var(--kn-line);
-}
-
-/* Le groupe courant s'écrivait `aria-current="true"` dans le balisage alors
-   que les règles visaient `page` : aucune des deux ne s'appliquait vraiment.
-   Le balisage dit maintenant `page` (le jeton correct pour une navigation),
-   et c'est la règle mobile ci-dessus (fond blush) qui marque le groupe dans
-   le tiroir. En desktop, pas de pastille pleine : elle est réservée à
-   l'onglet actif de niveau 2, pour ne pas signaler deux « pages courantes ». */
-@media (min-width: 768px) {
-    .kn-nav a[aria-current="page"] {
-        background: none;
-        color: var(--kn-accent-ink);
-        font-weight: 600;
-    }
+    border-bottom-color: var(--kn-navy, #24355C);
 }
 
 /* Croix de retrait intégrée à un badge (extra d'une ligne de commande). */
@@ -229,6 +328,8 @@ img { max-width: 100%; }
     padding: var(--kn-space-4);
 }
 @media (min-width: 640px) { .kn-wrap { padding: var(--kn-space-5); } }
+/* Un chemin ou une commande sans espace ne doit pas élargir la page. */
+.kn-wrap code { overflow-wrap: anywhere; }
 
 .kn-wrap-narrow { max-width: 640px; }
 

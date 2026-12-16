@@ -55,8 +55,8 @@ final class RoleMiddleware implements Middleware
         return match ($role) {
             'technician' => '/tech',
             'accountant' => '/admin/factures',
-            'dispatcher' => '/admin/dispatch',
-            'admin' => '/admin/dispatch',
+            'dispatcher' => '/admin/accueil',
+            'admin' => '/admin/accueil',
             default => '/admin/connexion',
         };
     }

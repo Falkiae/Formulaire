@@ -1,106 +1,113 @@
 <?php
 /**
- * Partial : navigation back-office à deux niveaux, filtrée par rôle.
+ * Partial : menu latéral du back-office, filtré par rôle.
  * Inclus dans toutes les vues admin via include __DIR__ . '/_nav.php'
  * (ou dirname(__DIR__) . '/_nav.php' depuis les sous-dossiers).
  *
- * Niveau 1 — six groupes métier dans l'en-tête, au lieu des quinze entrées
- * plates d'avant (un admin les voyait toutes, sur deux lignes en desktop et
- * dans un tiroir interminable en mobile).
- * Niveau 2 — les sous-onglets du groupe courant, juste sous l'en-tête.
- * Volontairement PAS de menu déroulant : la structure reste visible, l'usage
- * au doigt reste possible, et on n'ajoute aucun piège clavier/focus.
+ * - Ordinateur (≥ 1024 px) : colonne bleu marine fixe à gauche. Le contenu
+ *   de la page est décalé d'autant (body.kn-has-side).
+ * - Téléphone / tablette : barre du haut avec le logo et un bouton menu ; le
+ *   menu s'ouvre en tiroir par la gauche, au-dessus d'un voile.
  *
- * Le sous-menu est rendu ICI : toute vue incluant ce partial en hérite sans
- * modification.
+ * Quatre entrées principales (le travail de tous les jours), puis un groupe
+ * « Configuration ». Les pages d'une rubrique s'affichent en onglets en haut
+ * du contenu : toute vue incluant ce partial en hérite sans modification.
  *
  * Le rôle courant est lu dans la session ($_SESSION['user_role'], posé au
- * login). Chaque entrée déclare ses rôles (miroir de RoleMiddleware dans
- * routes.php) ; un groupe n'apparaît que si au moins un enfant est autorisé.
+ * login). Chaque onglet déclare ses rôles (miroir de RoleMiddleware dans
+ * routes.php) ; une rubrique n'apparaît que si au moins un onglet est permis.
  *
  * @var callable $e
  */
 $_knPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?? '/';
 $_knRole = $_SESSION['user_role'] ?? '';
+$_knUser = trim((string) ($_SESSION['user_name'] ?? ''));
+
+$_knOps = ['admin', 'dispatcher'];
+$_knAll = ['admin', 'dispatcher', 'accountant'];
+
+/** Icônes (traits 24×24), dessinées en currentColor. */
+$_knIcons = [
+    'home' => '<path d="M3 11l9-7 9 7M5 10v10h14V10"/>',
+    'calendar' => '<path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/>',
+    'list' => '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
+    'users' => '<path d="M15 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M21 19v-1a4 4 0 0 0-3-3.9M15.5 4.2a3 3 0 0 1 0 5.6"/>',
+    'tag' => '<path d="M20 12l-8 8-9-9V3h8zM7.5 7.5h.01"/>',
+    'team' => '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
+    'euro' => '<path d="M17 6.5a6 6 0 1 0 0 11M4 10h9M4 14h9"/>',
+    'sliders' => '<path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4"/>',
+];
 
 /**
  * `match` est un préfixe d'URL servant à détecter la page courante, et c'est
  * le préfixe le PLUS LONG qui gagne : « /admin/formulaire/textes » l'emporte
- * donc sur « /admin/formulaire » indépendamment de l'ordre d'affichage.
- * `also` rattache au groupe les pages sans onglet propre (la fiche d'un
- * rendez-vous relève du Planning sans en être un sous-onglet).
- *
- * @var list<array{label:string, also?:list<string>, children:list<array{label:string,href:string,match:string,roles:list<string>}>}> $_knGroups
+ * sur « /admin/formulaire » quel que soit l'ordre d'affichage.
+ * `also` rattache à la rubrique des pages sans onglet propre (la fiche d'une
+ * prestation relève de « Prestations »).
  */
-$_knGroups = [
-    [
-        'label' => 'Planning',
-        'also' => ['/admin/job'],
-        'children' => [
-            ['label' => 'Jour',    'href' => '/admin/dispatch',           'match' => '/admin/dispatch',           'roles' => ['admin', 'dispatcher']],
-            ['label' => 'Semaine', 'href' => '/admin/calendrier/semaine', 'match' => '/admin/calendrier/semaine', 'roles' => ['admin', 'dispatcher', 'accountant']],
-            ['label' => 'Mois',    'href' => '/admin/calendrier',         'match' => '/admin/calendrier',         'roles' => ['admin', 'dispatcher', 'accountant']],
-            ['label' => 'Prestations', 'href' => '/admin/prestations',    'match' => '/admin/prestations',        'roles' => ['admin', 'dispatcher', 'accountant']],
-        ],
+$_knSections = [
+    'main' => [
+        ['label' => 'Aujourd\'hui', 'icon' => 'home', 'children' => [
+            ['label' => 'Aujourd\'hui', 'href' => '/admin/accueil', 'match' => '/admin/accueil', 'roles' => $_knOps],
+        ]],
+        ['label' => 'Planning', 'icon' => 'calendar', 'children' => [
+            ['label' => 'Jour',    'href' => '/admin/dispatch',           'match' => '/admin/dispatch',           'roles' => $_knOps],
+            ['label' => 'Semaine', 'href' => '/admin/calendrier/semaine', 'match' => '/admin/calendrier/semaine', 'roles' => $_knAll],
+            ['label' => 'Mois',    'href' => '/admin/calendrier',         'match' => '/admin/calendrier',         'roles' => $_knAll],
+        ]],
+        ['label' => 'Prestations', 'icon' => 'list', 'badge' => 'prestations', 'also' => ['/admin/job'], 'children' => [
+            ['label' => 'Toutes les prestations', 'href' => '/admin/prestations',          'match' => '/admin/prestations',          'roles' => $_knAll],
+            ['label' => 'Nouvelle prestation',    'href' => '/admin/prestations/nouvelle', 'match' => '/admin/prestations/nouvelle', 'roles' => $_knOps],
+        ]],
+        ['label' => 'Clients', 'icon' => 'users', 'children' => [
+            ['label' => 'Liste',      'href' => '/admin/clients',    'match' => '/admin/client',     'roles' => $_knAll],
+            ['label' => 'Simulateur', 'href' => '/admin/simulateur', 'match' => '/admin/simulateur', 'roles' => $_knOps],
+        ]],
     ],
-    [
-        'label' => 'Clients',
-        'children' => [
-            ['label' => 'Liste',      'href' => '/admin/clients',    'match' => '/admin/client',     'roles' => ['admin', 'dispatcher', 'accountant']],
-            ['label' => 'Simulateur', 'href' => '/admin/simulateur', 'match' => '/admin/simulateur', 'roles' => ['admin', 'dispatcher']],
-        ],
-    ],
-    [
-        'label' => 'Services',
-        'children' => [
+    'config' => [
+        ['label' => 'Services', 'icon' => 'tag', 'children' => [
             ['label' => 'Catalogue', 'href' => '/admin/catalogue', 'match' => '/admin/catalogue', 'roles' => ['admin']],
             ['label' => 'Extras',    'href' => '/admin/extras',    'match' => '/admin/extras',    'roles' => ['admin']],
-        ],
-    ],
-    [
-        'label' => 'Équipe',
-        'children' => [
-            ['label' => 'Techniciens', 'href' => '/admin/techniciens', 'match' => '/admin/technicien',  'roles' => ['admin', 'dispatcher']],
-            ['label' => 'Compétences', 'href' => '/admin/competences', 'match' => '/admin/competences', 'roles' => ['admin']],
+        ]],
+        ['label' => 'Équipe et zones', 'icon' => 'team', 'children' => [
+            ['label' => 'Techniciens', 'href' => '/admin/techniciens', 'match' => '/admin/technicien',  'roles' => $_knOps],
             ['label' => 'Zones',       'href' => '/admin/zones',       'match' => '/admin/zones',       'roles' => ['admin']],
-            ['label' => 'Ateliers',    'href' => '/admin/ateliers',    'match' => '/admin/ateliers',    'roles' => ['admin', 'dispatcher']],
-        ],
-    ],
-    [
-        'label' => 'Finances',
-        'children' => [
+            ['label' => 'Ateliers',    'href' => '/admin/ateliers',    'match' => '/admin/ateliers',    'roles' => $_knOps],
+            ['label' => 'Compétences', 'href' => '/admin/competences', 'match' => '/admin/competences', 'roles' => ['admin']],
+        ]],
+        ['label' => 'Finances', 'icon' => 'euro', 'children' => [
             ['label' => 'Factures', 'href' => '/admin/factures', 'match' => '/admin/factures', 'roles' => ['admin', 'accountant']],
-            ['label' => 'Rapports', 'href' => '/admin/rapports', 'match' => '/admin/rapports', 'roles' => ['admin', 'accountant']],
-        ],
-    ],
-    [
-        'label' => 'Réglages',
-        'children' => [
+            ['label' => 'Chiffres', 'href' => '/admin/rapports', 'match' => '/admin/rapports', 'roles' => ['admin', 'accountant']],
+        ]],
+        ['label' => 'Réglages', 'icon' => 'sliders', 'children' => [
             ['label' => 'Général',          'href' => '/admin/reglages',          'match' => '/admin/reglages',          'roles' => ['admin']],
             ['label' => 'Formulaire',       'href' => '/admin/formulaire',        'match' => '/admin/formulaire',        'roles' => ['admin']],
-            ['label' => 'Textes du tunnel', 'href' => '/admin/formulaire/textes', 'match' => '/admin/formulaire/textes', 'roles' => ['admin']],
-            ['label' => 'Notifications',    'href' => '/admin/notifications',     'match' => '/admin/notifications',     'roles' => ['admin']],
+            ['label' => 'Textes du formulaire', 'href' => '/admin/formulaire/textes', 'match' => '/admin/formulaire/textes', 'roles' => ['admin']],
+            ['label' => 'Messages aux clients', 'href' => '/admin/notifications', 'match' => '/admin/notifications',     'roles' => ['admin']],
             ['label' => 'Brevo',            'href' => '/admin/brevo',             'match' => '/admin/brevo',             'roles' => ['admin']],
-            ['label' => 'Utilisateurs',     'href' => '/admin/utilisateurs',      'match' => '/admin/utilisateurs',      'roles' => ['admin']],
+            ['label' => 'Comptes et accès', 'href' => '/admin/utilisateurs',      'match' => '/admin/utilisateurs',      'roles' => ['admin']],
             ['label' => 'Diagnostic',       'href' => '/admin/diagnostic',        'match' => '/admin/diagnostic',        'roles' => ['admin']],
-        ],
+        ]],
     ],
 ];
 
-// --- Filtrage par rôle : un groupe sans enfant autorisé disparaît.
+// --- Filtrage par rôle : une rubrique sans onglet permis disparaît.
 $_knMenu = [];
-foreach ($_knGroups as $_g) {
-    $_children = array_values(array_filter(
-        $_g['children'],
-        static fn (array $c): bool => $_knRole === '' || in_array($_knRole, $c['roles'], true),
-    ));
-    if ($_children !== []) {
-        $_g['children'] = $_children;
-        $_knMenu[] = $_g;
+foreach ($_knSections as $_sec => $_items) {
+    foreach ($_items as $_g) {
+        $_children = array_values(array_filter(
+            $_g['children'],
+            static fn (array $c): bool => $_knRole === '' || in_array($_knRole, $c['roles'], true),
+        ));
+        if ($_children !== []) {
+            $_g['children'] = $_children;
+            $_g['section'] = $_sec;
+            $_knMenu[] = $_g;
+        }
     }
 }
 
-// --- Page courante : préfixe le plus long, parmi les seuls enfants visibles.
+// --- Page courante : préfixe le plus long, parmi les seuls onglets visibles.
 $_knActiveGroup = null;
 $_knActiveChild = null;
 $_knBest = 0;
@@ -118,50 +125,97 @@ foreach ($_knMenu as $_i => $_g) {
         if ($_len > $_knBest && str_starts_with($_knPath, $_m)) {
             $_knBest = $_len;
             $_knActiveGroup = $_i;
-            $_knActiveChild = null; // rattachée au groupe, sans onglet propre
+            $_knActiveChild = null; // rattachée à la rubrique, sans onglet propre
         }
     }
 }
 
-// Accueil = premier groupe accessible : dispatch pour l'exploitation, factures
-// pour la comptabilité — cohérent avec RoleMiddleware::landingFor().
 $_knHome = $_knMenu[0]['children'][0]['href'] ?? '/admin/connexion';
+$_knCanCreate = $_knRole === '' || in_array($_knRole, $_knOps, true);
+$_knRoleLabel = ['admin' => 'Administrateur', 'dispatcher' => 'Planification', 'accountant' => 'Comptabilité'][$_knRole] ?? '';
 
-// Le sous-menu n'a de sens qu'à partir de deux onglets : un comptable ne voit
-// que « Liste » sous Clients, une barre d'un seul élément serait du bruit.
+// Les onglets n'ont de sens qu'à partir de deux pages dans la rubrique.
 $_knSub = $_knActiveGroup !== null ? $_knMenu[$_knActiveGroup]['children'] : [];
 $_knShowSub = count($_knSub) > 1;
 
 /**
  * Cibles contextuelles (optionnel). Une vue peut, AVANT d'inclure ce partial,
- * définir $_knTabLinks = [match => href] pour que ses sous-onglets conservent
- * le contexte courant.
- *
- * C'est indispensable au Planning : passer d'une semaine à un mois doit garder
- * la période et les filtres affichés, or les trois vues n'attendent pas le même
- * format de date (`YYYY-MM-DD` pour Jour/Semaine, `YYYY-MM` pour Mois). Les
- * ancres sont calculées par les contrôleurs ; les recalculer ici dupliquerait
- * leur logique dans une vue.
- *
- * L'onglet actif pointe vers l'URL courante : inutile de la faire fournir.
+ * définir $_knTabLinks = [match => href] pour que ses onglets conservent le
+ * contexte courant (passer de la semaine au mois en gardant la période et
+ * les filtres). L'onglet actif pointe vers l'URL courante.
  */
 $_knTabLinks = $_knTabLinks ?? [];
+
+$_knIcon = static fn (string $name, int $size = 20): string =>
+    '<svg width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . ($_knIcons[$name] ?? '') . '</svg>';
 ?>
-<header class="kn-header" id="kn-header">
-    <a href="<?= $e($_knHome) ?>" class="kn-logo">Keepnew</a>
-
-    <button class="kn-nav-btn" id="kn-nav-btn"
-            aria-label="Ouvrir le menu" aria-expanded="false" aria-controls="kn-nav">
-        <span></span><span></span><span></span>
+<div class="kn-topbar">
+    <button type="button" class="kn-topbar-btn" id="kn-side-open" aria-controls="kn-side" aria-expanded="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+        <span class="kn-visually-hidden">Ouvrir le menu</span>
     </button>
+    <a href="<?= $e($_knHome) ?>" class="kn-topbar-logo">Keepnew</a>
+    <?php if ($_knCanCreate): ?>
+        <a href="/admin/prestations/nouvelle" class="kn-topbar-btn" title="Nouvelle prestation">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span class="kn-visually-hidden">Nouvelle prestation</span>
+        </a>
+    <?php else: ?>
+        <span class="kn-topbar-spacer" aria-hidden="true"></span>
+    <?php endif; ?>
+</div>
 
-    <nav class="kn-nav" id="kn-nav" aria-label="Navigation principale">
-        <?php foreach ($_knMenu as $_i => $_g): ?>
-            <a href="<?= $e($_g['children'][0]['href']) ?>"<?= $_i === $_knActiveGroup ? ' aria-current="page"' : '' ?>><?= $e($_g['label']) ?></a>
-        <?php endforeach; ?>
-        <a href="/admin/deconnexion" class="kn-nav-logout">Déconnexion</a>
-    </nav>
-</header>
+<div class="kn-side-veil" id="kn-side-veil" hidden></div>
+
+<nav class="kn-side" id="kn-side" aria-label="Navigation principale">
+    <div class="kn-side-head">
+        <a href="<?= $e($_knHome) ?>" class="kn-side-logo">Keepnew</a>
+        <button type="button" class="kn-side-close" id="kn-side-close" aria-label="Fermer le menu">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+    </div>
+
+    <form class="kn-side-search" action="/admin/prestations" method="get" role="search">
+        <label for="kn-side-q" class="kn-visually-hidden">Rechercher une prestation ou un client</label>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input type="search" id="kn-side-q" name="q" placeholder="Rechercher…" autocomplete="off"
+               value="<?= $e($_knPath === '/admin/prestations' ? (string) ($_GET['q'] ?? '') : '') ?>">
+        <kbd aria-hidden="true">/</kbd>
+    </form>
+
+    <?php if ($_knCanCreate): ?>
+        <a href="/admin/prestations/nouvelle" class="kn-side-new">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            Nouvelle prestation
+        </a>
+    <?php endif; ?>
+
+    <?php foreach (['main' => '', 'config' => 'Configuration'] as $_sec => $_title): ?>
+        <?php $_items = array_filter($_knMenu, static fn (array $g): bool => $g['section'] === $_sec); ?>
+        <?php if ($_items === []) { continue; } ?>
+        <div class="kn-side-group">
+            <?php if ($_title !== ''): ?><span class="kn-side-title"><?= $e($_title) ?></span><?php endif; ?>
+            <?php foreach ($_items as $_i => $_g): ?>
+                <a href="<?= $e($_g['children'][0]['href']) ?>" class="kn-side-link"<?= $_i === $_knActiveGroup ? ' aria-current="page"' : '' ?>>
+                    <?= $_knIcon($_g['icon']) ?>
+                    <span class="kn-side-label"><?= $e($_g['label']) ?></span>
+                    <?php if (isset($_g['badge'])): ?>
+                        <span class="kn-side-badge" data-kn-count="<?= $e($_g['badge']) ?>" hidden></span>
+                    <?php endif; ?>
+                </a>
+            <?php endforeach; ?>
+        </div>
+    <?php endforeach; ?>
+
+    <div class="kn-side-user">
+        <span class="kn-side-avatar" aria-hidden="true"><?= $e(mb_strtoupper(mb_substr($_knUser !== '' ? $_knUser : '?', 0, 1))) ?></span>
+        <span class="kn-side-who">
+            <span class="kn-side-name"><?= $e($_knUser !== '' ? explode(' ', $_knUser)[0] : 'Connecté') ?></span>
+            <?php if ($_knRoleLabel !== ''): ?><span class="kn-side-role"><?= $e($_knRoleLabel) ?></span><?php endif; ?>
+        </span>
+        <a href="/admin/deconnexion" class="kn-side-quit">Quitter</a>
+    </div>
+</nav>
 
 <?php if ($_knShowSub): ?>
     <nav class="kn-subnav" aria-label="<?= $e($_knMenu[$_knActiveGroup]['label']) ?>">
@@ -180,17 +234,52 @@ $_knTabLinks = $_knTabLinks ?? [];
 
 <script>
 (function () {
-    var btn = document.getElementById('kn-nav-btn');
-    var hdr = document.getElementById('kn-header');
-    if (!btn) return;
-    btn.addEventListener('click', function () {
-        var open = hdr.classList.toggle('is-open');
-        btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-        btn.setAttribute('aria-label', open ? 'Fermer le menu' : 'Ouvrir le menu');
+    document.body.classList.add('kn-has-side');
+    var side = document.getElementById('kn-side');
+    var veil = document.getElementById('kn-side-veil');
+    var openBtn = document.getElementById('kn-side-open');
+    var closeBtn = document.getElementById('kn-side-close');
+    if (!side || !openBtn) return;
+
+    function setOpen(open) {
+        side.classList.toggle('is-open', open);
+        veil.hidden = !open;
+        openBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+        document.documentElement.classList.toggle('kn-side-locked', open);
+        if (open) { closeBtn.focus(); } else if (side.contains(document.activeElement)) { openBtn.focus(); }
+    }
+    openBtn.addEventListener('click', function () { setOpen(true); });
+    closeBtn.addEventListener('click', function () { setOpen(false); });
+    veil.addEventListener('click', function () { setOpen(false); });
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Escape' && side.classList.contains('is-open')) { setOpen(false); return; }
+        // « / » place le curseur dans la recherche, sauf pendant une saisie.
+        var t = ev.target;
+        var typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+        if (ev.key === '/' && !typing && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+            ev.preventDefault();
+            if (window.matchMedia('(max-width: 1023px)').matches) setOpen(true);
+            document.getElementById('kn-side-q').focus();
+        }
     });
-    // Ferme le menu si on clique en dehors
-    document.addEventListener('click', function (e) {
-        if (!hdr.contains(e.target)) hdr.classList.remove('is-open');
-    });
+
+    // Pastilles (« 13 à planifier ») : chargées après la page, sans la ralentir.
+    var badges = side.querySelectorAll('[data-kn-count]');
+    if (badges.length && window.fetch) {
+        fetch('/admin/nav-compteurs', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (data) {
+                if (!data) return;
+                badges.forEach(function (b) {
+                    var n = parseInt(data[b.getAttribute('data-kn-count')], 10) || 0;
+                    if (n > 0) {
+                        b.textContent = n > 99 ? '99+' : String(n);
+                        b.setAttribute('title', n + ' à planifier');
+                        b.hidden = false;
+                    }
+                });
+            })
+            .catch(function () {});
+    }
 })();
 </script>

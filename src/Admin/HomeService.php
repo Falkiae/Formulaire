@@ -1,0 +1,329 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Admin;
+
+use Keepnew\Core\Database;
+use Keepnew\Support\Clock;
+
+/**
+ * Page d'accueil de l'admin (« Aujourd'hui ») : les chiffres du jour, ce qui
+ * demande une action, et où en est chaque technicien.
+ *
+ * Tout est calculé à la volée, sans état « vu » à stocker : une ligne quitte
+ * « À traiter » quand la situation qui l'a fait naître est réglée (prestation
+ * planifiée, clôturée…), ou après 48 h pour une simple information
+ * (annulation).
+ */
+final class HomeService
+{
+    /** Au-delà, une prestation à planifier « attend depuis longtemps ». */
+    private const WAITING_DAYS = 2;
+
+    /**
+     * Lignes affichées par sorte dans « À traiter » : une seule sorte ne doit
+     * pas noyer les autres (une semaine sans clôture remplirait la liste).
+     */
+    private const TODO_CAPS = ['schedule' => 6, 'close' => 4, 'awaiting' => 3, 'cancelled' => 3];
+
+    public function __construct(private readonly Database $db)
+    {
+    }
+
+    /**
+     * @return array{
+     *   today:string,
+     *   kpis:array{jobs:int, minutes:int, technicians:int, revenue_cents:int, to_schedule:int, to_schedule_old:int, awaiting:int},
+     *   todo:list<array<string,mixed>>, todo_total:int, todo_more:array<string,int>,
+     *   route:list<array<string,mixed>>
+     * }
+     */
+    public function dashboard(): array
+    {
+        $nowUtc = Clock::nowUtc();
+        $today = Clock::toDisplay($nowUtc)->format('Y-m-d');
+        $from = Clock::fromDisplay($today . ' 00:00:00')->format('Y-m-d H:i:s');
+        $to = Clock::fromDisplay($today . ' 23:59:59')->format('Y-m-d H:i:s');
+        $now = $nowUtc->format('Y-m-d H:i:s');
+
+        $day = $this->db->selectOne(
+            "SELECT COUNT(*) AS jobs,
+                    COALESCE(SUM(j.active_duration_min), 0) AS minutes,
+                    COUNT(DISTINCT j.technician_id) AS technicians
+               FROM jobs j
+              WHERE j.scheduled_start BETWEEN :from AND :to
+                AND j.status NOT IN ('cancelled','no_show','unscheduled')",
+            ['from' => $from, 'to' => $to],
+        ) ?? [];
+
+        // Une commande peut compter plusieurs interventions le même jour :
+        // son total n'est compté qu'une fois.
+        $revenue = (int) ($this->db->selectOne(
+            "SELECT COALESCE(SUM(b.total_cents), 0) AS cents
+               FROM bookings b
+              WHERE b.status NOT IN ('cancelled','no_show','draft')
+                AND EXISTS (SELECT 1 FROM jobs j
+                             WHERE j.booking_id = b.id
+                               AND j.scheduled_start BETWEEN :from AND :to
+                               AND j.status NOT IN ('cancelled','no_show','unscheduled'))",
+            ['from' => $from, 'to' => $to],
+        )['cents'] ?? 0);
+
+        $queue = $this->db->selectOne(
+            "SELECT COALESCE(SUM(b.link_sent_at IS NULL), 0) AS to_schedule,
+                    COALESCE(SUM(b.link_sent_at IS NULL AND j.created_at < :old), 0) AS to_schedule_old,
+                    COALESCE(SUM(b.link_sent_at IS NOT NULL), 0) AS awaiting
+               FROM jobs j
+               JOIN bookings b ON b.id = j.booking_id
+              WHERE j.status = 'unscheduled' AND b.status NOT IN ('cancelled','draft')",
+            ['old' => $nowUtc->modify('-' . self::WAITING_DAYS . ' days')->format('Y-m-d H:i:s')],
+        ) ?? [];
+
+        [$todo, $todoTotal, $todoMore] = $this->todo($now, $nowUtc);
+
+        return [
+            'today' => $today,
+            'kpis' => [
+                'jobs' => (int) ($day['jobs'] ?? 0),
+                'minutes' => (int) ($day['minutes'] ?? 0),
+                'technicians' => (int) ($day['technicians'] ?? 0),
+                'revenue_cents' => $revenue,
+                'to_schedule' => (int) ($queue['to_schedule'] ?? 0),
+                'to_schedule_old' => (int) ($queue['to_schedule_old'] ?? 0),
+                'awaiting' => (int) ($queue['awaiting'] ?? 0),
+            ],
+            'todo' => $todo,
+            'todo_total' => $todoTotal,
+            'todo_more' => $todoMore,
+            'route' => $this->route($from, $to, $nowUtc),
+        ];
+    }
+
+    /** Pastille du menu « Prestations » : ce qui reste à planifier. */
+    public function toScheduleCount(): int
+    {
+        return (int) ($this->db->selectOne(
+            "SELECT COUNT(*) AS n FROM jobs j JOIN bookings b ON b.id = j.booking_id
+              WHERE j.status = 'unscheduled' AND b.status NOT IN ('cancelled','draft') AND b.link_sent_at IS NULL",
+        )['n'] ?? 0);
+    }
+
+    /**
+     * Ce qui demande une action, du plus urgent au moins urgent :
+     * 1. les prestations à planifier (la plus ancienne d'abord) ;
+     * 2. les prestations passées pas encore clôturées ;
+     * 3. les clients qui n'ont pas choisi de date malgré le lien ;
+     * 4. les annulations récentes d'un rendez-vous à venir (information).
+     *
+     * @return array{0:list<array<string,mixed>>, 1:int, 2:array<string,int>}
+     */
+    private function todo(string $now, \DateTimeImmutable $nowUtc): array
+    {
+        $base = "SELECT j.id, j.status, j.mode, j.scheduled_start, j.created_at, j.updated_at,
+                        b.reference, b.total_cents, b.link_sent_at, b.link_reminded_at,
+                        c.first_name, c.last_name, c.company_name, c.phone,
+                        a.street, a.number, a.city, l.name AS location_name,
+                        t.first_name AS tech_first_name, t.last_name AS tech_last_name,
+                        (SELECT GROUP_CONCAT(COALESCE(bi.label_snapshot, s.name) ORDER BY bi.id SEPARATOR ' · ')
+                           FROM booking_items bi LEFT JOIN services s ON s.id = bi.service_id
+                          WHERE bi.job_id = j.id OR (bi.job_id IS NULL AND bi.booking_id = b.id AND bi.mode = j.mode)
+                        ) AS services_label,
+                        EXISTS (SELECT 1 FROM booking_items bi2 JOIN services s2 ON s2.id = bi2.service_id
+                                 WHERE bi2.booking_id = b.id AND s2.booking_mode = 'request') AS is_quote
+                   FROM jobs j
+                   JOIN bookings b ON b.id = j.booking_id
+                   JOIN customers c ON c.id = b.customer_id
+                   LEFT JOIN addresses a ON a.id = j.address_id
+                   LEFT JOIN locations l ON l.id = j.location_id
+                   LEFT JOIN technicians t ON t.id = j.technician_id
+                  WHERE ";
+
+        $groups = [
+            'schedule' => [
+                "j.status = 'unscheduled' AND b.status NOT IN ('cancelled','draft') AND b.link_sent_at IS NULL",
+                'j.created_at ASC',
+                [],
+            ],
+            'close' => [
+                "j.status = 'scheduled' AND j.scheduled_start < :now AND b.status NOT IN ('cancelled','draft')",
+                'j.scheduled_start ASC',
+                ['now' => $now],
+            ],
+            'awaiting' => [
+                "j.status = 'unscheduled' AND b.status NOT IN ('cancelled','draft') AND b.link_sent_at IS NOT NULL",
+                'b.link_sent_at ASC',
+                [],
+            ],
+            'cancelled' => [
+                "j.status = 'cancelled' AND j.updated_at >= :since AND j.scheduled_start >= :now",
+                'j.updated_at DESC',
+                ['now' => $now, 'since' => $nowUtc->modify('-48 hours')->format('Y-m-d H:i:s')],
+            ],
+        ];
+
+        $items = [];
+        $total = 0;
+        $more = [];
+        foreach ($groups as $kind => [$where, $order, $params]) {
+            $n = (int) ($this->db->selectOne(
+                'SELECT COUNT(*) AS n FROM jobs j JOIN bookings b ON b.id = j.booking_id WHERE ' . $where,
+                $params,
+            )['n'] ?? 0);
+            $total += $n;
+            $cap = self::TODO_CAPS[$kind];
+            if ($n > $cap) {
+                $more[$kind] = $n - $cap;
+            }
+            if ($n === 0) {
+                continue;
+            }
+            foreach ($this->db->select($base . $where . ' ORDER BY ' . $order . ' LIMIT ' . $cap, $params) as $row) {
+                $items[] = $this->todoItem($kind, $row);
+            }
+        }
+
+        return [$items, $total, $more];
+    }
+
+    /** @param array<string,mixed> $r */
+    private function todoItem(string $kind, array $r): array
+    {
+        $customer = trim((string) ($r['company_name'] ?? '')) !== ''
+            ? (string) $r['company_name']
+            : trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? ''));
+        $services = (string) ($r['services_label'] ?? '');
+        $place = $r['mode'] === 'workshop'
+            ? 'Atelier' . ($r['location_name'] ? ' de ' . $r['location_name'] : '')
+            : trim(trim(($r['street'] ?? '') . ' ' . ($r['number'] ?? '')) . ($r['city'] ? ', ' . $r['city'] : ''), ', ');
+        $date = static fn (?string $utc, string $f): string => $utc !== null && $utc !== ''
+            ? Clock::format(new \DateTimeImmutable($utc, new \DateTimeZone('UTC')), $f) : '';
+        $tech = trim(($r['tech_first_name'] ?? '') . ' ' . mb_substr((string) ($r['tech_last_name'] ?? ''), 0, 1) . (($r['tech_last_name'] ?? '') !== '' ? '.' : ''));
+        $isQuote = (bool) $r['is_quote'] && (int) $r['total_cents'] === 0;
+
+        $item = [
+            'kind' => $kind,
+            'job_id' => (int) $r['id'],
+            'title' => $customer . ($services !== '' ? ' · ' . $services : ''),
+            'phone' => $r['phone'] ?? null,
+        ];
+
+        return $item + match ($kind) {
+            'close' => [
+                'label' => 'À clôturer',
+                'variant' => 'late',
+                'detail' => 'Prévue le ' . $date($r['scheduled_start'], 'd/m à H:i') . ($tech !== '' ? ' avec ' . $tech : '') . ' · pas encore marquée terminée',
+                'action' => 'Clôturer',
+            ],
+            'schedule' => [
+                'label' => 'À planifier',
+                'variant' => 'todo',
+                'detail' => 'Demandé le ' . $date($r['created_at'], 'd/m') . ($place !== '' ? ' · ' . $place : '') . ($isQuote ? ' · prix à fixer avant de planifier' : ''),
+                'action' => $isQuote ? 'Chiffrer' : 'Planifier',
+            ],
+            'awaiting' => [
+                'label' => 'En attente du client',
+                'variant' => 'info',
+                'detail' => 'Lien envoyé le ' . $date($r['link_sent_at'], 'd/m')
+                    . ($r['link_reminded_at'] !== null ? ', relance partie le ' . $date($r['link_reminded_at'], 'd/m') : ', pas encore de date choisie'),
+                'action' => ($r['phone'] ?? '') !== '' ? 'Appeler' : 'Voir',
+            ],
+            default => [
+                'label' => 'Annulée',
+                'variant' => 'off',
+                'detail' => 'Rendez-vous du ' . $date($r['scheduled_start'], 'd/m à H:i') . ' libéré' . ($tech !== '' ? ' (' . $tech . ')' : ''),
+                'action' => 'Voir',
+            ],
+        };
+    }
+
+    /**
+     * Où en est chaque technicien actif aujourd'hui.
+     *
+     * @return list<array<string,mixed>>
+     */
+    private function route(string $from, string $to, \DateTimeImmutable $nowUtc): array
+    {
+        $techs = $this->db->select('SELECT id, first_name, last_name FROM technicians WHERE is_active = 1 ORDER BY first_name, last_name');
+        if ($techs === []) {
+            return [];
+        }
+        $jobs = $this->db->select(
+            "SELECT j.technician_id, j.status, j.scheduled_start, j.scheduled_end,
+                    c.first_name, c.last_name, c.company_name, a.city, l.name AS location_name, j.mode
+               FROM jobs j
+               JOIN bookings b ON b.id = j.booking_id
+               JOIN customers c ON c.id = b.customer_id
+               LEFT JOIN addresses a ON a.id = j.address_id
+               LEFT JOIN locations l ON l.id = j.location_id
+              WHERE j.scheduled_start BETWEEN :from AND :to
+                AND j.technician_id IS NOT NULL
+                AND j.status NOT IN ('cancelled','unscheduled')
+              ORDER BY j.scheduled_start",
+            ['from' => $from, 'to' => $to],
+        );
+        $byTech = [];
+        foreach ($jobs as $j) {
+            $byTech[(int) $j['technician_id']][] = $j;
+        }
+
+        $out = [];
+        foreach ($techs as $t) {
+            $list = $byTech[(int) $t['id']] ?? [];
+            $name = trim($t['first_name'] . ' ' . mb_substr((string) $t['last_name'], 0, 1) . ($t['last_name'] !== '' ? '.' : ''));
+            $initials = mb_strtoupper(mb_substr((string) $t['first_name'], 0, 1) . mb_substr((string) $t['last_name'], 0, 1));
+            $count = count(array_filter($list, static fn (array $j): bool => $j['status'] !== 'no_show'));
+            $who = static function (array $j): string {
+                $c = trim((string) ($j['company_name'] ?? '')) !== '' ? (string) $j['company_name'] : trim(($j['first_name'] ?? '') . ' ' . ($j['last_name'] ?? ''));
+                $where = $j['mode'] === 'workshop' ? 'atelier' : (string) ($j['city'] ?? '');
+
+                return $c . ($where !== '' ? ', ' . $where : '');
+            };
+            $hm = static fn (?string $utc): string => $utc ? Clock::format(new \DateTimeImmutable($utc, new \DateTimeZone('UTC')), 'H:i') : '';
+            $rdv = $count . ' rendez-vous';
+
+            $current = null;
+            foreach ($list as $j) {
+                if (in_array($j['status'], ['en_route', 'in_progress'], true)) {
+                    $current = $j;
+                }
+            }
+            $next = null;
+            $overdue = 0;
+            foreach ($list as $j) {
+                if ($j['status'] !== 'scheduled') {
+                    continue;
+                }
+                $start = new \DateTimeImmutable((string) $j['scheduled_start'], new \DateTimeZone('UTC'));
+                if ($start >= $nowUtc->modify('-30 minutes')) {
+                    $next ??= $j;
+                } else {
+                    $overdue++;
+                }
+            }
+
+            if ($current !== null && $current['status'] === 'en_route') {
+                [$state, $variant, $detail] = ['En route', 'info', 'Vers ' . $who($current) . ' · ' . $rdv];
+            } elseif ($current !== null) {
+                [$state, $variant, $detail] = ['En cours', 'info', 'Chez ' . $who($current) . ($current['scheduled_end'] ? ' · fin vers ' . $hm($current['scheduled_end']) : '')];
+            } elseif ($next !== null) {
+                [$state, $variant, $detail] = ['Prochain ' . $hm($next['scheduled_start']), 'scheduled', $who($next) . ' · ' . $rdv];
+            } elseif ($overdue > 0) {
+                // L'heure est passée mais rien n'a été pointé : le planning
+                // n'est pas à jour, on ne prétend pas que la journée est finie.
+                [$state, $variant, $detail] = ['Pas à jour', 'late', $overdue . ' rendez-vous ' . ($overdue > 1 ? 'passés' : 'passé') . ' sans clôture' . ($overdue < $count ? ' sur ' . $count : '')];
+            } elseif ($count > 0) {
+                [$state, $variant, $detail] = ['Journée finie', 'complete', $rdv . ' aujourd\'hui'];
+            } else {
+                [$state, $variant, $detail] = ['Pas de rendez-vous', 'off', 'Rien de prévu aujourd\'hui'];
+            }
+
+            $out[] = ['id' => (int) $t['id'], 'name' => $name, 'initials' => $initials, 'state' => $state, 'variant' => $variant, 'detail' => $detail, 'jobs' => $count];
+        }
+
+        // Ceux qui travaillent aujourd'hui d'abord.
+        usort($out, static fn (array $a, array $b): int => ($b['jobs'] > 0) <=> ($a['jobs'] > 0));
+
+        return $out;
+    }
+}

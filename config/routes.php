@@ -472,6 +472,11 @@ return static function (Router $router, Container $container): void {
     $container->singleton(DemoDataService::class, static fn (Container $c): DemoDataService => new DemoDataService(
         $c->get(Database::class),
     ));
+    $container->singleton(\Keepnew\Admin\HomeController::class, static fn (Container $c): \Keepnew\Admin\HomeController => new \Keepnew\Admin\HomeController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        new \Keepnew\Admin\HomeService($c->get(Database::class)),
+    ));
     $container->singleton(\Keepnew\Admin\JobListController::class, static fn (Container $c): \Keepnew\Admin\JobListController => new \Keepnew\Admin\JobListController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -688,6 +693,8 @@ return static function (Router $router, Container $container): void {
         // ===== Opérationnel (admin + dispatcher) =====
         $r->group('', [$ops], static function (Router $r): void {
             // Dispatch
+            // Accueil « Aujourd'hui » : chiffres du jour et liste « À traiter »
+            $r->get('/accueil', [\Keepnew\Admin\HomeController::class, 'index']);
             $r->get('/dispatch', [DispatchController::class, 'index']);
             $r->post('/dispatch/reassign', [DispatchController::class, 'reassign'], [CsrfMiddleware::class]);
             // Jobs — mutations
@@ -769,6 +776,8 @@ return static function (Router $router, Container $container): void {
             $r->get('/job/{id}', [JobController::class, 'show']);
             // Prestations : toutes les interventions, recherche et onglets
             $r->get('/prestations', [\Keepnew\Admin\JobListController::class, 'index']);
+            // Pastille « à planifier » du menu latéral
+            $r->get('/nav-compteurs', [\Keepnew\Admin\HomeController::class, 'counters']);
             // Calendrier (lecture, mensuel / hebdomadaire, avec filtres)
             $r->get('/calendrier', [CalendarController::class, 'month']);
             $r->get('/calendrier/semaine', [CalendarController::class, 'week']);
