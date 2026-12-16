@@ -426,18 +426,18 @@ $title = $data['items'] !== []
         'booking_rescheduled' => 'Rendez-vous déplacé', 'booking_cancelled' => 'Annulation', 'technician_en_route' => 'Technicien en route',
         'job_completed' => 'Prestation terminée', 'review_request' => 'Demande d\'avis',
     ];
-    $_knState = ['queued' => 'programmé', 'sent' => 'envoyé', 'failed' => 'échec'];
+    $_knState = ['queued' => 'programmé', 'sent' => 'envoyé', 'failed' => 'échec', 'skipped' => 'non envoyé'];
     ?>
     <section class="kn-card" style="margin-top:12px;">
         <h3 style="margin-top:0;">Messages au client</h3>
         <?php foreach ($data['messages'] as $m): ?>
-            <?php $bad = $m['status'] === 'failed' || in_array($m['delivery_status'], ['rebond définitif', 'adresse invalide', 'bloqué', 'signalé comme spam', 'erreur', 'refusé'], true); ?>
+            <?php $bad = in_array($m['status'], ['failed', 'skipped'], true) || in_array($m['delivery_status'], ['rebond définitif', 'adresse invalide', 'bloqué', 'signalé comme spam', 'erreur', 'refusé'], true); ?>
             <p class="kn-muted" style="margin:4px 0;">
                 <?= $e(\Keepnew\Support\DateFmt::eu((string) ($m['sent_at'] ?? $m['scheduled_at']), true)) ?> —
                 <strong><?= $e($_knEvents[$m['event_key']] ?? $m['event_key']) ?></strong>
                 par <?= $m['channel'] === 'sms' ? 'SMS' : 'e-mail' ?> ·
                 <span<?= $bad ? ' style="color:var(--kn-alert);font-weight:600;"' : '' ?>><?= $e($m['delivery_status'] ?? ($_knState[$m['status']] ?? $m['status'])) ?></span>
-                <?php if ($m['status'] === 'failed' && !empty($m['error'])): ?> (<?= $e($m['error']) ?>)<?php endif; ?>
+                <?php if (in_array($m['status'], ['failed', 'skipped'], true) && !empty($m['error'])): ?> (<?= $e($m['error']) ?>)<?php endif; ?>
             </p>
         <?php endforeach; ?>
     </section>

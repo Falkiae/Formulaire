@@ -44,6 +44,9 @@ final class NotificationService
     private const DEBOUNCED = [self::RESCHEDULED];
 
     /** Statuts d'un rendez-vous encore « à venir » pour l'ancre des rappels. */
+    /** Raison notée quand un SMS n'est pas parti faute de fournisseur. */
+    public const SMS_DISABLED = 'SMS désactivés : SMS_PROVIDER=none dans .env';
+
     private const UPCOMING_JOB_STATUSES = "'scheduled','en_route','in_progress'";
 
     /** @var list<NotificationListener> */
@@ -429,6 +432,17 @@ final class NotificationService
         // Coordonnées lues au moment de l'envoi : un numéro corrigé sur la
         // fiche client entre la programmation et l'envoi doit être utilisé.
         $recipient = $this->recipientFor((string) $log['channel'], $context['customer']) ?: (string) $log['recipient'];
+
+        // Sans fournisseur SMS, rien ne part : le dire, au lieu de noter
+        // « envoyé » un SMS que personne ne recevra.
+        if ($log['channel'] === 'sms' && $this->sms->name() === 'null') {
+            $this->db->run(
+                "UPDATE notifications_log SET status = 'skipped', error = :e WHERE id = :id",
+                ['e' => self::SMS_DISABLED, 'id' => $logId],
+            );
+
+            return false;
+        }
 
         try {
             if ($log['channel'] === 'sms') {

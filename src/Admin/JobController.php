@@ -136,9 +136,10 @@ final class JobController
             'messages' => $this->db->select(
                 "SELECT event_key, channel, recipient, status, delivery_status, error, scheduled_at, sent_at
                    FROM notifications_log
-                  WHERE booking_id = :b AND event_key NOT LIKE 'tracking_%' AND status <> 'skipped'
+                  WHERE booking_id = :b AND event_key NOT LIKE 'tracking_%'
+                    AND (status <> 'skipped' OR error = :smsOff)
                   ORDER BY COALESCE(sent_at, scheduled_at, created_at) DESC, id DESC LIMIT 20",
-                ['b' => $bookingId],
+                ['b' => $bookingId, 'smsOff' => \Keepnew\Notification\NotificationService::SMS_DISABLED],
             ),
             // Chaque ligne porte ses extras posés et ceux encore rattachables :
             // les extras font partie du prix de la ligne, ils doivent se lire et
@@ -264,7 +265,20 @@ final class JobController
         // Rendez-vous annulé, client absent, terminé : les rappels suivent.
         $this->notifications->reconcileReminders((int) $job['booking_id']);
 
-        $this->session->flash('job_ok', 'Statut mis à jour.');
+        // Mêmes messages au client que depuis l'app terrain : passer un
+        // rendez-vous « en route » ou « terminé » depuis l'admin prévient
+        // aussi le client. Seulement sur un vrai changement, pour qu'un
+        // second clic n'envoie pas un second SMS.
+        $message = 'Statut mis à jour.';
+        if ($status !== $job['status']) {
+            $event = ['en_route' => 'technician_en_route', 'completed' => 'job_completed'][$status] ?? null;
+            if ($event !== null) {
+                $this->notifications->trigger($event, (int) $job['booking_id']);
+                $message .= ' Le client est prévenu (voir « Messages au client »).';
+            }
+        }
+
+        $this->session->flash('job_ok', $message);
 
         return $this->finish($request, $id);
     }
