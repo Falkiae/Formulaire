@@ -52,6 +52,8 @@ final class CronTasks
             $log("Rappels : {$r['created']} créés, {$r['updated']} reprogrammés, {$r['cancelled']} écartés");
             $carts = $notifications->remindAbandonedCarts();
             $log("Paniers relancés : {$carts}");
+            $links = $notifications->remindBookingLinks();
+            $log("Liens de rendez-vous relancés : {$links}");
             $sent = $notifications->dispatchDue();
             $log("Notifications expédiées : {$sent}");
 

@@ -93,7 +93,7 @@ $channelLabels = ['email' => 'E-mail', 'sms' => 'SMS'];
                                                 <option value="<?= $u ?>" <?= $u === $delayUnit ? 'selected' : '' ?>><?= $uLabel ?></option>
                                             <?php endforeach; ?>
                                         </select>
-                                        <span><?= $event['timing'] === 'before' ? 'avant le rendez-vous' : ($event['event_key'] === 'cart_abandoned' ? 'après la saisie des coordonnées' : 'après l\'événement') ?></span>
+                                        <span><?= $event['timing'] === 'before' ? 'avant le rendez-vous' : ($event['event_key'] === 'cart_abandoned' ? 'après la saisie des coordonnées' : ($event['event_key'] === 'booking_link_reminder' ? 'après l\'envoi du lien' : 'après l\'événement')) ?></span>
                                     </div>
                                 </div>
                             <?php endif; ?>

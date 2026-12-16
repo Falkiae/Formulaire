@@ -383,4 +383,67 @@ final class ReminderLifecycleTest extends TestCase
         self::assertNotNull($row($recent)['email'], 'relancé il y a 6 jours : gardé, le lien de reprise vit encore');
         self::assertSame('effacé (RGPD)', $this->db->scalar('SELECT recipient FROM notifications_log WHERE id = :id', ['id' => $logId]));
     }
+
+    /** Prestation créée dans l'admin sans date : pas de rendez-vous, prête pour le lien. */
+    private function adminBooking(): array
+    {
+        return $this->bookings->createByAdmin(
+            null,
+            ['first_name' => 'Léa', 'last_name' => 'Lien', 'email' => 'lien-' . uniqid() . '@keepnew.be', 'phone' => '+32 470 11 22 33'],
+            'onsite',
+            null,
+            ['street' => 'Rue des Tests', 'number' => '9', 'postal_code' => '4000', 'city' => 'Liège', 'lat' => 50.64, 'lng' => 5.57],
+            [['service_id' => 4, 'variant_id' => 21, 'quantity' => 1]],
+        );
+    }
+
+    public function testAdminBookingWaitsForTheCustomerAndTheLinkIsSentOnce(): void
+    {
+        $created = $this->adminBooking();
+        $bookingId = (int) $created['booking_id'];
+        self::assertSame('pending', $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]));
+        self::assertSame('unscheduled', $this->db->scalar('SELECT status FROM jobs WHERE id = :id', ['id' => $created['job_id']]));
+
+        $this->sent = [];
+        $this->notifications->sendBookingLink($bookingId, ['email']);
+        self::assertCount(1, $this->sent);
+        self::assertStringContainsString('/rdv/' . $created['manage_token'], $this->sent[0]['body']);
+        self::assertNotNull($this->db->scalar('SELECT link_sent_at FROM bookings WHERE id = :id', ['id' => $bookingId]));
+
+        // Trois jours plus tard sans choix : une seule relance, par e-mail.
+        $later = new \DateTimeImmutable('+4 days', new \DateTimeZone('UTC'));
+        $this->sent = [];
+        self::assertGreaterThanOrEqual(1, $this->notifications->remindBookingLinks($later));
+        $reminders = array_values(array_filter($this->sent, static fn ($m) => str_contains($m['body'], $created['manage_token'])));
+        self::assertCount(1, $reminders);
+        self::assertSame('email', $reminders[0]['channel']);
+        $this->sent = [];
+        $this->notifications->remindBookingLinks($later);
+        self::assertSame([], array_filter($this->sent, static fn ($m) => str_contains($m['body'], $created['manage_token'])));
+    }
+
+    public function testNoLinkReminderOnceTheDateIsChosen(): void
+    {
+        $created = $this->adminBooking();
+        $bookingId = (int) $created['booking_id'];
+        $this->notifications->sendBookingLink($bookingId, ['email']);
+
+        $start = $this->randomStart(210);
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                $this->bookings->schedule($created['manage_token'], ['onsite' => ['start_utc' => $start->format('Y-m-d H:i:s'), 'technician_id' => random_int(1, 5)]]);
+                break;
+            } catch (\Keepnew\Core\Exception\HttpException $e) {
+                if ($attempt >= 20) {
+                    throw $e;
+                }
+                $start = $start->modify('+' . random_int(150, 400) . ' minutes');
+            }
+        }
+        self::assertSame('confirmed', $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]));
+
+        $this->sent = [];
+        $this->notifications->remindBookingLinks(new \DateTimeImmutable('+4 days', new \DateTimeZone('UTC')));
+        self::assertSame([], array_filter($this->sent, static fn ($m) => str_contains($m['body'], $created['manage_token'])));
+    }
 }

@@ -478,6 +478,20 @@ return static function (Router $router, Container $container): void {
         new \Keepnew\Admin\JobSearch($c->get(Database::class)),
     ));
 
+    $container->singleton(\Keepnew\Admin\JobCreateController::class, static fn (Container $c): \Keepnew\Admin\JobCreateController => new \Keepnew\Admin\JobCreateController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(BookingService::class),
+        $c->get(NotificationService::class),
+    ));
+    $container->singleton(\Keepnew\Http\Api\BookingLinkApiController::class, static fn (Container $c): \Keepnew\Http\Api\BookingLinkApiController => new \Keepnew\Http\Api\BookingLinkApiController(
+        $c->get(BookingService::class),
+        $c->get(RescheduleAvailabilityService::class),
+        $c->get(AvailabilityService::class),
+    ));
+
     // OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service.
     $container->singleton(\Keepnew\Admin\DevResetController::class, static fn (Container $c): \Keepnew\Admin\DevResetController => new \Keepnew\Admin\DevResetController(
         $c->get(View::class),
@@ -682,6 +696,12 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/planifier', [JobController::class, 'updateSchedule'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/annuler-commande', [JobController::class, 'cancelBooking'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/demande-avis', [JobController::class, 'requestReview'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/lien', [JobController::class, 'sendLink'], [CsrfMiddleware::class]);
+            // Nouvelle prestation préparée par l'équipe (client + prestations,
+            // puis planification ou lien envoyé au client).
+            $r->get('/prestations/nouvelle', [\Keepnew\Admin\JobCreateController::class, 'createForm']);
+            $r->post('/prestations/nouvelle', [\Keepnew\Admin\JobCreateController::class, 'create'], [CsrfMiddleware::class]);
+            $r->get('/clients/recherche', [\Keepnew\Admin\JobCreateController::class, 'searchCustomers']);
             // Retouche d'une commande déjà passée (prix, prestations, remise).
             $r->post('/job/{id}/ligne', [JobController::class, 'addLine'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}', [JobController::class, 'updateLine'], [CsrfMiddleware::class]);
@@ -816,6 +836,10 @@ return static function (Router $router, Container $container): void {
         $r->get('/bookings/{token}', [BookingApiController::class, 'show']);
         $r->post('/bookings/{token}/schedule', [BookingApiController::class, 'schedule'], [$bookingLimit]);
         $r->post('/bookings/{token}/cancel', [BookingApiController::class, 'cancel'], [$bookingLimit]);
+        // Lien « choisissez votre rendez-vous » (prestation préparée dans l'admin).
+        $r->get('/bookings/{token}/link', [\Keepnew\Http\Api\BookingLinkApiController::class, 'show'], [$cartLimit]);
+        $r->post('/bookings/{token}/link/availability', [\Keepnew\Http\Api\BookingLinkApiController::class, 'availability'], [$availabilityLimit]);
+        $r->post('/bookings/{token}/link/choose', [\Keepnew\Http\Api\BookingLinkApiController::class, 'choose'], [$bookingLimit]);
     });
 
     // --- Espace client self-service (page /rdv/{token}, sans compte) ------

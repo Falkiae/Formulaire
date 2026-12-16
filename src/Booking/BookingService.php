@@ -224,6 +224,196 @@ final class BookingService
     }
 
     /**
+     * Prestation préparée dans l'admin (au téléphone, sur devis accepté…) :
+     * client existant ou nouveau, adresse existante ou nouvelle, lignes du
+     * catalogue. Elle naît SANS DATE (statut « pending », jobs
+     * « unscheduled ») : l'équipe la planifie elle-même ou envoie au client
+     * le lien qui lui fait choisir son créneau.
+     *
+     * @param array<string, mixed> $newCustomer first_name, last_name, email, phone, company_name
+     * @param array<string, mixed> $newAddress  street, number, postal_code, city, access_notes
+     * @param list<array<string, mixed>> $lines service_id, variant_id?, extra_ids?, quantity?
+     * @param array<string, string> $extraErrors
+     * @return array{booking_id:int, job_id:int, reference:string, manage_token:string, customer_id:int, reused_customer:bool}
+     */
+    public function createByAdmin(?int $customerId, array $newCustomer, string $mode, ?int $addressId, array $newAddress, array $lines, array $extraErrors = []): array
+    {
+        $mode = $mode === 'workshop' ? 'workshop' : 'onsite';
+        // Erreurs constatées par l'appelant (ex. aucun moyen d'envoi coché) :
+        // signalées en même temps que les autres, pas une à une.
+        $errors = $extraErrors;
+
+        $customer = null;
+        if ($customerId !== null && $customerId > 0) {
+            $customer = $this->db->selectOne('SELECT id, email FROM customers WHERE id = :id AND anonymized_at IS NULL', ['id' => $customerId]);
+            if ($customer === null) {
+                $errors['customer'] = 'Client introuvable.';
+            }
+        } else {
+            $newCustomer = array_map(static fn ($v): string => trim((string) $v), $newCustomer);
+            if (($newCustomer['first_name'] ?? '') === '' && ($newCustomer['last_name'] ?? '') === '' && ($newCustomer['company_name'] ?? '') === '') {
+                $errors['customer.last_name'] = 'Indiquez au moins le nom du client.';
+            }
+            if (($newCustomer['email'] ?? '') === '' && ($newCustomer['phone'] ?? '') === '') {
+                $errors['customer.email'] = 'Indiquez un e-mail ou un téléphone : sans eux, impossible d\'envoyer le lien ou la confirmation.';
+            }
+            if (($newCustomer['email'] ?? '') !== '' && filter_var($newCustomer['email'], FILTER_VALIDATE_EMAIL) === false) {
+                $errors['customer.email'] = 'Cette adresse e-mail semble incorrecte.';
+            }
+        }
+
+        $address = null;
+        if ($mode === 'onsite') {
+            if ($addressId !== null && $addressId > 0) {
+                $owner = $customer !== null ? (int) $customer['id'] : 0;
+                $address = $this->db->selectOne('SELECT id FROM addresses WHERE id = :id AND customer_id = :c', ['id' => $addressId, 'c' => $owner]);
+                if ($address === null) {
+                    $errors['address'] = 'Adresse introuvable pour ce client.';
+                }
+            } else {
+                $newAddress = array_map(static fn ($v): string => trim((string) $v), $newAddress);
+                foreach (['street' => 'la rue', 'postal_code' => 'le code postal', 'city' => 'la localité'] as $k => $label) {
+                    if (($newAddress[$k] ?? '') === '') {
+                        $errors['address.' . $k] = 'Indiquez ' . $label . '.';
+                    }
+                }
+            }
+        }
+
+        $clean = [];
+        foreach ($lines as $line) {
+            $serviceId = (int) ($line['service_id'] ?? 0);
+            if ($serviceId <= 0) {
+                continue;
+            }
+            $clean[] = [
+                'service_id' => $serviceId,
+                'mode' => $mode,
+                'variant_id' => !empty($line['variant_id']) ? (int) $line['variant_id'] : null,
+                'extra_ids' => array_values(array_map('intval', (array) ($line['extra_ids'] ?? []))),
+                'quantity' => max(1, min(99, (int) ($line['quantity'] ?? 1))),
+                'address_key' => $mode,
+            ];
+        }
+        if ($clean === []) {
+            $errors['lines'] = 'Ajoutez au moins une prestation.';
+        }
+        if ($errors !== []) {
+            throw new ValidationException($errors, (string) reset($errors));
+        }
+
+        try {
+            $quote = $this->pricing->price($clean);
+            $jobDurations = $this->jobDurations($clean);
+        } catch (\InvalidArgumentException $e) {
+            throw new ValidationException(['lines' => $e->getMessage()], $e->getMessage());
+        }
+
+        if ($address === null && $mode === 'onsite') {
+            $coords = $this->geocoder->geocode(
+                (string) $newAddress['street'],
+                (string) ($newAddress['number'] ?? ''),
+                (string) $newAddress['postal_code'],
+                (string) $newAddress['city'],
+            );
+            if ($coords !== null) {
+                $newAddress['lat'] = $coords['lat'];
+                $newAddress['lng'] = $coords['lng'];
+            }
+        }
+
+        return $this->db->transaction(function (Database $db) use ($customer, $newCustomer, $mode, $address, $newAddress, $clean, $quote, $jobDurations): array {
+            $reused = false;
+            if ($customer !== null) {
+                $cid = (int) $customer['id'];
+            } else {
+                $email = (string) ($newCustomer['email'] ?? '');
+                $reused = $email !== '' && $db->scalar('SELECT id FROM customers WHERE email = :e', ['e' => $email]) !== null;
+                $cid = $this->findOrCreateCustomer($db, $newCustomer + ['email' => '']);
+            }
+
+            $addrId = null;
+            if ($mode === 'onsite') {
+                $addrId = $address !== null ? (int) $address['id'] : $this->createAddress($db, $cid, $newAddress);
+            }
+
+            $bookingId = $this->insertBooking($db, $cid, $addrId, null, $quote, 'pending');
+            $this->insertItemsAndJobs($db, $bookingId, $addrId, $clean, [], $jobDurations);
+            $db->insert('booking_status_history', [
+                'booking_id' => $bookingId, 'new_status' => 'pending', 'note' => 'Prestation créée dans l\'admin (date à fixer)',
+            ]);
+
+            return [
+                'booking_id' => $bookingId,
+                'job_id' => (int) $db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b', ['b' => $bookingId]),
+                'reference' => $this->reference($db, $bookingId),
+                'manage_token' => (string) $db->scalar('SELECT manage_token FROM bookings WHERE id = :id', ['id' => $bookingId]),
+                'customer_id' => $cid,
+                'reused_customer' => $reused,
+            ];
+        });
+    }
+
+    /**
+     * Ce que le formulaire affiche quand le client ouvre son lien « choisissez
+     * votre rendez-vous » : ses prestations, le total, et s'il lui reste une
+     * date à choisir.
+     *
+     * @return array<string, mixed>
+     */
+    public function linkView(string $manageToken): array
+    {
+        $booking = $this->findByManageToken($manageToken);
+        $bookingId = (int) $booking['id'];
+        $customer = $this->db->selectOne('SELECT first_name, last_name, company_name FROM customers WHERE id = :id', ['id' => (int) $booking['customer_id']]);
+        $vatBp = (int) $booking['vat_rate_bp'];
+        $items = array_map(static fn (array $it): array => [
+            'label' => (string) $it['label_snapshot'],
+            'quantity' => (int) $it['quantity'],
+            'total_cents' => \Keepnew\Support\Money::addVat((int) $it['line_total_cents'], $vatBp),
+        ], $this->db->select('SELECT label_snapshot, quantity, line_total_cents FROM booking_items WHERE booking_id = :b ORDER BY id', ['b' => $bookingId]));
+
+        $jobs = $this->db->select(
+            "SELECT j.id, j.mode, j.status, j.scheduled_start, j.arrival_from, j.arrival_to, j.active_duration_min,
+                    a.street, a.number, a.postal_code, a.city, l.name AS location_name, l.city AS location_city
+               FROM jobs j
+               LEFT JOIN addresses a ON a.id = j.address_id
+               LEFT JOIN locations l ON l.id = j.location_id
+              WHERE j.booking_id = :b AND j.status <> 'cancelled' ORDER BY j.id",
+            ['b' => $bookingId],
+        );
+        $open = array_values(array_filter($jobs, static fn (array $j): bool => $j['status'] === 'unscheduled'));
+        $job = $open[0] ?? ($jobs[0] ?? null);
+
+        $place = '';
+        if ($job !== null) {
+            $place = $job['mode'] === 'workshop'
+                ? trim('Atelier ' . ($job['location_city'] ?? ''))
+                : trim(trim(($job['street'] ?? '') . ' ' . ($job['number'] ?? '')) . ', ' . ($job['postal_code'] ?? '') . ' ' . ($job['city'] ?? ''), ', ');
+        }
+        $scheduled = null;
+        if ($job !== null && $job['scheduled_start'] !== null) {
+            $scheduled = Clock::format(new \DateTimeImmutable((string) $job['scheduled_start'], new \DateTimeZone('UTC')), 'd/m/Y H:i');
+        }
+
+        return [
+            'reference' => $booking['reference'],
+            'status' => $booking['status'],
+            'first_name' => (string) ($customer['first_name'] ?? ''),
+            'needs_slot' => $booking['status'] !== 'cancelled' && $open !== [],
+            'job_id' => $job !== null ? (int) $job['id'] : null,
+            'mode' => $job['mode'] ?? null,
+            'place' => $place,
+            'postal_code' => $job['postal_code'] ?? null,
+            'duration_min' => $job !== null ? (int) $job['active_duration_min'] : 0,
+            'scheduled_local' => $scheduled,
+            'items' => $items,
+            'total_cents' => (int) $booking['total_cents'],
+            'total_formatted' => number_format((int) $booking['total_cents'] / 100, 2, ',', ' ') . ' €',
+        ];
+    }
+
+    /**
      * Planifie les jobs d'une réservation via son token de gestion (le client
      * choisit ses créneaux sur une prestation sans date).
      *

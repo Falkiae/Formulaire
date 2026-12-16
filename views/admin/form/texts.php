@@ -21,6 +21,7 @@ $stepLabels = [
     'intake' => '5. Coordonnées : questions sur la prestation',
     'recap' => '6. Récapitulatif',
     'done' => 'Confirmation',
+    'link' => 'Lien « choisissez votre rendez-vous » (prestation préparée par l\'équipe)',
     'shared' => 'Textes partagés',
 ];
 
@@ -137,6 +138,22 @@ $fieldMeta = [
         'contact_prefix' => ['Texte avant le numéro de téléphone de contact', 'text'],
         'contact_fallback_phone' => ['Numéro affiché si aucun téléphone en Réglages', 'text'],
         'restart_button' => ['Bouton Réserver une autre prestation', 'text'],
+    ],
+    'link' => [
+        'greeting' => ['Salutation (suivie du prénom)', 'text'],
+        'title' => ['Titre', 'text'],
+        'subtitle' => ['Phrase sous le titre', 'textarea'],
+        'summary_heading' => ['Titre du récapitulatif', 'text'],
+        'confirm_button' => ['Bouton de confirmation', 'text'],
+        'select_hint' => ['Aide tant qu\'aucun créneau n\'est choisi', 'text'],
+        'no_slot' => ['Message sans créneau libre', 'textarea'],
+        'done_title' => ['Titre après confirmation', 'text'],
+        'done_text' => ['Texte après confirmation', 'textarea'],
+        'already_title' => ['Titre si la date est déjà fixée', 'text'],
+        'manage_button' => ['Bouton vers « Gérer mon rendez-vous »', 'text'],
+        'cancelled_title' => ['Titre si la prestation est annulée', 'text'],
+        'invalid_title' => ['Titre si le lien est invalide', 'text'],
+        'invalid_text' => ['Texte si le lien est invalide ou annulé', 'textarea'],
     ],
     'shared' => [
         'loading' => ['Texte de chargement', 'text'],

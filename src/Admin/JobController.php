@@ -55,6 +55,9 @@ final class JobController
     {
         $id = (int) $request->attribute('id');
         $data = $this->jobData($id);
+        // Prestation tout juste créée « pour la planifier moi-même » : le
+        // sélecteur de créneaux s'ouvre directement.
+        $data['autoopen_schedule'] = $request->bool('planifier');
 
         if ($request->bool('partial')) {
             return Response::html($this->view->capture('admin/job/_panel', $data));
@@ -111,9 +114,29 @@ final class JobController
             ? Clock::format(new \DateTimeImmutable((string) $job['scheduled_start'] . ' UTC'), 'Y-m-d\TH:i')
             : '';
 
+        // Lien « choisissez votre rendez-vous » : tant que la prestation
+        // attend sa date, l'équipe peut l'envoyer ou le renvoyer.
+        $linkRow = $this->db->selectOne(
+            'SELECT status, manage_token, link_sent_at, link_reminded_at FROM bookings WHERE id = :id',
+            ['id' => $bookingId],
+        );
+        $link = null;
+        if ($linkRow !== null && $linkRow['status'] === 'pending' && $job['status'] === 'unscheduled') {
+            $delay = $this->notifications->bookingLinkReminderDelay();
+            $link = [
+                'url' => $this->notifications->scheduleUrl((string) $linkRow['manage_token']),
+                'sent_at' => $linkRow['link_sent_at'],
+                'reminded_at' => $linkRow['link_reminded_at'],
+                'reminder_due' => $linkRow['link_sent_at'] !== null && $linkRow['link_reminded_at'] === null && $delay !== null
+                    ? (new \DateTimeImmutable((string) $linkRow['link_sent_at'], new \DateTimeZone('UTC')))->modify("+{$delay} minutes")->format('Y-m-d H:i:s')
+                    : null,
+            ];
+        }
+
         return [
             'csrf' => $this->csrf->field(),
             'csrf_token' => $this->csrf->token(),
+            'link' => $link,
             'job' => $job,
             'statuses' => self::STATUSES,
             'technicians' => $this->dispatch->activeTechnicians(),
@@ -678,6 +701,28 @@ final class JobController
                 'body' => $body,
             ]);
             $this->session->flash('job_ok', 'Note ajoutée.');
+        }
+
+        return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/lien — (r)envoie au client le lien qui lui fait
+     * choisir la date de sa prestation.
+     */
+    public function sendLink(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]) ?? 0);
+        if ($bookingId === 0) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        $channels = array_values(array_intersect(['email', 'sms'], array_map('strval', $request->array('channels'))));
+        if ($channels === []) {
+            $this->session->flash('job_ok', 'Cochez au moins un moyen d\'envoi (e-mail ou SMS).');
+        } else {
+            $outcome = $this->notifications->sendBookingLink($bookingId, $channels);
+            $this->session->flash('job_ok', JobCreateController::linkOutcome($outcome));
         }
 
         return $this->finish($request, $id);

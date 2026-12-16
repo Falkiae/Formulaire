@@ -157,7 +157,7 @@ $title = $data['items'] !== []
                 <?php endif; ?>
             </div>
 
-            <div class="kn-resched-picker" id="kn-resched-picker" data-job-id="<?= (int) $j['id'] ?>" data-current-tech="<?= (int) ($j['technician_id'] ?? 0) ?>" data-current-mode="<?= $e($j['mode']) ?>" data-default-address-id="<?= (int) ($data['customer_addresses'][0]['id'] ?? 0) ?>">
+            <div class="kn-resched-picker" id="kn-resched-picker" data-job-id="<?= (int) $j['id'] ?>" data-current-tech="<?= (int) ($j['technician_id'] ?? 0) ?>" data-current-mode="<?= $e($j['mode']) ?>" data-default-address-id="<?= (int) ($data['customer_addresses'][0]['id'] ?? 0) ?>"<?= !empty($data['autoopen_schedule']) ? ' data-autoopen="1"' : '' ?>>
                 <div class="kn-resched-cal">
                     <div class="kn-resched-cal-head">
                         <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="kn-resched-prev">←</button>
@@ -187,6 +187,37 @@ $title = $data['items'] !== []
             </form>
         </div>
     </section>
+
+    <?php if (!empty($data['link'])): $lk = $data['link']; ?>
+    <section class="kn-card kn-link-card" style="margin-top:12px;">
+        <h3 style="margin-top:0;">Lien pour que le client choisisse sa date</h3>
+        <?php if ($lk['sent_at'] === null): ?>
+            <p class="kn-muted" style="margin:0 0 10px;">Pas encore envoyé. Le client ouvre le formulaire directement sur le choix du jour et de l'heure, avec ses prestations déjà prêtes.</p>
+        <?php else: ?>
+            <p style="margin:0 0 4px;"><span class="kn-badge kn-badge-late">En attente du client</span> lien envoyé le <?= $e(\Keepnew\Support\DateFmt::utc((string) $lk['sent_at'])) ?></p>
+            <p class="kn-muted" style="margin:0 0 10px;">
+                <?php if ($lk['reminded_at'] !== null): ?>
+                    Relance envoyée le <?= $e(\Keepnew\Support\DateFmt::utc((string) $lk['reminded_at'])) ?>.
+                <?php elseif ($lk['reminder_due'] !== null): ?>
+                    Relance automatique par e-mail le <?= $e(\Keepnew\Support\DateFmt::utc((string) $lk['reminder_due'])) ?> si aucune date n'est choisie.
+                <?php else: ?>
+                    Relance automatique désactivée (Notifications).
+                <?php endif; ?>
+            </p>
+        <?php endif; ?>
+        <form method="post" action="/admin/job/<?= (int) $j['id'] ?>/lien" class="kn-row" style="align-items:center;gap:12px;flex-wrap:wrap;">
+            <?= $data['csrf'] ?>
+            <label class="kn-check" style="margin:0;"><input type="checkbox" name="channels[]" value="email" <?= ($j['email'] ?? '') !== '' ? 'checked' : 'disabled' ?>> Par e-mail<?= ($j['email'] ?? '') === '' ? ' (pas d\'e-mail)' : '' ?></label>
+            <label class="kn-check" style="margin:0;"><input type="checkbox" name="channels[]" value="sms" <?= ($j['phone'] ?? '') === '' ? 'disabled' : '' ?>> Par SMS<?= ($j['phone'] ?? '') === '' ? ' (pas de numéro)' : '' ?></label>
+            <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm"><?= $lk['sent_at'] === null ? 'Envoyer le lien' : 'Renvoyer le lien' ?></button>
+        </form>
+        <div class="kn-row" style="margin-top:10px;gap:8px;align-items:center;">
+            <input type="text" readonly value="<?= $e($lk['url']) ?>" aria-label="Lien de prise de rendez-vous" style="flex:1 1 240px;min-width:0;font-size:.85rem;">
+            <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-kn-copy="<?= $e($lk['url']) ?>">Copier le lien</button>
+        </div>
+        <p class="kn-muted" style="font-size:.85rem;margin:6px 0 0;">À coller dans WhatsApp, Messenger ou un e-mail personnel. Vous pouvez aussi fixer la date vous-même avec « Replanifier » ci-dessus.</p>
+    </section>
+    <?php endif; ?>
 
     <?php
     $bk = $data['booking'] ?? null;
@@ -425,6 +456,7 @@ $title = $data['items'] !== []
         'booking_created' => 'Demande reçue', 'booking_confirmed' => 'Confirmation', 'appointment_reminder' => 'Rappel',
         'booking_rescheduled' => 'Rendez-vous déplacé', 'booking_cancelled' => 'Annulation', 'technician_en_route' => 'Technicien en route',
         'job_completed' => 'Prestation terminée', 'review_request' => 'Demande d\'avis',
+        'booking_link' => 'Lien pour choisir la date', 'booking_link_reminder' => 'Relance du lien',
     ];
     $_knState = ['queued' => 'programmé', 'sent' => 'envoyé', 'failed' => 'échec', 'skipped' => 'non envoyé'];
     ?>

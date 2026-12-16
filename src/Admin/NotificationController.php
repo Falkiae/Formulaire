@@ -23,7 +23,7 @@ final class NotificationController
     /** Variables disponibles dans les corps de message (NotificationService::context()). */
     public const VARIABLES = [
         'customer.first_name', 'customer.last_name', 'customer.email', 'customer.phone', 'customer.company',
-        'booking.reference', 'booking.total', 'booking.manage_url',
+        'booking.reference', 'booking.total', 'booking.manage_url', 'booking.schedule_url',
         'job.day', 'job.date', 'job.arrival_from', 'job.arrival_to', 'job.services', 'job.mode', 'job.address', 'job.where_sentence', 'job.slot_label',
         'technician.first_name',
         'company.name', 'company.phone', 'company.email',
@@ -54,11 +54,14 @@ final class NotificationController
         'review_request' => ['timing' => 'after', 'help' => 'Bouton « Envoyer une demande d\'avis » sur un rendez-vous terminé.'],
         'cart_abandoned' => ['timing' => 'after', 'help' => 'Une seule relance, si la personne a saisi ses coordonnées sans terminer sa réservation. Délai compté depuis la saisie.'],
         'booking_cancelled' => ['timing' => 'immediate', 'help' => 'Annulation par le client ou depuis l\'admin.'],
+        'booking_link' => ['timing' => 'immediate', 'help' => 'Prestation préparée dans l\'admin : bouton « Envoyer le lien au client ». Le lien {{booking.schedule_url}} ouvre le formulaire directement sur le choix de la date.'],
+        'booking_link_reminder' => ['timing' => 'after', 'help' => 'Une seule relance, si le client n\'a toujours pas choisi de date. Délai compté depuis l\'envoi du lien.'],
     ];
 
     /** Ordre d'affichage : le parcours du client, pas l'ordre de création. */
     private const ORDER = [
         'cart_abandoned', 'booking_created', 'booking_confirmed', 'appointment_reminder', 'booking_rescheduled',
+        'booking_link', 'booking_link_reminder',
         'technician_en_route', 'job_completed', 'review_request', 'booking_cancelled',
     ];
 

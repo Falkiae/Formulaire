@@ -119,6 +119,23 @@ final class RescheduleAvailabilityService
     }
 
     /**
+     * Créneaux proposés AU CLIENT pour une prestation préparée dans l'admin
+     * (lien « choisissez votre rendez-vous ») : mêmes règles que le formulaire
+     * public (délai minimum, horizon, une proposition par heure de départ).
+     *
+     * @return list<TimeSlot>
+     */
+    public function clientSlots(int $jobId, \DateTimeImmutable $from, \DateTimeImmutable $to): array
+    {
+        $job = $this->loadJob($jobId);
+        if ($job === null) {
+            return [];
+        }
+
+        return $this->computeSlots($job, $from, $to, $this->availability->publicEngineConfig());
+    }
+
+    /**
      * @return array{id:int, draft:JobDraft, mode:string, locationId:?int, point:?GeoPoint}|null
      */
     private function loadJob(int $jobId, ?string $targetMode = null, ?int $addressId = null): ?array

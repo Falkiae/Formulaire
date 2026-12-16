@@ -171,6 +171,16 @@ final class AvailabilityService
         return $this->loadConfig()->horizonDays;
     }
 
+    /**
+     * Règles du moteur telles que le client les voit (délai minimum avant un
+     * rendez-vous, horizon, pas des créneaux) : le lien « choisissez votre
+     * rendez-vous » applique exactement les mêmes que le formulaire.
+     */
+    public function publicEngineConfig(): EngineConfig
+    {
+        return $this->loadConfig();
+    }
+
     private function loadConfig(): EngineConfig
     {
         $s = [];

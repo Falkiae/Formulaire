@@ -53,7 +53,10 @@ $nowUtc = Clock::nowUtc()->format('Y-m-d H:i:s');
     <?php include __DIR__ . '/_nav.php'; ?>
 
     <main class="kn-wrap" style="max-width:1280px;">
-        <h1>Prestations</h1>
+        <div class="kn-row" style="justify-content:space-between;align-items:center;gap:12px;margin-bottom:var(--kn-space-4);">
+            <h1 style="margin:0;">Prestations</h1>
+            <a class="kn-btn kn-btn-primary" href="/admin/prestations/nouvelle">+ Nouvelle prestation</a>
+        </div>
 
         <form method="get" action="/admin/prestations" class="kn-row kn-jobs-search" style="max-width:720px;margin-bottom:var(--kn-space-4);" role="search">
             <?php if (!in_array($data['tab'], ['toutes', 'a-venir'], true) || $data['q'] !== ''): ?>
@@ -134,6 +137,9 @@ $nowUtc = Clock::nowUtc()->format('Y-m-d H:i:s');
                                 <td>
                                     <?php if ($late): ?>
                                         <span class="kn-badge kn-badge-late">À clôturer</span>
+                                    <?php elseif ($r['status'] === 'unscheduled' && !empty($r['link_sent_at']) && $r['booking_status'] === 'pending'): ?>
+                                        <span class="kn-badge kn-badge-info">En attente du client</span>
+                                        <span class="kn-sub">lien envoyé le <?= $e(DateFmt::utc((string) $r['link_sent_at'], false)) ?></span>
                                     <?php else: ?>
                                         <span class="<?= $badge((string) $r['status']) ?>"><?= $e(StatusLabel::job($r['status'])) ?></span>
                                     <?php endif; ?>

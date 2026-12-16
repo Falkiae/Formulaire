@@ -374,7 +374,9 @@ INSERT INTO notification_events (id, event_key, label, is_active) VALUES
 (7, 'review_request',       'Demande d''avis', 1),
 (8, 'cart_abandoned',       'Panier abandonné', 1),
 (9, 'booking_cancelled',    'Réservation annulée', 1),
-(10, 'booking_rescheduled', 'Rendez-vous déplacé', 1);
+(10, 'booking_rescheduled', 'Rendez-vous déplacé', 1),
+(11, 'booking_link',        'Lien pour choisir son rendez-vous', 1),
+(12, 'booking_link_reminder', 'Relance du lien de rendez-vous', 1);
 
 INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, body, is_active) VALUES
 (1, 'email', 0, 'Votre demande Keepnew {{booking.reference}}', 'Bonjour {{customer.first_name}}, nous avons bien reçu votre demande. Nous revenons vers vous très vite.', 1),
@@ -387,7 +389,10 @@ INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, 
 (6, 'email', 0, 'C''est terminé — merci {{customer.first_name}} !', 'Bonjour {{customer.first_name}}, votre intervention est terminée. Nous espérons que le résultat vous plaît ! Votre facture ({{booking.reference}}, {{booking.total}}) vous parvient séparément. La moindre question, écrivez-nous : on répond vite.', 1),
 (7, 'email', 0, 'Votre avis compte pour nous, {{customer.first_name}}', 'Bonjour {{customer.first_name}}, merci de nous avoir fait confiance. Si le résultat vous a plu, un mot de votre part aide énormément une petite équipe comme la nôtre : {{review.url}} — deux minutes suffisent. Et si quelque chose n''allait pas, répondez à cet e-mail : on préfère le savoir et le rattraper.', 1),
 (10, 'email', 10, 'Votre rendez-vous Keepnew est déplacé au {{job.day}}', 'Bonjour {{customer.first_name}}, votre rendez-vous {{booking.reference}} a été déplacé. Nouvelle date : {{job.day}}. {{job.where_sentence}} Si cette date ne vous convient pas, répondez à cet e-mail ou gérez votre réservation ici : {{booking.manage_url}}', 1),
-(10, 'sms',  10, NULL, 'Keepnew : votre rendez-vous est déplacé au {{job.day}}. Détails : {{booking.manage_url}}', 0);
+(10, 'sms',  10, NULL, 'Keepnew : votre rendez-vous est déplacé au {{job.day}}. Détails : {{booking.manage_url}}', 0),
+(11, 'email', 0, 'Choisissez la date de votre rendez-vous Keepnew', 'Bonjour {{customer.first_name}}, comme convenu, votre prestation est prête : {{job.services}} ({{booking.total}}). Il ne vous reste qu''à choisir le jour et l''heure qui vous conviennent : {{booking.schedule_url}}', 1),
+(11, 'sms',   0, NULL, 'Keepnew : choisissez la date de votre rendez-vous ici : {{booking.schedule_url}}', 1),
+(12, 'email', 4320, 'Votre rendez-vous Keepnew attend sa date', 'Bonjour {{customer.first_name}}, votre prestation ({{job.services}}) n''a pas encore de date. Choisissez le moment qui vous arrange, cela prend une minute : {{booking.schedule_url}} Une question ? Répondez simplement à cet e-mail.', 1);
 
 SET FOREIGN_KEY_CHECKS = 1;
 

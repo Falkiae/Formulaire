@@ -122,6 +122,30 @@
     if (document.querySelector(".kn-job-panel")) enhance(document);
   });
 
+  // « Copier le lien » (fiche du rendez-vous) : page complète et panneau.
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest && e.target.closest("[data-kn-copy]");
+    if (!btn) return;
+    var text = btn.getAttribute("data-kn-copy");
+    var done = function () {
+      var label = btn.textContent;
+      btn.textContent = "Copié ✓";
+      setTimeout(function () { btn.textContent = label; }, 1800);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).then(done, function () { fallback(); });
+    } else {
+      fallback();
+    }
+    function fallback() {
+      var input = btn.parentNode.querySelector("input");
+      if (input) {
+        input.select();
+        try { document.execCommand("copy"); done(); } catch (err) {}
+      }
+    }
+  });
+
   function onPanelSubmit(e) {
     var form = e.target;
     if (!(form instanceof HTMLFormElement)) return;

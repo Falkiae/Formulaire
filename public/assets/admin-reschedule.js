@@ -78,6 +78,14 @@
       }
     });
 
+    // Prestation tout juste créée « je la planifie moi-même » : on ouvre
+    // directement le choix du créneau.
+    if (picker.getAttribute("data-autoopen") === "1" && panel.hasAttribute("hidden")) {
+      panel.removeAttribute("hidden");
+      loadMonth();
+      picker.removeAttribute("data-autoopen");
+    }
+
     prevBtn.addEventListener("click", function () {
       viewMonth--;
       if (viewMonth < 0) {

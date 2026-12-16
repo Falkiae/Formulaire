@@ -31,8 +31,22 @@
   var API = apiBase.replace(/\/$/, "") + "/api";
   var STORAGE_KEY = "kn_booking_state";
 
+  // --- Lien « choisissez votre rendez-vous » (?kn_rdv=<jeton>) ----------------
+  // Prestation préparée par l'équipe : le formulaire s'ouvre directement sur
+  // le calendrier. Rien n'est lu ni écrit dans la réservation en cours de ce
+  // navigateur (localStorage), qui reste intacte pour plus tard.
+  var LINK_TOKEN = (function () {
+    try {
+      var v = new URLSearchParams(window.location.search).get("kn_rdv");
+      return v && /^[a-f0-9]{48}$/.test(v) ? v : null;
+    } catch (e) {
+      return null;
+    }
+  })();
+  var linkMode = !!LINK_TOKEN;
+
   // --- État -----------------------------------------------------------------
-  var state = load() || {
+  var state = (!linkMode && load()) || {
     step: "where",
     token: null,
     postal: "",
@@ -61,6 +75,7 @@
 
   // --- Utilitaires ----------------------------------------------------------
   function save() {
+    if (linkMode) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {}
@@ -353,6 +368,24 @@
       restart_button: "Réserver une autre prestation",
       quote_title: "Demande envoyée !",
       quote_subtext: "Nous revenons vers vous sous 24 h ouvrées avec votre devis. Aucun paiement en ligne.",
+    },
+    link: {
+      header_label: "Votre rendez-vous",
+      greeting: "Bonjour",
+      title: "Choisissez votre rendez-vous",
+      subtitle: "Votre prestation est prête. Il ne reste qu'à choisir le jour et l'heure.",
+      summary_heading: "Votre prestation",
+      confirm_button: "Confirmer ce rendez-vous",
+      select_hint: "Choisissez un jour et une heure",
+      no_slot: "Aucun créneau libre sur cette période. Appelez-nous, nous trouvons une date ensemble.",
+      taken_error: "Ce créneau vient d'être réservé. Choisissez-en un autre.",
+      done_title: "C'est confirmé !",
+      done_text: "Vous recevez la confirmation par e-mail. Vous payez après l'intervention.",
+      already_title: "Votre rendez-vous est déjà fixé",
+      manage_button: "Voir ou modifier mon rendez-vous",
+      cancelled_title: "Cette prestation a été annulée",
+      invalid_title: "Ce lien n'est plus valable",
+      invalid_text: "Appelez-nous, nous vous aidons à fixer une date.",
     },
     shared: {
       loading: "Chargement…",
@@ -731,6 +764,7 @@
     } catch (e) {}
   }
   function onPopState(e) {
+    if (linkMode) return;
     var step = e.state && e.state.knStep;
     if (drawerOpen) closeCart({ keepHistory: true });
     if (!step || state.step === "done") return;
@@ -2866,6 +2900,228 @@
     });
   }
 
+  // --- Lien « choisissez votre rendez-vous » -----------------------------------
+  function linkHeader(label, done) {
+    headBack.hidden = true;
+    headCount.textContent = "";
+    headLabel.textContent = label;
+    headFill.style.width = done ? "100%" : "50%";
+    headPill.hidden = true;
+    headRating.hidden = !!done;
+    headRating.textContent = "★ " + t("shared.trust_rating");
+  }
+
+  function linkPanel() {
+    clear(scroller);
+    setFooter(null, null);
+    var panel = el('<section class="kn-step-panel" data-step="link" tabindex="-1"></section>');
+    scroller.appendChild(panel);
+    return panel;
+  }
+
+  function startLink() {
+    state.step = "link";
+    var panel = linkPanel();
+    linkHeader(t("link.header_label"));
+    panel.appendChild(loading());
+    api("/bookings/" + LINK_TOKEN + "/link")
+      .then(function (v) {
+        if (!panel.isConnected) return;
+        clear(panel);
+        if (v.status === "cancelled") {
+          linkMessage(panel, t("link.cancelled_title"), t("link.invalid_text"));
+        } else if (!v.needs_slot) {
+          linkAlready(panel, v);
+        } else {
+          renderLinkSlots(panel, v);
+        }
+      })
+      .catch(function () {
+        if (!panel.isConnected) return;
+        clear(panel);
+        linkMessage(panel, t("link.invalid_title"), t("link.invalid_text"));
+      });
+  }
+
+  function linkMessage(panel, title, text) {
+    var draw = function () {
+      clear(panel);
+      var box = el('<div class="kn-title"><h1 class="kn-h"></h1><p class="kn-sub"></p></div>');
+      box.firstChild.textContent = title;
+      box.lastChild.textContent = text;
+      panel.appendChild(box);
+      panel.appendChild(helpLine());
+    };
+    panel._knRerender = draw;
+    draw();
+  }
+
+  function manageUrl() {
+    return apiBase.replace(/\/$/, "") + "/rdv/" + LINK_TOKEN;
+  }
+
+  function linkAlready(panel, v) {
+    var box = el('<div class="kn-title"><h1 class="kn-h"></h1><p class="kn-sub"></p></div>');
+    box.firstChild.textContent = t("link.already_title");
+    box.lastChild.textContent = v.scheduled_local ? longDate(v.scheduled_local).replace(/^./, function (c) { return c.toUpperCase(); }) + "." : "";
+    panel.appendChild(box);
+    panel.appendChild(linkSummary(v));
+    var a = el('<a class="kn-btn kn-btn-ghost" style="margin-top:16px"></a>');
+    a.href = manageUrl();
+    a.textContent = t("link.manage_button");
+    panel.appendChild(a);
+    panel.appendChild(helpLine());
+  }
+
+  // Récapitulatif de ce que l'équipe a préparé : prestations et total.
+  function linkSummary(v) {
+    var ticket = el('<div class="kn-ticket" style="margin-top:12px"></div>');
+    v.items.forEach(function (it) {
+      ticket.appendChild(el('<div class="kn-line"><span>' + esc(it.label) + (it.quantity > 1 ? " ×" + it.quantity : "") + "</span><span>" +
+        (it.total_cents ? esc(euro(it.total_cents)) : esc(t("shared.on_quote"))) + "</span></div>"));
+    });
+    ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(t("recap.total_label")) + "</span><span>" +
+      esc(v.total_cents ? v.total_formatted : t("shared.on_quote")) + "</span></div>"));
+    return ticket;
+  }
+
+  function renderLinkSlots(panel, v) {
+    var mode = v.mode || "onsite";
+    var foot = setFooter(panel, {
+      label: t("recap.total_label"),
+      amount: v.total_cents ? v.total_formatted : t("shared.on_quote"),
+      button: t("link.confirm_button"),
+      icon: "none",
+      disabled: true,
+      hint: t("link.select_hint"),
+      onClick: confirm,
+    });
+    var slotBox = el("<div></div>");
+    var confirmEl = el('<div class="kn-slot-confirm" aria-live="polite"></div>');
+
+    function heading() {
+      var box = el('<div class="kn-title"><h1 class="kn-h"></h1><p class="kn-sub"></p></div>');
+      box.firstChild.textContent = (v.first_name ? t("link.greeting") + " " + v.first_name + " ! " : "") + t("link.title");
+      var parts = [t("link.subtitle")];
+      box.lastChild.textContent = parts.join(" ");
+      return box;
+    }
+    function info() {
+      var where = mode === "workshop" ? t("shared.mode_workshop") : t("shared.mode_onsite") + (v.place ? " · " + v.place : "");
+      var line = el('<p class="kn-muted" style="margin:4px 0 0"></p>');
+      line.textContent = where + (v.duration_min ? " · " + t("slot.duration_prefix") + durationLabel(v.duration_min) : "");
+      return line;
+    }
+
+    panel.appendChild(heading());
+    panel.appendChild(info());
+    var details = el('<details class="kn-link-sum"><summary></summary></details>');
+    details.firstChild.textContent = t("link.summary_heading") + " (" + v.items.length + ")";
+    details.appendChild(linkSummary(v));
+    panel.appendChild(details);
+    panel.appendChild(slotBox);
+    panel.appendChild(confirmEl);
+    panel.appendChild(helpLine());
+
+    panel._knShowChoice = function () {
+      clear(confirmEl);
+      var s = state.slots[mode];
+      if (s && s.start_local) confirmEl.appendChild(okLine(slotSentence(mode, s)));
+      foot.setDisabled(!s);
+      foot.setHint(s ? "" : t("link.select_hint"));
+    };
+
+    var seq = 0;
+    function load(monthKey, autoHops) {
+      var mySeq = ++seq;
+      clear(slotBox);
+      slotBox.appendChild(loading());
+      api("/bookings/" + LINK_TOKEN + "/link/availability", { method: "POST", body: { month: monthKey } })
+        .then(function (av) {
+          if (mySeq !== seq || !panel.isConnected) return;
+          var win = av.window;
+          state._slotMonth = win.month;
+          var block = av[mode] || { slots: [] };
+          if (!block.slots.length && autoHops > 0 && win.month < win.last_month) {
+            load(monthShift(win.month, 1), autoHops - 1);
+            return;
+          }
+          clear(slotBox);
+          slotBox.appendChild(monthNavFor(win));
+          if (!block.slots.length) {
+            slotBox.appendChild(el('<p class="kn-muted">' + esc(t("link.no_slot")) + "</p>"));
+          } else {
+            slotBox.appendChild(slotPicker(mode, block.slots, win.month));
+          }
+          panel._knShowChoice();
+        })
+        .catch(function () {
+          if (mySeq !== seq || !panel.isConnected) return;
+          clear(slotBox);
+          slotBox.appendChild(el('<p class="kn-alert">' + esc(t("slot.load_error")) + "</p>"));
+          var retry = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("slot.retry_button")) + "</button>");
+          retry.addEventListener("click", function () { load(monthKey, 0); });
+          slotBox.appendChild(retry);
+        });
+    }
+    function monthNavFor(win) {
+      var nav = el('<div class="kn-month-nav"></div>');
+      var prev = el('<button type="button" class="kn-month-arrow">' + icon("back") + "</button>");
+      var next = el('<button type="button" class="kn-month-arrow">' + icon("next") + "</button>");
+      prev.setAttribute("aria-label", t("slot.month_previous_label"));
+      next.setAttribute("aria-label", t("slot.month_next_label"));
+      if (win.month <= win.first_month) prev.disabled = true;
+      if (win.month >= win.last_month) next.disabled = true;
+      prev.addEventListener("click", function () { load(monthShift(win.month, -1), 0); });
+      next.addEventListener("click", function () { load(monthShift(win.month, 1), 0); });
+      nav.appendChild(prev);
+      nav.appendChild(el('<div class="kn-month-label" aria-live="polite">' + esc(monthLabel(win.month)) + "</div>"));
+      nav.appendChild(next);
+      return nav;
+    }
+
+    function confirm() {
+      var s = state.slots[mode];
+      if (!s) return;
+      foot.setDisabled(true);
+      api("/bookings/" + LINK_TOKEN + "/link/choose", { method: "POST", body: { start_utc: s.start_utc } })
+        .then(function (res) {
+          linkDone(res, s, mode);
+        })
+        .catch(function (err) {
+          if (!panel.isConnected) return;
+          if (err && err.status === 409) {
+            state.slots = {};
+            flash((err.data && err.data.error) || t("link.taken_error"));
+            load(state._slotMonth || monthKeyOf(new Date()), 0);
+            return;
+          }
+          foot.setDisabled(false);
+          flash((err && err.data && err.data.error) || t("shared.generic_error"));
+        });
+    }
+
+    load(monthKeyOf(new Date()), 3);
+  }
+
+  function linkDone(v, s, mode) {
+    var panel = linkPanel();
+    linkHeader(t("link.done_title").replace(/\s*!$/, ""), true);
+    var done = el('<div class="kn-done"><div class="kn-done-mark">' + icon("check", 34) + "</div>" +
+      '<h1 class="kn-h"></h1><p class="kn-when"></p><p class="kn-muted"></p><p class="kn-muted kn-ref"></p></div>');
+    done.querySelector("h1").textContent = t("link.done_title");
+    done.querySelector(".kn-when").textContent = slotSentence(mode, s);
+    done.querySelector("p.kn-muted").textContent = t("link.done_text");
+    done.querySelector(".kn-ref").textContent = v && v.reference ? "Réf. " + v.reference : "";
+    panel.appendChild(done);
+    var a = el('<a class="kn-btn kn-btn-ghost" style="margin-top:8px"></a>');
+    a.href = manageUrl();
+    a.textContent = t("link.manage_button");
+    panel.appendChild(a);
+    panel.appendChild(helpLine());
+    scrollToWidgetTop();
+  }
+
   // --- Démarrage -------------------------------------------------------------
   captureSource();
   mountShell();
@@ -2873,7 +3129,9 @@
   // Il ouvre toujours le panier, y compris quand ce navigateur avait gardé
   // la session et l'aurait rouverte plus loin.
   var resumeToken = urlParam("kn_cart");
-  if (resumeToken) {
+  if (linkMode) {
+    startLink();
+  } else if (resumeToken) {
     api("/cart/" + encodeURIComponent(resumeToken) + "/resume")
       .then(function (d) { applyResume(d); })
       .catch(function () {}) // panier converti ou expiré : on repart normalement
@@ -2957,6 +3215,12 @@
       // faute de catalog.texts — on rafraîchit l'étape actuellement affichée
       // dès que possible, si son panneau existe toujours.
       var panel = currentPanel();
+      if (linkMode) {
+        // Le lien a son propre écran : seuls l'en-tête et les textes du
+        // message d'erreur éventuel dépendent du catalogue.
+        if (panel && panel._knRerender) panel._knRerender();
+        return;
+      }
       if (panel) {
         // L'écran du lieu garde la saisie en cours : seuls ses textes et sa
         // photo changent, on ne le redessine que s'il n'est pas en cours
@@ -3168,6 +3432,12 @@
       ".kn-recap-edit{align-self:center;background:none;border:0;color:var(--ai);text-decoration:underline;font:inherit;font-size:.9rem;cursor:pointer;padding:8px 0 8px 8px}" +
       ".kn-promo summary{cursor:pointer;color:var(--ai);font-size:.95rem;text-decoration:underline;padding:6px 0}" +
       ".kn-promo .kn-field{margin:8px 0 4px}" +
+      ".kn-link-sum{margin-top:12px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:0 16px}" +
+      ".kn-link-sum summary{list-style:none;cursor:pointer;display:flex;justify-content:space-between;align-items:center;padding:14px 0;font-weight:500;color:var(--ink)}" +
+      ".kn-link-sum summary::-webkit-details-marker{display:none}" +
+      ".kn-link-sum summary::after{content:'';width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);margin:-4px 4px 0 12px;transition:transform .2s}" +
+      ".kn-link-sum[open] summary::after{transform:rotate(-135deg);margin-top:4px}" +
+      ".kn-link-sum .kn-ticket{margin:0 0 6px!important;border:0;padding:0;background:none;box-shadow:none}" +
       // Calendrier : jours libres en pastilles blanches, jours fermés en texte gris.
       ".kn-month-nav{display:flex;align-items:center;justify-content:space-between;gap:8px}" +
       ".kn-month-arrow{width:44px;height:44px;border:1px solid var(--line-strong);border-radius:22px;background:var(--surface);color:var(--navy);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}" +

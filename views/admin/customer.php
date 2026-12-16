@@ -50,6 +50,7 @@ $addressFields = static function (array $a, callable $e): string {
         <div class="kn-daynav">
             <h1 style="margin:0;"><?= $e($name ?: $c['email']) ?></h1>
             <?php if ($canEdit): ?>
+                <a class="kn-btn kn-btn-primary kn-btn-sm" href="/admin/prestations/nouvelle?client=<?= $cid ?>">+ Nouvelle prestation</a>
                 <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/client/<?= $cid ?>/editer">Modifier la fiche</a>
             <?php endif; ?>
         </div>

@@ -661,6 +661,9 @@ CREATE TABLE bookings (
     total_duration_min INT             NOT NULL DEFAULT 0,
     -- Lien de gestion client (report/annulation) via token signé, sans compte.
     manage_token       CHAR(48)        NULL,
+    -- lien « choisissez votre rendez-vous » (prestation créée dans l'admin)
+    link_sent_at       DATETIME        NULL,
+    link_reminded_at   DATETIME        NULL,
     notes              TEXT            NULL,
     -- origine (UTM, identifiants de clic Google/Meta, page d'arrivée), JSON
     source             TEXT            NULL,

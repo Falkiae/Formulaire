@@ -35,6 +35,9 @@ final class NotificationService
     public const REMINDER = 'appointment_reminder';
     public const RESCHEDULED = 'booking_rescheduled';
     public const CART_ABANDONED = 'cart_abandoned';
+    /** Lien « choisissez votre rendez-vous » (prestation créée dans l'admin). */
+    public const BOOKING_LINK = 'booking_link';
+    public const BOOKING_LINK_REMINDER = 'booking_link_reminder';
 
     /**
      * Événements « anti-rafale » : un nouveau déclenchement remplace celui qui
@@ -236,6 +239,137 @@ final class NotificationService
         $delays = array_map(static fn (array $t): int => (int) $t['offset_minutes'], $this->activeTemplates(self::CART_ABANDONED));
 
         return $delays === [] ? null : max(1, min($delays));
+    }
+
+    /**
+     * Envoie au client le lien qui lui fait choisir la date d'une prestation
+     * préparée dans l'admin, par les canaux cochés (e-mail, SMS).
+     *
+     * @param list<string> $channels
+     * @return list<array<string, mixed>> une ligne par message tenté (canal, destinataire, statut, erreur)
+     */
+    public function sendBookingLink(int $bookingId, array $channels): array
+    {
+        $context = $this->context($bookingId);
+        if ($context === null) {
+            return [];
+        }
+        $before = (int) $this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log');
+        $this->notifyListeners(static fn (NotificationListener $l) => $l->onBookingEvent(self::BOOKING_LINK, $bookingId));
+        foreach ($this->activeTemplates(self::BOOKING_LINK) as $tpl) {
+            if (!in_array($tpl['channel'], $channels, true)) {
+                continue;
+            }
+            $this->queueAndDeliver($bookingId, self::BOOKING_LINK, $tpl, $context);
+        }
+        $sent = (int) $this->db->scalar(
+            "SELECT COUNT(*) FROM notifications_log WHERE booking_id = :b AND id > :before AND status = 'sent'",
+            ['b' => $bookingId, 'before' => $before],
+        );
+        // Chaque envoi réussi relance le compte à rebours de la relance.
+        if ($sent > 0) {
+            $this->db->run(
+                'UPDATE bookings SET link_sent_at = UTC_TIMESTAMP(), link_reminded_at = NULL WHERE id = :id',
+                ['id' => $bookingId],
+            );
+        }
+
+        return $this->db->select(
+            'SELECT channel, recipient, status, error FROM notifications_log WHERE booking_id = :b AND id > :before ORDER BY id',
+            ['b' => $bookingId, 'before' => $before],
+        );
+    }
+
+    /**
+     * Relance (une seule fois par envoi) les clients qui n'ont pas encore
+     * choisi la date de leur prestation, une fois le délai écoulé (cron).
+     */
+    public function remindBookingLinks(?\DateTimeImmutable $now = null): int
+    {
+        $delay = $this->bookingLinkReminderDelay();
+        if ($delay === null) {
+            return 0;
+        }
+        $now ??= Clock::nowUtc();
+        $bookings = $this->db->select(
+            "SELECT b.id FROM bookings b
+              WHERE b.status = 'pending' AND b.link_sent_at IS NOT NULL AND b.link_reminded_at IS NULL
+                AND b.link_sent_at <= :due
+                AND EXISTS (SELECT 1 FROM jobs j WHERE j.booking_id = b.id AND j.status = 'unscheduled')
+              ORDER BY b.link_sent_at LIMIT 50",
+            ['due' => $now->modify("-{$delay} minutes")->format('Y-m-d H:i:s')],
+        );
+        $sent = 0;
+        foreach ($bookings as $row) {
+            $bookingId = (int) $row['id'];
+            // Marqué avant l'envoi : une erreur ne doit pas relancer le client
+            // toutes les minutes.
+            $this->db->run('UPDATE bookings SET link_reminded_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => $bookingId]);
+            $context = $this->context($bookingId);
+            if ($context === null) {
+                continue;
+            }
+            foreach ($this->activeTemplates(self::BOOKING_LINK_REMINDER) as $tpl) {
+                if ($this->queueAndDeliver($bookingId, self::BOOKING_LINK_REMINDER, $tpl, $context)) {
+                    $sent++;
+                }
+            }
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Délai (minutes) après l'envoi du lien au-delà duquel le client qui n'a
+     * pas choisi de date est relancé. Null si la relance est désactivée.
+     */
+    public function bookingLinkReminderDelay(): ?int
+    {
+        $delays = array_map(static fn (array $t): int => (int) $t['offset_minutes'], $this->activeTemplates(self::BOOKING_LINK_REMINDER));
+
+        return $delays === [] ? null : max(1, min($delays));
+    }
+
+    /**
+     * Adresse où le client choisit la date de sa prestation : le formulaire
+     * du site (?kn_rdv=…), ou à défaut la page « Gérer mon rendez-vous ».
+     */
+    public function scheduleUrl(string $manageToken): string
+    {
+        $page = trim($this->setting('company.booking_page_url'));
+        if ($page === '') {
+            return rtrim((string) $this->config->get('app.url', ''), '/') . '/rdv/' . $manageToken;
+        }
+
+        return $page . (str_contains($page, '?') ? '&' : '?') . 'kn_rdv=' . rawurlencode($manageToken);
+    }
+
+    /**
+     * @param array<string, mixed> $tpl
+     * @param array<string, mixed> $context
+     */
+    private function queueAndDeliver(int $bookingId, string $eventKey, array $tpl, array $context): bool
+    {
+        $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
+        $logId = $this->db->insert('notifications_log', [
+            'booking_id' => $bookingId,
+            'event_key' => $eventKey,
+            'template_id' => (int) $tpl['id'],
+            'channel' => $tpl['channel'],
+            'recipient' => $recipient,
+            'status' => 'queued',
+            'scheduled_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
+        ]);
+        if ($recipient === '') {
+            $this->db->run(
+                "UPDATE notifications_log SET status = 'skipped', error = :e WHERE id = :id",
+                ['e' => $tpl['channel'] === 'sms' ? 'Pas de numéro de téléphone sur la fiche client' : 'Pas d\'adresse e-mail sur la fiche client', 'id' => $logId],
+            );
+
+            return false;
+        }
+
+        return $this->deliver($logId);
     }
 
     /**
@@ -512,6 +646,9 @@ final class NotificationService
         if ($status === 'cancelled' && $log['event_key'] !== 'booking_cancelled') {
             return 'Réservation annulée';
         }
+        if (in_array($log['event_key'], [self::BOOKING_LINK, self::BOOKING_LINK_REMINDER], true) && !$context['_awaiting_choice']) {
+            return 'Date déjà choisie';
+        }
         if ($log['event_key'] === self::RESCHEDULED && $status !== 'confirmed') {
             return 'Réservation plus confirmée';
         }
@@ -712,13 +849,22 @@ final class NotificationService
                     . ($address !== '' ? ', à l\'adresse ' . $address : '') . '.';
         }
 
+        $manageUrl = rtrim((string) $this->config->get('app.url', ''), '/') . '/rdv/' . $booking['manage_token'];
+
         return [
             '_job_start' => $job['scheduled_start'] ?? null,
             '_booking_status' => $booking['status'],
+            // Le client a-t-il encore une date à choisir ? (lien de prise de rendez-vous)
+            '_awaiting_choice' => $booking['status'] === 'pending'
+                && (int) $this->db->scalar(
+                    "SELECT COUNT(*) FROM jobs WHERE booking_id = :b AND status = 'unscheduled'",
+                    ['b' => $bookingId],
+                ) > 0,
             'booking' => [
                 'reference' => $booking['reference'],
                 'total' => $this->money((int) $booking['total_cents']),
-                'manage_url' => rtrim((string) $this->config->get('app.url', ''), '/') . '/rdv/' . $booking['manage_token'],
+                'manage_url' => $manageUrl,
+                'schedule_url' => $this->scheduleUrl((string) $booking['manage_token']),
             ],
             'customer' => [
                 'first_name' => $booking['first_name'],
