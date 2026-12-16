@@ -418,6 +418,24 @@
   }
 
   // --- Montage du chrome : en-tête, écran, barre du bas, tiroir panier -------
+  // Le formulaire se comporte comme une application : pas de zoom. Le
+  // double toucher zoomait par surprise ; le pincement est aussi bloqué.
+  // Les champs restent en 16 px, Safari ne zoome donc pas à la saisie.
+  function blockZoom() {
+    var content = "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover";
+    var meta = document.querySelector('meta[name="viewport"]');
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "viewport";
+      (document.head || document.documentElement).appendChild(meta);
+    }
+    meta.setAttribute("content", content);
+    // Safari iOS ignore user-scalable=no : on bloque le pincement à la main.
+    ["gesturestart", "gesturechange", "gestureend"].forEach(function (type) {
+      document.addEventListener(type, function (e) { e.preventDefault(); }, { passive: false });
+    });
+  }
+
   function mountShell() {
     // Le formulaire occupe toute la page (en-tête et barre du bas fixes) :
     // pas d'effet rebond quand on tire au-delà du haut ou du bas, il faisait
@@ -432,7 +450,10 @@
         n.style.overflow = "hidden";
         n.style.overscrollBehavior = "none";
         n.style.height = "100%";
+        // Pas de zoom au double toucher (iOS, Android).
+        n.style.touchAction = "manipulation";
       });
+      blockZoom();
     } catch (e) {}
     headEl = el(
       '<header class="kn-head"><div class="kn-head-inner">' +
@@ -2966,6 +2987,7 @@
       "font-family:'Jost','Century Gothic',Futura,system-ui,sans-serif;font-size:16px;line-height:1.5;color:var(--navy);background:var(--paper);" +
       "position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;margin:0;overflow:hidden;-webkit-font-smoothing:antialiased}" +
       ".kn *{box-sizing:border-box}" +
+      ".kn,.kn *{touch-action:manipulation}" +
       ".kn a{color:var(--ai)}" +
       ".kn [hidden]{display:none!important}" +
       ".kn-ico{flex:0 0 auto;display:block}" +
