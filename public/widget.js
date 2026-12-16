@@ -422,9 +422,17 @@
     // Le formulaire occupe toute la page (en-tête et barre du bas fixes) :
     // pas d'effet rebond quand on tire au-delà du haut ou du bas, il faisait
     // glisser le contenu sous l'en-tête et découvrait le fond de la page.
+    // La page elle-même ne défile plus : seule la zone centrale du formulaire
+    // défile. Safari iOS gère mal les éléments fixes d'une page qui défile
+    // (barre d'adresse flottante, clavier, rebond) : barre du bas au milieu
+    // de l'écran, contenu qui glisse sous l'en-tête.
     try {
-      document.documentElement.style.overscrollBehaviorY = "none";
-      if (document.body) document.body.style.overscrollBehaviorY = "none";
+      [document.documentElement, document.body].forEach(function (n) {
+        if (!n) return;
+        n.style.overflow = "hidden";
+        n.style.overscrollBehavior = "none";
+        n.style.height = "100%";
+      });
     } catch (e) {}
     headEl = el(
       '<header class="kn-head"><div class="kn-head-inner">' +
@@ -473,17 +481,12 @@
     root.appendChild(drawerWrap);
 
     setupTypingMode();
-    setupViewportGuard();
     if ("ResizeObserver" in window) {
       new ResizeObserver(syncFootHeight).observe(footEl);
     }
     window.addEventListener("popstate", onPopState);
   }
 
-  // Sous Safari iOS, la barre d'outils apparaît/disparaît au défilement sans
-  // que le viewport de layout (celui des éléments position:fixed) change. On
-  // décale l'en-tête et la barre du bas au plus près du viewport réellement
-  // visible (window.visualViewport).
   // Saisie en cours sur un écran tactile (clavier ouvert) : la barre du bas
   // s'efface pour laisser la place au clavier, sans changer la mise en page.
   var typing = false;
@@ -500,48 +503,24 @@
       if (on === typing) return;
       typing = on;
       root.classList.toggle("kn-typing", on);
+      // Clavier refermé : iOS laisse parfois la page décalée vers le haut.
+      if (!on && (window.scrollY || window.pageYOffset)) window.scrollTo(0, 0);
     }
     root.addEventListener("focusin", function (e) {
       clearTimeout(timer);
-      // Seulement à l'écran des coordonnées (beaucoup de champs) : ailleurs,
-      // le bouton doit rester à portée pendant la saisie (code postal).
-      set(isTextField(e.target) && !drawerOpen && state.step === "contact");
+      set(isTextField(e.target) && !drawerOpen);
     });
     root.addEventListener("focusout", function () {
       // D'un champ à l'autre : pas de va-et-vient de la barre.
       clearTimeout(timer);
       timer = setTimeout(function () {
         var a = (shadow && shadow.activeElement) || null;
-        set(isTextField(a) && state.step === "contact");
+        set(isTextField(a));
       }, 150);
     });
   }
 
-  function setupViewportGuard() {
-    if (!("visualViewport" in window)) return;
-    var vv = window.visualViewport;
-    var raf = null;
-    // Seul le bas suit la barre d'outils de Safari, et pas pendant la
-    // saisie : clavier ouvert, le viewport visuel bouge à chaque frappe et
-    // faire suivre l'en-tête, la barre du bas ou le contenu les faisait
-    // trembler (le contenu entier était décalé à chaque défilement).
-    var last = -1;
-    function apply() {
-      raf = null;
-      if (typing) return;
-      var bottomGap = Math.round(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
-      if (bottomGap === last) return;
-      last = bottomGap;
-      root.style.setProperty("--kn-vv-bottom", bottomGap + "px");
-    }
-    function schedule() {
-      if (raf === null) raf = requestAnimationFrame(apply);
-    }
-    // Pas d'écoute du défilement : l'effet rebond en haut ou en bas de page
-    // faisait varier ces valeurs à chaque image et sauter la barre du bas.
-    vv.addEventListener("resize", schedule);
-    apply();
-  }
+
 
   // La hauteur de la barre du bas varie (aide au-dessus du bouton, retour à
   // la ligne) : le bas de l'écran garde toujours assez de place pour qu'elle
@@ -714,8 +693,7 @@
     }
   }
   function scrollToWidgetTop() {
-    var top = mount.getBoundingClientRect().top + window.pageYOffset;
-    window.scrollTo(0, Math.max(0, top));
+    if (scroller) scroller.scrollTop = 0;
   }
 
   // Le bouton « retour » du téléphone ramène à l'écran précédent du
@@ -937,6 +915,9 @@
           if (mine !== checkSeq || !body.isConnected) return;
           zone = res.ok ? "ok" : "out";
           localities = res.localities;
+          // Code complet et vérifié : le clavier se referme, le bouton et
+          // les localités apparaissent.
+          if (shadow.activeElement === input) input.blur();
           // Localité : celle déjà choisie si elle existe pour ce code, sinon
           // la principale (le client change d'un toucher).
           if (localities.length && localities.indexOf(state.address.city) < 0) state.address.city = localities[0];
@@ -1360,12 +1341,12 @@
   }
   var savedOverflow = null;
   function lockPageScroll(on) {
-    var de = document.documentElement;
+    if (!scroller) return;
     if (on) {
-      if (savedOverflow === null) savedOverflow = de.style.overflow;
-      de.style.overflow = "hidden";
+      if (savedOverflow === null) savedOverflow = scroller.style.overflowY;
+      scroller.style.overflowY = "hidden";
     } else if (savedOverflow !== null) {
-      de.style.overflow = savedOverflow;
+      scroller.style.overflowY = savedOverflow;
       savedOverflow = null;
     }
   }
@@ -1916,13 +1897,12 @@
       list.hidden = false;
       input.setAttribute("aria-expanded", "true");
       highlight(-1);
-      // Liste cachée par la barre du bas (ou le clavier) : on remonte le
-      // champ juste sous l'en-tête.
-      var footH = footEl && !footEl.hidden && !typing ? footEl.offsetHeight : 0;
+      // Liste cachée par le bas de la zone (ou le clavier) : on remonte le
+      // champ en haut de la zone qui défile.
       var viewH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
-      if (list.getBoundingClientRect().bottom > viewH - footH) {
-        var headH = headEl ? headEl.offsetHeight : 0;
-        window.scrollBy(0, combo.getBoundingClientRect().top - headH - 12);
+      var box = scroller.getBoundingClientRect();
+      if (list.getBoundingClientRect().bottom > Math.min(box.bottom, viewH)) {
+        scroller.scrollTop += combo.getBoundingClientRect().top - box.top - 12;
       }
     }
     input.addEventListener("input", function () {
@@ -2984,14 +2964,13 @@
       "--ai:#2F40A3;--rose:#F8E7E9;--blush:#EFC6CB;--rose-ink:#8E4A57;--gold:#8A631A;--ok:#2F6640;--ok-bg:#E9F2EB;--alert:#A23830;--grey-chip:#EEE9DD;" +
       "--shadow:0 1px 2px rgba(27,42,74,.06),0 8px 24px rgba(27,42,74,.08);--card-shadow:0 1px 2px rgba(27,42,74,.06);" +
       "font-family:'Jost','Century Gothic',Futura,system-ui,sans-serif;font-size:16px;line-height:1.5;color:var(--navy);background:var(--paper);" +
-      "display:block;width:100%;min-height:100vh;margin:0;position:relative;-webkit-font-smoothing:antialiased}" +
-      "@supports (height:100dvh){.kn{min-height:100dvh}}" +
+      "position:fixed;inset:0;z-index:2147483000;display:flex;flex-direction:column;margin:0;overflow:hidden;-webkit-font-smoothing:antialiased}" +
       ".kn *{box-sizing:border-box}" +
       ".kn a{color:var(--ai)}" +
       ".kn [hidden]{display:none!important}" +
       ".kn-ico{flex:0 0 auto;display:block}" +
       // En-tête navy fixe : retour, étape, panier rose, progression.
-      ".kn-head{position:fixed;top:0;left:0;right:0;z-index:30;background:var(--navy);color:#fff;padding:max(10px,env(safe-area-inset-top)) 16px 0;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
+      ".kn-head{position:relative;flex:0 0 auto;z-index:30;background:var(--navy);color:#fff;padding:max(10px,env(safe-area-inset-top)) 16px 0;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
       ".kn-head-inner{max-width:600px;margin:0 auto;display:flex;align-items:center;gap:8px;min-height:44px}" +
       ".kn-head-back{width:44px;height:44px;border-radius:22px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:0}" +
       ".kn-head-back:focus-visible,.kn-cartpill:focus-visible{outline:2px solid var(--blush);outline-offset:2px}" +
@@ -3003,8 +2982,8 @@
       ".kn-head-track{max-width:600px;margin:10px auto 10px;height:4px;background:rgba(255,255,255,.18);border-radius:2px;overflow:hidden}" +
       ".kn-head-fill{height:100%;background:var(--blush);border-radius:2px;transition:width .35s ease}" +
       // Écran : une étape à la fois, sous l'en-tête et au-dessus de la barre du bas.
-      ".kn-scroller{display:block;padding:92px 16px calc(var(--kn-foot-h,0px) + 28px)}" +
-      ".kn.kn-typing .kn-foot{visibility:hidden;transform:translateY(110%)}" +
+      ".kn-scroller{display:block;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:20px 16px 32px}" +
+      ".kn.kn-typing .kn-foot{display:none}" +
       ".kn-step-panel{margin:0 auto;width:100%;max-width:600px;outline:none;display:flex;flex-direction:column;gap:14px}" +
       ".kn-step-panel>*{margin-top:0;margin-bottom:0}" +
       ".kn-step-panel p{margin:0}" +
@@ -3110,7 +3089,7 @@
       ".kn-btn-block{width:100%}" +
       ".kn-link{background:none;border:0;color:var(--ai);text-decoration:underline;cursor:pointer;font:inherit;padding:4px 0}" +
       // Barre du bas : prix à gauche, action principale à droite.
-      ".kn-foot{position:fixed;left:0;right:0;bottom:var(--kn-vv-bottom,0px);z-index:25;background:#fff;border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(27,42,74,.08);padding:12px 16px max(14px,env(safe-area-inset-bottom))}" +
+      ".kn-foot{position:relative;flex:0 0 auto;z-index:25;background:#fff;border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(27,42,74,.08);padding:12px 16px max(14px,env(safe-area-inset-bottom))}" +
       ".kn-foot-inner{max-width:600px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}" +
       ".kn-foot-hint{flex:1 0 100%;margin:0;font-size:14px;color:var(--muted);text-align:center}" +
       ".kn-foot-price{display:flex;flex-direction:column;line-height:1.15}" +
@@ -3188,7 +3167,7 @@
       ".kn-slot.on{border:2px solid var(--navy);background:var(--rose);color:var(--navy-deep);font-weight:700}" +
       ".kn-slot-confirm:empty{display:none}.kn-slot-confirm{display:flex;flex-direction:column;gap:6px}" +
       ".kn-callback{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding-top:6px;border-top:1px solid var(--line)}" +
-      ".kn-flash{position:fixed;left:50%;bottom:calc(var(--kn-foot-h,0px) + var(--kn-vv-bottom,0px) + 16px);transform:translateX(-50%);background:var(--navy-deep);color:#fff;padding:12px 20px;border-radius:999px;z-index:60;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}" +
+      ".kn-flash{position:fixed;left:50%;bottom:calc(var(--kn-foot-h,0px) + 16px);transform:translateX(-50%);background:var(--navy-deep);color:#fff;padding:12px 20px;border-radius:999px;z-index:60;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}" +
       ".kn-done{text-align:center;padding:24px 0;display:flex;flex-direction:column;gap:10px;align-items:center}" +
       ".kn-done-mark{width:72px;height:72px;border-radius:50%;background:var(--navy);color:var(--blush);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;box-shadow:0 0 0 8px var(--rose)}" +
       ".kn-done p{margin:0}" +
