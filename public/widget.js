@@ -419,6 +419,13 @@
 
   // --- Montage du chrome : en-tête, écran, barre du bas, tiroir panier -------
   function mountShell() {
+    // Le formulaire occupe toute la page (en-tête et barre du bas fixes) :
+    // pas d'effet rebond quand on tire au-delà du haut ou du bas, il faisait
+    // glisser le contenu sous l'en-tête et découvrait le fond de la page.
+    try {
+      document.documentElement.style.overscrollBehaviorY = "none";
+      if (document.body) document.body.style.overscrollBehaviorY = "none";
+    } catch (e) {}
     headEl = el(
       '<header class="kn-head"><div class="kn-head-inner">' +
         '<button type="button" class="kn-head-back">' + icon("back") + "</button>" +
@@ -465,6 +472,7 @@
     });
     root.appendChild(drawerWrap);
 
+    setupTypingMode();
     setupViewportGuard();
     if ("ResizeObserver" in window) {
       new ResizeObserver(syncFootHeight).observe(footEl);
@@ -476,22 +484,62 @@
   // que le viewport de layout (celui des éléments position:fixed) change. On
   // décale l'en-tête et la barre du bas au plus près du viewport réellement
   // visible (window.visualViewport).
+  // Saisie en cours sur un écran tactile (clavier ouvert) : la barre du bas
+  // s'efface pour laisser la place au clavier, sans changer la mise en page.
+  var typing = false;
+  function setupTypingMode() {
+    var coarse = window.matchMedia && window.matchMedia("(pointer: coarse)").matches;
+    if (!coarse) return;
+    var timer = null;
+    function isTextField(n) {
+      if (!n || !n.tagName) return false;
+      if (n.tagName === "TEXTAREA" || n.tagName === "SELECT") return true;
+      return n.tagName === "INPUT" && !/^(checkbox|radio|button|submit)$/i.test(n.type || "");
+    }
+    function set(on) {
+      if (on === typing) return;
+      typing = on;
+      root.classList.toggle("kn-typing", on);
+    }
+    root.addEventListener("focusin", function (e) {
+      clearTimeout(timer);
+      // Seulement à l'écran des coordonnées (beaucoup de champs) : ailleurs,
+      // le bouton doit rester à portée pendant la saisie (code postal).
+      set(isTextField(e.target) && !drawerOpen && state.step === "contact");
+    });
+    root.addEventListener("focusout", function () {
+      // D'un champ à l'autre : pas de va-et-vient de la barre.
+      clearTimeout(timer);
+      timer = setTimeout(function () {
+        var a = (shadow && shadow.activeElement) || null;
+        set(isTextField(a) && state.step === "contact");
+      }, 150);
+    });
+  }
+
   function setupViewportGuard() {
     if (!("visualViewport" in window)) return;
     var vv = window.visualViewport;
     var raf = null;
+    // Seul le bas suit la barre d'outils de Safari, et pas pendant la
+    // saisie : clavier ouvert, le viewport visuel bouge à chaque frappe et
+    // faire suivre l'en-tête, la barre du bas ou le contenu les faisait
+    // trembler (le contenu entier était décalé à chaque défilement).
+    var last = -1;
     function apply() {
       raf = null;
-      var bottomGap = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
-      var topGap = Math.max(0, vv.offsetTop);
+      if (typing) return;
+      var bottomGap = Math.round(Math.max(0, window.innerHeight - vv.height - vv.offsetTop));
+      if (bottomGap === last) return;
+      last = bottomGap;
       root.style.setProperty("--kn-vv-bottom", bottomGap + "px");
-      root.style.setProperty("--kn-vv-top", topGap + "px");
     }
     function schedule() {
       if (raf === null) raf = requestAnimationFrame(apply);
     }
+    // Pas d'écoute du défilement : l'effet rebond en haut ou en bas de page
+    // faisait varier ces valeurs à chaque image et sauter la barre du bas.
     vv.addEventListener("resize", schedule);
-    vv.addEventListener("scroll", schedule);
     apply();
   }
 
@@ -648,6 +696,10 @@
     var stale = shadow.querySelector(".kn-flash");
     if (stale) stale.remove();
     state.step = step;
+    if (typing) {
+      typing = false;
+      root.classList.remove("kn-typing");
+    }
     save();
     clear(scroller);
     setFooter(null, null);
@@ -1462,13 +1514,26 @@
     }
   }
   function renderFormFields(container, hasOnsite) {
-    container.innerHTML = "";
     var st = formState(hasOnsite);
+    var nodes = [];
     state._form.fields.forEach(function (f) {
       if (!st[f.field_key].visible) return;
       var node = fieldNode(f, st[f.field_key].required, hasOnsite, container);
-      if (node) container.appendChild(node);
+      if (node) nodes.push(node);
     });
+    // Remplacement d'un bloc : pas d'état intermédiaire vide.
+    if (container.replaceChildren) container.replaceChildren.apply(container, nodes);
+    else {
+      container.innerHTML = "";
+      nodes.forEach(function (n) { container.appendChild(n); });
+    }
+  }
+  // Questions visibles et requises : ne redessiner que si cela change.
+  function visibleSignature(hasOnsite) {
+    var st = formState(hasOnsite);
+    return Object.keys(st).map(function (k) {
+      return k + (st[k].visible ? "v" : "") + (st[k].required ? "r" : "");
+    }).join("|");
   }
   // Les champs du formulaire dynamique portaient le même défaut que ceux des
   // coordonnées : libellé et champ frères, sans association. `data-field` vaut
@@ -1499,8 +1564,18 @@
             (selected ? "true" : "false") + '">' + esc(o.label) + "</button>"
         );
         b.addEventListener("click", function () {
+          var before = visibleSignature(hasOnsite);
           state.answers[f.field_key] = o.value;
-          renderFormFields(container, hasOnsite);
+          clearFieldError(wrap);
+          if (visibleSignature(hasOnsite) !== before) {
+            renderFormFields(container, hasOnsite);
+            return;
+          }
+          row.querySelectorAll(".kn-chip").forEach(function (c) {
+            var me = c === b;
+            c.classList.toggle("on", me);
+            c.setAttribute("aria-pressed", me ? "true" : "false");
+          });
         });
         row.appendChild(b);
       });
@@ -1843,7 +1918,7 @@
       highlight(-1);
       // Liste cachée par la barre du bas (ou le clavier) : on remonte le
       // champ juste sous l'en-tête.
-      var footH = footEl && !footEl.hidden ? footEl.offsetHeight : 0;
+      var footH = footEl && !footEl.hidden && !typing ? footEl.offsetHeight : 0;
       var viewH = window.visualViewport ? window.visualViewport.height : window.innerHeight;
       if (list.getBoundingClientRect().bottom > viewH - footH) {
         var headH = headEl ? headEl.offsetHeight : 0;
@@ -2916,7 +2991,7 @@
       ".kn [hidden]{display:none!important}" +
       ".kn-ico{flex:0 0 auto;display:block}" +
       // En-tête navy fixe : retour, étape, panier rose, progression.
-      ".kn-head{position:fixed;top:var(--kn-vv-top,0px);left:0;right:0;z-index:30;background:var(--navy);color:#fff;padding:max(10px,env(safe-area-inset-top)) 16px 0;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
+      ".kn-head{position:fixed;top:0;left:0;right:0;z-index:30;background:var(--navy);color:#fff;padding:max(10px,env(safe-area-inset-top)) 16px 0;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
       ".kn-head-inner{max-width:600px;margin:0 auto;display:flex;align-items:center;gap:8px;min-height:44px}" +
       ".kn-head-back{width:44px;height:44px;border-radius:22px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:0}" +
       ".kn-head-back:focus-visible,.kn-cartpill:focus-visible{outline:2px solid var(--blush);outline-offset:2px}" +
@@ -2928,7 +3003,8 @@
       ".kn-head-track{max-width:600px;margin:10px auto 10px;height:4px;background:rgba(255,255,255,.18);border-radius:2px;overflow:hidden}" +
       ".kn-head-fill{height:100%;background:var(--blush);border-radius:2px;transition:width .35s ease}" +
       // Écran : une étape à la fois, sous l'en-tête et au-dessus de la barre du bas.
-      ".kn-scroller{display:block;padding:calc(92px + var(--kn-vv-top,0px)) 16px calc(var(--kn-foot-h,0px) + 28px)}" +
+      ".kn-scroller{display:block;padding:92px 16px calc(var(--kn-foot-h,0px) + 28px)}" +
+      ".kn.kn-typing .kn-foot{visibility:hidden;transform:translateY(110%)}" +
       ".kn-step-panel{margin:0 auto;width:100%;max-width:600px;outline:none;display:flex;flex-direction:column;gap:14px}" +
       ".kn-step-panel>*{margin-top:0;margin-bottom:0}" +
       ".kn-step-panel p{margin:0}" +
