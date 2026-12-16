@@ -43,68 +43,69 @@ final class SettingsController
      * type : text | url | email | int | money | percent | textarea | secret
      * `min`/`max` bornent les entiers ; `suffix` est l'unité affichée.
      *
-     * @var list<array{section:string, key:string, name:string, label:string, type:string, help?:string, min?:int, max?:int, suffix?:string, default?:string}>
+     * @var list<array{page:string, section:string, key:string, name:string, label:string, type:string, help?:string, min?:int, max?:int, suffix?:string, default?:string, options?:array<string,string>}>
      */
     private const FIELDS = [
-        // --- Société (figure sur les factures) ---
-        ['section' => 'Société', 'key' => 'company.name', 'name' => 'company_name', 'label' => 'Raison sociale', 'type' => 'text',
-            'help' => 'Apparaît sur les factures et dans les e-mails.'],
-        ['section' => 'Société', 'key' => 'company.vat', 'name' => 'company_vat', 'label' => 'Numéro de TVA', 'type' => 'text',
-            'help' => 'Format belge : BE suivi de 10 chiffres.'],
-        ['section' => 'Société', 'key' => 'company.phone', 'name' => 'company_phone', 'label' => 'Téléphone public', 'type' => 'text',
-            'help' => 'Affiché au client à la fin du tunnel et dans les e-mails.'],
-        ['section' => 'Société', 'key' => 'company.email', 'name' => 'company_email', 'label' => 'E-mail public', 'type' => 'email'],
-        ['section' => 'Société', 'key' => 'company.iban', 'name' => 'company_iban', 'label' => 'IBAN du compte bancaire', 'type' => 'iban',
-            'help' => 'Sert au QR code de paiement montré par le technicien sur place (ex. BE68 5390 0754 7034).'],
-        ['section' => 'Société', 'key' => 'company.bic', 'name' => 'company_bic', 'label' => 'BIC', 'type' => 'text',
+        // ===== Entreprise =====
+        ['page' => 'entreprise', 'section' => 'Votre entreprise', 'key' => 'company.name', 'name' => 'company_name', 'label' => 'Raison sociale', 'type' => 'text',
+            'help' => 'Sur les factures et dans les e-mails.'],
+        ['page' => 'entreprise', 'section' => 'Votre entreprise', 'key' => 'company.vat', 'name' => 'company_vat', 'label' => 'Numéro de TVA', 'type' => 'text',
+            'help' => 'BE suivi de 10 chiffres.'],
+        ['page' => 'entreprise', 'section' => 'Votre entreprise', 'key' => 'company.phone', 'name' => 'company_phone', 'label' => 'Téléphone', 'type' => 'text',
+            'help' => 'Donné au client à la fin de la réservation et dans les e-mails.'],
+        ['page' => 'entreprise', 'section' => 'Votre entreprise', 'key' => 'company.email', 'name' => 'company_email', 'label' => 'E-mail', 'type' => 'email',
+            'help' => 'Adresse de réponse des e-mails envoyés aux clients.'],
+        ['page' => 'entreprise', 'section' => 'Paiement sur place', 'key' => 'company.iban', 'name' => 'company_iban', 'label' => 'IBAN', 'type' => 'iban',
+            'help' => 'Pour le QR code que le technicien montre au client. Ex. BE68 5390 0754 7034.'],
+        ['page' => 'entreprise', 'section' => 'Paiement sur place', 'key' => 'company.bic', 'name' => 'company_bic', 'label' => 'BIC', 'type' => 'text',
             'help' => 'Facultatif pour un compte belge. Ex. GKCCBEBB.'],
-
-        // --- Liens montrés au client ---
-        ['section' => 'Liens publics', 'key' => 'company.terms_url', 'name' => 'company_terms_url', 'label' => 'Conditions générales', 'type' => 'url',
-            'help' => 'Sans ce lien, la case de consentement du tunnel ne renvoie vers rien.'],
-        ['section' => 'Liens publics', 'key' => 'company.review_url', 'name' => 'company_review_url', 'label' => 'Page de dépôt d\'avis', 'type' => 'url',
-            'help' => 'Utilisée par le message « demande d\'avis » ({{review.url}}).'],
-        ['section' => 'Liens publics', 'key' => 'company.booking_page_url', 'name' => 'company_booking_page_url', 'label' => 'Page de réservation', 'type' => 'url',
-            'help' => 'La page de votre site qui contient le formulaire. Sert au lien « reprendre ma réservation » de la relance de panier : sans elle, aucune relance ne part.'],
-
-        // --- E-mails ---
-        ['section' => 'E-mails', 'key' => 'company.email_signature_html', 'name' => 'company_email_signature_html', 'label' => 'Signature (HTML)', 'type' => 'textarea',
+        ['page' => 'entreprise', 'section' => 'Liens montrés au client', 'key' => 'company.booking_page_url', 'name' => 'company_booking_page_url', 'label' => 'Page de réservation', 'type' => 'url',
+            'help' => 'La page de votre site qui contient le formulaire. Indispensable pour la relance de panier et le lien « choisir mon créneau ».'],
+        ['page' => 'entreprise', 'section' => 'Liens montrés au client', 'key' => 'company.terms_url', 'name' => 'company_terms_url', 'label' => 'Conditions générales', 'type' => 'url',
+            'help' => 'Ouvertes depuis la case à cocher du formulaire.'],
+        ['page' => 'entreprise', 'section' => 'Liens montrés au client', 'key' => 'company.review_url', 'name' => 'company_review_url', 'label' => 'Page pour laisser un avis', 'type' => 'url',
+            'help' => 'Envoyée dans le message « demande d\'avis » après la prestation.'],
+        ['page' => 'entreprise', 'section' => 'Signature des e-mails', 'key' => 'company.email_signature_html', 'name' => 'company_email_signature_html', 'label' => 'Signature (HTML)', 'type' => 'textarea',
             'help' => 'Ajoutée à la fin de chaque e-mail envoyé au client.'],
 
-        // --- Finances ---
-        ['section' => 'Finances', 'key' => 'finance.vat_rate_bp', 'name' => 'finance_vat_rate', 'label' => 'Taux de TVA', 'type' => 'percent', 'suffix' => '%',
+        // ===== Réservation en ligne =====
+        ['page' => 'reservation', 'section' => 'Quand peut-on réserver ?', 'key' => 'availability.horizon_days', 'name' => 'availability_horizon_days', 'label' => 'Réservation possible jusqu\'à', 'type' => 'int', 'min' => 7, 'max' => 365, 'suffix' => 'jours à l\'avance',
+            'help' => 'Au-delà, le calendrier du formulaire est vide.'],
+        ['page' => 'reservation', 'section' => 'Quand peut-on réserver ?', 'key' => 'availability.min_lead_hours', 'name' => 'availability_min_lead_hours', 'label' => 'Délai minimum avant une intervention', 'type' => 'int', 'min' => 0, 'max' => 720, 'suffix' => 'heures',
+            'help' => 'Évite les réservations pour dans une heure.'],
+        ['page' => 'reservation', 'section' => 'Quand peut-on réserver ?', 'key' => 'availability.slot_step_min', 'name' => 'availability_slot_step_min', 'label' => 'Heures proposées toutes les', 'type' => 'select', 'min' => 5, 'max' => 240,
+            'options' => ['15' => '15 minutes', '30' => '30 minutes', '60' => '1 heure'],
+            'help' => '30 minutes : 8:00, 8:30, 9:00…'],
+        ['page' => 'reservation', 'section' => 'Quand peut-on réserver ?', 'key' => 'availability.setup_buffer_min', 'name' => 'availability_setup_buffer_min', 'label' => 'Temps ajouté à chaque rendez-vous', 'type' => 'int', 'min' => 0, 'max' => 240, 'suffix' => 'minutes',
+            'help' => 'Pour s\'installer et ranger. Le client ne le voit pas.'],
+        ['page' => 'reservation', 'section' => 'Quand peut-on réserver ?', 'key' => 'availability.max_job_duration_min', 'name' => 'availability_max_job_duration_min', 'label' => 'Durée maximale d\'un rendez-vous', 'type' => 'int', 'min' => 30, 'max' => 1440, 'suffix' => 'minutes',
+            'help' => 'Au-delà, la commande est répartie sur plusieurs rendez-vous.'],
+        ['page' => 'reservation', 'section' => 'Modification par le client', 'key' => 'booking.self_service_deadline_hours', 'name' => 'booking_self_service_deadline_hours', 'label' => 'Le client peut déplacer ou annuler jusqu\'à', 'type' => 'int', 'min' => 1, 'max' => 720, 'default' => '48', 'suffix' => 'heures avant',
+            'help' => 'Avec le lien de son e-mail de confirmation. Plus tard, il doit vous appeler.'],
+        ['page' => 'reservation', 'section' => 'Réservation en cours', 'key' => 'booking.hold_minutes', 'name' => 'booking_hold_minutes', 'label' => 'Créneau gardé pendant la réservation', 'type' => 'int', 'min' => 1, 'max' => 120, 'suffix' => 'minutes',
+            'help' => 'Le temps que le client remplisse ses coordonnées, personne d\'autre ne peut prendre son créneau.'],
+        ['page' => 'reservation', 'section' => 'Réservation en cours', 'key' => 'cart.expiry_days', 'name' => 'cart_expiry_days', 'label' => 'Panier abandonné effacé après', 'type' => 'int', 'min' => 1, 'max' => 90, 'suffix' => 'jours',
+            'help' => 'Les coordonnées laissées sans réservation sont supprimées ensuite (RGPD).'],
+        ['page' => 'reservation', 'section' => 'Trajets entre rendez-vous', 'key' => 'geo.ors_api_key', 'name' => 'geo_ors_api_key', 'label' => 'Clé OpenRouteService', 'type' => 'secret',
+            'help' => 'Calcule le temps de route entre deux rendez-vous. Laisser vide garde la clé actuelle.'],
+
+        // ===== Prix et facturation =====
+        ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_percent_bp', 'name' => 'discount_multi_item_percent', 'label' => 'Remise', 'type' => 'percent', 'suffix' => '%',
+            'help' => 'Exemple : canapé + matelas = 10 % sur le total. 0 pour aucune remise.'],
+        ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_min_items', 'name' => 'discount_multi_item_min_items', 'label' => 'À partir de', 'type' => 'int', 'min' => 2, 'max' => 20, 'suffix' => 'services dans le panier'],
+        ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'finance.vat_rate_bp', 'name' => 'finance_vat_rate', 'label' => 'Taux de TVA', 'type' => 'percent', 'suffix' => '%',
             'help' => 'Appliqué à tout le catalogue. 21 % en Belgique pour ces prestations.'],
-        ['section' => 'Finances', 'key' => 'finance.simplified_invoice_max_cents', 'name' => 'finance_simplified_invoice_max', 'label' => 'Seuil de facture simplifiée', 'type' => 'money', 'suffix' => '€ TVAC',
-            'help' => 'En dessous de ce total, la facture émise est simplifiée.'],
-        ['section' => 'Finances', 'key' => 'invoice.auto_delay_hours', 'name' => 'invoice_auto_delay_hours', 'label' => 'Délai avant facturation automatique', 'type' => 'int', 'min' => 0, 'max' => 720, 'suffix' => 'heures',
-            'help' => 'Temps laissé à l\'équipe pour corriger un prix après l\'intervention, avant que le cron ne facture.'],
+        ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'invoice.auto_delay_hours', 'name' => 'invoice_auto_delay_hours', 'label' => 'Facture envoyée', 'type' => 'int', 'min' => 0, 'max' => 720, 'suffix' => 'heures après la prestation',
+            'help' => 'Le temps de corriger un prix avant que la facture parte toute seule.'],
+        ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'finance.simplified_invoice_max_cents', 'name' => 'finance_simplified_invoice_max', 'label' => 'Facture simplifiée en dessous de', 'type' => 'money', 'suffix' => '€ TVAC',
+            'help' => 'En dessous de ce montant, la facture ne reprend pas toutes les mentions.'],
+    ];
 
-        // --- Tarification ---
-        ['section' => 'Tarification', 'key' => 'discount.multi_item_percent_bp', 'name' => 'discount_multi_item_percent', 'label' => 'Remise groupée', 'type' => 'percent', 'suffix' => '%',
-            'help' => 'Appliquée quand le panier atteint le nombre de prestations ci-dessous.'],
-        ['section' => 'Tarification', 'key' => 'discount.multi_item_min_items', 'name' => 'discount_multi_item_min_items', 'label' => 'À partir de', 'type' => 'int', 'min' => 2, 'max' => 20, 'suffix' => 'prestations'],
-
-        // --- Réservation ---
-        ['section' => 'Réservation', 'key' => 'booking.self_service_deadline_hours', 'name' => 'booking_self_service_deadline_hours', 'label' => 'Modification / annulation par le client', 'type' => 'int', 'min' => 1, 'max' => 720, 'default' => '48', 'suffix' => 'heures avant le RDV',
-            'help' => 'Passé ce délai, le client doit appeler.'],
-        ['section' => 'Réservation', 'key' => 'booking.hold_minutes', 'name' => 'booking_hold_minutes', 'label' => 'Blocage d\'un créneau pendant la réservation', 'type' => 'int', 'min' => 1, 'max' => 120, 'suffix' => 'minutes',
-            'help' => 'Durée pendant laquelle un créneau en cours de réservation reste réservé au client.'],
-        ['section' => 'Réservation', 'key' => 'cart.expiry_days', 'name' => 'cart_expiry_days', 'label' => 'Expiration d\'un panier abandonné', 'type' => 'int', 'min' => 1, 'max' => 90, 'suffix' => 'jours'],
-
-        // --- Disponibilité ---
-        ['section' => 'Disponibilité', 'key' => 'availability.horizon_days', 'name' => 'availability_horizon_days', 'label' => 'Horizon de réservation', 'type' => 'int', 'min' => 7, 'max' => 365, 'suffix' => 'jours',
-            'help' => 'Jusqu\'où le client peut réserver. C\'est aussi jusqu\'où le calendrier du tunnel le laisse avancer.'],
-        ['section' => 'Disponibilité', 'key' => 'availability.min_lead_hours', 'name' => 'availability_min_lead_hours', 'label' => 'Délai minimum avant intervention', 'type' => 'int', 'min' => 0, 'max' => 720, 'suffix' => 'heures',
-            'help' => 'Aucun créneau n\'est proposé plus tôt que ce délai.'],
-        ['section' => 'Disponibilité', 'key' => 'availability.slot_step_min', 'name' => 'availability_slot_step_min', 'label' => 'Pas des créneaux proposés', 'type' => 'int', 'min' => 5, 'max' => 240, 'suffix' => 'minutes',
-            'help' => '30 = des créneaux à 9h00, 9h30, 10h00…'],
-        ['section' => 'Disponibilité', 'key' => 'availability.setup_buffer_min', 'name' => 'availability_setup_buffer_min', 'label' => 'Marge installation / rangement', 'type' => 'int', 'min' => 0, 'max' => 240, 'suffix' => 'minutes par RDV'],
-        ['section' => 'Disponibilité', 'key' => 'availability.max_job_duration_min', 'name' => 'availability_max_job_duration_min', 'label' => 'Durée maximale d\'un rendez-vous', 'type' => 'int', 'min' => 30, 'max' => 1440, 'suffix' => 'minutes',
-            'help' => 'Au-delà, la commande est fractionnée en plusieurs rendez-vous.'],
-
-        // --- Intégrations ---
-        ['section' => 'Intégrations', 'key' => 'geo.ors_api_key', 'name' => 'geo_ors_api_key', 'label' => 'Clé API OpenRouteService', 'type' => 'secret',
-            'help' => 'Calcul des trajets entre deux rendez-vous. Laisser vide conserve la clé actuelle.'],
+    /** Rubriques gérées par cette page : slug → titre. */
+    public const PAGES = [
+        'entreprise' => 'Entreprise',
+        'reservation' => 'Réservation en ligne',
+        'prix' => 'Prix et facturation',
     ];
 
     public function __construct(
@@ -120,11 +121,15 @@ final class SettingsController
      */
     public function index(Request $request): Response
     {
+        $page = $this->page($request);
         $values = $this->currentValues();
 
         // Regroupe pour la vue en conservant l'ordre de déclaration.
         $sections = [];
         foreach (self::FIELDS as $f) {
+            if ($f['page'] !== $page) {
+                continue;
+            }
             // Valeur par défaut du code quand le réglage n'a jamais été saisi.
             $f['value'] = $this->toDisplay($f, $values[$f['key']] ?? ($f['default'] ?? ''));
             $f['is_set'] = ($values[$f['key']] ?? '') !== '';
@@ -134,6 +139,8 @@ final class SettingsController
         return $this->view->render('admin/settings/index', [
             'csrf' => $this->csrf->field(),
             'sections' => $sections,
+            'page' => $page,
+            'page_title' => self::PAGES[$page],
             'flash' => $this->session->pullFlash('settings_ok'),
             'error' => $this->session->pullFlash('settings_error'),
             'user_name' => $this->session->get('user_name'),
@@ -145,10 +152,17 @@ final class SettingsController
      */
     public function update(Request $request): Response
     {
+        $page = $this->page($request);
+        $back = '/admin/reglages' . ($page === 'entreprise' ? '' : '/' . $page);
         $errors = [];
         $toWrite = [];
 
+        // Seuls les champs de la rubrique affichée sont envoyés : les autres
+        // ne doivent surtout pas être écrasés par une valeur vide.
         foreach (self::FIELDS as $f) {
+            if ($f['page'] !== $page) {
+                continue;
+            }
             $raw = trim($request->string($f['name']));
 
             // Un secret laissé vide n'efface pas la clé en place : sinon, tout
@@ -158,7 +172,7 @@ final class SettingsController
             }
             // Un nombre laissé vide garde la valeur en place (ou celle du code)
             // au lieu de bloquer tout l'enregistrement de la page.
-            if ($raw === '' && in_array($f['type'], ['int', 'money', 'percent'], true)) {
+            if ($raw === '' && in_array($f['type'], ['int', 'money', 'percent', 'select'], true)) {
                 continue;
             }
 
@@ -172,7 +186,7 @@ final class SettingsController
         if ($errors !== []) {
             $this->session->flash('settings_error', implode(' ', $errors));
 
-            return Response::redirect('/admin/reglages');
+            return Response::redirect($back);
         }
 
         foreach ($toWrite as $key => $value) {
@@ -181,7 +195,7 @@ final class SettingsController
 
         $this->session->flash('settings_ok', 'Réglages enregistrés.');
 
-        return Response::redirect('/admin/reglages');
+        return Response::redirect($back);
     }
 
     /**
@@ -271,6 +285,16 @@ final class SettingsController
 
                 return $raw;
 
+            case 'select':
+                $n = (int) $num($raw);
+                if ($n < ($f['min'] ?? 0) || $n > ($f['max'] ?? PHP_INT_MAX)) {
+                    $errors[] = "« {$f['label']} » : valeur non valide.";
+
+                    return null;
+                }
+
+                return (string) $n;
+
             case 'iban':
                 $iban = strtoupper((string) preg_replace('/\s+/', '', $raw));
                 if ($iban !== '' && !self::validIban($iban)) {
@@ -314,6 +338,16 @@ final class SettingsController
         }
 
         return $rest === 1;
+    }
+
+    private function page(Request $request): string
+    {
+        $page = (string) ($request->attribute('page') ?? 'entreprise');
+        if (!isset(self::PAGES[$page])) {
+            throw new \Keepnew\Core\Exception\NotFoundException('Rubrique inconnue.');
+        }
+
+        return $page;
     }
 
     private function set(string $key, string $value): void

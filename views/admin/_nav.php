@@ -80,7 +80,9 @@ $_knSections = [
             ['label' => 'Chiffres', 'href' => '/admin/rapports', 'match' => '/admin/rapports', 'roles' => ['admin', 'accountant']],
         ]],
         ['label' => 'Réglages', 'icon' => 'sliders', 'children' => [
-            ['label' => 'Général',          'href' => '/admin/reglages',          'match' => '/admin/reglages',          'roles' => ['admin']],
+            ['label' => 'Entreprise',       'href' => '/admin/reglages',          'match' => '/admin/reglages',          'roles' => ['admin']],
+            ['label' => 'Réservation en ligne', 'href' => '/admin/reglages/reservation', 'match' => '/admin/reglages/reservation', 'roles' => ['admin']],
+            ['label' => 'Prix et facturation', 'href' => '/admin/reglages/prix',  'match' => '/admin/reglages/prix',     'roles' => ['admin']],
             ['label' => 'Formulaire',       'href' => '/admin/formulaire',        'match' => '/admin/formulaire',        'roles' => ['admin']],
             ['label' => 'Textes du formulaire', 'href' => '/admin/formulaire/textes', 'match' => '/admin/formulaire/textes', 'roles' => ['admin']],
             ['label' => 'Messages aux clients', 'href' => '/admin/notifications', 'match' => '/admin/notifications',     'roles' => ['admin']],

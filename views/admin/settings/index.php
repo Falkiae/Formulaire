@@ -1,90 +1,98 @@
 <?php
 /**
- * Vue : réglages de l'application.
- *
- * Les champs sont décrits dans SettingsController::FIELDS ; cette vue ne fait
- * que les rendre, groupés par section. Ajouter un réglage ne demande donc
- * aucune modification ici.
+ * Vue : une rubrique des réglages (Entreprise, Réservation en ligne, Prix et
+ * facturation). Les champs sont décrits dans SettingsController::FIELDS ;
+ * chaque réglage est une ligne : ce qu'il fait à gauche, sa valeur à droite.
  *
  * @var array<string,mixed> $data
  * @var callable $e
  */
 $sections = $data['sections'];
+$page = (string) $data['page'];
+$action = '/admin/reglages' . ($page === 'entreprise' ? '' : '/' . $page);
+$wide = ['text', 'email', 'url', 'iban', 'secret'];
 ?>
 <!doctype html>
 <html lang="fr">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Réglages — Keepnew</title>
+    <title><?= $e($data['page_title']) ?> · Réglages — Keepnew</title>
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="/assets/admin.css">
 </head>
 <body>
     <?php include __DIR__ . '/../_nav.php'; ?>
 
-    <main class="kn-wrap kn-wrap-narrow">
-        <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
-        <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error"><?= $e($data['error']) ?></p><?php endif; ?>
+    <main class="kn-wrap kn-set">
+        <h1><?= $e($data['page_title']) ?></h1>
+        <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
+        <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error" role="alert"><?= $e($data['error']) ?></p><?php endif; ?>
 
-        <h1>Réglages</h1>
-        <p class="kn-muted">Ces valeurs s'appliquent immédiatement, au tunnel public comme au back-office.</p>
-
-        <form method="post" action="/admin/reglages">
+        <form method="post" action="<?= $e($action) ?>" id="kn-set-form">
             <?= $data['csrf'] ?>
 
             <?php foreach ($sections as $title => $fields): ?>
-                <section class="kn-card kn-mt-sm">
-                    <h2><?= $e($title) ?></h2>
+                <?php $sid = 'kn-set-' . substr(md5($title), 0, 6); ?>
+                <section class="kn-set-card" aria-labelledby="<?= $sid ?>">
+                    <h2 id="<?= $sid ?>"><?= $e($title) ?></h2>
 
                     <?php foreach ($fields as $f): ?>
-                        <div class="kn-field">
-                            <label for="<?= $e($f['name']) ?>"><?= $e($f['label']) ?></label>
+                        <?php
+                        $id = $e($f['name']);
+                        $describedBy = !empty($f['help']) ? ' aria-describedby="' . $id . '-help"' : '';
+                        $isWide = in_array($f['type'], $wide, true) || $f['type'] === 'textarea';
+                        ?>
+                        <div class="kn-set-row<?= $isWide ? ' is-wide' : '' ?>">
+                            <div class="kn-set-lab">
+                                <label for="<?= $id ?>"><?= $e($f['label']) ?></label>
+                                <?php if (!empty($f['help'])): ?><span id="<?= $id ?>-help"><?= $e($f['help']) ?></span><?php endif; ?>
+                            </div>
+                            <div class="kn-set-ctl">
+                                <?php if ($f['type'] === 'textarea'): ?>
+                                    <textarea id="<?= $id ?>" name="<?= $id ?>" rows="5" class="kn-set-code"<?= $describedBy ?>><?= $e($f['value']) ?></textarea>
 
-                            <?php if ($f['type'] === 'textarea'): ?>
-                                <textarea id="<?= $e($f['name']) ?>" name="<?= $e($f['name']) ?>" rows="5"
-                                          style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.85rem;"
-                                          <?= !empty($f['help']) ? 'aria-describedby="' . $e($f['name']) . '-help"' : '' ?>><?= $e($f['value']) ?></textarea>
+                                <?php elseif ($f['type'] === 'secret'): ?>
+                                    <input type="password" id="<?= $id ?>" name="<?= $id ?>" autocomplete="off"
+                                           placeholder="<?= $f['is_set'] ? '•••••••• (clé enregistrée)' : 'Aucune clé enregistrée' ?>"<?= $describedBy ?>>
 
-                            <?php elseif ($f['type'] === 'secret'): ?>
-                                <input type="password" id="<?= $e($f['name']) ?>" name="<?= $e($f['name']) ?>"
-                                       autocomplete="off" placeholder="<?= $f['is_set'] ? '•••••••• (clé enregistrée)' : 'Aucune clé enregistrée' ?>"
-                                       <?= !empty($f['help']) ? 'aria-describedby="' . $e($f['name']) . '-help"' : '' ?>>
+                                <?php elseif ($f['type'] === 'select'): ?>
+                                    <?php
+                                    $opts = $f['options'];
+                                    if ($f['value'] !== '' && !isset($opts[$f['value']])) {
+                                        $opts = [$f['value'] => $f['value'] . ' minutes'] + $opts; // valeur actuelle hors liste
+                                    }
+                                    ?>
+                                    <select id="<?= $id ?>" name="<?= $id ?>"<?= $describedBy ?>>
+                                        <?php if ($f['value'] === ''): ?><option value="">—</option><?php endif; ?>
+                                        <?php foreach ($opts as $v => $label): ?>
+                                            <option value="<?= $e((string) $v) ?>"<?= (string) $v === $f['value'] ? ' selected' : '' ?>><?= $e($label) ?></option>
+                                        <?php endforeach; ?>
+                                    </select>
 
-                            <?php else: ?>
-                                <?php
-                                $type = match ($f['type']) {
-                                    'email' => 'email',
-                                    'url' => 'url',
-                                    default => 'text',
-                                };
-                                // inputmode numérique pour tout ce qui se saisit au pavé :
-                                // sur mobile, le clavier alphabétique était une friction gratuite.
-                                $inputmode = in_array($f['type'], ['int', 'money', 'percent'], true)
-                                    ? ($f['type'] === 'int' ? 'numeric' : 'decimal')
-                                    : null;
-                                ?>
-                                <span style="display:flex;align-items:center;gap:8px;">
-                                    <input type="<?= $type ?>" id="<?= $e($f['name']) ?>" name="<?= $e($f['name']) ?>"
-                                           value="<?= $e($f['value']) ?>"
+                                <?php else: ?>
+                                    <?php
+                                    $type = match ($f['type']) { 'email' => 'email', 'url' => 'url', default => 'text' };
+                                    $numeric = in_array($f['type'], ['int', 'money', 'percent'], true);
+                                    $inputmode = $numeric ? ($f['type'] === 'int' ? 'numeric' : 'decimal') : null;
+                                    $placeholder = match ($f['type']) { 'url' => 'https://…', 'iban' => 'BE00 0000 0000 0000', default => null };
+                                    $shown = $f['type'] === 'iban' && $f['value'] !== '' ? trim(chunk_split($f['value'], 4, ' ')) : $f['value'];
+                                    ?>
+                                    <input type="<?= $type ?>" id="<?= $id ?>" name="<?= $id ?>" value="<?= $e($shown) ?>"
+                                           class="<?= $numeric ? 'is-num' : '' ?>"
                                            <?= $inputmode ? 'inputmode="' . $inputmode . '"' : '' ?>
-                                           <?= $f['type'] === 'url' ? 'placeholder="https://…"' : '' ?>
-                                           <?= !empty($f['help']) ? 'aria-describedby="' . $e($f['name']) . '-help"' : '' ?>>
-                                    <?php if (!empty($f['suffix'])): ?>
-                                        <span class="kn-muted" style="white-space:nowrap;font-size:var(--kn-fs-small);"><?= $e($f['suffix']) ?></span>
-                                    <?php endif; ?>
-                                </span>
-                            <?php endif; ?>
-
-                            <?php if (!empty($f['help'])): ?>
-                                <p class="kn-muted" id="<?= $e($f['name']) ?>-help" style="font-size:var(--kn-fs-small);margin:4px 0 0;"><?= $e($f['help']) ?></p>
-                            <?php endif; ?>
+                                           <?= $placeholder ? 'placeholder="' . $e($placeholder) . '"' : '' ?>
+                                           <?= $f['type'] === 'iban' ? 'autocomplete="off" spellcheck="false"' : '' ?><?= $describedBy ?>>
+                                <?php endif; ?>
+                                <?php if (!empty($f['suffix'])): ?><span class="kn-set-suffix"><?= $e($f['suffix']) ?></span><?php endif; ?>
+                            </div>
                         </div>
                     <?php endforeach; ?>
                 </section>
             <?php endforeach; ?>
 
-            <div class="kn-row kn-mt">
+            <div class="kn-set-save">
+                <span><?= $page === 'entreprise' ? 'Repris sur les factures, les e-mails et le formulaire.' : 'Les changements s\'appliquent tout de suite au formulaire.' ?></span>
                 <button type="submit" class="kn-btn kn-btn-primary">Enregistrer</button>
             </div>
         </form>

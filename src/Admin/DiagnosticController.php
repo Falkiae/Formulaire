@@ -262,7 +262,7 @@ final class DiagnosticController
             'ok' => $page !== '',
             'detail' => $page !== ''
                 ? 'Lien de reprise : ' . $page . '?kn_cart=…'
-                : 'Renseignez « Page de réservation » dans Réglages → Liens publics : sans elle, aucune relance ne part.',
+                : 'Renseignez « Page de réservation » dans Réglages → Entreprise : sans elle, aucune relance ne part.',
         ];
 
         $out['SMS'] = [

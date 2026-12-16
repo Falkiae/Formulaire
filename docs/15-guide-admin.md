@@ -4,11 +4,19 @@ Accès : `/admin/connexion`.
 
 ## Réglages
 
-`Réglages → Général` expose vingt et un paramètres groupés en sept sections :
-société (raison sociale et numéro de TVA, qui figurent sur les factures),
-liens publics, signature e-mail, finances (taux de TVA, seuil de facture
-simplifiée, délai avant facturation automatique), tarification (remise
-groupée), réservation, disponibilité et clé API de cartographie.
+Les réglages sont rangés en trois rubriques, une par onglet :
+
+- **Entreprise** (`/admin/reglages`) : raison sociale, TVA, téléphone, e-mail,
+  IBAN et BIC (QR code de paiement du technicien), liens montrés au client
+  (page de réservation, conditions générales, avis), signature des e-mails ;
+- **Réservation en ligne** (`/admin/reglages/reservation`) : horizon, délai
+  minimum, pas des créneaux, marge par rendez-vous, durée maximale, délai de
+  modification par le client, créneau gardé, effacement des paniers, clé ORS ;
+- **Prix et facturation** (`/admin/reglages/prix`) : remise groupée, TVA,
+  délai avant facturation, seuil de facture simplifiée.
+
+Chaque rubrique n'enregistre que ses propres champs. Un nombre laissé vide garde
+la valeur en place au lieu de bloquer l'enregistrement.
 
 La page n'en exposait que six : changer un taux de TVA ou un pourcentage de
 remise imposait d'ouvrir phpMyAdmin.

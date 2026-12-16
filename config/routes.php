@@ -679,6 +679,8 @@ return static function (Router $router, Container $container): void {
             // Réglages généraux (contact, CGV, délai libre-service client)
             $r->get('/reglages', [SettingsController::class, 'index']);
             $r->post('/reglages', [SettingsController::class, 'update'], [CsrfMiddleware::class]);
+            $r->get('/reglages/{page}', [SettingsController::class, 'index']);
+            $r->post('/reglages/{page}', [SettingsController::class, 'update'], [CsrfMiddleware::class]);
 
             // Zones de service (chalandise) : couverture, règles tarifaires, techniciens
             $r->get('/zones', [ZoneController::class, 'index']);

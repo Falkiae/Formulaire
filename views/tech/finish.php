@@ -80,7 +80,7 @@ include __DIR__ . '/_head.php';
                     </div>
                     <div class="tk-qr" id="tk-qr" aria-live="polite">
                         <?php if ($company['iban'] === ''): ?>
-                            <p style="margin:0;font-size:15px;">Le QR code n'est pas encore configuré. Le bureau doit saisir l'IBAN dans <b>Réglages → Société</b>.</p>
+                            <p style="margin:0;font-size:15px;">Le QR code n'est pas encore configuré. Le bureau doit saisir l'IBAN dans <b>Réglages → Entreprise</b>.</p>
                         <?php else: ?>
                             <div class="tk-qr-box" id="tk-qr-box" role="img" aria-label="QR code de paiement"></div>
                             <b id="tk-qr-amount"><?= $e($eur($due)) ?></b>
