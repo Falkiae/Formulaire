@@ -420,6 +420,22 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <?php endif; ?>
             </table>
         </div>
+        <?php if (!empty($data['payment'])): ?>
+            <?php
+            $pay = $data['payment'];
+            $payLabels = ['qr' => 'par QR code', 'cash' => 'en cash', 'transfer' => 'par virement', 'invoice' => 'sur facture', 'bancontact' => 'par Bancontact', 'card' => 'par carte', 'online' => 'en ligne'];
+            $payState = match ($pay['status']) {
+                'paid' => ['payé', 'kn-st-done'],
+                'pending' => [$pay['method'] === 'invoice' ? 'facture à envoyer' : 'virement attendu', 'kn-st-todo'],
+                'refunded' => ['remboursé', 'kn-st-off'],
+                default => [(string) $pay['status'], 'kn-st-off'],
+            };
+            ?>
+            <p class="kn-jf-pay" style="margin:12px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
+                <strong>Paiement :</strong> <?= $e($eur((int) $pay['amount_cents'])) ?> € <?= $e($payLabels[$pay['method']] ?? $pay['method']) ?>
+                <span class="kn-st <?= $payState[1] ?>"><?= $e($payState[0]) ?></span>
+            </p>
+        <?php endif; ?>
 
         <?php if ($block === null): ?>
             <div class="kn-jf-ed">

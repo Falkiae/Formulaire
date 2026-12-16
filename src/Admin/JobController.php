@@ -157,6 +157,10 @@ final class JobController
             ),
             'review_sent_at' => $this->reviewRequestSentAt($bookingId),
             // Encadré client : depuis quand, combien de prestations faites.
+            'payment' => $this->db->selectOne(
+                'SELECT method, amount_cents, status, paid_at FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1',
+                ['b' => (int) $job['booking_id']],
+            ),
             'customer_stats' => $this->db->selectOne(
                 "SELECT MIN(b.created_at) AS since,
                         COALESCE(SUM(j.status = 'completed'), 0) AS done

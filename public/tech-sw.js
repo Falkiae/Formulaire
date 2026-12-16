@@ -4,8 +4,8 @@
  * données périmées sur le terrain. */
 "use strict";
 
-const CACHE = "kn-tech-v1";
-const SHELL = ["/assets/design-tokens.css", "/assets/admin.css", "/tech.webmanifest"];
+const CACHE = "kn-tech-v2";
+const SHELL = ["/assets/design-tokens.css", "/assets/tech.css", "/assets/vendor/qrcode/qrcode.js", "/tech.webmanifest"];
 
 self.addEventListener("install", function (event) {
   event.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }));
@@ -23,9 +23,15 @@ self.addEventListener("activate", function (event) {
 
 self.addEventListener("fetch", function (event) {
   const url = new URL(event.request.url);
-  // Coquille statique : cache-first.
+  // Coquille statique : réseau d'abord (une mise à jour du style arrive tout
+  // de suite), copie en cache pour le mode hors ligne.
   if (SHELL.indexOf(url.pathname) >= 0) {
-    event.respondWith(caches.match(event.request).then(function (r) { return r || fetch(event.request); }));
+    event.respondWith(
+      fetch(event.request).then(function (r) {
+        if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(function (c) { c.put(event.request, copy); }); }
+        return r;
+      }).catch(function () { return caches.match(event.request); })
+    );
     return;
   }
   // Pages/données : réseau d'abord, repli cache si hors ligne.

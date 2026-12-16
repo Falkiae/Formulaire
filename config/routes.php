@@ -796,6 +796,8 @@ return static function (Router $router, Container $container): void {
         $r->post('/job/{id}/photo', [TechController::class, 'photo'], [CsrfMiddleware::class]);
         $r->post('/job/{id}/signature', [TechController::class, 'signature'], [CsrfMiddleware::class]);
         $r->post('/job/{id}/encaisser', [TechController::class, 'collect'], [CsrfMiddleware::class]);
+        $r->get('/job/{id}/fin', [TechController::class, 'finish']);
+        $r->post('/job/{id}/terminer', [TechController::class, 'complete'], [CsrfMiddleware::class]);
     });
 
     // --- API REST publique (widget) ----------------------------------------

@@ -1,161 +1,166 @@
 <?php
 /**
- * Vue : fiche job de l'app technicien (pointage, statut, photos, signature, encaissement).
+ * Vue : app technicien, écran 2 « Sur place ».
+ * Ce qu'il y a à faire, la note du client, les photos, le contact. Une seule
+ * action en bas, selon l'étape : Je pars → Je suis arrivé → J'ai terminé.
+ *
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Support\Clock;
+
 $j = $data['job'];
-$eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
-$maps = 'https://www.google.com/maps/dir/?api=1&destination=' . urlencode(($j['lat'] && $j['lng']) ? ($j['lat'] . ',' . $j['lng']) : ($j['street'] . ' ' . $j['postal_code'] . ' ' . $j['city']));
+$id = (int) $j['id'];
+$s = (string) $j['status'];
+$onsite = $j['mode'] !== 'workshop';
+$labels = ['scheduled' => 'Planifié', 'en_route' => 'En route', 'in_progress' => 'En cours', 'completed' => 'Terminé', 'no_show' => 'Client absent', 'cancelled' => 'Annulé', 'unscheduled' => 'À planifier'];
+$eur = static fn (int $c): string => str_replace(',00', '', number_format($c / 100, 2, ',', ' ')) . ' €';
+$local = static fn (?string $utc): ?string => $utc ? Clock::format(new DateTimeImmutable($utc, new DateTimeZone('UTC')), 'H:i') : null;
+$start = $local($j['scheduled_start'] ?? null);
+$end = $local($j['scheduled_end'] ?? null);
+$where = $onsite ? (string) ($j['city'] ?? '') : 'Atelier';
+$address = trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? ''), ' ,');
+$maps = 'https://www.google.com/maps/dir/?api=1&destination=' . urlencode(($j['lat'] && $j['lng']) ? ($j['lat'] . ',' . $j['lng']) : $address);
 $waze = ($j['lat'] && $j['lng']) ? ('https://waze.com/ul?ll=' . $j['lat'] . ',' . $j['lng'] . '&navigate=yes') : null;
-$isStart = $data['last_punch'] !== 'start';
+$tel = 'tel:' . preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
+
+$chip = $labels[$s] ?? $s;
+if ($s === 'in_progress' && $data['started_at'] instanceof DateTimeImmutable) {
+    $min = max(0, intdiv(Clock::nowUtc()->getTimestamp() - $data['started_at']->getTimestamp(), 60));
+    $chip .= ' · ' . ($min >= 60 ? intdiv($min, 60) . ' h ' . str_pad((string) ($min % 60), 2, '0', STR_PAD_LEFT) : $min . ' min');
+}
+
+$answerLabels = ['water_access' => "Accès à l'eau", 'power_access' => 'Prise électrique', 'parking' => 'Stationnement',
+    'floor' => 'Étage', 'pets' => 'Animaux', 'dirt_level' => 'Saleté', 'material' => 'Matière', 'stains' => 'Taches',
+    'elevator' => 'Ascenseur', 'notes' => 'Remarque', 'comment' => 'Remarque'];
+$answerValues = ['yes' => 'oui', 'no' => 'non', 'light' => 'légère', 'medium' => 'moyenne', 'heavy' => 'importante', 'true' => 'oui', 'false' => 'non', '1' => 'oui', '0' => 'non'];
+$answers = array_values(array_filter($data['answers'], static fn (array $a): bool => trim((string) $a['value_text']) !== ''));
+$hasNote = trim((string) ($j['booking_notes'] ?? '')) !== '' || trim((string) ($j['access_notes'] ?? '')) !== '' || $answers !== [];
+$rank = (int) $data['visit_rank'];
+$photoLabel = ['before' => 'AVANT', 'after' => 'APRÈS'];
+$hasFoot = in_array($s, ['scheduled', 'en_route', 'in_progress'], true);
+$payMethods = ['qr' => 'QR code', 'transfer' => 'virement', 'cash' => 'cash', 'invoice' => 'sur facture', 'bancontact' => 'Bancontact', 'card' => 'carte', 'online' => 'en ligne'];
+
+$title = trim($j['first_name'] . ' ' . $j['last_name']);
+include __DIR__ . '/_head.php';
 ?>
-<!doctype html>
-<html lang="fr">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#4A63E7">
-    <title><?= $e($j['reference']) ?> — Keepnew</title>
-    <link rel="manifest" href="/tech.webmanifest">
-    <link rel="stylesheet" href="/assets/design-tokens.css">
-    <link rel="stylesheet" href="/assets/admin.css">
-    <style>
-        body { max-width: 520px; margin: 0 auto; padding-bottom: 40px; }
-        .kn-wrap2 { padding: 16px; }
-        .kn-big { width:100%; min-height:64px; font-size:1.1rem; }
-        canvas { border:1px solid var(--kn-line); border-radius:var(--kn-radius-control); width:100%; height:160px; touch-action:none; background:var(--kn-surface); }
-        .kn-row2 { display:flex; gap:8px; }
-        .kn-row2 > * { flex:1; }
-    </style>
-</head>
 <body>
-    <div class="kn-wrap2">
-        <p><a href="/tech">← Ma journée</a></p>
-        <h1 style="font-size:1.3rem;"><?= $e($j['reference']) ?> · <?= $e($j['first_name'] . ' ' . $j['last_name']) ?></h1>
-        <p>
-            <span class="kn-badge kn-badge-<?= $j['mode'] ?>"><?= $j['mode'] === 'onsite' ? 'À domicile' : 'Atelier' ?></span>
-            · statut <strong><?= $e($j['status']) ?></strong>
-        </p>
-        <p class="kn-muted"><?= $e($j['services']) ?></p>
-        <p><?= $e(trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? ''))) ?></p>
-        <?php if (!empty($j['access_notes'])): ?><p class="kn-muted">Accès : <?= $e($j['access_notes']) ?></p><?php endif; ?>
-        <?php if (!empty($j['phone'])): ?><p><a href="tel:<?= $e($j['phone']) ?>">📞 <?= $e($j['phone']) ?></a></p><?php endif; ?>
+    <header class="tk-bar">
+        <a class="tk-back" href="/tech<?= !empty($j['scheduled_start']) ? '?date=' . $e(Clock::format(new DateTimeImmutable((string) $j['scheduled_start'], new DateTimeZone('UTC')), 'Y-m-d')) : '' ?>" aria-label="Retour à ma journée">‹</a>
+        <span class="tk-bar-title">
+            <b><?= $e($title) ?></b>
+            <span><?= $e(trim(($start ? $start . ($end ? ' – ' . $end : '') : 'Sans horaire') . ' · ' . $where, ' ·')) ?></span>
+        </span>
+        <span class="tk-st <?= $e($s) ?>"><?= $e($chip) ?></span>
+    </header>
 
-        <div class="kn-row2" style="margin-bottom:16px;">
-            <a class="kn-btn kn-btn-ghost" href="<?= $e($maps) ?>" target="_blank" rel="noopener">Google Maps</a>
-            <?php if ($waze): ?><a class="kn-btn kn-btn-ghost" href="<?= $e($waze) ?>" target="_blank" rel="noopener">Waze</a><?php endif; ?>
-        </div>
+    <main class="tk-main<?= $hasFoot ? ' has-foot' : '' ?>">
+        <?php if (!empty($data['flash'])): ?>
+            <p class="tk-flash" role="status"><?= $e($data['flash']) ?></p>
+        <?php endif; ?>
 
-        <!-- Pointage CP 121 -->
-        <section class="kn-card" style="margin-bottom:16px;">
-            <h2>Pointage</h2>
-            <p class="kn-muted">Dernier : <?= $e($data['last_punch'] ?? 'aucun') ?></p>
-            <form method="post" action="/tech/job/<?= (int) $j['id'] ?>/pointer" id="punch-form">
-                <?= $data['csrf'] ?>
-                <input type="hidden" name="type" value="<?= $isStart ? 'start' : 'stop' ?>">
-                <input type="hidden" name="lat" id="p-lat"><input type="hidden" name="lng" id="p-lng">
-                <button class="kn-btn <?= $isStart ? 'kn-btn-primary' : 'kn-btn-ghost' ?> kn-big" type="submit">
-                    <?= $isStart ? '▶ Démarrer la prestation' : '⏹ Terminer le pointage' ?>
-                </button>
-            </form>
-        </section>
+        <?php if ($s === 'completed'): ?>
+            <?php $p = $data['payment']; ?>
+            <section class="tk-card" style="border-color:var(--kn-success-border);background:var(--kn-success-bg);">
+                <h2 style="color:var(--kn-success);">Prestation terminée</h2>
+                <?php if ($p !== null): ?>
+                    <span><?= $e($eur((int) $p['amount_cents'])) ?> · <?= $e($payMethods[$p['method']] ?? $p['method']) ?> · <?= $p['status'] === 'paid' ? 'payé' : 'paiement en attente' ?></span>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
 
-        <!-- Statut -->
-        <section class="kn-card" style="margin-bottom:16px;">
-            <h2>Statut</h2>
-            <div class="kn-row2">
-                <?php foreach (['en_route' => 'En route', 'in_progress' => 'En cours', 'completed' => 'Terminé'] as $s => $label): ?>
-                    <form method="post" action="/tech/job/<?= (int) $j['id'] ?>/statut">
-                        <?= $data['csrf'] ?>
-                        <input type="hidden" name="status" value="<?= $s ?>">
-                        <button class="kn-btn kn-btn-ghost" type="submit"><?= $e($label) ?></button>
-                    </form>
-                <?php endforeach; ?>
-            </div>
-        </section>
-
-        <!-- Photos avant / après -->
-        <section class="kn-card" style="margin-bottom:16px;">
-            <h2>Photos</h2>
-            <div class="kn-row2">
-                <?php foreach (['before' => 'Avant', 'after' => 'Après'] as $kind => $label): ?>
-                    <form method="post" action="/tech/job/<?= (int) $j['id'] ?>/photo" enctype="multipart/form-data">
-                        <?= $data['csrf'] ?>
-                        <input type="hidden" name="kind" value="<?= $kind ?>">
-                        <label class="kn-btn kn-btn-ghost" style="cursor:pointer;display:block;text-align:center;">
-                            📷 <?= $e($label) ?>
-                            <input type="file" name="photo" accept="image/*" capture="environment" style="display:none;" onchange="this.form.submit()">
-                        </label>
-                    </form>
-                <?php endforeach; ?>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;">
-                <?php foreach ($data['photos'] as $ph): ?>
-                    <img src="/tech/photo/<?= (int) $ph['id'] ?>" alt="<?= $e($ph['kind']) ?>" width="72" height="72" style="object-fit:cover;border-radius:4px;">
-                <?php endforeach; ?>
-            </div>
-        </section>
-
-        <!-- Signature client -->
-        <section class="kn-card" style="margin-bottom:16px;">
-            <h2>Signature du client</h2>
-            <canvas id="sig"></canvas>
-            <form method="post" action="/tech/job/<?= (int) $j['id'] ?>/signature" id="sig-form" style="margin-top:8px;">
-                <?= $data['csrf'] ?>
-                <input type="hidden" name="signature" id="sig-data">
-                <div class="kn-row2">
-                    <button type="button" class="kn-btn kn-btn-ghost" id="sig-clear">Effacer</button>
-                    <button type="submit" class="kn-btn kn-btn-primary">Enregistrer</button>
-                </div>
-            </form>
-        </section>
-
-        <!-- Encaissement -->
-        <section class="kn-card">
-            <h2>Encaissement</h2>
-            <?php if (($data['payment']['status'] ?? '') === 'paid'): ?>
-                <p class="kn-alert kn-alert-ok">Payé (<?= $e($data['payment']['method'] ?? '') ?>) — <?= $e($eur((int) $data['payment']['amount_cents'])) ?> €</p>
+        <section class="tk-card" aria-labelledby="h-items">
+            <h2 id="h-items">À faire</h2>
+            <?php if ($data['items'] === []): ?>
+                <p class="tk-muted" style="margin:0;"><?= $e($j['services'] ?: 'Aucune prestation détaillée.') ?></p>
             <?php else: ?>
-                <p>Montant dû : <strong><?= $e($eur((int) $j['total_cents'])) ?> €</strong></p>
-                <div class="kn-row2">
-                    <?php foreach (['cash' => 'Espèces', 'bancontact' => 'Bancontact'] as $m => $label): ?>
-                        <form method="post" action="/tech/job/<?= (int) $j['id'] ?>/encaisser">
-                            <?= $data['csrf'] ?>
-                            <input type="hidden" name="method" value="<?= $m ?>">
-                            <button class="kn-btn kn-btn-primary" type="submit"><?= $e($label) ?></button>
-                        </form>
+                <ul class="tk-items">
+                    <?php foreach ($data['items'] as $it): ?>
+                        <li><span class="q">×<?= (int) $it['quantity'] ?></span><span><?= $e($it['label_snapshot'] ?: 'Prestation') ?></span></li>
                     <?php endforeach; ?>
-                </div>
+                </ul>
             <?php endif; ?>
         </section>
-    </div>
 
-    <script>
-        // Géolocalisation du pointage (best effort).
-        var pf = document.getElementById("punch-form");
-        if (pf && navigator.geolocation) {
-            pf.addEventListener("submit", function () {}, false);
-            navigator.geolocation.getCurrentPosition(function (pos) {
-                document.getElementById("p-lat").value = pos.coords.latitude;
-                document.getElementById("p-lng").value = pos.coords.longitude;
-            });
-        }
-        // Signature au doigt.
-        (function () {
-            var c = document.getElementById("sig"); if (!c) return;
-            var ctx = c.getContext("2d"); var drawing = false;
-            function resize() { c.width = c.offsetWidth; c.height = 160; ctx.lineWidth = 2; ctx.lineCap = "round"; ctx.strokeStyle = "#1B2A4A"; }
-            resize();
-            function pos(e) { var r = c.getBoundingClientRect(); var t = e.touches ? e.touches[0] : e; return { x: t.clientX - r.left, y: t.clientY - r.top }; }
-            function start(e) { drawing = true; var p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); e.preventDefault(); }
-            function move(e) { if (!drawing) return; var p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); e.preventDefault(); }
-            function end() { drawing = false; }
-            c.addEventListener("mousedown", start); c.addEventListener("mousemove", move); window.addEventListener("mouseup", end);
-            c.addEventListener("touchstart", start); c.addEventListener("touchmove", move); c.addEventListener("touchend", end);
-            document.getElementById("sig-clear").addEventListener("click", function () { ctx.clearRect(0, 0, c.width, c.height); });
-            document.getElementById("sig-form").addEventListener("submit", function () { document.getElementById("sig-data").value = c.toDataURL("image/png"); });
-        })();
-    </script>
+        <?php if ($hasNote): ?>
+            <section class="tk-card tk-clientnote" aria-labelledby="h-note">
+                <h2 id="h-note">Note du client</h2>
+                <?php if (trim((string) ($j['booking_notes'] ?? '')) !== ''): ?><span style="font-size:15px;"><?= nl2br($e($j['booking_notes'])) ?></span><?php endif; ?>
+                <?php if (trim((string) ($j['access_notes'] ?? '')) !== ''): ?><span style="font-size:15px;"><b>Accès :</b> <?= $e($j['access_notes']) ?></span><?php endif; ?>
+                <?php if ($answers !== []): ?>
+                    <dl class="tk-answers">
+                        <?php foreach ($answers as $a): ?>
+                            <?php $k = (string) $a['field_key']; $v = (string) $a['value_text']; ?>
+                            <dt><?= $e($answerLabels[$k] ?? ucfirst(str_replace('_', ' ', $k))) ?></dt>
+                            <dd><?= $e($k === 'floor' ? ($v === '0' ? 'rez-de-chaussée' : $v) : ($answerValues[strtolower($v)] ?? $v)) ?></dd>
+                        <?php endforeach; ?>
+                    </dl>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
+
+        <section class="tk-card" aria-labelledby="h-photos">
+            <h2 id="h-photos">Photos</h2>
+            <div class="tk-photos">
+                <?php foreach ($data['photos'] as $ph): ?>
+                    <a class="tk-photo" href="/tech/photo/<?= (int) $ph['id'] ?>" target="_blank" rel="noopener">
+                        <img src="/tech/photo/<?= (int) $ph['id'] ?>" alt="Photo <?= $e(strtolower($photoLabel[$ph['kind']] ?? '')) ?>" loading="lazy">
+                        <span><?= $e($photoLabel[$ph['kind']] ?? '') ?></span>
+                    </a>
+                <?php endforeach; ?>
+                <?php if ($s !== 'cancelled'): ?>
+                    <?php foreach (['before' => '+ Avant', 'after' => '+ Après'] as $kind => $label): ?>
+                        <form class="tk-inline" method="post" action="/tech/job/<?= $id ?>/photo" enctype="multipart/form-data">
+                            <?= $data['csrf'] ?>
+                            <input type="hidden" name="kind" value="<?= $kind ?>">
+                            <label class="tk-addphoto"><?= $e($label) ?>
+                                <input type="file" name="photo" accept="image/*" capture="environment" onchange="this.form.submit()">
+                            </label>
+                        </form>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </div>
+        </section>
+
+        <section class="tk-card" aria-labelledby="h-client">
+            <h2 id="h-client">Client</h2>
+            <span style="font-size:15px;"><?= $e($onsite ? $address : 'Dépôt à l\'atelier') ?></span>
+            <div class="tk-btns">
+                <?php if (!empty($j['phone'])): ?><a class="tk-btn" href="<?= $e($tel) ?>">Appeler</a><?php endif; ?>
+                <?php if ($onsite && $address !== ''): ?><a class="tk-btn" href="<?= $e($maps) ?>" target="_blank" rel="noopener">Itinéraire</a><?php endif; ?>
+                <?php if ($onsite && $waze): ?><a class="tk-btn" href="<?= $e($waze) ?>" target="_blank" rel="noopener">Waze</a><?php endif; ?>
+            </div>
+            <span class="tk-muted"><?= $rank <= 1 ? 'Premier rendez-vous chez ce client' : $rank . 'ᵉ intervention chez ce client' ?> · <?= $e($j['reference']) ?></span>
+        </section>
+
+        <?php if (in_array($s, ['scheduled', 'en_route', 'in_progress'], true)): ?>
+            <form class="tk-inline" method="post" action="/tech/job/<?= $id ?>/statut" onsubmit="return confirm('Confirmer que le client est absent ? Le bureau sera prévenu.');">
+                <?= $data['csrf'] ?>
+                <input type="hidden" name="status" value="no_show">
+                <button class="tk-link tk-danger-link" type="submit">Le client est absent</button>
+            </form>
+        <?php endif; ?>
+    </main>
+
+    <?php if ($hasFoot): ?>
+        <div class="tk-foot">
+            <?php if ($s === 'in_progress'): ?>
+                <a class="tk-cta" href="/tech/job/<?= $id ?>/fin">J'ai terminé</a>
+                <span class="tk-foot-hint">Ensuite : paiement et signature</span>
+            <?php else: ?>
+                <form class="tk-inline" method="post" action="/tech/job/<?= $id ?>/statut">
+                    <?= $data['csrf'] ?>
+                    <?php if ($s === 'en_route' || !$onsite): ?>
+                        <input type="hidden" name="status" value="in_progress">
+                        <button class="tk-cta" type="submit"><?= $onsite ? 'Je suis arrivé' : 'Commencer' ?></button>
+                    <?php else: ?>
+                        <input type="hidden" name="status" value="en_route">
+                        <button class="tk-cta" type="submit">Je pars</button>
+                    <?php endif; ?>
+                </form>
+                <span class="tk-foot-hint"><?= $s === 'scheduled' && $onsite ? 'Le client reçoit un SMS quand vous partez' : ($onsite ? 'Le chrono démarre à votre arrivée' : 'Le chrono démarre quand vous commencez') ?></span>
+            <?php endif; ?>
+        </div>
+    <?php endif; ?>
 </body>
 </html>

@@ -85,8 +85,8 @@ final class TechController
 
         $jobs = $this->db->select(
             "SELECT j.id, j.mode, j.status, j.scheduled_start, j.scheduled_end, j.arrival_from,
-                    b.reference, c.first_name, c.last_name, c.phone,
-                    a.street, a.number, a.postal_code, a.city, a.lat, a.lng,
+                    b.reference, b.notes AS booking_notes, c.first_name, c.last_name, c.phone,
+                    a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes,
                     GROUP_CONCAT(bi.label_snapshot SEPARATOR ' + ') AS services
              FROM jobs j
              JOIN bookings b ON b.id = j.booking_id
@@ -99,10 +99,29 @@ final class TechController
             ['t' => (int) $tech['id'], 'from' => $window->start->format('Y-m-d H:i:s'), 'to' => $window->end->format('Y-m-d H:i:s')],
         );
 
+        // Aperçu du lendemain : nombre de rendez-vous, heure et lieu du premier.
+        $next = (new \DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d');
+        $nextWindow = \Keepnew\Availability\ScheduleBuilder::windowForDate($next, '00:00', '23:59');
+        $tomorrow = $this->db->select(
+            "SELECT j.scheduled_start, a.city FROM jobs j LEFT JOIN addresses a ON a.id = j.address_id
+             WHERE j.technician_id = :t AND j.status NOT IN ('cancelled','no_show')
+               AND j.scheduled_start BETWEEN :from AND :to ORDER BY j.scheduled_start",
+            ['t' => (int) $tech['id'], 'from' => $nextWindow->start->format('Y-m-d H:i:s'), 'to' => $nextWindow->end->format('Y-m-d H:i:s')],
+        );
+
         return $this->view->render('tech/planning', [
+            'csrf' => $this->csrf->field(),
             'tech' => $tech,
             'date' => $date,
+            'is_today' => $date === Clock::format(Clock::nowUtc(), 'Y-m-d'),
             'jobs' => array_map(fn (array $j): array => $this->formatJob($j), $jobs),
+            'tomorrow' => [
+                'date' => $next,
+                'count' => count($tomorrow),
+                'first' => $tomorrow !== [] ? Clock::format(new \DateTimeImmutable((string) $tomorrow[0]['scheduled_start'], new \DateTimeZone('UTC')), 'H:i') : null,
+                'city' => $tomorrow[0]['city'] ?? null,
+            ],
+            'flash' => $this->session->pullFlash('tech_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
     }
@@ -120,12 +139,136 @@ final class TechController
         return $this->view->render('tech/job', [
             'csrf' => $this->csrf->field(),
             'job' => $job,
-            'last_punch' => $this->time->lastType((int) $job['id']),
+            'items' => $this->items((int) $job['id']),
+            'started_at' => $this->startedAt((int) $job['id']),
             'answers' => $this->db->select('SELECT field_key, value_text FROM booking_answers WHERE booking_id = :b', ['b' => $bookingId]),
-            'photos' => $this->db->select('SELECT id, kind FROM booking_photos WHERE job_id = :j ORDER BY id', ['j' => (int) $job['id']]),
+            // Les signatures partagent la table (kind « intake ») : on ne montre ici que les photos.
+            'photos' => $this->db->select("SELECT id, kind FROM booking_photos WHERE job_id = :j AND kind IN ('before','after') ORDER BY id", ['j' => (int) $job['id']]),
             'payment' => $this->db->selectOne('SELECT status, method, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => $bookingId]),
+            'visit_rank' => (int) $this->db->scalar(
+                "SELECT COUNT(*) FROM jobs j2 JOIN bookings b2 ON b2.id = j2.booking_id
+                 WHERE b2.customer_id = :c AND j2.status NOT IN ('cancelled','no_show')
+                   AND (j2.scheduled_start < :s OR j2.id = :id)",
+                ['c' => (int) $job['customer_id'], 's' => (string) ($job['scheduled_start'] ?? '9999-12-31'), 'id' => (int) $job['id']],
+            ),
+            'flash' => $this->session->pullFlash('tech_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    /**
+     * GET /tech/job/{id}/fin — fin d'intervention : montant, paiement, signature.
+     */
+    public function finish(Request $request): Response
+    {
+        $tech = $this->technician();
+        $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
+        if (in_array($job['status'], ['completed', 'cancelled', 'no_show'], true)) {
+            return Response::redirect('/tech/job/' . (int) $job['id']);
+        }
+
+        $startedAt = $this->startedAt((int) $job['id']);
+
+        return $this->view->render('tech/finish', [
+            'csrf' => $this->csrf->field(),
+            'job' => $job,
+            'items' => $this->items((int) $job['id']),
+            'minutes_on_site' => $startedAt !== null ? max(0, (int) floor((Clock::nowUtc()->getTimestamp() - $startedAt->getTimestamp()) / 60)) : null,
+            'paid' => $this->db->selectOne("SELECT method, amount_cents FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => (int) $job['booking_id']]),
+            'company' => [
+                'name' => (string) ($this->setting('company.name') ?: 'Keepnew'),
+                'iban' => (string) $this->setting('company.iban'),
+                'bic' => (string) $this->setting('company.bic'),
+            ],
+            'error' => $this->session->pullFlash('tech_error'),
+            'user_name' => $this->session->get('user_name'),
+        ]);
+    }
+
+    /**
+     * POST /tech/job/{id}/terminer — clôture en une fois : signature, paiement
+     * (QR code / virement / cash / sur facture), pointage de fin, statut.
+     */
+    public function complete(Request $request): Response
+    {
+        $tech = $this->technician();
+        $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
+        $jobId = (int) $job['id'];
+        $bookingId = (int) $job['booking_id'];
+        if (in_array($job['status'], ['completed', 'cancelled', 'no_show'], true)) {
+            return Response::redirect('/tech/job/' . $jobId);
+        }
+
+        $alreadyPaid = $this->db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' LIMIT 1", ['b' => $bookingId]) !== null;
+        $method = $request->string('method');
+        $methods = ['qr', 'transfer', 'cash', 'invoice'];
+        if (!$alreadyPaid && !in_array($method, $methods, true)) {
+            $this->session->flash('tech_error', 'Choisissez comment le client a payé.');
+
+            return Response::redirect('/tech/job/' . $jobId . '/fin');
+        }
+
+        $due = (int) $job['total_cents'];
+        $raw = str_replace([' ', '€', ','], ['', '', '.'], $request->string('amount'));
+        $amount = $raw !== '' && is_numeric($raw) ? (int) round((float) $raw * 100) : $due;
+        if ($amount < 0 || $amount > 10_000_000) {
+            $amount = $due;
+        }
+        $reason = trim($request->string('reason'));
+
+        $signature = $this->storeSignature($request->string('signature'));
+
+        $this->db->transaction(function (Database $db) use ($tech, $job, $jobId, $bookingId, $alreadyPaid, $method, $amount, $due, $reason, $signature): void {
+            if ($signature !== null) {
+                $db->insert('booking_photos', [
+                    'booking_id' => $bookingId, 'job_id' => $jobId, 'kind' => 'intake',
+                    'file_path' => $signature, 'uploaded_by' => $this->session->userId(),
+                ]);
+            }
+
+            if (!$alreadyPaid && $amount > 0) {
+                // QR code et cash : l'argent est reçu devant le technicien.
+                // Virement et facture : en attente, à pointer par la comptabilité.
+                $paidNow = in_array($method, ['qr', 'cash'], true);
+                $db->insert('payments', [
+                    'booking_id' => $bookingId,
+                    'gateway' => 'null',
+                    'method' => $method,
+                    'amount_cents' => $amount,
+                    'status' => $paidNow ? 'paid' : 'pending',
+                    'paid_at' => $paidNow ? Clock::nowUtc()->format('Y-m-d H:i:s') : null,
+                    'collected_by' => $this->session->userId(),
+                ]);
+                $db->run('UPDATE bookings SET payment_status = :p WHERE id = :id', ['p' => $paidNow ? 'paid' : 'pending', 'id' => $bookingId]);
+            }
+
+            if ($amount !== $due) {
+                $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ') . ' €';
+                $db->insert('customer_notes', [
+                    'customer_id' => (int) $job['customer_id'],
+                    'author_id' => $this->session->userId(),
+                    'body' => sprintf('%s : montant modifié sur place, %s au lieu de %s.%s', $job['reference'], $eur($amount), $eur($due), $reason !== '' ? ' Motif : ' . $reason : ''),
+                ]);
+            }
+
+            if ($this->time->lastType($jobId) === 'start') {
+                $this->time->punch((int) $tech['id'], $jobId, 'stop', null, null);
+            }
+
+            $db->run("UPDATE jobs SET status = 'completed' WHERE id = :id", ['id' => $jobId]);
+            $db->insert('booking_status_history', [
+                'booking_id' => $bookingId, 'job_id' => $jobId,
+                'old_status' => $job['status'], 'new_status' => 'completed',
+                'changed_by' => $this->session->userId(), 'note' => 'Clôture terrain',
+            ]);
+        });
+
+        $this->notifications->trigger('job_completed', $bookingId);
+        $this->bookings->syncStatusFromJobs($bookingId, $this->session->userId());
+
+        $this->session->flash('tech_ok', 'Prestation de ' . trim($job['first_name'] . ' ' . $job['last_name']) . ' terminée.');
+
+        return Response::redirect('/tech');
     }
 
     /**
@@ -160,6 +303,15 @@ final class TechController
             return Response::redirect('/tech/job/' . (int) $job['id']);
         }
 
+        // Le pointage suit le statut : arrivée = début, fin = arrêt. Le
+        // technicien n'a plus de bouton de pointage séparé à penser.
+        $last = $this->time->lastType((int) $job['id']);
+        if ($status === 'in_progress' && $last !== 'start') {
+            $this->time->punch((int) $tech['id'], (int) $job['id'], 'start', null, null);
+        } elseif (in_array($status, ['completed', 'no_show'], true) && $last === 'start') {
+            $this->time->punch((int) $tech['id'], (int) $job['id'], 'stop', null, null);
+        }
+
         $this->db->transaction(function (Database $db) use ($job, $status): void {
             $db->run('UPDATE jobs SET status = :s WHERE id = :id', ['s' => $status, 'id' => (int) $job['id']]);
             $db->insert('booking_status_history', [
@@ -181,7 +333,13 @@ final class TechController
         // devient « terminée » et devient facturable.
         $this->bookings->syncStatusFromJobs((int) $job['booking_id'], $this->session->userId());
 
-        return Response::redirect('/tech/job/' . (int) $job['id']);
+        if ($status === 'no_show') {
+            $this->session->flash('tech_ok', 'Client absent noté. Le bureau est prévenu.');
+
+            return Response::redirect('/tech');
+        }
+
+        return Response::redirect($request->string('back') === 'day' && $status === 'en_route' ? '/tech' : '/tech/job/' . (int) $job['id']);
     }
 
     /**
@@ -219,28 +377,39 @@ final class TechController
     {
         $tech = $this->technician();
         $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
-        $dataUrl = $request->string('signature');
-
-        if (str_starts_with($dataUrl, 'data:image/png;base64,')) {
-            $binary = base64_decode(substr($dataUrl, strlen('data:image/png;base64,')), true);
-            if ($binary !== false && strlen($binary) < 500_000) {
-                $dir = dirname(__DIR__, 2) . '/storage/uploads/signatures/' . date('Y/m');
-                if (!is_dir($dir)) {
-                    @mkdir($dir, 0775, true);
-                }
-                $rel = 'signatures/' . date('Y/m') . '/' . bin2hex(random_bytes(12)) . '.png';
-                @file_put_contents(dirname(__DIR__, 2) . '/storage/uploads/' . $rel, $binary);
-                $this->db->insert('booking_photos', [
-                    'booking_id' => (int) $job['booking_id'],
-                    'job_id' => (int) $job['id'],
-                    'kind' => 'intake', // réutilise l'enum ; distingué par le chemin
-                    'file_path' => $rel,
-                    'uploaded_by' => $this->session->userId(),
-                ]);
-            }
+        $rel = $this->storeSignature($request->string('signature'));
+        if ($rel !== null) {
+            $this->db->insert('booking_photos', [
+                'booking_id' => (int) $job['booking_id'],
+                'job_id' => (int) $job['id'],
+                'kind' => 'intake', // réutilise l'enum ; distingué par le chemin
+                'file_path' => $rel,
+                'uploaded_by' => $this->session->userId(),
+            ]);
         }
 
         return Response::redirect('/tech/job/' . (int) $job['id']);
+    }
+
+    /**
+     * Enregistre une signature (data URL PNG) hors webroot ; chemin relatif ou null.
+     */
+    private function storeSignature(string $dataUrl): ?string
+    {
+        if (!str_starts_with($dataUrl, 'data:image/png;base64,')) {
+            return null;
+        }
+        $binary = base64_decode(substr($dataUrl, strlen('data:image/png;base64,')), true);
+        if ($binary === false || strlen($binary) >= 500_000 || !str_starts_with($binary, "\x89PNG")) {
+            return null;
+        }
+        $dir = dirname(__DIR__, 2) . '/storage/uploads/signatures/' . date('Y/m');
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        $rel = 'signatures/' . date('Y/m') . '/' . bin2hex(random_bytes(12)) . '.png';
+
+        return @file_put_contents(dirname(__DIR__, 2) . '/storage/uploads/' . $rel, $binary) !== false ? $rel : null;
     }
 
     /**
@@ -250,7 +419,7 @@ final class TechController
     {
         $tech = $this->technician();
         $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
-        $method = in_array($request->string('method'), ['cash', 'bancontact', 'transfer'], true) ? $request->string('method') : 'cash';
+        $method = in_array($request->string('method'), ['cash', 'bancontact', 'transfer', 'qr'], true) ? $request->string('method') : 'cash';
 
         $booking = $this->db->selectOne('SELECT total_cents FROM bookings WHERE id = :id', ['id' => (int) $job['booking_id']]);
 
@@ -268,6 +437,41 @@ final class TechController
         });
 
         return Response::redirect('/tech/job/' . (int) $job['id']);
+    }
+
+    /**
+     * Lignes de prestation d'un rendez-vous.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function items(int $jobId): array
+    {
+        return $this->db->select(
+            'SELECT label_snapshot, quantity, line_total_cents FROM booking_items WHERE job_id = :j ORDER BY id',
+            ['j' => $jobId],
+        );
+    }
+
+    /**
+     * Heure d'arrivée (dernier pointage « start » encore ouvert), ou null.
+     */
+    private function startedAt(int $jobId): ?\DateTimeImmutable
+    {
+        $row = $this->db->selectOne("SELECT entry_type, occurred_at FROM time_entries WHERE job_id = :j ORDER BY id DESC LIMIT 1", ['j' => $jobId]);
+        if ($row === null || $row['entry_type'] !== 'start') {
+            $first = $this->db->scalar("SELECT MIN(occurred_at) FROM time_entries WHERE job_id = :j AND entry_type = 'start'", ['j' => $jobId]);
+
+            return $first !== null ? new \DateTimeImmutable((string) $first, new \DateTimeZone('UTC')) : null;
+        }
+
+        return new \DateTimeImmutable((string) $row['occurred_at'], new \DateTimeZone('UTC'));
+    }
+
+    private function setting(string $key): ?string
+    {
+        $v = $this->db->scalar('SELECT value FROM settings WHERE `key` = :k', ['k' => $key]);
+
+        return $v !== null ? (string) $v : null;
     }
 
     /**
@@ -296,6 +500,7 @@ final class TechController
     {
         $job = $this->db->selectOne(
             'SELECT j.*, b.reference, b.booking_mode, b.id AS booking_id, b.total_cents, b.payment_status,
+                    b.customer_id, b.notes AS booking_notes,
                     c.first_name, c.last_name, c.phone, c.email,
                     a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes
              FROM jobs j
@@ -333,6 +538,9 @@ final class TechController
             'lat' => $j['lat'] ?? null,
             'lng' => $j['lng'] ?? null,
             'start_local' => $start !== null ? Clock::format($start, 'H:i') : null,
+            'end_local' => !empty($j['scheduled_end']) ? Clock::format(new \DateTimeImmutable((string) $j['scheduled_end'], new \DateTimeZone('UTC')), 'H:i') : null,
+            'city' => $j['city'] ?? null,
+            'notes' => trim(implode(' · ', array_filter([(string) ($j['access_notes'] ?? ''), (string) ($j['booking_notes'] ?? '')], static fn (string $s): bool => trim($s) !== ''))),
         ];
     }
 }

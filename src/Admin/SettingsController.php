@@ -43,7 +43,7 @@ final class SettingsController
      * type : text | url | email | int | money | percent | textarea | secret
      * `min`/`max` bornent les entiers ; `suffix` est l'unité affichée.
      *
-     * @var list<array{section:string, key:string, name:string, label:string, type:string, help?:string, min?:int, max?:int, suffix?:string}>
+     * @var list<array{section:string, key:string, name:string, label:string, type:string, help?:string, min?:int, max?:int, suffix?:string, default?:string}>
      */
     private const FIELDS = [
         // --- Société (figure sur les factures) ---
@@ -54,6 +54,10 @@ final class SettingsController
         ['section' => 'Société', 'key' => 'company.phone', 'name' => 'company_phone', 'label' => 'Téléphone public', 'type' => 'text',
             'help' => 'Affiché au client à la fin du tunnel et dans les e-mails.'],
         ['section' => 'Société', 'key' => 'company.email', 'name' => 'company_email', 'label' => 'E-mail public', 'type' => 'email'],
+        ['section' => 'Société', 'key' => 'company.iban', 'name' => 'company_iban', 'label' => 'IBAN du compte bancaire', 'type' => 'iban',
+            'help' => 'Sert au QR code de paiement montré par le technicien sur place (ex. BE68 5390 0754 7034).'],
+        ['section' => 'Société', 'key' => 'company.bic', 'name' => 'company_bic', 'label' => 'BIC', 'type' => 'text',
+            'help' => 'Facultatif pour un compte belge. Ex. GKCCBEBB.'],
 
         // --- Liens montrés au client ---
         ['section' => 'Liens publics', 'key' => 'company.terms_url', 'name' => 'company_terms_url', 'label' => 'Conditions générales', 'type' => 'url',
@@ -81,7 +85,7 @@ final class SettingsController
         ['section' => 'Tarification', 'key' => 'discount.multi_item_min_items', 'name' => 'discount_multi_item_min_items', 'label' => 'À partir de', 'type' => 'int', 'min' => 2, 'max' => 20, 'suffix' => 'prestations'],
 
         // --- Réservation ---
-        ['section' => 'Réservation', 'key' => 'booking.self_service_deadline_hours', 'name' => 'booking_self_service_deadline_hours', 'label' => 'Modification / annulation par le client', 'type' => 'int', 'min' => 1, 'max' => 720, 'suffix' => 'heures avant le RDV',
+        ['section' => 'Réservation', 'key' => 'booking.self_service_deadline_hours', 'name' => 'booking_self_service_deadline_hours', 'label' => 'Modification / annulation par le client', 'type' => 'int', 'min' => 1, 'max' => 720, 'default' => '48', 'suffix' => 'heures avant le RDV',
             'help' => 'Passé ce délai, le client doit appeler.'],
         ['section' => 'Réservation', 'key' => 'booking.hold_minutes', 'name' => 'booking_hold_minutes', 'label' => 'Blocage d\'un créneau pendant la réservation', 'type' => 'int', 'min' => 1, 'max' => 120, 'suffix' => 'minutes',
             'help' => 'Durée pendant laquelle un créneau en cours de réservation reste réservé au client.'],
@@ -121,7 +125,8 @@ final class SettingsController
         // Regroupe pour la vue en conservant l'ordre de déclaration.
         $sections = [];
         foreach (self::FIELDS as $f) {
-            $f['value'] = $this->toDisplay($f, $values[$f['key']] ?? '');
+            // Valeur par défaut du code quand le réglage n'a jamais été saisi.
+            $f['value'] = $this->toDisplay($f, $values[$f['key']] ?? ($f['default'] ?? ''));
             $f['is_set'] = ($values[$f['key']] ?? '') !== '';
             $sections[$f['section']][] = $f;
         }
@@ -149,6 +154,11 @@ final class SettingsController
             // Un secret laissé vide n'efface pas la clé en place : sinon, tout
             // enregistrement de la page ferait perdre la clé API.
             if ($f['type'] === 'secret' && $raw === '') {
+                continue;
+            }
+            // Un nombre laissé vide garde la valeur en place (ou celle du code)
+            // au lieu de bloquer tout l'enregistrement de la page.
+            if ($raw === '' && in_array($f['type'], ['int', 'money', 'percent'], true)) {
                 continue;
             }
 
@@ -261,6 +271,16 @@ final class SettingsController
 
                 return $raw;
 
+            case 'iban':
+                $iban = strtoupper((string) preg_replace('/\s+/', '', $raw));
+                if ($iban !== '' && !self::validIban($iban)) {
+                    $errors[] = "« {$f['label']} » n'est pas un IBAN valide.";
+
+                    return null;
+                }
+
+                return $iban;
+
             case 'email':
                 if ($raw !== '' && !filter_var($raw, FILTER_VALIDATE_EMAIL)) {
                     $errors[] = "« {$f['label']} » n'est pas une adresse e-mail valide.";
@@ -273,6 +293,27 @@ final class SettingsController
             default:
                 return $raw;
         }
+    }
+
+    /**
+     * Contrôle modulo 97 de l'IBAN (ISO 13616).
+     */
+    private static function validIban(string $iban): bool
+    {
+        if (!preg_match('/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/', $iban)) {
+            return false;
+        }
+        $moved = substr($iban, 4) . substr($iban, 0, 4);
+        $digits = '';
+        foreach (str_split($moved) as $ch) {
+            $digits .= ctype_alpha($ch) ? (string) (ord($ch) - 55) : $ch;
+        }
+        $rest = 0;
+        foreach (str_split($digits, 7) as $chunk) {
+            $rest = (int) (($rest . $chunk)) % 97;
+        }
+
+        return $rest === 1;
     }
 
     private function set(string $key, string $value): void
