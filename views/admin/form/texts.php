@@ -12,28 +12,38 @@ $texts = $data['texts'];
 // Libellé humain + type de champ (text|textarea) pour chaque clé — texte
 // long (aide/réassurance/messages) en textarea, le reste en input court.
 $stepLabels = [
-    'where' => '1. Où',
-    'what' => '2. Quoi',
-    'details' => '3. Détails',
-    'cart' => '4. Panier',
-    'intake' => '5. Questions',
-    'contact' => '6. Coordonnées',
-    'slot' => '7. Rendez-vous',
-    'recap' => '8. Récapitulatif',
-    'done' => '9. Confirmation',
+    'where' => '1. Lieu',
+    'what' => '2. Prestation',
+    'details' => '3. Configuration',
+    'cart' => 'Panier (tiroir)',
+    'slot' => '4. Rendez-vous',
+    'contact' => '5. Coordonnées',
+    'intake' => '5. Coordonnées : questions sur la prestation',
+    'recap' => '6. Récapitulatif',
+    'done' => 'Confirmation',
     'shared' => 'Textes partagés',
 ];
 
 $fieldMeta = [
     'where' => [
         'title' => ['Titre principal', 'text'],
+        'subtitle' => ['Phrase sous le titre', 'text'],
+        'hero_badge' => ['Étiquette posée sur la photo', 'text'],
+        'hero_alt' => ['Description de la photo (lecteurs d\'écran)', 'text'],
         'onsite_title' => ['Titre du choix « domicile »', 'text'],
         'onsite_subtitle' => ['Sous-titre du choix « domicile »', 'text'],
         'workshop_title' => ['Titre du choix « atelier »', 'text'],
         'workshop_subtitle' => ['Sous-titre du choix « atelier »', 'text'],
         'postal_label' => ['Libellé du champ code postal', 'text'],
         'postal_placeholder' => ['Exemple affiché dans le champ code postal', 'text'],
-        'continue_button' => ['Texte du bouton Continuer', 'text'],
+        'continue_button' => ['Texte du bouton du bas', 'text'],
+        'choose_hint' => ['Aide au-dessus du bouton grisé (aucun lieu choisi)', 'text'],
+        'postal_hint' => ['Aide au-dessus du bouton grisé (code postal manquant)', 'text'],
+        'zone_ok' => ['Message quand le code postal est desservi', 'text'],
+        'out_of_zone_title' => ['Titre du message hors zone', 'text'],
+        'out_of_zone_workshop_button' => ['Bouton hors zone vers l\'atelier', 'text'],
+        'trust_price' => ['Engagement n° 1 (coche verte)', 'text'],
+        'trust_payment' => ['Engagement n° 2 (coche verte)', 'text'],
         'zone_reassurance' => ['Texte de réassurance sous le formulaire', 'textarea'],
         'postal_required_error' => ['Message si le code postal est vide', 'textarea'],
         'zone_check_error' => ['Message si la vérification de zone échoue', 'textarea'],
@@ -41,6 +51,9 @@ $fieldMeta = [
     'what' => [
         'title' => ['Titre principal', 'text'],
         'back_link' => ['Lien de retour vers les catégories', 'text'],
+        'edit_link' => ['Lien « Modifier » le lieu', 'text'],
+        'in_cart_label' => ['Mention sur une catégorie déjà dans le panier', 'text'],
+        'cart_button' => ['Bouton du bas quand le panier n\'est pas vide', 'text'],
     ],
     'details' => [
         'title' => ['Titre principal', 'text'],
@@ -48,6 +61,7 @@ $fieldMeta = [
         'extras_heading' => ['Titre de la section options', 'text'],
         'price_reassurance' => ['Texte de réassurance sur le prix', 'textarea'],
         'add_to_cart_button' => ['Texte du bouton Ajouter au panier', 'text'],
+        'footer_label' => ['Libellé du prix en bas (« Cette prestation »)', 'text'],
         'price_duration_label' => ['Texte avant la durée estimée (ex. « TVAC · durée estimée »)', 'text'],
         'unavailable_mode_error' => ['Message si la prestation est indisponible dans ce mode', 'textarea'],
         'add_to_cart_error' => ["Message si l'ajout au panier échoue", 'textarea'],
@@ -61,7 +75,8 @@ $fieldMeta = [
         'discount_label' => ['Libellé de la remise groupée', 'text'],
         'total_label' => ['Libellé du total', 'text'],
         'add_another_button' => ['Bouton Ajouter une autre prestation', 'text'],
-        'checkout_button' => ['Bouton Finaliser ma réservation', 'text'],
+        'checkout_button' => ['Bouton principal du panier', 'text'],
+        'footnote' => ['Phrase sous le total', 'text'],
     ],
     'intake' => [
         'title' => ['Titre principal', 'text'],
@@ -152,10 +167,25 @@ $fieldMeta = [
             laisser un champ vide revient au texte par défaut.
         </p>
 
-        <form method="post" action="/admin/formulaire/textes">
+        <form method="post" action="/admin/formulaire/textes" enctype="multipart/form-data">
             <?= $data['csrf'] ?>
 
-            <?php foreach ($fieldMeta as $step => $fields): ?>
+            <section class="kn-card" style="margin-top:16px;">
+                <h2>Photo du premier écran</h2>
+                <p class="kn-muted">Affichée en haut de l'étape « Lieu ». Format paysage conseillé (au moins 1200 × 600 pixels), JPEG, PNG ou WebP.</p>
+                <img src="<?= $e($data['hero_image']) ?>" alt="Photo actuelle du premier écran"
+                     style="display:block;width:100%;max-width:420px;aspect-ratio:3/1;object-fit:cover;border-radius:10px;margin:10px 0;">
+                <div class="kn-field">
+                    <label for="hero_image">Remplacer la photo</label>
+                    <input type="file" id="hero_image" name="hero_image" accept="image/jpeg,image/png,image/webp">
+                </div>
+                <?php if (!$data['hero_is_default']): ?>
+                    <label class="kn-check"><input type="checkbox" name="hero_reset" value="1"> Revenir à la photo d'origine</label>
+                <?php endif; ?>
+            </section>
+
+            <?php foreach (array_keys($stepLabels) as $step): ?>
+                <?php $fields = $fieldMeta[$step] ?? null; if ($fields === null) { continue; } ?>
                 <section class="kn-card" style="margin-top:16px;">
                     <details<?= $step === 'where' ? ' open' : '' ?>>
                         <summary><h2 style="display:inline;"><?= $e($stepLabels[$step] ?? $step) ?></h2></summary>

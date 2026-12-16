@@ -187,15 +187,15 @@
   shadow.appendChild(style);
   shadow.appendChild(root);
 
-  // Étapes nommées (barre de progression + dispatch de rendu).
+  // Étapes du parcours, une par écran. Le panier n'est pas une étape : c'est
+  // un tiroir qui s'ouvre par-dessus (bouton rose en haut, ou après un ajout).
+  // Les questions sur la prestation vivent sur l'écran des coordonnées.
   var STEPS = [
-    { key: "where", label: "Où" },
-    { key: "what", label: "Quoi" },
-    { key: "details", label: "Détails" },
-    { key: "cart", label: "Panier" },
-    { key: "intake", label: "Questions" },
-    { key: "contact", label: "Coordonnées" },
+    { key: "where", label: "Lieu" },
+    { key: "what", label: "Prestation" },
+    { key: "details", label: "Configuration" },
     { key: "slot", label: "Rendez-vous" },
+    { key: "contact", label: "Coordonnées" },
     { key: "recap", label: "Récapitulatif" },
     { key: "done", label: "Confirmé" },
   ];
@@ -206,21 +206,34 @@
   // les mêmes valeurs par défaut (src/Support/TunnelTexts.php).
   var TEXT_DEFAULTS = {
     where: {
-      title: "À domicile ou à l'atelier ?",
-      onsite_title: "Je veux qu'on vienne chez moi",
-      onsite_subtitle: "Un technicien vient chez vous. Déplacement offert.",
-      workshop_title: "Je viens à l'atelier",
-      workshop_subtitle: "À notre atelier de Visé. Moins cher pour les véhicules.",
+      title: "Bonjour ! Où pouvons-nous intervenir ?",
+      subtitle: "Deux minutes pour réserver. Nous nous occupons du reste.",
+      hero_badge: "✦ Entreprise familiale liégeoise",
+      hero_alt: "Un technicien Keepnew nettoie un canapé chez un client",
+      onsite_title: "Chez moi",
+      onsite_subtitle: "Nous venons à votre adresse. Déplacement offert.",
+      workshop_title: "À l'atelier de Visé",
+      workshop_subtitle: "Vous déposez le véhicule. Moins cher pour les voitures.",
       postal_label: "Votre code postal",
       postal_placeholder: "Ex. 4000",
-      continue_button: "Continuer",
+      continue_button: "Voir les prestations",
+      choose_hint: "Choisissez un lieu pour continuer",
+      postal_hint: "Indiquez votre code postal pour continuer",
+      zone_ok: "Nous intervenons chez vous, déplacement offert.",
+      out_of_zone_title: "Nous ne venons pas encore à cette adresse.",
+      out_of_zone_workshop_button: "Choisir l'atelier de Visé",
+      trust_price: "Prix ferme, connu avant de réserver",
+      trust_payment: "Vous payez seulement après l'intervention",
       zone_reassurance: "Déplacement offert dans toute notre zone d'intervention.",
       postal_required_error: "Indiquez d'abord votre code postal.",
       zone_check_error: "Impossible de vérifier votre zone pour le moment.",
     },
     what: {
       title: "Que souhaitez-vous nettoyer ?",
-      back_link: "← Revenir",
+      back_link: "← Toutes les catégories",
+      edit_link: "Modifier",
+      in_cart_label: "✓ dans le panier",
+      cart_button: "Voir mon panier",
     },
     details: {
       title: "Configurez votre prestation",
@@ -228,13 +241,19 @@
       extras_heading: "Options",
       price_reassurance: "Prix ferme. Aucun supplément le jour de l'intervention.",
       add_to_cart_button: "Ajouter au panier",
+      footer_label: "Cette prestation",
       price_duration_label: "TVAC · durée estimée",
       unavailable_mode_error: "Indisponible dans ce mode.",
       add_to_cart_error: "Impossible d'ajouter cette prestation au panier.",
       quote_reassurance: "Prix indicatif, confirmé dans votre devis gratuit et sans engagement.",
     },
     cart: {
-      title: "Votre sélection",
+      title: "Votre panier",
+      added_suffix: " ajouté",
+      close_label: "Fermer le panier",
+      open_label: "Ouvrir le panier",
+      footnote: "Déplacement offert · vous payez après l'intervention",
+      remove_label: "Retirer",
       empty_message: "Votre panier est vide. Ajoutez une prestation pour commencer.",
       empty_button: "Choisir une prestation",
       onsite_badge: "À domicile",
@@ -242,7 +261,7 @@
       discount_label: "Remise groupée",
       total_label: "Total TVAC",
       add_another_button: "Ajouter une autre prestation",
-      checkout_button: "Finaliser ma réservation",
+      checkout_button: "Choisir mon rendez-vous",
       checkout_quote_button: "Demander mon devis",
       quote_notice: "Votre sélection contient une prestation sur devis : nous confirmons le prix et la date avec vous, avant toute intervention.",
     },
@@ -266,13 +285,14 @@
       privacy_reassurance: "Vos données servent à organiser votre rendez-vous et à vous recontacter au sujet de nos services (désinscription en un clic). Si vous n'allez pas au bout, un e-mail vous permettra de reprendre votre réservation.",
       consent_label: "J'accepte les conditions générales et la politique de confidentialité.",
       consent_link_label: "Lire les conditions générales",
-      continue_button: "Choisir un créneau",
+      continue_button: "Continuer",
       required_error: "Merci d'indiquer au moins votre prénom et votre email.",
       consent_error: "Merci d'accepter les conditions pour continuer.",
       continue_quote_button: "Vérifier ma demande",
     },
     slot: {
-      title: "Choisissez votre créneau",
+      title: "Votre rendez-vous",
+      duration_prefix: "durée estimée ",
       empty_onsite: "Aucun créneau à domicile ce mois-ci.",
       empty_workshop: "Aucun créneau atelier ce mois-ci.",
       onsite_heading: "À domicile",
@@ -288,6 +308,7 @@
       kept_choice_prefix: "Créneau retenu : ",
       callback_hint: "Vous préférez qu'on vous rappelle ? Nous vous proposons une date par e-mail, sans engagement.",
       callback_button: "Être rappelé",
+      callback_chosen: "Nous vous proposerons une date par e-mail.",
       load_error: "Impossible de vérifier les disponibilités pour le moment.",
       retry_button: "Réessayer",
       morning_label: "Matin",
@@ -304,6 +325,7 @@
       promo_button: "Appliquer le code",
       cancellation_reassurance: "Annulation sans frais jusqu'à 24 h avant. Vous payez après l'intervention.",
       confirm_button: "Confirmer mon rendez-vous",
+      callback_button: "Envoyer ma demande",
       slot_taken_error: "Ce créneau vient d'être réservé. Merci d'en choisir un autre.",
       quote_title: "Votre demande de devis",
       quote_button: "Envoyer ma demande de devis",
@@ -342,6 +364,8 @@
       out_of_zone_fallback: "Contactez-nous depuis notre site.",
       step_prefix: "Étape",
       trust_rating: "4,9/5 · 162 avis Google",
+      back_label: "Étape précédente",
+      step_of: "sur",
       trust_travel: "Déplacement offert",
       trust_payment: "Paiement après la prestation",
       price_eyebrow: "Votre prix tout compris",
@@ -370,46 +394,87 @@
   }
 
   // Éléments persistants du « chrome » (montés une fois par mountShell()).
-  var scroller, progressFillEl, progressLabelEl, quoteBarSlot, stepObserver, trustEl;
+  var scroller, headEl, headBack, headCount, headLabel, headRating, headPill, headFill;
+  var footEl, footInner, drawerWrap, drawerEl;
 
-  // --- Montage du chrome (barre de progression + scroller + panier) ---------
-  function mountShell() {
-    var progress = el('<div class="kn-progress" role="navigation" aria-label="Étapes"></div>');
-    var progressInner = el('<div class="kn-progress-inner"></div>');
-    var track = el('<div class="kn-progress-track"></div>');
-    progressFillEl = el('<div class="kn-progress-fill"></div>');
-    track.appendChild(progressFillEl);
-    progressInner.appendChild(track);
-    progressLabelEl = el('<div class="kn-progress-label"></div>');
-    var meta = el('<div class="kn-progress-meta"></div>');
-    meta.appendChild(progressLabelEl);
-    // Les trois arguments que le site met en tête de chaque page : ils
-    // répondent aux objections au moment où elles se posent (combien
-    // d'avis ? le déplacement est-il facturé ? faut-il payer d'avance ?).
-    trustEl = el('<div class="kn-trust" aria-label="Nos engagements"></div>');
-    meta.appendChild(trustEl);
-    progressInner.appendChild(meta);
-    progress.appendChild(progressInner);
-    root.appendChild(progress);
-
-    scroller = el('<div class="kn-scroller"></div>');
-    root.appendChild(scroller);
-
-    quoteBarSlot = el('<div class="kn-quotebar-slot"></div>');
-    root.appendChild(quoteBarSlot);
-
-    setupStepObserver();
-    setupViewportGuard();
+  // Petites icônes (traits, couleur héritée). Jamais d'emoji : le rendu
+  // changeait d'un téléphone à l'autre.
+  var ICONS = {
+    back: '<path d="M15 18l-6-6 6-6"/>',
+    next: '<path d="M9 6l6 6-6 6"/>',
+    arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    bag: '<path d="M6 7h12l-1 13H7L6 7z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+    check: '<path d="M5 12l5 5 9-10"/>',
+    home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
+    workshop: '<path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8"/><path d="M7 17h10"/>',
+  };
+  function icon(name, size) {
+    var s = size || 20;
+    return '<svg class="kn-ico" width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + ICONS[name] + "</svg>";
   }
 
-  // Sous Safari iOS, la barre d'outils apparaît/disparaît dynamiquement au
-  // défilement sans que le viewport de layout (sur lequel se calent les
-  // éléments position:fixed) ne change — le viewport VISUEL, lui, change.
-  // Résultat : un bandeau fixé en bas peut se retrouver masqué sous la barre
-  // d'outils. window.visualViewport expose l'écart réel ; on l'utilise pour
-  // décaler la barre de progression et le bandeau panier au plus près du
-  // viewport réellement visible. Navigateurs sans visualViewport : pas de
-  // correction, comportement CSS de base inchangé.
+  // --- Montage du chrome : en-tête, écran, barre du bas, tiroir panier -------
+  function mountShell() {
+    headEl = el(
+      '<header class="kn-head"><div class="kn-head-inner">' +
+        '<button type="button" class="kn-head-back">' + icon("back") + "</button>" +
+        '<div class="kn-head-step"><span class="kn-head-count"></span><span class="kn-head-label"></span></div>' +
+        '<span class="kn-head-rating"></span>' +
+        '<button type="button" class="kn-cartpill">' + icon("bag") + '<span class="kn-cartpill-n"></span></button>' +
+        '</div><div class="kn-head-track"><div class="kn-head-fill"></div></div></header>'
+    );
+    headBack = headEl.querySelector(".kn-head-back");
+    headCount = headEl.querySelector(".kn-head-count");
+    headLabel = headEl.querySelector(".kn-head-label");
+    headRating = headEl.querySelector(".kn-head-rating");
+    headPill = headEl.querySelector(".kn-cartpill");
+    headFill = headEl.querySelector(".kn-head-fill");
+    headBack.addEventListener("click", function () {
+      // Dans une catégorie : on remonte d'abord à la liste des catégories.
+      var p = currentPanel();
+      if (state.step === "what" && state.categoryId && p && p.querySelector(".kn-back")) {
+        p.querySelector(".kn-back").click();
+        return;
+      }
+      var prev = previousStep(state.step);
+      if (prev) goto(prev);
+    });
+    headPill.addEventListener("click", function () {
+      openCart();
+    });
+    root.appendChild(headEl);
+
+    scroller = el('<main class="kn-scroller"></main>');
+    root.appendChild(scroller);
+
+    footEl = el('<div class="kn-foot" hidden><div class="kn-foot-inner"></div></div>');
+    footInner = footEl.firstChild;
+    root.appendChild(footEl);
+
+    drawerWrap = el(
+      '<div class="kn-drawer-wrap" hidden><div class="kn-drawer-backdrop"></div>' +
+        '<section class="kn-drawer" role="dialog" aria-modal="true" aria-labelledby="kn-drawer-title" tabindex="-1"></section></div>'
+    );
+    drawerEl = drawerWrap.querySelector(".kn-drawer");
+    drawerWrap.querySelector(".kn-drawer-backdrop").addEventListener("click", function () {
+      closeCart();
+    });
+    root.appendChild(drawerWrap);
+
+    setupViewportGuard();
+    if ("ResizeObserver" in window) {
+      new ResizeObserver(syncFootHeight).observe(footEl);
+    }
+    window.addEventListener("popstate", onPopState);
+  }
+
+  // Sous Safari iOS, la barre d'outils apparaît/disparaît au défilement sans
+  // que le viewport de layout (celui des éléments position:fixed) change. On
+  // décale l'en-tête et la barre du bas au plus près du viewport réellement
+  // visible (window.visualViewport).
   function setupViewportGuard() {
     if (!("visualViewport" in window)) return;
     var vv = window.visualViewport;
@@ -429,342 +494,391 @@
     apply();
   }
 
-  // Suit le panneau le plus visible pendant un défilement manuel : met à jour
-  // l'étape courante + la barre de progression sans jamais toucher au DOM des
-  // panneaux (défilement passif = non destructif, contrairement à goto()).
-  function setupStepObserver() {
-    if (!("IntersectionObserver" in window)) return;
-    var saveTimer = null;
-    stepObserver = new IntersectionObserver(
-      function (entries) {
-        var best = null;
-        entries.forEach(function (entry) {
-          if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
-            best = entry;
-          }
-        });
-        if (best && best.target.dataset.step) {
-          state.step = best.target.dataset.step;
-          updateProgressBar(state.step);
-          updateQuoteBar();
-          // Persistance différée (pas à chaque callback pendant un flick rapide).
-          clearTimeout(saveTimer);
-          saveTimer = setTimeout(save, 400);
-        }
-      },
-      { root: null, threshold: [0.5] }
-    );
+  // La hauteur de la barre du bas varie (aide au-dessus du bouton, retour à
+  // la ligne) : le bas de l'écran garde toujours assez de place pour qu'elle
+  // ne cache jamais le dernier champ.
+  function syncFootHeight() {
+    var h = footEl.hidden ? 0 : footEl.offsetHeight;
+    root.style.setProperty("--kn-foot-h", h + "px");
   }
 
-  function stepIndex(key) {
-    return STEPS.findIndex(function (s) {
-      return s.key === key;
-    });
-  }
-
-  // Étapes réellement parcourues : « Confirmé » est un aboutissement, pas une
-  // étape de travail, et « Questions » disparaît quand le formulaire publié
-  // n'a aucun champ. Le dénominateur était figé à 9 : le client lisait « 9
-  // étapes » pour un parcours qui en compte souvent 7.
+  // Étapes réellement parcourues, pour « Étape N sur M ». La configuration
+  // compte même quand une prestation n'a rien à configurer ; une demande de
+  // devis n'a pas de créneau (l'équipe fixe la date avec le client).
   function pathSteps() {
     return STEPS.filter(function (s) {
       if (s.key === "done") return false;
-      if (s.key === "intake" && state._form && state._form.fields && state._form.fields.length === 0) return false;
-      // Une demande de devis n'a pas de créneau : le prix et la durée sont
-      // confirmés par l'équipe, qui fixe la date avec le client.
       if (s.key === "slot" && isQuoteCart()) return false;
       return true;
     });
   }
 
-  function updateProgressBar(step) {
-    if (trustEl && !trustEl.firstChild) {
-      trustEl.innerHTML =
-        '<span class="kn-trust-star" aria-hidden="true">★</span> <strong>' + esc(t("shared.trust_rating")) + "</strong>" +
-        '<span class="kn-trust-sep kn-trust-more" aria-hidden="true">·</span><span class="kn-trust-more">' + esc(t("shared.trust_travel")) + "</span>" +
-        '<span class="kn-trust-sep kn-trust-more" aria-hidden="true">·</span><span class="kn-trust-more">' + esc(t("shared.trust_payment")) + "</span>";
+  // Étape précédente pour le bouton retour : la configuration n'a de sens
+  // que pendant qu'une prestation est en cours de choix.
+  function previousStep(step) {
+    var path = pathSteps().map(function (s) { return s.key; });
+    var i = path.indexOf(step);
+    for (var j = i - 1; j >= 0; j--) {
+      if (path[j] === "details" && !state.serviceId) continue;
+      return path[j];
     }
+    return null;
+  }
+
+  function cartCount() {
+    return state.cart && state.cart.item_count ? state.cart.item_count : 0;
+  }
+
+  function updateHeader(step) {
     var path = pathSteps();
-    var idx = path.findIndex(function (s) {
-      return s.key === step;
+    var idx = path.findIndex(function (s) { return s.key === step; });
+    var done = step === "done";
+    headBack.hidden = done || !previousStep(step);
+    headBack.setAttribute("aria-label", t("shared.back_label"));
+    if (done) {
+      headCount.textContent = "";
+      headLabel.textContent = state.booking && state.booking.is_quote ? t("done.quote_title").replace(/\s*!$/, "") : STEPS[STEPS.length - 1].label;
+      headFill.style.width = "100%";
+    } else {
+      var i = idx < 0 ? 0 : idx;
+      headCount.textContent = t("shared.step_prefix") + " " + (i + 1) + " " + t("shared.step_of") + " " + path.length;
+      headLabel.textContent = path[i].label;
+      // Un peu de barre dès la première étape : une barre vide se lit comme
+      // « rien n'a commencé », pas comme « c'est parti ».
+      headFill.style.width = Math.max(6, Math.round((i / path.length) * 100)) + "%";
+    }
+    var n = cartCount();
+    headPill.hidden = done || n === 0;
+    headPill.querySelector(".kn-cartpill-n").textContent = String(n);
+    headPill.setAttribute("aria-label", t("cart.open_label") + " : " + n + " prestation" + (n > 1 ? "s" : ""));
+    headRating.hidden = !headPill.hidden || done;
+    headRating.textContent = "★ " + t("shared.trust_rating");
+  }
+
+  // --- Barre du bas : le prix à gauche, l'unique action principale à droite.
+  // `panel` : l'écran qui la demande. Un écran qui n'est plus affiché (réponse
+  // réseau arrivée après un changement d'étape) n'y touche plus.
+  function setFooter(panel, opts) {
+    var dummy = { button: null, setAmount: function () {}, setDisabled: function () {}, setHint: function () {}, setLabel: function () {} };
+    if (panel && !panel.isConnected) return dummy;
+    footInner.innerHTML = "";
+    if (!opts) {
+      footEl.hidden = true;
+      syncFootHeight();
+      return dummy;
+    }
+    var hint = el('<p class="kn-foot-hint" hidden></p>');
+    footInner.appendChild(hint);
+    var price = null;
+    if (opts.amount !== undefined) {
+      price = el('<div class="kn-foot-price"><span class="kn-foot-label"></span><strong class="kn-foot-amount" aria-live="polite"></strong></div>');
+      price.firstChild.textContent = opts.label || t("cart.total_label");
+      price.lastChild.textContent = opts.amount || "";
+      footInner.appendChild(price);
+    }
+    var btn = el('<button type="button" class="kn-btn kn-btn-primary kn-foot-btn"></button>');
+    function setLabel(text, ico) {
+      var i = ico === undefined ? opts.icon : ico;
+      btn.innerHTML = (i === "plus" ? icon("plus") : "") + "<span>" + esc(text) + "</span>" + (i === "plus" || i === "none" ? "" : icon("arrow"));
+    }
+    setLabel(opts.button);
+    btn.addEventListener("click", function () {
+      if (!btn.disabled && opts.onClick) opts.onClick();
     });
-
-    // Sur l'écran de confirmation, le parcours est terminé : barre pleine.
-    if (step === "done") {
-      progressFillEl.style.width = "100%";
-      // Un devis n'est pas « confirmé » : il est envoyé.
-      progressLabelEl.textContent = state.booking && state.booking.is_quote ? t("done.quote_title").replace(/\s*!$/, "") : STEPS[STEPS.length - 1].label;
-      return;
-    }
-
-    var safeIdx = idx < 0 ? 0 : idx;
-    progressFillEl.style.width = Math.round(((safeIdx + 1) / path.length) * 100) + "%";
-    progressLabelEl.textContent = "Étape " + (safeIdx + 1) + "/" + path.length + " · " + path[safeIdx].label;
+    footInner.appendChild(btn);
+    footEl.hidden = false;
+    var api = {
+      button: btn,
+      setAmount: function (text, label) {
+        if (!price) return;
+        price.lastChild.textContent = text;
+        if (label) price.firstChild.textContent = label;
+      },
+      setDisabled: function (off) {
+        btn.disabled = !!off;
+      },
+      setHint: function (text) {
+        hint.textContent = text || "";
+        hint.hidden = !text;
+        syncFootHeight();
+      },
+      setLabel: setLabel,
+    };
+    api.setDisabled(opts.disabled);
+    api.setHint(opts.hint);
+    syncFootHeight();
+    return api;
   }
 
-  // Masqué à partir de l'étape Panier (incluse) : une fois le devis établi,
-  // le prospect entre dans le tunnel de finalisation et ne doit plus être
-  // distrait par le bouton flottant (qui fait par ailleurs doublon avec le
-  // ticket affiché en pleine page dès l'étape Panier elle-même).
-  function updateQuoteBar() {
-    quoteBarSlot.innerHTML = "";
-    var show = !!(state.cart && state.cart.item_count > 0 && stepIndex(state.step) >= 0 && stepIndex(state.step) < stepIndex("cart"));
-    root.classList.toggle("has-quotebar", show);
-    if (show) {
-      quoteBarSlot.appendChild(quoteBar());
-    }
+  // Total du panier, tel que le client le paiera.
+  function cartTotalLabel() {
+    var p = state.cart && state.cart.pricing;
+    if (!p) return "";
+    return isQuoteCart() && !p.total_tvac_cents ? t("shared.on_quote") : p.total_tvac_formatted;
   }
 
-  // Dispatch d'étape : construit le contenu d'un step dans le panneau fourni.
+  // Dispatch d'étape : construit le contenu d'un écran dans le panneau fourni.
   function renderStepInto(panel, step) {
+    if (!panel.isConnected) return; // réponse tardive pour un écran quitté
     if (step === "where") renderWhere(panel);
     else if (step === "what") renderWhat(panel);
     else if (step === "details") renderDetails(panel);
-    else if (step === "cart") renderCart(panel);
-    else if (step === "intake") renderIntake(panel);
-    else if (step === "contact") renderContact(panel);
     else if (step === "slot") renderSlot(panel);
+    else if (step === "contact") renderContact(panel);
     else if (step === "recap") renderRecap(panel);
     else if (step === "done") renderDone(panel);
   }
 
-  function createPanel(step) {
+  function currentPanel() {
+    return scroller.firstElementChild;
+  }
+  // Conservé pour les appels existants : il n'y a plus qu'un écran à la fois.
+  function findPanel(step) {
+    var p = currentPanel();
+    return p && p.dataset.step === step ? p : null;
+  }
+
+  // --- Navigation : un écran à la fois ----------------------------------------
+  // Avant : chaque étape s'empilait sous la précédente, la page dépassait
+  // 2 400 px au panier et le défilement sautait d'un panneau à l'autre.
+  function goto(step, opts) {
+    opts = opts || {};
+    closeCart({ keepHistory: true });
+    var stale = shadow.querySelector(".kn-flash");
+    if (stale) stale.remove();
+    state.step = step;
+    save();
+    clear(scroller);
+    setFooter(null, null);
     var panel = el('<section class="kn-step-panel" data-step="' + step + '" tabindex="-1"></section>');
     scroller.appendChild(panel);
-    if (stepObserver) stepObserver.observe(panel);
-    return panel;
-  }
-
-  function findPanel(step) {
-    return (
-      Array.prototype.filter.call(scroller.children, function (p) {
-        return p.dataset.step === step;
-      })[0] || null
-    );
-  }
-
-  function scrollToPanel(panel) {
-    panel.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" });
-  }
-
-  // Rend le focus clavier au panneau une fois le défilement stabilisé
-  // (uniquement après une navigation programmatique via goto(), jamais après
-  // un défilement manuel — on ne vole pas le focus pendant une consultation).
-  function focusPanelWhenSettled(panel) {
-    var done = false;
-    function doFocus() {
-      if (done) return;
-      done = true;
+    renderStepInto(panel, step);
+    updateHeader(step);
+    if (!opts.noHistory) pushHistory(step);
+    if (!opts.initial) {
+      scrollToWidgetTop();
       panel.focus({ preventScroll: true });
     }
-    if ("onscrollend" in window) {
-      window.addEventListener("scrollend", doFocus, { once: true });
-    }
-    setTimeout(doFocus, 500);
+  }
+  function scrollToWidgetTop() {
+    var top = mount.getBoundingClientRect().top + window.pageYOffset;
+    window.scrollTo(0, Math.max(0, top));
   }
 
-  // Retire du DOM tous les panneaux postérieurs à `step` (navigation arrière
-  // délibérée). Les étapes asynchrones (cart/slot/recap) refont déjà un appel
-  // API à chaque exécution : rien à mettre en cache, la troncature est gratuite.
-  function truncateAfter(step) {
-    var idx = STEPS.findIndex(function (s) {
-      return s.key === step;
-    });
-    Array.prototype.slice.call(scroller.children).forEach(function (panel) {
-      var pIdx = STEPS.findIndex(function (s) {
-        return s.key === panel.dataset.step;
-      });
-      if (pIdx > idx) {
-        if (stepObserver) stepObserver.unobserve(panel);
-        panel.remove();
+  // Le bouton « retour » du téléphone ramène à l'écran précédent du
+  // formulaire au lieu de quitter la page.
+  function pushHistory(step) {
+    try {
+      var st = Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null });
+      history.pushState(st, "");
+    } catch (e) {}
+  }
+  function replaceHistory(step) {
+    try {
+      history.replaceState(Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null }), "");
+    } catch (e) {}
+  }
+  function onPopState(e) {
+    var step = e.state && e.state.knStep;
+    if (drawerOpen) closeCart({ keepHistory: true });
+    if (!step || state.step === "done") return;
+    if (step === state.step) {
+      // Même écran, autre catégorie (liste des catégories ↔ prestations).
+      var cat = (e.state && e.state.knCat) || null;
+      if (step === "what" && cat !== (state.categoryId || null)) {
+        state.categoryId = cat;
+        save();
+        var p = currentPanel();
+        if (p) renderStepInto(clear(p), "what");
       }
-    });
-  }
-
-  // --- Navigation entre étapes -------------------------------------------
-  // Seul point d'appel externe (~10 endroits, signature inchangée). Tout
-  // appel à goto() est un clic délibéré (le défilement passif à la souris/au
-  // doigt ne passe jamais par ici) : il peut donc trancher sans ambiguïté
-  // entre 3 cas selon la position du panneau ciblé par rapport au plus avancé.
-  function goto(step) {
-    var existing = findPanel(step);
-
-    if (!existing) {
-      // Cas A — étape jamais atteinte : nouveau panneau, on avance.
-      var panel = createPanel(step);
-      renderStepInto(panel, step);
-      state.step = step;
-      save();
-      scrollToPanel(panel);
-      focusPanelWhenSettled(panel);
-    } else {
-      // Cas B — panneau déjà créé : soit auto-rafraîchissement sur place
-      // (ex. suppression d'une ligne panier), soit l'utilisateur a défilé en
-      // arrière puis fait un nouveau choix dans un panneau antérieur (ex.
-      // reprendre une autre prestation depuis "what"). Toujours re-rendu :
-      // un panneau peut dépendre d'un state.* modifié depuis sa création (le
-      // mode choisi à "where" change ce que "what" doit proposer).
-      // truncateAfter() est un no-op naturel si `step` est déjà le panneau
-      // le plus avancé.
-      truncateAfter(step);
-      renderStepInto(clear(existing), step);
-      state.step = step;
-      save();
-      scrollToPanel(existing);
-      focusPanelWhenSettled(existing);
+      return;
     }
-    updateProgressBar(state.step);
-    updateQuoteBar();
+    goto(usableStep(step), { noHistory: true });
   }
 
-  // Reconstruit l'historique des panneaux au chargement (reprise localStorage) :
-  // rejoue chaque étape de "where" jusqu'à l'étape sauvegardée, pour que le
-  // défilement arrière fonctionne aussi après un rechargement de page.
-  function replaySession(opts) {
-    var targetIdx = STEPS.findIndex(function (s) {
-      return s.key === state.step;
-    });
-    if (targetIdx < 0) targetIdx = 0;
-    var lastPanel = null;
-    for (var i = 0; i <= targetIdx; i++) {
-      var panel = createPanel(STEPS[i].key);
-      renderStepInto(panel, STEPS[i].key);
-      lastPanel = panel;
+  // Ramène une étape mémorisée (ou venue de l'historique) à un écran qui a
+  // de quoi s'afficher. Les anciennes versions avaient « cart » et « intake ».
+  function usableStep(step) {
+    if (step === "cart") {
+      state._openCart = true;
+      return "what";
     }
-    updateProgressBar(state.step);
-    updateQuoteBar();
-    if (lastPanel) keepInView(lastPanel, opts && opts.settle);
+    if (step === "intake") step = "contact";
+    if (STEPS.findIndex(function (s) { return s.key === step; }) < 0) return "where";
+    if (step === "details" && !state.serviceId) return "what";
+    if ((step === "slot" || step === "contact" || step === "recap") && cartCount() === 0) return state.mode ? "what" : "where";
+    if (step === "slot" && isQuoteCart()) return "contact";
+    if (step === "done" && !state.booking) return "where";
+    return step;
   }
 
-  // Amène le panneau en haut de l'écran. Avec « settle », on le réaligne
-  // encore pendant quelques secondes : les photos des étapes précédentes
-  // finissent de charger et poussent le panneau vers le bas (Safari iOS ne
-  // compense pas ce décalage). On arrête dès que la personne fait défiler.
-  function keepInView(panel, settle) {
-    function align() { panel.scrollIntoView({ behavior: "auto", block: "start" }); }
-    requestAnimationFrame(align);
-    if (!settle) return;
-    var stopped = false;
-    function stop() { stopped = true; }
-    ["wheel", "touchstart", "keydown", "mousedown"].forEach(function (ev) {
-      window.addEventListener(ev, stop, { once: true, passive: true });
-    });
-    [400, 1200, 2500].forEach(function (ms) {
-      setTimeout(function () { if (!stopped) align(); }, ms);
-    });
-    window.addEventListener("load", function () { if (!stopped) align(); }, { once: true });
-  }
-
-  // --- Étape 1 : OÙ (mode d'abord ; code postal seulement pour le domicile) --
+  // --- Étape 1 : LIEU (domicile + code postal, ou atelier) --------------------
   function renderWhere(body) {
-    body.appendChild(stepTitle(body, t("where.title")));
+    var heroUrl = catalog && catalog.hero_image ? apiBase.replace(/\/$/, "") + catalog.hero_image : apiBase.replace(/\/$/, "") + "/assets/formulaire-accueil.jpg";
+    body.appendChild(el(
+      '<div class="kn-hero"><img src="' + esc(heroUrl) + '" alt="' + esc(t("where.hero_alt")) + '">' +
+        (t("where.hero_badge") ? '<span class="kn-hero-badge">' + esc(t("where.hero_badge")) + "</span>" : "") + "</div>"
+    ));
+    var head = el('<div class="kn-title"><h1 class="kn-h"></h1><p class="kn-sub"></p></div>');
+    head.firstChild.textContent = t("where.title");
+    head.lastChild.textContent = t("where.subtitle");
+    body.appendChild(head);
 
-    var cards = el('<div class="kn-cards"></div>');
-    var onsiteCard = choiceCard("🏠", t("where.onsite_title"), t("where.onsite_subtitle"), function () {
-      // Retour visuel immédiat : state.mode n'est posé qu'au clic sur
-      // Continuer, mais la sélection doit déjà être visible pendant la
-      // saisie du code postal.
-      onsiteCard.classList.add("on");
-      workshopCard.classList.remove("on");
-      showPostal();
-    }, state.mode === "onsite");
-    var workshopCard = choiceCard("🔧", t("where.workshop_title"), t("where.workshop_subtitle"), function () {
-      onsiteCard.classList.remove("on");
-      workshopCard.classList.add("on");
-      pickMode("workshop");
-    }, state.mode === "workshop");
-    cards.appendChild(onsiteCard);
-    cards.appendChild(workshopCard);
-    body.appendChild(cards);
+    // Choix en cours (pas encore validé : state.mode n'est posé qu'au bouton).
+    var sel = state._whereSel || state.mode || null;
+    var zone = "unknown"; // unknown | checking | ok | out
 
-    // Le code postal ne concerne que le domicile (résolution de zone) : il
-    // n'est révélé qu'après le choix « chez moi », jamais pour l'atelier.
-    var postalWrap = el('<div class="kn-postal-wrap" hidden></div>');
-    var field = el(
-      '<div class="kn-field"><label for="kn-postal">' + esc(t("where.postal_label")) + "</label>" +
-        '<input id="kn-postal" inputmode="numeric" autocomplete="postal-code" maxlength="4" value="' +
-        esc(state.postal) +
-        '" placeholder="' + esc(t("where.postal_placeholder")) + '"></div>'
+    var group = el('<div class="kn-opts" role="radiogroup"></div>');
+    group.setAttribute("aria-label", t("where.title"));
+    var onsite = optionCard("onsite", "home", t("where.onsite_title"), t("where.onsite_subtitle"));
+    var workshop = optionCard("workshop", "workshop", t("where.workshop_title"), t("where.workshop_subtitle"));
+    group.appendChild(onsite);
+    group.appendChild(workshop);
+    body.appendChild(group);
+
+    // Code postal : dans la carte « Chez moi », seulement quand elle est choisie.
+    var postalBox = el(
+      '<div class="kn-postal" hidden><div class="kn-field"><label for="kn-postal">' + esc(t("where.postal_label")) + "</label>" +
+        '<input id="kn-postal" inputmode="numeric" autocomplete="postal-code" maxlength="4" placeholder="' + esc(t("where.postal_placeholder")) + '"></div>' +
+        '<div class="kn-postal-msg" role="status"></div></div>'
     );
-    postalWrap.appendChild(field);
-    var postalMsgWrap = el("<div></div>");
-    postalWrap.appendChild(postalMsgWrap);
-    var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("where.continue_button")) + "</button>");
-    cont.addEventListener("click", function () {
-      pickMode("onsite");
-    });
-    postalWrap.appendChild(cont);
-    body.appendChild(postalWrap);
+    onsite.appendChild(postalBox);
+    var input = postalBox.querySelector("input");
+    input.value = state.postal || "";
+    var msg = postalBox.querySelector(".kn-postal-msg");
 
-    var input = field.querySelector("input");
-    // Vérification de zone dès la saisie (débounced), pour un retour immédiat
-    // sans attendre le clic sur Continuer — pickMode() reste l'unique point de
-    // blocage autoritaire (voir plus bas), ceci n'est qu'un retour visuel.
-    var checkTimer = null;
-    input.addEventListener("input", function () {
-      state.postal = input.value.replace(/\D/g, "").slice(0, 4);
-      postalMsgWrap.innerHTML = "";
-      clearTimeout(checkTimer);
-      if (state.postal.length === 4) {
-        checkTimer = setTimeout(function () {
-          checkPostalZone(state.postal).then(function (ok) {
-            if (!ok && state.postal.length === 4) {
-              postalMsgWrap.innerHTML = "";
-              postalMsgWrap.appendChild(outOfZoneMessage());
-            }
-          });
-        }, 400);
+    var checks = el('<ul class="kn-checks"></ul>');
+    [t("where.trust_price"), t("where.trust_payment")].forEach(function (txt) {
+      if (txt) checks.appendChild(el("<li>" + icon("check", 16) + "<span>" + esc(txt) + "</span></li>"));
+    });
+    body.appendChild(checks);
+
+    var foot = setFooter(body, { button: t("where.continue_button"), onClick: proceed });
+
+    function optionCard(mode, ico, title, sub) {
+      var card = el(
+        '<div class="kn-opt kn-opt-lg">' +
+          '<div class="kn-opt-row" role="radio" tabindex="0" aria-checked="false"><span class="kn-radio" aria-hidden="true"></span>' +
+          '<span class="kn-opt-ico">' + icon(ico, 22) + "</span>" +
+          '<span class="kn-opt-txt"><span class="kn-opt-title">' + esc(title) + '</span><span class="kn-opt-sub">' + esc(sub) + "</span></span></div></div>"
+      );
+      function choose() {
+        if (sel === mode) return;
+        sel = mode;
+        state._whereSel = mode;
+        save();
+        sync();
+        if (mode === "onsite") input.focus();
       }
+      card.firstChild.addEventListener("click", choose);
+      card.firstChild.addEventListener("keydown", function (e) {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          choose();
+        }
+      });
+      card._knMode = mode;
+      return card;
+    }
+
+    function sync() {
+      [onsite, workshop].forEach(function (c) {
+        var on = c._knMode === sel;
+        c.classList.toggle("on", on);
+        c.firstChild.setAttribute("aria-checked", on ? "true" : "false");
+      });
+      postalBox.hidden = sel !== "onsite";
+      msg.innerHTML = "";
+      foot.setLabel(t("where.continue_button"));
+      if (!sel) {
+        foot.setDisabled(true);
+        foot.setHint(t("where.choose_hint"));
+        return;
+      }
+      if (sel === "workshop") {
+        foot.setDisabled(false);
+        foot.setHint("");
+        return;
+      }
+      if ((state.postal || "").length !== 4) {
+        foot.setDisabled(true);
+        foot.setHint(t("where.postal_hint"));
+        return;
+      }
+      if (zone === "ok") {
+        msg.appendChild(el('<p class="kn-ok-line">' + icon("check", 16) + "<span>" + esc(t("where.zone_ok")) + "</span></p>"));
+        foot.setDisabled(false);
+        foot.setHint("");
+      } else if (zone === "out") {
+        var box = el('<div class="kn-alert"><p class="kn-alert-title"></p></div>');
+        box.firstChild.textContent = t("where.out_of_zone_title");
+        box.appendChild(outOfZoneMessage(true));
+        msg.appendChild(box);
+        foot.setDisabled(false);
+        foot.setHint("");
+        foot.setLabel(t("where.out_of_zone_workshop_button"));
+      } else {
+        foot.setDisabled(true);
+        foot.setHint(zone === "checking" ? t("shared.loading") : t("where.postal_hint"));
+      }
+    }
+
+    var checkTimer = null;
+    var checkSeq = 0;
+    function check() {
+      clearTimeout(checkTimer);
+      if ((state.postal || "").length !== 4) {
+        zone = "unknown";
+        sync();
+        return;
+      }
+      zone = "checking";
+      sync();
+      var mine = ++checkSeq;
+      var postal = state.postal;
+      checkTimer = setTimeout(function () {
+        checkPostalZone(postal).then(function (ok) {
+          if (mine !== checkSeq || !body.isConnected) return;
+          zone = ok ? "ok" : "out";
+          sync();
+        });
+      }, 250);
+    }
+    input.addEventListener("input", function () {
+      var v = input.value.replace(/\D/g, "").slice(0, 4);
+      if (v !== input.value) input.value = v;
+      state.postal = v;
+      save();
+      check();
     });
     input.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") pickMode("onsite");
+      if (e.key === "Enter" && !foot.button.disabled) proceed();
     });
 
-    function showPostal() {
-      postalWrap.hidden = false;
-      input.focus();
-    }
-    if (state.mode === "onsite") showPostal();
-
-    body.appendChild(reassure(t("where.zone_reassurance")));
-
-    // Vérification autoritaire à la validation (toujours réévaluée, jamais de
-    // cache pouvant être obsolète) : bloque le passage à l'étape suivante tant
-    // que le code postal n'est pas couvert.
-    function pickMode(mode) {
-      if (mode === "onsite" && (!state.postal || state.postal.length < 4)) {
-        flash(t("where.postal_required_error"));
+    function proceed() {
+      if (sel === "workshop" || (sel === "onsite" && zone === "out")) {
+        state._whereSel = "workshop";
+        proceedMode("workshop");
         return;
       }
-      if (mode !== "onsite") {
-        proceedMode(mode);
-        return;
-      }
-      checkPostalZone(state.postal).then(function (ok) {
-        if (!ok) {
-          postalMsgWrap.innerHTML = "";
-          postalMsgWrap.appendChild(outOfZoneMessage());
-          return;
-        }
-        // Synchronise dès la validation de zone, avant même l'étape
-        // Coordonnées : state.postal reste l'unique source de vérité, une
-        // correction faite ici (même après un premier passage par
-        // Coordonnées avec un code invalide) ne doit jamais rester figée.
+      if (sel === "onsite" && zone === "ok") {
+        // Code postal validé : il sert de point de départ à l'adresse.
         state.address.postal_code = state.postal;
         proceedMode("onsite");
-      });
+      }
     }
+
+    sync();
+    if (sel === "onsite") check();
   }
   function proceedMode(mode) {
+    if (state.mode !== mode) state.categoryId = null;
     state.mode = mode;
     ensureCart().then(function () {
-      setTimeout(function () {
-        goto("what");
-      }, 300);
+      goto("what");
     });
   }
-  // Panne réseau : ne bloque pas abusivement une saisie potentiellement
-  // valide, cohérent avec le choix déjà fait ailleurs dans le tunnel.
+  // Panne réseau : ne bloque pas une saisie potentiellement valide.
   function checkPostalZone(postal) {
     return api("/zones/check?postal=" + encodeURIComponent(postal))
       .then(function (r) {
@@ -776,19 +890,12 @@
       });
   }
 
-  // Note sur les six appels `renderStepInto(clear(body), body.dataset.step)`
-  // ci-dessous : ils redessinaient `state.step`, l'étape COURANTE, dans un
-  // panneau qui n'est pas forcément le sien. À la reprise d'une session
-  // (replaySession reconstruit tous les panneaux d'un coup), le catalogue
-  // arrive après coup et le callback du panneau « Quoi » se déclenche alors
-  // que l'étape courante est déjà « Coordonnées » : le formulaire de
-  // coordonnées était rendu DANS le panneau « Quoi ». D'où, en remontant le
-  // tunnel, un second formulaire identique, des `id` en double — et un second
-  // champ-piège. Un panneau ne redessine que sa propre étape.
-
-  // --- Étape 2 : QUOI (catégorie → service) ---------------------------------
+  // --- Étape 2 : PRESTATION (catégorie → prestation) --------------------------
   function renderWhat(body) {
-    body.appendChild(stepTitle(body, t("what.title")));
+    body.appendChild(contextChips(true));
+    var h = el('<h1 class="kn-h"></h1>');
+    h.textContent = t("what.title");
+    body.appendChild(h);
     if (!catalog) {
       body.appendChild(loading());
       api("/catalog").then(function (d) {
@@ -797,78 +904,89 @@
       });
       return;
     }
-    var cards = el('<div class="kn-cards"></div>');
+
+    var list = el('<div class="kn-navlist"></div>');
     // Une catégorie qui ne contient qu'une prestation (Matelas, Canapés…) ne
-    // mérite pas un écran « choisissez la prestation » à une seule carte :
-    // c'est une étape qui ne pose aucune question. On reste alors sur la liste
-    // des catégories, carte choisie en surbrillance, et on passe aux détails.
+    // mérite pas un écran « choisissez la prestation » à une seule carte : on
+    // reste sur la liste des catégories et on passe aux détails.
     var single = state.categoryId ? soleService(findCategory(state.categoryId)) : null;
     if (!state.categoryId || single) {
       var dispo = catalog.categories.filter(function (cat) {
         return categoryHasCompatibleService(cat);
       });
 
-      // Une seule catégorie proposée : un écran entier pour une carte unique
-      // est une étape qui ne pose aucune question. On passe directement aux
-      // prestations, sans la faire cliquer. (Sauf si cette catégorie n'a
-      // elle-même qu'une prestation : on la choisit, une seule fois.)
+      // Une seule catégorie proposée : on passe directement aux prestations.
       if (dispo.length === 1 && !state.categoryId) {
         state.categoryId = dispo[0].id;
         var only = soleService(dispo[0]);
-        if (only) {
-          renderStepInto(clear(body), body.dataset.step);
-          if (!state.serviceId) chooseService(only);
-          return;
-        }
         renderStepInto(clear(body), body.dataset.step);
+        if (only && !state.serviceId) chooseService(only);
         return;
       }
 
       dispo.forEach(function (cat) {
-        cards.appendChild(
-          // L'icône vient de la fiche catégorie (/admin/catalogue) : le
-          // widget affichait le même 📦 pour toutes, ce qui ne distinguait
-          // rien, alors que le champ existait en base sans jamais être lu.
-          choiceCard(cat.icon || "📦", cat.name, cat.description || "", function () {
+        list.appendChild(
+          navCard(cat.name, cat.description || "", imgUrl(cat.image_path), categoryPriceLabel(cat), categoryInCart(cat), function () {
             state.categoryId = cat.id;
             leaveLaterSteps();
             var svc = soleService(cat);
-            // Descend d'un niveau si sous-catégories, sinon services.
-            renderStepInto(clear(body), body.dataset.step);
             if (svc) chooseService(svc);
-          }, single && cat.id === state.categoryId, imgUrl(cat.image_path), null, categoryPriceLabel(cat))
+            else {
+              pushHistory("what");
+              renderStepInto(clear(body), body.dataset.step);
+              scrollToWidgetTop();
+            }
+          })
         );
       });
     } else {
       var cat = findCategory(state.categoryId);
       servicesIn(cat).forEach(function (svc) {
-        cards.appendChild(
-          choiceCard("", svc.name, svc.short_description || "", function () {
+        list.appendChild(
+          navCard(svc.name, svc.short_description || "", imgUrl(svc.image_path), servicePriceLabel(svc), serviceInCart(svc.id), function () {
             chooseService(svc);
-          }, svc.id === state.serviceId, imgUrl(svc.image_path), svc.badge_label, servicePriceLabel(svc))
+          }, svc.badge_label)
         );
       });
+    }
+    body.appendChild(list);
+    if (state.categoryId && !single) {
       body.appendChild(backLink(function () {
+        // Entrée d'historique de la catégorie : le retour navigateur la consomme.
+        if (history.state && history.state.knStep === "what" && history.state.knCat === state.categoryId) {
+          history.back();
+          return;
+        }
         state.categoryId = null;
         leaveLaterSteps();
         renderStepInto(clear(body), body.dataset.step);
       }, t("what.back_link")));
     }
-    body.appendChild(cards);
+
+    // Panier déjà commencé : on peut le rouvrir et passer au rendez-vous.
+    if (cartCount() > 0) {
+      setFooter(body, { label: t("cart.total_label"), amount: cartTotalLabel(), button: t("what.cart_button"), onClick: function () { openCart(); } });
+    }
   }
-  // Changer de catégorie invalide les détails déjà affichés plus bas : sans
-  // ça, passer de Canapés à Véhicules laissait la configuration du canapé
-  // sous la liste des formules. Même effet que « Ajouter une autre
-  // prestation » (goto("what")) : le panier reste en mémoire, seul son
-  // panneau est retiré, et il revient à l'ajout suivant.
+  // Changer de catégorie abandonne la prestation en cours de configuration.
+  // Le panier, lui, reste intact.
   function leaveLaterSteps() {
-    truncateAfter("what");
     state.serviceId = null;
     state._serviceConfig = null;
-    state.step = "what";
     save();
-    updateProgressBar(state.step);
-    updateQuoteBar();
+  }
+  function serviceInCart(serviceId) {
+    return !!(state.cart && state.cart.items && state.cart.items.some(function (it) { return it.service_id === serviceId; }));
+  }
+  function categoryInCart(cat) {
+    var ids = [];
+    (function walk(c) {
+      ids.push(c.id);
+      (c.children || []).forEach(walk);
+    })(cat);
+    return catalog.services.some(function (s) {
+      return ids.indexOf(s.category_id) >= 0 && serviceInCart(s.id);
+    });
   }
   // Prestations compatibles avec le mode choisi, dans la catégorie et ses
   // sous-catégories directes.
@@ -894,31 +1012,22 @@
     api("/services/" + svc.id)
       .then(function (cfg) {
         state._serviceConfig = cfg;
-        setTimeout(function () {
-          if (cfg.variants.length === 0 && cfg.extras.length === 0) {
-            // Rien à configurer : on ajoute directement au panier,
-            // l'étape Détails n'apparaît jamais pour ce produit.
-            addToCart();
-          } else {
-            goto("details");
-          }
-        }, 300);
+        if (cfg.variants.length === 0 && cfg.extras.length === 0) {
+          // Rien à configurer : directement dans le panier.
+          addToCart();
+        } else {
+          goto("details");
+        }
       })
       .catch(function () {
-        // Filet de sécurité réseau : comportement normal,
-        // renderDetails() gère elle-même son propre chargement/erreur.
-        setTimeout(function () {
-          goto("details");
-        }, 300);
+        goto("details");
       });
   }
-  // Une prestation sans info de mode (API pas encore à jour) est considérée
-  // compatible par défaut, pour ne jamais masquer le catalogue par erreur.
+  // Une prestation sans info de mode est considérée compatible par défaut,
+  // pour ne jamais masquer le catalogue par erreur.
   function serviceSupportsMode(svc, mode) {
     return !svc.modes || svc.modes.length === 0 || svc.modes.indexOf(mode) >= 0;
   }
-  // Une catégorie n'est affichée que si elle (ou l'une de ses sous-catégories)
-  // contient au moins une prestation compatible avec le mode choisi.
   function categoryHasCompatibleService(cat) {
     var direct = catalog.services.some(function (s) {
       return s.category_id === cat.id && serviceSupportsMode(s, state.mode);
@@ -936,14 +1045,14 @@
     })(catalog.categories);
     return found;
   }
+  function findService(id) {
+    return (catalog && catalog.services.filter(function (s) { return s.id === id; })[0]) || null;
+  }
 
-  // --- Étape 3 : DÉTAILS (variante + extras + prix live) --------------------
+  // --- Étape 3 : CONFIGURATION (taille, options, prix en bas) -----------------
   function renderDetails(body) {
-    // Reprise d'un panier : aucune prestation « en cours de configuration ».
-    // On masque ce panneau plutôt que d'afficher un chargement sans fin.
-    body.hidden = !state.serviceId;
     if (!state.serviceId) return;
-    body.appendChild(stepTitle(body, t("details.title")));
+    body.appendChild(contextChips(false));
     var cfg = state._serviceConfig;
     if (!cfg || cfg.id !== state.serviceId) {
       body.appendChild(loading());
@@ -953,99 +1062,81 @@
       });
       return;
     }
+    var svc = findService(state.serviceId);
+    var title = el('<div class="kn-title"><h1 class="kn-h"></h1></div>');
+    title.firstChild.textContent = (svc && svc.name) || cfg.name || t("details.title");
+    body.appendChild(title);
 
-    // Variantes (choix unique → auto-avance non, car on continue à configurer).
-    // Pré-sélection : tant que l'utilisateur n'a jamais choisi lui-même (state.variantId
-    // remis à null au choix du service), on retient la variante marquée par défaut
-    // côté admin, sinon la première — jamais aucune sélection par défaut.
+    // Taille / formule : un seul choix, présélectionné (celle marquée par
+    // défaut dans l'admin, sinon la première).
     if (cfg.variants.length && !state.variantId) {
-      var defaultVariant = cfg.variants.filter(function (v) {
-        return v.is_default;
-      })[0] || cfg.variants[0];
+      var defaultVariant = cfg.variants.filter(function (v) { return v.is_default; })[0] || cfg.variants[0];
       state.variantId = defaultVariant.id;
     }
     if (cfg.variants.length) {
-      body.appendChild(el('<h3 class="kn-h3">' + esc(t("details.variants_heading")) + "</h3>"));
-      var vcards = el('<div class="kn-cards kn-cards-sm"></div>');
+      body.appendChild(sectionLabel(t("details.variants_heading")));
+      var vgroup = el('<div class="kn-opts" role="radiogroup"></div>');
+      vgroup.setAttribute("aria-label", t("details.variants_heading"));
       cfg.variants.forEach(function (v) {
-        // Le prix de chaque taille, pour le lieu choisi : le site les affiche
-        // toutes, le tunnel obligeait à cliquer pour les découvrir.
         var vp = v.prices && v.prices[state.mode] != null ? v.prices[state.mode] : null;
-        // « dès » : arrondi à l'euro (le client paie au plus ce montant). Prix
-        // ferme : montant exact, au centime, comme sur la carte de prix.
-        var vLabel = vp == null ? null : cfg.booking_mode === "request" ? t("shared.from_prefix") + tvacShort(vp) : tvacExact(vp);
-        vcards.appendChild(
-          choiceCard("", v.label, "", function () {
+        var vLabel = vp == null ? "" : cfg.booking_mode === "request" ? t("shared.from_prefix") + tvacShort(vp) : tvacExact(vp);
+        vgroup.appendChild(
+          optionRow("radio", v.label, vLabel, state.variantId === v.id, function () {
             state.variantId = v.id;
-            renderDetails(clear(body));
-          }, state.variantId === v.id, null, null, vLabel)
+            save();
+            renderStepInto(clear(body), body.dataset.step);
+          })
         );
       });
-      body.appendChild(vcards);
+      body.appendChild(vgroup);
     }
 
-    // Extras (choix multiple → jamais d'auto-avance).
+    // Options : choix multiples.
     if (cfg.extras.length) {
-      body.appendChild(el('<h3 class="kn-h3">' + esc(t("details.extras_heading")) + "</h3>"));
-      var list = el('<div class="kn-extras"></div>');
+      body.appendChild(sectionLabel(t("details.extras_heading")));
+      var xgroup = el('<div class="kn-opts"></div>');
       cfg.extras.forEach(function (x) {
-        var checked = state.extraIds.indexOf(x.id) >= 0;
-        var thumb = imgUrl(x.image_path)
-          ? '<img class="kn-extra-img" src="' + esc(imgUrl(x.image_path)) + '" alt="" loading="lazy">'
-          : "";
-        var row = el(
-          '<label class="kn-extra">' +
-            thumb +
-            '<span class="kn-extra-txt">' +
-            esc(x.label) +
-            ' <span class="kn-muted">+' +
-            tvac(x.price_cents) +
-            "</span></span>" +
-            '<input type="checkbox" ' +
-            (checked ? "checked" : "") +
-            "></label>"
+        var on = state.extraIds.indexOf(x.id) >= 0;
+        xgroup.appendChild(
+          optionRow("check", x.label, "+" + tvac(x.price_cents), on, function () {
+            toggleExtra(x, state.extraIds.indexOf(x.id) < 0, cfg);
+            save();
+            renderStepInto(clear(body), body.dataset.step);
+          }, imgUrl(x.image_path))
         );
-        row.querySelector("input").addEventListener("change", function (e) {
-          toggleExtra(x, e.target.checked, cfg);
-          livePrice(live);
-        });
-        list.appendChild(row);
       });
-      body.appendChild(list);
+      body.appendChild(xgroup);
     }
 
-    body.appendChild(reassure(cfg.booking_mode === "request" ? t("details.quote_reassurance") : t("details.price_reassurance")));
+    body.appendChild(okLine(cfg.booking_mode === "request" ? t("details.quote_reassurance") : t("details.price_reassurance")));
 
-    var live = el('<div class="kn-live"></div>');
-    body.appendChild(live);
-    livePrice(live);
-
-    var actions = el('<div class="kn-actions"></div>');
-    var add = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("details.add_to_cart_button")) + "</button>");
-    add.addEventListener("click", addToCart);
-    actions.appendChild(add);
-    body.appendChild(actions);
+    var foot = setFooter(body, {
+      label: t("details.footer_label"),
+      amount: "…",
+      button: t("details.add_to_cart_button"),
+      icon: "plus",
+      onClick: addToCart,
+    });
+    livePrice(foot, cfg);
   }
   function toggleExtra(x, on, cfg) {
     if (on && x.selection_type === "radio" && x.exclusive_group) {
-      // Exclusivité : retire les autres extras du même groupe.
+      // Exclusivité : retire les autres options du même groupe.
       state.extraIds = state.extraIds.filter(function (id) {
-        var other = cfg.extras.find(function (z) {
-          return z.id === id;
-        });
+        var other = cfg.extras.find(function (z) { return z.id === id; });
         return !(other && other.exclusive_group === x.exclusive_group);
       });
     }
     if (on) {
       if (state.extraIds.indexOf(x.id) < 0) state.extraIds.push(x.id);
     } else {
-      state.extraIds = state.extraIds.filter(function (id) {
-        return id !== x.id;
-      });
+      state.extraIds = state.extraIds.filter(function (id) { return id !== x.id; });
     }
   }
-  function livePrice(liveEl) {
-    if (!liveEl) return;
+  // Prix de la prestation en cours, dans la barre du bas.
+  var priceSeq = 0;
+  function livePrice(foot, cfg) {
+    var mine = ++priceSeq;
     var line = {
       service_id: state.serviceId,
       mode: state.mode,
@@ -1055,25 +1146,21 @@
     };
     api("/quote", { method: "POST", body: { lines: [line] } })
       .then(function (q) {
-        var cfg = state._serviceConfig || {};
+        if (mine !== priceSeq) return;
         var isQuote = cfg.booking_mode === "request";
-        liveEl.innerHTML = "";
-        liveEl.appendChild(
-          priceCard(
-            isQuote ? t("recap.quote_total_label") : t("shared.price_eyebrow"),
-            isQuote && !q.total_tvac_cents ? t("shared.on_quote") : (isQuote ? t("shared.from_prefix") : "") + q.total_tvac_formatted,
-            isQuote ? t("details.quote_reassurance") : t("shared.price_note")
-          )
-        );
+        foot.setAmount(isQuote && !q.total_tvac_cents ? t("shared.on_quote") : (isQuote ? t("shared.from_prefix") : "") + q.total_tvac_formatted);
       })
       .catch(function (err) {
-        liveEl.innerHTML =
-          '<p class="kn-muted">' +
-          esc((err && err.data && err.data.error) || t("details.unavailable_mode_error")) +
-          "</p>";
+        if (mine !== priceSeq) return;
+        foot.setAmount("—");
+        foot.setDisabled(true);
+        foot.setHint((err && err.data && err.data.error) || t("details.unavailable_mode_error"));
       });
   }
+  var adding = false;
   function addToCart() {
+    if (adding) return;
+    adding = true;
     var body = {
       service_id: state.serviceId,
       mode: state.mode,
@@ -1084,6 +1171,10 @@
     ensureCart().then(function () {
       api("/cart/" + state.token + "/items", { method: "POST", body: body })
         .then(function (snap) {
+          adding = false;
+          // La ligne ajoutée : la plus récente du panier.
+          var before = (state.cart && state.cart.items ? state.cart.items : []).map(function (it) { return it.id; });
+          var added = snap.items.filter(function (it) { return before.indexOf(it.id) < 0; })[0];
           state.cart = snap;
           var p = snap.pricing;
           dl("add_to_cart", { currency: "EUR", value: p ? p.total_tvac_cents / 100 : undefined, items: cartItemsForTracking() });
@@ -1091,155 +1182,199 @@
           state.variantId = null;
           state.extraIds = [];
           state._serviceConfig = null;
-          goto("cart");
+          if (state.categoryId && soleService(findCategory(state.categoryId))) state.categoryId = null;
+          goto("what");
+          openCart(added ? added.label : null);
         })
         .catch(function (err) {
+          adding = false;
           flash((err && err.data && err.data.error) || t("details.add_to_cart_error"));
         });
+    }, function () {
+      adding = false;
     });
   }
 
-  // --- Étape 4 : PANIER ------------------------------------------------------
-  function renderCart(body) {
-    body.appendChild(stepTitle(body, t("cart.title")));
-    refreshCart().then(function () {
-      clear(body);
-      body.appendChild(stepTitle(body, t("cart.title")));
-      if (!state.cart || state.cart.item_count === 0) {
-        body.appendChild(el('<p class="kn-muted">' + esc(t("cart.empty_message")) + "</p>"));
-        var add0 = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("cart.empty_button")) + "</button>");
-        add0.addEventListener("click", function () {
-          goto("what");
+  // --- Panier (tiroir) ---------------------------------------------------------
+  // Il monte du bas de l'écran (sur ordinateur : glisse depuis la droite)
+  // par-dessus l'étape en cours, au lieu d'être une étape de plus.
+  var drawerOpen = false;
+  var drawerReturnFocus = null;
+  function openCart(addedLabel) {
+    renderCartInto(drawerEl, addedLabel);
+    if (!drawerOpen) {
+      drawerOpen = true;
+      drawerReturnFocus = shadow.activeElement || document.activeElement;
+      drawerWrap.hidden = false;
+      document.addEventListener("keydown", onDrawerKey, true);
+      // Laisse le navigateur peindre l'état fermé avant d'animer.
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          drawerWrap.classList.add("open");
         });
-        body.appendChild(add0);
-        return;
-      }
-      // Groupes par mode (domicile / atelier).
-      var ticket = el('<div class="kn-ticket"></div>');
-      state.cart.items.forEach(function (it) {
-        var row = el(
-          '<div class="kn-line"><div><strong>' +
-            esc(it.label) +
-            '</strong> <span class="kn-badge">' +
-            esc(it.mode === "onsite" ? t("cart.onsite_badge") : t("cart.workshop_badge")) +
-            "</span><br><span class=\"kn-muted\">×" +
-            it.quantity +
-            " · " +
-            it.unit_duration_min +
-            " min</span></div>" +
-            '<div class="kn-line-r"><span>' +
-            tvac(it.unit_price_cents * it.quantity) +
-            '</span></div></div>'
-        );
-        var del = el('<button class="kn-link" type="button">Supprimer</button>');
-        del.addEventListener("click", function () {
-          api("/cart/" + state.token + "/items/" + it.id, { method: "DELETE" }).then(function (snap) {
-            state.cart = snap;
-            goto("cart");
-          });
-        });
-        row.querySelector(".kn-line-r").appendChild(del);
-        ticket.appendChild(row);
       });
-      var p = state.cart.pricing;
-      if (p) {
-        if (p.cumul_discount_cents > 0) {
-          ticket.appendChild(el('<div class="kn-line kn-ok"><span>' + esc(t("cart.discount_label")) + "</span><span>−" + tvac(p.cumul_discount_cents) + "</span></div>"));
-        }
-        ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(t("cart.total_label")) + "</span><span>" + p.total_tvac_formatted + "</span></div>"));
-      }
-      body.appendChild(ticket);
-      if (isQuoteCart()) body.appendChild(reassure(t("cart.quote_notice")));
-
-      var actions = el('<div class="kn-actions"></div>');
-      var more = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("cart.add_another_button")) + "</button>");
-      more.addEventListener("click", function () {
-        // Catégorie à prestation unique : rien à proposer en restant dedans,
-        // et sa carte resterait en surbrillance sans rien en dessous.
-        if (state.categoryId && soleService(findCategory(state.categoryId))) state.categoryId = null;
-        goto("what");
-      });
-      var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(isQuoteCart() ? t("cart.checkout_quote_button") : t("cart.checkout_button")) + "</button>");
-      cont.addEventListener("click", function () {
-        var p = state.cart && state.cart.pricing ? state.cart.pricing : null;
-        dl("begin_checkout", { currency: "EUR", value: p ? p.total_tvac_cents / 100 : undefined, items: cartItemsForTracking() });
-        // Toujours refetch (pas de cache) : la composition du panier a pu
-        // changer depuis le dernier appel, la pertinence des questions doit
-        // être recalculée à chaque clic sur ce bouton.
-        api("/form?token=" + encodeURIComponent(state.token))
-          .then(function (f) {
-            state._form = f;
-          })
-          .catch(function () {
-            state._form = { fields: [], conditions: [] };
-          })
-          .then(function () {
-            goto(state._form.fields.length === 0 ? "contact" : "intake");
-          });
-      });
-      // Le bouton qui fait avancer d'abord : en colonne sur mobile, c'est lui
-      // que le pouce trouve sans chercher.
-      actions.appendChild(cont);
-      actions.appendChild(more);
-      body.appendChild(actions);
-    });
+      lockPageScroll(true);
+    }
+    var close = drawerEl.querySelector(".kn-drawer-close");
+    if (close) close.focus({ preventScroll: true });
   }
+  function closeCart(opts) {
+    if (!drawerOpen) return;
+    drawerOpen = false;
+    drawerWrap.classList.remove("open");
+    document.removeEventListener("keydown", onDrawerKey, true);
+    lockPageScroll(false);
+    var wrap = drawerWrap;
+    setTimeout(function () {
+      if (!drawerOpen) wrap.hidden = true;
+    }, prefersReducedMotion() ? 0 : 260);
+    if (drawerReturnFocus && drawerReturnFocus.focus && !(opts && opts.keepHistory)) {
+      try { drawerReturnFocus.focus({ preventScroll: true }); } catch (e) {}
+    }
+  }
+  function onDrawerKey(e) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closeCart();
+      return;
+    }
+    // Le focus reste dans le tiroir tant qu'il est ouvert.
+    if (e.key === "Tab") {
+      var f = drawerEl.querySelectorAll("button, a[href], input");
+      if (!f.length) return;
+      var first = f[0], last = f[f.length - 1];
+      var active = shadow.activeElement;
+      if (e.shiftKey && (active === first || active === drawerEl)) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+  var savedOverflow = null;
+  function lockPageScroll(on) {
+    var de = document.documentElement;
+    if (on) {
+      if (savedOverflow === null) savedOverflow = de.style.overflow;
+      de.style.overflow = "hidden";
+    } else if (savedOverflow !== null) {
+      de.style.overflow = savedOverflow;
+      savedOverflow = null;
+    }
+  }
+  function renderCartInto(box, addedLabel) {
+    clear(box);
+    box.appendChild(el('<div class="kn-drawer-grip" aria-hidden="true"></div>'));
+    if (addedLabel) {
+      var ok = el('<p class="kn-added" role="status">' + icon("check") + "<span></span></p>");
+      ok.lastChild.textContent = addedLabel + t("cart.added_suffix");
+      box.appendChild(ok);
+    }
+    var head = el('<div class="kn-drawer-head"><h2 class="kn-h2" id="kn-drawer-title"></h2><button type="button" class="kn-drawer-close">' + icon("close", 18) + "</button></div>");
+    head.firstChild.textContent = t("cart.title");
+    head.lastChild.setAttribute("aria-label", t("cart.close_label"));
+    head.lastChild.addEventListener("click", function () { closeCart(); });
+    box.appendChild(head);
 
-  // --- Étape 5 : QUESTIONS D'INTAKE (formulaire dynamique) ------------------
-  function renderIntake(body) {
-    body.appendChild(stepTitle(body, t("intake.title")));
-    if (!state._form) {
-      body.appendChild(loading());
-      api("/form?token=" + encodeURIComponent(state.token))
-        .then(function (f) {
-          state._form = f;
-          if (f.fields.length === 0) {
-            if (state.step === body.dataset.step) {
-              // Le client est bien sur cette étape, qui n'a finalement rien à
-              // demander : on l'avance (aucun risque de réentrance, ce
-              // callback s'exécute après le retour du goto() qui a mené ici).
-              goto("contact");
-              return;
-            }
-            // Reprise d'une session DÉJÀ plus avancée : ce panneau n'est que
-            // de l'historique de défilement. Le `goto("contact")` était
-            // inconditionnel — un client qui rechargeait la page à l'étape
-            // Rendez-vous était ramené aux Coordonnées, et son créneau
-            // disparaissait avec les panneaux tronqués. On retire simplement
-            // le panneau vide ; la barre de progression ne compte déjà plus
-            // « Questions » quand le formulaire publié n'a aucun champ.
-            if (stepObserver) stepObserver.unobserve(body);
-            body.remove();
-            return;
-          }
-          renderStepInto(clear(body), body.dataset.step);
-        })
-        .catch(function () {
-          state._form = { fields: [], conditions: [] };
-          renderStepInto(clear(body), body.dataset.step);
-        });
+    if (cartCount() === 0) {
+      box.appendChild(el('<p class="kn-muted">' + esc(t("cart.empty_message")) + "</p>"));
+      var add0 = el('<button class="kn-btn kn-btn-primary" type="button"></button>');
+      add0.textContent = t("cart.empty_button");
+      add0.addEventListener("click", function () { addAnother(); });
+      box.appendChild(add0);
       return;
     }
 
-    var hasOnsite = cartHasMode("onsite");
-    var container = el("<div></div>");
-    body.appendChild(container);
-    renderFormFields(container, hasOnsite);
-
-    body.appendChild(reassure(t("intake.reassurance")));
-    var actions = el('<div class="kn-actions"></div>');
-    var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("intake.continue_button")) + "</button>");
-    cont.addEventListener("click", function () {
-      var errors = formErrors(hasOnsite);
-      if (Object.keys(errors).length) {
-        showFieldErrors(body, errors);
-        flash(t("intake.validation_error"));
-        return;
-      }
-      goto("contact");
+    var ul = el('<ul class="kn-cart-lines"></ul>');
+    state.cart.items.forEach(function (it) {
+      var li = el(
+        '<li><span class="kn-cart-txt"><span class="kn-cart-name"></span><span class="kn-cart-meta"></span></span>' +
+          '<span class="kn-cart-price"></span><button type="button" class="kn-cart-del">' + icon("trash") + "</button></li>"
+      );
+      li.querySelector(".kn-cart-name").textContent = it.label + (it.quantity > 1 ? " ×" + it.quantity : "");
+      li.querySelector(".kn-cart-meta").textContent = modeLabel(it.mode) + " · " + it.unit_duration_min * it.quantity + " min";
+      li.querySelector(".kn-cart-price").textContent = !it.unit_price_cents ? t("shared.on_quote") : tvacExact(it.unit_price_cents * it.quantity);
+      var del = li.querySelector(".kn-cart-del");
+      del.setAttribute("aria-label", t("cart.remove_label") + " " + it.label);
+      del.addEventListener("click", function () {
+        del.disabled = true;
+        api("/cart/" + state.token + "/items/" + it.id, { method: "DELETE" })
+          .then(function (snap) {
+            state.cart = snap;
+            save();
+            renderCartInto(box, null);
+            updateHeader(state.step);
+            var close = box.querySelector(".kn-drawer-close");
+            if (close) close.focus({ preventScroll: true });
+            // L'écran derrière dépend du panier (total, « dans le panier »).
+            var panel = currentPanel();
+            if (panel) {
+              if (cartCount() === 0 && state.step !== "what" && state.step !== "where" && state.step !== "details") {
+                closeCart();
+                goto("what");
+              } else if (state.step === "what" || state.step === "slot" || state.step === "contact" || state.step === "recap") {
+                renderStepInto(clear(panel), state.step);
+              }
+            }
+          })
+          .catch(function () {
+            del.disabled = false;
+            flash(t("shared.generic_error"));
+          });
+      });
+      ul.appendChild(li);
     });
-    actions.appendChild(cont);
-    body.appendChild(actions);
+    box.appendChild(ul);
+
+    var p = state.cart.pricing;
+    if (p && p.cumul_discount_cents > 0) {
+      box.appendChild(el('<p class="kn-cart-row kn-ok"><span>' + esc(t("cart.discount_label")) + "</span><span>−" + tvac(p.cumul_discount_cents) + "</span></p>"));
+    }
+    var tot = el('<p class="kn-cart-total"><span></span><strong></strong></p>');
+    tot.firstChild.textContent = isQuoteCart() ? t("recap.quote_total_label") : t("cart.total_label");
+    tot.lastChild.textContent = cartTotalLabel();
+    box.appendChild(tot);
+    box.appendChild(el('<p class="kn-cart-foot">' + esc(isQuoteCart() ? t("cart.quote_notice") : t("cart.footnote")) + "</p>"));
+
+    var go = el('<button class="kn-btn kn-btn-primary kn-btn-block" type="button"></button>');
+    go.innerHTML = "<span>" + esc(isQuoteCart() ? t("cart.checkout_quote_button") : t("cart.checkout_button")) + "</span>" + icon("arrow");
+    go.addEventListener("click", function () {
+      var pr = state.cart && state.cart.pricing ? state.cart.pricing : null;
+      dl("begin_checkout", { currency: "EUR", value: pr ? pr.total_tvac_cents / 100 : undefined, items: cartItemsForTracking() });
+      // Les questions dépendent du contenu du panier : rechargées à l'écran
+      // des coordonnées.
+      state._form = null;
+      goto(isQuoteCart() ? "contact" : "slot");
+    });
+    box.appendChild(go);
+    var more = el('<button class="kn-addmore" type="button">' + icon("plus", 18) + "<span></span></button>");
+    more.lastChild.textContent = t("cart.add_another_button");
+    more.addEventListener("click", addAnother);
+    box.appendChild(more);
+  }
+  function addAnother() {
+    if (state.categoryId && soleService(findCategory(state.categoryId))) state.categoryId = null;
+    closeCart();
+    if (state.step !== "what") goto("what");
+  }
+
+  // --- Questions sur la prestation (sur l'écran des coordonnées) -------------
+  // Les questions du formulaire publié (/admin/formulaire), pertinentes pour
+  // le panier. Avant : une étape à part entière ; désormais une section de
+  // l'écran Coordonnées, pour un parcours en six étapes.
+  function intakeSection(hasOnsite) {
+    var wrap = el('<div class="kn-intake"></div>');
+    if (!state._form || !state._form.fields || state._form.fields.length === 0) return wrap;
+    var h = el('<h2 class="kn-h2"></h2>');
+    h.textContent = t("intake.title");
+    wrap.appendChild(h);
+    var container = el('<div class="kn-intake-fields"></div>');
+    wrap.appendChild(container);
+    renderFormFields(container, hasOnsite);
+    wrap.appendChild(el('<p class="kn-muted">' + esc(t("intake.reassurance")) + "</p>"));
+    return wrap;
   }
   // Champs effectivement visibles/requis après application des conditions.
   function formState(hasOnsite) {
@@ -1379,111 +1514,104 @@
     return errors;
   }
 
-  // --- Étape 6 : COORDONNÉES -------------------------------------------------
+  // --- Étape 5 : COORDONNÉES (+ questions sur la prestation) ------------------
   function renderContact(body) {
-    body.appendChild(stepTitle(body, t("contact.title")));
-    var hasOnsite = cartHasMode("onsite");
-    var fields = [
-      ["first_name", t("contact.first_name_label"), "given-name", "text", {}],
-      ["last_name", t("contact.last_name_label"), "family-name", "text", {}],
-      ["email", t("contact.email_label"), "email", "email", {}],
-      // Le tunnel promet un SMS au départ du technicien : le téléphone n'est
-      // pas optionnel.
-      ["phone", t("contact.phone_label"), "tel", "tel", { inputmode: "tel" }],
-    ];
-    fields.forEach(function (f) {
-      var opts = f[4] || {};
-      opts.required = true;
-      body.appendChild(textField("customer", f[0], f[1], f[2], f[3], opts));
-    });
-    if (hasOnsite) {
-      body.appendChild(el('<h3 class="kn-h3">' + esc(t("contact.address_heading")) + "</h3>"));
-      body.appendChild(textField("address", "street", t("contact.street_label"), "address-line1", "text", { required: true }));
-      body.appendChild(textField("address", "number", t("contact.number_label"), "address-line2", "text", { required: true }));
-      // Toujours resynchronisé depuis state.postal (validé à l'étape « Où »),
-      // jamais figé à la première visite : un retour en arrière pour corriger
-      // le code postal ne doit jamais laisser une ancienne valeur invalide
-      // traîner jusqu'à l'étape créneau (state.address.postal_code y est lu
-      // en priorité, voir renderSlot()). L'utilisateur reste libre de la
-      // modifier manuellement ensuite dans ce champ.
-      state.address.postal_code = state.postal;
-      // inputmode numérique, comme à l'étape « Où » : le clavier alphabétique
-      // par défaut sur un code postal était une friction mobile gratuite.
-      body.appendChild(textField("address", "postal_code", t("contact.postal_label"), "postal-code", "text", { required: true, inputmode: "numeric" }));
-      body.appendChild(textField("address", "city", t("contact.city_label"), "address-level2", "text", { required: true }));
+    var title = el('<div class="kn-title"><h1 class="kn-h"></h1></div>');
+    title.firstChild.textContent = t("contact.title");
+    body.appendChild(title);
+    if (!state._form) {
+      body.appendChild(loading());
+      api("/form?token=" + encodeURIComponent(state.token))
+        .then(function (f) {
+          state._form = f;
+        })
+        .catch(function () {
+          state._form = { fields: [], conditions: [] };
+        })
+        .then(function () {
+          save();
+          renderStepInto(clear(body), body.dataset.step);
+        });
+      return;
     }
-    body.appendChild(reassure(t("contact.privacy_reassurance")));
+    var hasOnsite = cartHasMode("onsite");
 
-    // Le consentement portait sur des documents que le client ne pouvait pas
-    // ouvrir : le texte était brut, sans lien. Le lien vient du réglage
-    // company.terms_url, exposé par /api/catalog.
+    var who = el('<div class="kn-grid2"></div>');
+    who.appendChild(textField("customer", "first_name", t("contact.first_name_label"), "given-name", "text", { required: true }));
+    who.appendChild(textField("customer", "last_name", t("contact.last_name_label"), "family-name", "text", { required: true }));
+    body.appendChild(who);
+    body.appendChild(textField("customer", "email", t("contact.email_label"), "email", "email", { required: true }));
+    // Le formulaire promet un SMS au départ du technicien : le téléphone n'est
+    // pas optionnel.
+    body.appendChild(textField("customer", "phone", t("contact.phone_label"), "tel", "tel", { required: true, inputmode: "tel" }));
+
+    if (hasOnsite) {
+      body.appendChild(sectionTitle(t("contact.address_heading")));
+      var street = el('<div class="kn-grid-31"></div>');
+      street.appendChild(textField("address", "street", t("contact.street_label"), "address-line1", "text", { required: true }));
+      street.appendChild(textField("address", "number", t("contact.number_label"), "address-line2", "text", { required: true }));
+      body.appendChild(street);
+      // Repris du premier écran, où il a été vérifié. Le client peut le
+      // corriger ici.
+      if (!state.address.postal_code) state.address.postal_code = state.postal;
+      var town = el('<div class="kn-grid-12"></div>');
+      town.appendChild(textField("address", "postal_code", t("contact.postal_label"), "postal-code", "text", { required: true, inputmode: "numeric" }));
+      town.appendChild(textField("address", "city", t("contact.city_label"), "address-level2", "text", { required: true }));
+      body.appendChild(town);
+    }
+
+    body.appendChild(intakeSection(hasOnsite));
+
+    // Le lien vers les conditions vient du réglage company.terms_url.
     var termsUrl = catalog && catalog.contact ? catalog.contact.terms_url : null;
     var consentText = esc(t("contact.consent_label"));
     if (termsUrl) {
-      consentText +=
-        ' <a href="' + esc(termsUrl) + '" target="_blank" rel="noopener noreferrer">' +
-        esc(t("contact.consent_link_label")) +
-        "</a>";
+      consentText += ' <a href="' + esc(termsUrl) + '" target="_blank" rel="noopener noreferrer">' + esc(t("contact.consent_link_label")) + "</a>";
     }
     var consentId = "kn-consent-" + ++fieldSeq;
-    var consent = el('<label class="kn-extra" for="' + consentId + '"><span>' + consentText + '</span><input type="checkbox" id="' + consentId + '"></label>');
-    body.appendChild(consent);
-
-    // Honeypot RÉEL. Le widget envoyait `hp: ""` en dur, sans qu'aucun champ
-    // n'existe dans le DOM : le contrôle serveur ne pouvait jamais se
-    // déclencher, un robot omettant simplement la clé.
-    //
-    // Il doit être invisible POUR LE NAVIGATEUR, pas seulement pour l'œil.
-    // Première version : masqué par `position:absolute;left:-9999px` et nommé
-    // `company_website`. Les deux étaient faux. Un champ sorti de l'écran
-    // reste, pour Chrome, un champ affiché et remplissable, et un nom
-    // contenant « company » est justement ce que son remplissage automatique
-    // d'adresse associe à `organization`. Résultat : le client qui remplissait
-    // ses coordonnées d'un clic voyait son piège rempli par son propre
-    // navigateur, et le serveur le prenait pour un robot — « Requête
-    // rejetée. », sans recours.
-    //
-    // `display:none` (voir la règle .kn-hp) est ignoré par le remplissage
-    // automatique de Chrome, de Safari et des gestionnaires de mots de passe,
-    // alors qu'un script qui poste tous les `<input>` d'un formulaire le
-    // remplit toujours — c'est-à-dire exactement la population visée.
-    var honeypotId = "kn-hp-" + ++fieldSeq;
-    var honeypot = el(
-      '<div class="kn-hp" aria-hidden="true">' +
-        '<label for="' + honeypotId + '">Ne remplissez pas ce champ</label>' +
-        '<input id="' + honeypotId + '" type="text" name="subject_line" tabindex="-1" autocomplete="off">' +
-        "</div>"
+    var consent = el(
+      '<label class="kn-consent" for="' + consentId + '"><input type="checkbox" id="' + consentId + '"' + (state._consent ? " checked" : "") + "><span>" + consentText + "</span></label>"
     );
-    body.appendChild(honeypot);
+    body.appendChild(consent);
+    body.appendChild(el('<p class="kn-muted kn-small">' + esc(t("contact.privacy_reassurance")) + "</p>"));
 
-    // Coordonnées transmises dès leur saisie (et non à la toute fin) : si le
-    // client s'arrête au choix du créneau, une seule relance lui permettra de
-    // reprendre où il en était. `change` = champ quitté, pas chaque touche.
+    // Coordonnées transmises dès leur saisie : une seule relance permettra
+    // de reprendre si le client s'arrête avant la fin.
     body.addEventListener("change", function (e) {
       if (e.target && e.target.closest && e.target.closest('[data-field^="customer."]')) captureContact();
     });
-
-    var actions = el('<div class="kn-actions"></div>');
-    var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(isQuoteCart() ? t("contact.continue_quote_button") : t("contact.continue_button")) + "</button>");
-    cont.addEventListener("click", function () {
-      var errors = validateContact(hasOnsite);
-      if (Object.keys(errors).length) {
-        showFieldErrors(body, errors);
-        flash(t("shared.fix_fields"));
-        return;
-      }
-      clearAllErrors(body);
-      if (!consent.querySelector("input").checked) {
-        flash(t("contact.consent_error"));
-        return;
-      }
-      state._consent = true;
-      captureContact();
-      goto(isQuoteCart() ? "recap" : "slot");
-    });
-    actions.appendChild(cont);
-    body.appendChild(actions);
     body.appendChild(helpLine());
+
+    setFooter(body, {
+      label: isQuoteCart() ? t("recap.quote_total_label") : t("cart.total_label"),
+      amount: cartTotalLabel(),
+      button: isQuoteCart() ? t("contact.continue_quote_button") : t("contact.continue_button"),
+      onClick: function () {
+        var errors = validateContact(hasOnsite);
+        if (state._form && state._form.fields && state._form.fields.length) {
+          var fe = formErrors(hasOnsite);
+          Object.keys(fe).forEach(function (k) { errors[k] = fe[k]; });
+        }
+        if (Object.keys(errors).length) {
+          showFieldErrors(body, errors);
+          flash(t("shared.fix_fields"));
+          return;
+        }
+        clearAllErrors(body);
+        if (!consent.querySelector("input").checked) {
+          consent.classList.add("has-error");
+          consent.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
+          flash(t("contact.consent_error"));
+          return;
+        }
+        state._consent = true;
+        captureContact();
+        goto("recap");
+      },
+    });
+    consent.querySelector("input").addEventListener("change", function () {
+      consent.classList.remove("has-error");
+    });
   }
 
   var lastContactSent = "";
@@ -1636,7 +1764,7 @@
     "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre",
   ];
   // Semaine commençant le lundi : c'est la convention belge.
-  var WEEKDAYS_FR = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
+  var WEEKDAYS_FR = ["L", "M", "M", "J", "V", "S", "D"];
 
   function pad2(n) {
     return (n < 10 ? "0" : "") + n;
@@ -1652,28 +1780,52 @@
   }
 
   function renderSlot(body) {
+    var foot = setFooter(body, {
+      label: t("cart.total_label"),
+      amount: cartTotalLabel(),
+      button: t("slot.continue_button"),
+      onClick: function () {
+        var need = body._knSlotModes || [];
+        var ok = need.length > 0 && need.every(function (m) { return state.slots[m]; });
+        if (!ok) {
+          flash(t("slot.select_required_error"));
+          return;
+        }
+        state._dateless = false;
+        save();
+        goto("contact");
+      },
+    });
     // Première arrivée : on s'autorise à avancer jusqu'au premier mois qui a
     // quelque chose à offrir. Dès que le client a tourné une page du
     // calendrier lui-même, on respecte son choix et on n'avance plus seul.
     load(state._slotMonth || monthKeyOf(new Date()), state._slotMonthPicked ? 0 : 3);
+
+    function heading() {
+      var box = el('<div class="kn-title"><h1 class="kn-h"></h1><p class="kn-sub"></p></div>');
+      box.firstChild.textContent = t("slot.title");
+      var parts = [];
+      if (cartHasMode("onsite")) parts.push(t("shared.mode_onsite") + (state.postal ? " · " + state.postal : ""));
+      if (cartHasMode("workshop")) parts.push(t("shared.mode_workshop"));
+      var minutes = cartMinutes();
+      if (minutes) parts.push(t("slot.duration_prefix") + durationLabel(minutes));
+      box.lastChild.textContent = parts.join(" · ");
+      return box;
+    }
 
     // `autoHops` : quand le client arrive sur un mois vide sans l'avoir
     // choisi (fin de mois, agenda fermé), on avance tout seul jusqu'au premier
     // mois qui a quelque chose à offrir, au plus trois fois. Au-delà, on le
     // dit et on propose le rappel plutôt que de faire défiler l'année.
     function load(monthKey, autoHops) {
-      // Deux rendus du même panneau peuvent se chevaucher (le panneau est
-      // redessiné quand le catalogue arrive, alors qu'un chargement de
-      // disponibilité est déjà en vol). Sans repère, c'est la réponse la plus
-      // lente qui gagnait le DOM — donc parfois le mauvais mois. Le dernier
-      // chargement demandé est le seul qui a le droit d'écrire.
+      // Le dernier chargement demandé est le seul qui a le droit d'écrire.
       var mySeq = (body._knSlotSeq = (body._knSlotSeq || 0) + 1);
       var stale = function () {
-        return body._knSlotSeq !== mySeq;
+        return body._knSlotSeq !== mySeq || !body.isConnected;
       };
 
       clear(body);
-      body.appendChild(stepTitle(body, t("slot.title")));
+      body.appendChild(heading());
       body.appendChild(loading());
 
       api("/availability", {
@@ -1684,7 +1836,7 @@
           if (stale()) return;
           state.availability = av;
           // Le serveur a pu ramener le mois dans la période réservable : c'est
-          // le sien qui fait foi, jamais celui qu'on a demandé.
+          // le sien qui fait foi.
           var win = av.window || { month: monthKey, first_month: monthKey, last_month: monthKey };
           state._slotMonth = win.month;
 
@@ -1693,6 +1845,8 @@
             var block = av[mode];
             if (block && block.status === "ok" && block.slots && block.slots.length) withSlots.push(mode);
           });
+          // Modes présents dans le panier : un créneau est requis pour chacun.
+          body._knSlotModes = ["onsite", "workshop"].filter(function (m) { return av[m] && av[m].status === "ok"; });
 
           if (withSlots.length === 0 && autoHops > 0 && win.month < win.last_month) {
             load(monthShift(win.month, 1), autoHops - 1);
@@ -1700,10 +1854,11 @@
           }
 
           clear(body);
-          body.appendChild(stepTitle(body, t("slot.title")));
+          body.appendChild(heading());
           body.appendChild(monthNav(win));
 
           var outOfZone = false;
+          var both = ["onsite", "workshop"].filter(function (m) { return av[m]; }).length > 1;
           ["onsite", "workshop"].forEach(function (mode) {
             var block = av[mode];
             if (!block) return;
@@ -1716,63 +1871,54 @@
               body.appendChild(el('<p class="kn-muted">' + esc(mode === "onsite" ? t("slot.empty_onsite") : t("slot.empty_workshop")) + "</p>"));
               return;
             }
-            body.appendChild(el('<h3 class="kn-h3">' + esc(mode === "onsite" ? t("slot.onsite_heading") : t("slot.workshop_heading")) + "</h3>"));
+            if (both) body.appendChild(sectionTitle(mode === "onsite" ? t("slot.onsite_heading") : t("slot.workshop_heading")));
             body.appendChild(slotPicker(mode, block.slots, win.month));
           });
 
-          // Le client peut avoir retenu une date puis être parti regarder un
-          // autre mois : le calendrier affiché ne montre alors aucune
-          // sélection, alors que « Continuer » fonctionne. On le dit, plutôt
-          // que de le laisser croire qu'il a perdu son choix.
+          // Date retenue dans un autre mois que celui affiché : on le dit.
           ["onsite", "workshop"].forEach(function (mode) {
             var chosen = state.slots[mode];
             if (!chosen || !chosen.start_local) return;
             var parts = chosen.start_local.split(" ")[0].split("/"); // JJ/MM/AAAA
             if (parts[2] + "-" + parts[1] === win.month) return;
-            body.appendChild(el('<p class="kn-muted">' + esc(t("slot.kept_choice_prefix") + chosen.start_local) + "</p>"));
+            body.appendChild(el('<p class="kn-muted">' + esc(t("slot.kept_choice_prefix") + longDate(chosen.start_local)) + "</p>"));
           });
 
-          // SORTIE DE SECOURS. Auparavant : une phrase grise, et rien. Le
-          // prospect avait traversé six étapes et livré toutes ses
-          // coordonnées — c'est le moment d'intention maximale, et le tunnel
-          // s'arrêtait là. Les flèches restent au-dessus : « chercher plus
-          // loin », c'est désormais le calendrier lui-même.
+          var confirmEl = el('<div class="kn-slot-confirm" aria-live="polite"></div>');
+          body.appendChild(confirmEl);
+          body._knShowChoice = function () {
+            clear(confirmEl);
+            ["onsite", "workshop"].forEach(function (mode) {
+              var s = state.slots[mode];
+              if (!s || !s.start_local || body._knSlotModes.indexOf(mode) < 0) return;
+              confirmEl.appendChild(okLine(slotSentence(mode, s)));
+            });
+          };
+          body._knShowChoice();
+
+          // Pas de date qui convient : on peut demander à être rappelé. Les
+          // coordonnées viennent à l'étape suivante.
           if (withSlots.length === 0) {
             if (!outOfZone) {
-              body.appendChild(el('<h3 class="kn-h3">' + esc(t("slot.no_slot_heading")) + "</h3>"));
-              if (win.month < win.last_month) body.appendChild(reassure(t("slot.month_hint")));
+              body.appendChild(sectionTitle(t("slot.no_slot_heading")));
+              if (win.month < win.last_month) body.appendChild(el('<p class="kn-muted">' + esc(t("slot.month_hint")) + "</p>"));
             }
-            body.appendChild(reassure(t("slot.callback_hint")));
-            var callback = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("slot.callback_button")) + "</button>");
-            callback.addEventListener("click", function () {
-              // Commande sans créneau : jobs `unscheduled`, statut « pending ».
-              // Le client posera sa date depuis son lien de gestion.
-              submitBooking({ dateless: true });
-            });
-            body.appendChild(callback);
-            return;
           }
-
-          body.appendChild(reassure(t("slot.sms_reassurance")));
-          var actions = el('<div class="kn-actions"></div>');
-          var cont = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(t("slot.continue_button")) + "</button>");
-          cont.addEventListener("click", function () {
-            var ok = withSlots.every(function (m) {
-              return state.slots[m];
-            });
-            if (!ok) {
-              flash(t("slot.select_required_error"));
-              return;
-            }
-            goto("recap");
+          var cb = el('<div class="kn-callback"><p class="kn-muted"></p><button type="button" class="kn-link"></button></div>');
+          cb.firstChild.textContent = t("slot.callback_hint");
+          cb.lastChild.textContent = t("slot.callback_button");
+          cb.lastChild.addEventListener("click", function () {
+            state._dateless = true;
+            save();
+            goto("contact");
           });
-          actions.appendChild(cont);
-          body.appendChild(actions);
+          body.appendChild(cb);
+          foot.setDisabled(withSlots.length === 0);
         })
         .catch(function (err) {
           if (stale()) return;
           clear(body);
-          body.appendChild(stepTitle(body, t("slot.title")));
+          body.appendChild(heading());
           body.appendChild(el('<p class="kn-alert">' + esc(t("slot.load_error")) + "</p>"));
           var retry = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("slot.retry_button")) + "</button>");
           retry.addEventListener("click", function () {
@@ -1783,13 +1929,14 @@
         });
     }
 
-    // Barre de navigation du calendrier. Les flèches ne sont pas des icônes
-    // muettes : elles portent un nom accessible et disparaissent du parcours
-    // clavier quand elles ne mènent nulle part.
+    // Barre de navigation du calendrier. Les flèches portent un nom
+    // accessible et sont désactivées quand elles ne mènent nulle part.
     function monthNav(win) {
       var nav = el('<div class="kn-month-nav"></div>');
-      var prev = el('<button type="button" class="kn-month-arrow" aria-label="' + esc(t("slot.month_previous_label")) + '">‹</button>');
-      var next = el('<button type="button" class="kn-month-arrow" aria-label="' + esc(t("slot.month_next_label")) + '">›</button>');
+      var prev = el('<button type="button" class="kn-month-arrow">' + icon("back") + "</button>");
+      var next = el('<button type="button" class="kn-month-arrow">' + icon("next") + "</button>");
+      prev.setAttribute("aria-label", t("slot.month_previous_label"));
+      next.setAttribute("aria-label", t("slot.month_next_label"));
       if (win.month <= win.first_month) prev.disabled = true;
       if (win.month >= win.last_month) next.disabled = true;
       prev.addEventListener("click", function () {
@@ -1805,6 +1952,26 @@
       nav.appendChild(next);
       return nav;
     }
+  }
+  // Minutes de travail du panier (somme des prestations).
+  function cartMinutes() {
+    if (!state.cart || !state.cart.items) return 0;
+    return state.cart.items.reduce(function (sum, it) { return sum + it.unit_duration_min * it.quantity; }, 0);
+  }
+  function durationLabel(min) {
+    var h = Math.floor(min / 60), m = min % 60;
+    if (!h) return m + " min";
+    return h + " h" + (m ? " " + pad2(m) : "");
+  }
+  // « Vendredi 18 décembre, arrivée entre 09:00 et 11:00. »
+  function slotSentence(mode, s) {
+    var day = longDate(s.start_local).replace(/ à \d{2}:\d{2}$/, "");
+    day = day.charAt(0).toUpperCase() + day.slice(1);
+    var hhmm = (s.start_local || "").split(" ")[1] || "";
+    if (mode === "onsite") {
+      return day + " : " + t("recap.arrival_window_prefix").toLowerCase() + hhmm + t("recap.arrival_window_and") + addMinutes(hhmm, 120) + ".";
+    }
+    return day + " : " + t("slot.workshop_slot_prefix").toLowerCase() + hhmm + (s.pickup_local ? t("slot.workshop_slot_reprise") + s.pickup_local : "") + ".";
   }
 
   // Calendrier d'un mois + heures du jour choisi.
@@ -1915,6 +2082,10 @@
   }
   function fillSlots(box, mode, slots) {
     box.innerHTML = "";
+    if (slots.length) {
+      var day = longDate(slots[0].start_local).replace(/ à \d{2}:\d{2}$/, "");
+      box.appendChild(el('<div class="kn-slot-day">' + esc(day.charAt(0).toUpperCase() + day.slice(1)) + "</div>"));
+    }
     var buckets = { morning: [], afternoon: [], evening: [] };
     groupSlotsByTime(slots).forEach(function (group) {
       buckets[timeOfDay(group[0].start_local.split(" ")[1])].push(group);
@@ -1932,7 +2103,7 @@
         var s = group[0];
         var label = mode === "onsite" ? s.start_local.split(" ")[1] : t("slot.workshop_slot_prefix") + s.start_local.split(" ")[1] + t("slot.workshop_slot_reprise") + s.pickup_local;
         var chosen = state.slots[mode] && state.slots[mode].start_utc === s.start_utc;
-        var b = el('<button type="button" class="kn-slot ' + (chosen ? "on" : "") + '">' + esc(label) + "</button>");
+        var b = el('<button type="button" class="kn-slot ' + (chosen ? "on" : "") + '" aria-pressed="' + (chosen ? "true" : "false") + '">' + esc(label) + "</button>");
         b.addEventListener("click", function () {
           // Garde le technicien déjà choisi s'il est toujours libre à ce
           // créneau, sinon prend le premier disponible du groupe.
@@ -1948,62 +2119,80 @@
           save();
           box.querySelectorAll(".kn-slot").forEach(function (x) {
             x.classList.remove("on");
+            x.setAttribute("aria-pressed", "false");
           });
           b.classList.add("on");
+          b.setAttribute("aria-pressed", "true");
+          var pnl = box.closest(".kn-step-panel");
+          if (pnl && pnl._knShowChoice) pnl._knShowChoice();
         });
         box.appendChild(b);
       });
     });
   }
 
-  // --- Étape 8 : RÉCAPITULATIF ----------------------------------------------
+  // --- Étape 6 : RÉCAPITULATIF -------------------------------------------------
   function renderRecap(body) {
-    body.appendChild(stepTitle(body, isQuoteCart() ? t("recap.quote_title") : t("recap.title")));
+    var quote = isQuoteCart();
+    var dateless = quote || !!state._dateless;
+    var title = el('<div class="kn-title"><h1 class="kn-h"></h1></div>');
+    title.firstChild.textContent = quote ? t("recap.quote_title") : t("recap.title");
+    body.appendChild(title);
+    var foot = setFooter(body, {
+      label: quote ? t("recap.quote_total_label") : t("recap.total_label"),
+      amount: cartTotalLabel(),
+      button: quote ? t("recap.quote_button") : state._dateless ? t("recap.callback_button") : t("recap.confirm_button"),
+      icon: "none",
+      onClick: function () {
+        // Sans créneau (devis, ou rappel demandé), le serveur crée une
+        // demande à planifier et accuse réception au lieu de confirmer.
+        foot.setDisabled(true);
+        submitBooking({ dateless: dateless, onFail: function () { foot.setDisabled(false); } });
+      },
+    });
     refreshCart().then(function () {
-      clear(body);
-      body.appendChild(stepTitle(body, isQuoteCart() ? t("recap.quote_title") : t("recap.title")));
+      if (!body.isConnected) return;
+      foot.setAmount(cartTotalLabel());
       var p = state.cart.pricing;
+      body.appendChild(recapInfo());
       var ticket = el('<div class="kn-ticket"></div>');
       state.cart.items.forEach(function (it) {
-        ticket.appendChild(el('<div class="kn-line"><span>' + esc(it.label) + " ×" + it.quantity + "</span><span>" + tvac(it.unit_price_cents * it.quantity) + "</span></div>"));
+        ticket.appendChild(el('<div class="kn-line"><span>' + esc(it.label) + (it.quantity > 1 ? " ×" + it.quantity : "") + "</span><span>" + (!it.unit_price_cents ? t("shared.on_quote") : tvacExact(it.unit_price_cents * it.quantity)) + "</span></div>"));
       });
       if (p.cumul_discount_cents > 0) ticket.appendChild(el('<div class="kn-line kn-ok"><span>' + esc(t("recap.discount_label")) + "</span><span>−" + tvac(p.cumul_discount_cents) + "</span></div>"));
-      ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(isQuoteCart() ? t("recap.quote_total_label") : t("recap.total_label")) + "</span><span>" + (isQuoteCart() && !p.total_tvac_cents ? esc(t("shared.on_quote")) : p.total_tvac_formatted) + "</span></div>"));
-      body.appendChild(recapInfo());
+      ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(quote ? t("recap.quote_total_label") : t("recap.total_label")) + "</span><span>" + esc(cartTotalLabel()) + "</span></div>"));
       body.appendChild(ticket);
 
-      // Code promo REPLIÉ : un champ vide et grand ouvert au moment de payer
-      // invite à quitter la page pour aller chercher un code — et à ne pas
-      // revenir. Ceux qui en ont un savent le trouver.
-      var promo = el('<details class="kn-promo"' + (state.cart.coupon_code ? " open" : "") + '><summary>' + esc(t("recap.promo_toggle")) + "</summary></details>");
+      // Code promo REPLIÉ : un champ grand ouvert au moment de payer invite à
+      // quitter la page pour aller chercher un code.
+      var promo = el('<details class="kn-promo"' + (state.cart.coupon_code ? " open" : "") + "><summary>" + esc(t("recap.promo_toggle")) + "</summary></details>");
       var cf = el('<div class="kn-field"><label for="kn-coupon">' + esc(t("recap.promo_label")) + '</label><input id="kn-coupon" value="' + esc(state.cart.coupon_code || "") + '"></div>');
       promo.appendChild(cf);
-      body.appendChild(promo);
       var applyC = el('<button class="kn-link" type="button">' + esc(t("recap.promo_button")) + "</button>");
       applyC.addEventListener("click", function () {
-        api("/cart/" + state.token + "/coupon", { method: "POST", body: { code: cf.querySelector("input").value } }).then(function (snap) {
-          state.cart = snap;
-          goto("recap");
-        });
+        api("/cart/" + state.token + "/coupon", { method: "POST", body: { code: cf.querySelector("input").value } })
+          .then(function (snap) {
+            state.cart = snap;
+            goto("recap", { noHistory: true });
+          })
+          .catch(function (err) {
+            flash((err && err.data && err.data.error) || t("shared.generic_error"));
+          });
       });
       promo.appendChild(applyC);
+      body.appendChild(promo);
 
-      var quote = isQuoteCart();
-      body.appendChild(reassure(quote ? t("recap.quote_reassurance") : t("recap.cancellation_reassurance")));
-      // La preuve sociale au moment exact où l'on hésite : juste avant le
-      // bouton qui engage.
+      body.appendChild(okLine(quote ? t("recap.quote_reassurance") : t("recap.cancellation_reassurance")));
+      // La preuve sociale au moment où l'on hésite : juste avant de confirmer.
       body.appendChild(reviewCard());
-
-      var actions = el('<div class="kn-actions"></div>');
-      var confirm = el('<button class="kn-btn kn-btn-primary" type="button">' + esc(quote ? t("recap.quote_button") : t("recap.confirm_button")) + "</button>");
-      confirm.addEventListener("click", function () {
-        // Pour un devis, aucun créneau n'est transmis : le serveur crée une
-        // demande (« pending ») et n'envoie ni confirmation ni rappel.
-        submitBooking({ dateless: quote });
-      });
-      actions.appendChild(confirm);
-      body.appendChild(actions);
       body.appendChild(helpLine());
+      // Champ-piège pour les robots (voir renderContact) : sur l'écran qui
+      // envoie la réservation, puisqu'un seul écran existe à la fois.
+      var honeypotId = "kn-hp-" + ++fieldSeq;
+      body.appendChild(el(
+        '<div class="kn-hp" aria-hidden="true"><label for="' + honeypotId + '">Ne remplissez pas ce champ</label>' +
+          '<input id="' + honeypotId + '" type="text" name="subject_line" tabindex="-1" autocomplete="off"></div>'
+      ));
     });
   }
   // Valeur du piège, lue dans le champ vivant au moment de l'envoi et jamais
@@ -2050,7 +2239,11 @@
         reset(); // panier consommé
       })
       .catch(function (e) {
+        if (opts.onFail) opts.onFail();
         if (e.status === 409) {
+          // Créneau pris entre-temps : retour au calendrier.
+          if (state.mode && state.slots) state.slots = {};
+          goto("slot");
           flash(t("recap.slot_taken_error"));
           return;
         }
@@ -2059,10 +2252,8 @@
         // l'utilisateur à l'étape concernée et on marque les champs fautifs.
         var fields = e && e.data && e.data.fields;
         if (fields && Object.keys(fields).length) {
-          var onContact = Object.keys(fields).some(function (k) {
-            return k.indexOf("customer.") === 0 || k.indexOf("address.") === 0;
-          });
-          var step = onContact ? "contact" : "intake";
+          // Coordonnées et questions sont sur le même écran.
+          var step = "contact";
           goto(step);
           var panel = findPanel(step);
           if (panel) showFieldErrors(panel, fields);
@@ -2093,15 +2284,15 @@
     });
   }
 
-  // --- Étape 9 : CONFIRMATION ------------------------------------------------
+  // --- CONFIRMATION -------------------------------------------------------------
   function renderDone(body) {
     var ref = state.booking ? state.booking.reference : "";
     var contact = (catalog && catalog.contact) || {};
     var phone = contact.phone || t("done.contact_fallback_phone");
     var phoneHref = telHref(phone);
     var quoteDone = state.booking && state.booking.is_quote;
-    body.appendChild(el('<div class="kn-done"><div class="kn-done-mark">✓</div>' +
-      '<h2 class="kn-h">' + esc(quoteDone ? t("done.quote_title") : t("done.title")) + "</h2>" +
+    body.appendChild(el('<div class="kn-done"><div class="kn-done-mark">' + icon("check", 34) + "</div>" +
+      '<h1 class="kn-h">' + esc(quoteDone ? t("done.quote_title") : t("done.title")) + "</h1>" +
       '<p>' + esc(t("done.message_prefix")) + '<strong>' + esc(ref) + '</strong>' + esc(t("done.message_suffix")) + '</p>' +
       // Une demande de rappel n'est pas une réservation confirmée : le dire,
       // sinon le client attend un rendez-vous dont personne n'a posé la date.
@@ -2117,52 +2308,104 @@
   }
 
   // --- Composants réutilisables ---------------------------------------------
-  function choiceCard(icon, title, desc, onClick, active, imageUrl, badge, price) {
-    // Média à gauche : image (vignette) si disponible, sinon emoji/icône.
-    var media = imageUrl
-      ? '<img class="kn-card-img" src="' + esc(imageUrl) + '" alt="" loading="lazy">'
-      : icon
-      ? '<span class="kn-card-icon" aria-hidden="true">' + icon + "</span>"
-      : "";
+  // Carte qui fait avancer : photo, titre, prix d'appel, flèche.
+  function navCard(title, desc, imageUrl, price, inCart, onClick, badge) {
     var c = el(
-      '<button type="button" class="kn-card ' +
-        (active ? "on" : "") +
-        '">' +
-        (media ? '<span class="kn-card-media">' + media + "</span>" : "") +
-        '<span class="kn-card-body">' +
-        '<span class="kn-card-title">' +
-        esc(title) +
-        (badge ? ' <span class="kn-badge">' + esc(badge) + "</span>" : "") +
-        "</span>" +
-        (desc ? '<span class="kn-card-desc">' + esc(desc) + "</span>" : "") +
-        (price ? '<span class="kn-card-price">' + esc(price) + "</span>" : "") +
-        "</span>" +
-        '<span class="kn-card-arrow" aria-hidden="true">›</span>' +
-        "</button>"
+      '<button type="button" class="kn-nav">' +
+        (imageUrl ? '<img class="kn-nav-img" src="' + esc(imageUrl) + '" alt="" loading="lazy">' : "") +
+        '<span class="kn-nav-body"><span class="kn-nav-title"></span>' +
+        (desc ? '<span class="kn-nav-desc"></span>' : "") +
+        (price ? '<span class="kn-nav-price"></span>' : "") +
+        "</span>" + icon("next", 22) + "</button>"
     );
+    var tEl = c.querySelector(".kn-nav-title");
+    tEl.textContent = title;
+    if (badge) tEl.appendChild(el('<span class="kn-badge">' + esc(badge) + "</span>"));
+    if (inCart) tEl.appendChild(el('<span class="kn-incart">' + esc(t("what.in_cart_label")) + "</span>"));
+    if (desc) c.querySelector(".kn-nav-desc").textContent = desc;
+    if (price) {
+      // « dès 110 € » : le montant en gras, le « dès » discret.
+      var pref = t("shared.from_prefix");
+      var pe = c.querySelector(".kn-nav-price");
+      if (pref && price.indexOf(pref) === 0) {
+        pe.appendChild(document.createTextNode(pref));
+        var strong = document.createElement("strong");
+        strong.textContent = price.slice(pref.length);
+        pe.appendChild(strong);
+      } else {
+        var st = document.createElement("strong");
+        st.textContent = price;
+        pe.appendChild(st);
+      }
+    }
     c.addEventListener("click", onClick);
     return c;
   }
-  function reassure(text) {
-    return el('<p class="kn-reassure">' + esc(text) + "</p>");
+  // Option à choisir : rond (choix unique) ou case (choix multiple), le prix
+  // à droite. Jamais de flèche : choisir n'est pas avancer.
+  function optionRow(kind, label, price, on, onClick, imageUrl) {
+    var r = el(
+      '<div class="kn-opt' + (on ? " on" : "") + '"><div class="kn-opt-row" role="' + (kind === "radio" ? "radio" : "checkbox") + '" tabindex="0" aria-checked="' + (on ? "true" : "false") + '">' +
+        '<span class="' + (kind === "radio" ? "kn-radio" : "kn-checkbox") + '" aria-hidden="true">' + (kind === "radio" ? "" : icon("check", 14)) + "</span>" +
+        (imageUrl ? '<img class="kn-opt-img" src="' + esc(imageUrl) + '" alt="" loading="lazy">' : "") +
+        '<span class="kn-opt-label"></span>' +
+        (price ? '<span class="kn-opt-price"></span>' : "") +
+        "</div></div>"
+    );
+    r.querySelector(".kn-opt-label").textContent = label;
+    if (price) r.querySelector(".kn-opt-price").textContent = price;
+    var row = r.firstChild;
+    row.addEventListener("click", onClick);
+    row.addEventListener("keydown", function (e) {
+      if (e.key === " " || e.key === "Enter") {
+        e.preventDefault();
+        onClick();
+      }
+    });
+    return r;
   }
-
-  // Étiquette « Étape N · Libellé » au-dessus du titre, comme les sections du
-  // site : on sait où l'on est sans chercher la barre de progression.
-  function stepTitle(panel, text) {
-    var frag = document.createDocumentFragment();
-    var key = panel && panel.dataset ? panel.dataset.step : null;
-    var eyebrow = null;
-    if (key === "where") eyebrow = t("shared.eyebrow_where");
-    // Rappel du choix précédent, là où on le perd de vue.
-    else if (key === "what" && state.mode) eyebrow = modeLabel(state.mode) + (state.mode === "onsite" && state.postal ? " · " + state.postal : "");
-    else if (key === "details" && catalog && state.categoryId) {
-      var c = findCategory(state.categoryId);
-      if (c) eyebrow = c.name;
+  // Rappel des choix précédents (« À domicile · 4000 », catégorie).
+  function contextChips(withEdit) {
+    var row = el('<div class="kn-ctx"></div>');
+    if (state.mode) {
+      var chip = el('<span class="kn-ctx-chip"></span>');
+      chip.textContent = modeLabel(state.mode) + (state.mode === "onsite" && state.postal ? " · " + state.postal : "");
+      row.appendChild(chip);
     }
-    if (eyebrow) frag.appendChild(el('<p class="kn-eyebrow">' + esc(eyebrow) + "</p>"));
-    frag.appendChild(el('<h2 class="kn-h">' + esc(text) + "</h2>"));
-    return frag;
+    if (!withEdit && catalog && state.categoryId) {
+      var c = findCategory(state.categoryId);
+      if (c) {
+        var chip2 = el('<span class="kn-ctx-chip"></span>');
+        chip2.textContent = c.name;
+        row.appendChild(chip2);
+      }
+    }
+    if (withEdit && state.mode) {
+      var edit = el('<button type="button" class="kn-ctx-edit"></button>');
+      edit.textContent = t("what.edit_link");
+      edit.addEventListener("click", function () {
+        state._whereSel = state.mode;
+        goto("where");
+      });
+      row.appendChild(edit);
+    }
+    return row;
+  }
+  function sectionLabel(text) {
+    var p = el('<p class="kn-section-label"></p>');
+    p.textContent = text;
+    return p;
+  }
+  function sectionTitle(text) {
+    var h = el('<h2 class="kn-h2"></h2>');
+    h.textContent = text;
+    return h;
+  }
+  // Ligne rassurante, cochée en vert.
+  function okLine(text) {
+    var p = el('<p class="kn-ok-line">' + icon("check", 16) + "<span></span></p>");
+    p.lastChild.textContent = text;
+    return p;
   }
   function modeLabel(mode) {
     return mode === "workshop" ? t("shared.mode_workshop") : t("shared.mode_onsite");
@@ -2187,7 +2430,7 @@
     var mode = state.mode || (state.cart && state.cart.items[0] && state.cart.items[0].mode) || "onsite";
     var when;
     var slot = state.slots && state.slots[mode];
-    if (isQuoteCart() || !slot) {
+    if (isQuoteCart() || state._dateless || !slot) {
       when = '<strong>' + esc(t("recap.date_to_agree")) + "</strong>";
     } else {
       var hhmm = (slot.start_local || "").split(" ")[1] || "";
@@ -2206,7 +2449,7 @@
     [[t("recap.when_label"), when, "slot"], [t("recap.where_label"), "<strong>" + modeLabel(mode) + "</strong><small>" + where + "</small>", "contact"], [t("recap.who_label"), who, "contact"]]
       .forEach(function (row) {
         var item = el('<div class="kn-recap-row"><dt>' + esc(row[0]) + "</dt><dd>" + row[1] + "</dd></div>");
-        if (!(row[2] === "slot" && (isQuoteCart() || !slot))) {
+        if (!(row[2] === "slot" && isQuoteCart())) {
           var edit = el('<button type="button" class="kn-recap-edit">' + esc(t("recap.edit_link")) + "</button>");
           edit.addEventListener("click", function () {
             goto(row[2]);
@@ -2259,16 +2502,6 @@
     if (best == null) return allQuote ? t("shared.on_quote") : null;
     return t("shared.from_prefix") + tvacShort(best);
   }
-  // Carte de prix navy « Votre prix tout compris », reprise du simulateur
-  // du site.
-  function priceCard(eyebrow, amount, note) {
-    return el(
-      '<div class="kn-price-card"><p class="kn-price-eyebrow">' + esc(eyebrow) + "</p>" +
-        '<p class="kn-price-amount">' + esc(amount) + "</p>" +
-        (note ? '<p class="kn-price-note">' + esc(note) + "</p>" : "") +
-        "</div>"
-    );
-  }
   function reviewCard() {
     return el(
       '<figure class="kn-review"><div class="kn-review-stars" aria-label="5 étoiles sur 5">★★★★★</div>' +
@@ -2297,7 +2530,7 @@
   // Message affiché quand l'adresse est hors zone de service : au lieu d'un
   // cul-de-sac, propose un contact réel (téléphone/email) pour un devis sur
   // mesure. Les coordonnées viennent de /api/catalog (catalog.contact).
-  function outOfZoneMessage() {
+  function outOfZoneMessage(inline) {
     var contact = (catalog && catalog.contact) || {};
     var links = "";
     if (contact.phone) {
@@ -2306,11 +2539,9 @@
     if (contact.email) {
       links += (links ? " · " : "") + '<a class="kn-link" href="mailto:' + esc(contact.email) + '">' + esc(contact.email) + "</a>";
     }
-    var wrap = el('<div class="kn-alert"></div>');
-    wrap.appendChild(
-      el('<p style="margin:0 0 8px;">' + esc(t("shared.out_of_zone_message")) + "</p>")
-    );
-    wrap.appendChild(el("<p style=\"margin:0;\">" + (links || esc(t("shared.out_of_zone_fallback"))) + "</p>"));
+    var wrap = el(inline ? "<div></div>" : '<div class="kn-alert"></div>');
+    wrap.appendChild(el("<p>" + esc(t("shared.out_of_zone_message")) + "</p>"));
+    wrap.appendChild(el("<p>" + (links || esc(t("shared.out_of_zone_fallback"))) + "</p>"));
     return wrap;
   }
   function backLink(onClick, label) {
@@ -2336,23 +2567,6 @@
     setTimeout(function () {
       n.remove();
     }, 7000);
-  }
-  function quoteBar() {
-    var p = state.cart.pricing;
-    var total = p ? p.total_tvac_formatted : "";
-    var bar = el(
-      '<button type="button" class="kn-quotebar"><span>' +
-        state.cart.item_count +
-        " prestation" +
-        (state.cart.item_count > 1 ? "s" : "") +
-        '</span><span class="kn-quotebar-total">' +
-        total +
-        "</span></button>"
-    );
-    bar.addEventListener("click", function () {
-      goto("cart");
-    });
-    return bar;
   }
 
   // --- Helpers d'état --------------------------------------------------------
@@ -2381,21 +2595,30 @@
   captureSource();
   mountShell();
   // Lien « reprendre ma réservation » de la relance : ?kn_cart=<jeton>.
+  // Il ouvre toujours le panier, y compris quand ce navigateur avait gardé
+  // la session et l'aurait rouverte plus loin.
   var resumeToken = urlParam("kn_cart");
   if (resumeToken) {
-    // Lien de relance : on ouvre toujours le panier (étape 4), y compris quand
-    // ce navigateur avait gardé la session et l'aurait rouverte plus loin.
-    var resumed = false;
     api("/cart/" + encodeURIComponent(resumeToken) + "/resume")
-      .then(function (d) { resumed = applyResume(d); })
+      .then(function (d) { applyResume(d); })
       .catch(function () {}) // panier converti ou expiré : on repart normalement
       .then(function () {
         cleanResumeParam();
-        replaySession({ settle: resumed });
+        start();
       });
   } else {
-    if (resumeToken) cleanResumeParam();
-    replaySession();
+    start();
+  }
+
+  function start() {
+    var step = usableStep(state.step || "where");
+    goto(step, { noHistory: true, initial: true });
+    replaceHistory(step);
+    if (state._openCart) {
+      state._openCart = false;
+      save();
+      if (cartCount() > 0) openCart();
+    }
   }
 
   function applyResume(d) {
@@ -2404,7 +2627,8 @@
       // Même navigateur : on garde tout ce qui a été saisi (adresse,
       // questions, nom…) et on se place simplement sur le panier à jour.
       state.cart = d.cart;
-      state.step = "cart";
+      state.step = "what";
+      state._openCart = true;
       state.customer = state.customer || {};
       ["first_name", "email", "phone"].forEach(function (k) {
         if (!state.customer[k] && d.contact[k]) state.customer[k] = d.contact[k];
@@ -2414,7 +2638,8 @@
     }
     var first = d.cart.items[0];
     state = {
-      step: "cart",
+      step: "what",
+      _openCart: true,
       token: d.cart.token,
       postal: d.postal_code || "",
       mode: first.mode,
@@ -2456,164 +2681,237 @@
       // un affichage instantané) a forcément utilisé les textes par défaut
       // faute de catalog.texts — on rafraîchit l'étape actuellement affichée
       // dès que possible, si son panneau existe toujours.
-      var panel = findPanel(state.step);
-      if (panel) renderStepInto(clear(panel), state.step);
+      var panel = currentPanel();
+      if (panel) {
+        // L'écran du lieu garde la saisie en cours : seuls ses textes et sa
+        // photo changent, on ne le redessine que s'il n'est pas en cours
+        // d'utilisation.
+        var typing = state.step === "where" && shadow.activeElement && shadow.activeElement.tagName === "INPUT";
+        if (!typing) {
+          renderStepInto(clear(panel), state.step);
+          updateHeader(state.step);
+        }
+      }
     });
   }
 
   // --- CSS (tokens de marque inline, scopé au Shadow DOM) -------------------
   function CSS() {
     return (
-      // Système visuel du site keepnew (test.aforet.be) : navy, crème, rose
-      // poudré, bleu royal ; titres en Playfair Display, texte en Jost ;
-      // étiquettes en capitales espacées ; carte de prix navy. Le tunnel doit
-      // être la continuité de la page qui y mène, pas un outil tiers greffé.
-      //
-      // Plein écran, mais avec défilement NATIF de la page (pas de conteneur
-      // interne overflow:auto) : c'est le seul modèle sur lequel Safari iOS
-      // rétracte fiablement sa barre d'adresse. La barre de progression et le
-      // bouton panier sont donc en position:fixed, ancrés au vrai viewport.
-      ".kn{--navy:#24355C;--navy-deep:#1B2A4A;--ink:#1B2A4A;--muted:#5C6479;--paper:#F7F4EC;--cream:#FBF9F4;--surface:#fff;--line:#E4DECF;" +
-      "--a:#4A63E7;--ai:#2F40A3;--royal-soft:#E5E9FB;--rose:#F8E7E9;--blush:#EFC6CB;--rose-ink:#8E4A57;--gold:#8A631A;--ok:#2F6640;--alert:#A23830;" +
-      "--shadow:0 1px 2px rgba(27,42,74,.06),0 8px 24px rgba(27,42,74,.08);" +
-      "font-family:'Jost','Century Gothic',Futura,system-ui,sans-serif;font-size:16px;line-height:1.55;color:var(--ink);background:var(--paper);" +
+      // Système visuel du site keepnew : navy, crème, rose poudré ; titres en
+      // Playfair Display, texte en Jost. Un rôle = un style :
+      //   - action principale : bleu marine plein, une seule par écran, en bas ;
+      //   - panier : rose poudré, seul élément rose ;
+      //   - prix : du texte, jamais dans un bloc coloré ;
+      //   - carte qui fait avancer : photo + flèche ;
+      //   - option à choisir : rond ou case, sans flèche ;
+      //   - action secondaire : lien bleu (« + »), retirer en rouge.
+      ".kn{--navy:#24355C;--navy-deep:#1B2A4A;--ink:#1B2A4A;--text-2:#3B4560;--muted:#5C6479;--paper:#F7F4EC;--surface:#fff;--line:#E4DECF;--line-strong:#C9C2AF;" +
+      "--ai:#2F40A3;--rose:#F8E7E9;--blush:#EFC6CB;--rose-ink:#8E4A57;--gold:#8A631A;--ok:#2F6640;--ok-bg:#E9F2EB;--alert:#A23830;--grey-chip:#EEE9DD;" +
+      "--shadow:0 1px 2px rgba(27,42,74,.06),0 8px 24px rgba(27,42,74,.08);--card-shadow:0 1px 2px rgba(27,42,74,.06);" +
+      "font-family:'Jost','Century Gothic',Futura,system-ui,sans-serif;font-size:16px;line-height:1.5;color:var(--navy);background:var(--paper);" +
       "display:block;width:100%;min-height:100vh;margin:0;position:relative;-webkit-font-smoothing:antialiased}" +
       "@supports (height:100dvh){.kn{min-height:100dvh}}" +
       ".kn *{box-sizing:border-box}" +
       ".kn a{color:var(--ai)}" +
-      // Titres : serif du site, étiquette d'étape au-dessus.
-      ".kn-eyebrow{margin:0 0 6px;font-size:.72rem;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--rose-ink)}" +
-      ".kn-h{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:clamp(1.7rem,5.2vw,2.2rem);line-height:1.15;color:var(--navy);margin:0 0 18px;letter-spacing:-.01em}" +
-      ".kn-h3{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:1.2rem;color:var(--navy);margin:20px 0 10px}" +
-      ".kn-muted{color:var(--muted);font-size:.875rem}" +
-      // En-tête fixe navy : progression + engagements (comme le bandeau du site).
-      ".kn-progress{position:fixed;top:var(--kn-vv-top,0px);left:0;right:0;z-index:20;background:var(--navy);color:#fff;" +
-      "padding:max(12px,env(safe-area-inset-top)) 16px 10px;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
-      ".kn-progress-inner{margin:0 auto;width:100%;max-width:600px}" +
-      ".kn-progress-track{height:6px;background:rgba(255,255,255,.18);border-radius:999px;overflow:hidden}" +
-      ".kn-progress-fill{height:100%;background:var(--blush);border-radius:999px;transition:width .35s ease}" +
-      ".kn-progress-meta{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;font-size:.78rem}" +
-      ".kn-progress-label{font-weight:600;color:#fff;white-space:nowrap}" +
-      ".kn-trust{color:#DCE2F2;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
-      ".kn-trust strong{color:#fff;font-weight:600}.kn-trust-star{color:var(--blush)}.kn-trust-sep{margin:0 6px;opacity:.6}" +
-      "@media(max-width:560px){.kn-trust-more{display:none}}" +
-      ".kn-scroller{display:block;padding:104px 16px 32px}" +
-      ".kn.has-quotebar .kn-scroller{padding-bottom:104px}" +
-      ".kn-step-panel{scroll-margin-top:104px;min-height:calc(100vh - 104px);display:flex;flex-direction:column;justify-content:center;padding:12px 0;margin:0 auto;width:100%;max-width:600px;outline:none}" +
-      "@supports (height:100dvh){.kn-step-panel{min-height:calc(100dvh - 104px)}}" +
-      ".kn-postal-wrap{display:flex;flex-direction:column;gap:8px;margin-top:4px}" +
-      ".kn-postal-wrap[hidden]{display:none}" +
-      // Cartes de choix : photo, titre, prix d'appel à droite.
-      ".kn-cards{display:grid;gap:12px;margin:12px 0}.kn-cards-sm{grid-template-columns:1fr}" +
-      ".kn-card{display:flex;flex-direction:row;align-items:center;gap:14px;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:64px;cursor:pointer;font:inherit;color:inherit;transition:border-color .15s,box-shadow .15s,transform .15s}" +
-      ".kn-card:hover{border-color:#C9C2AF;box-shadow:var(--shadow)}" +
-      ".kn-card:focus-visible{outline:2px solid var(--a);outline-offset:2px}" +
-      ".kn-card.on{border-color:var(--navy);box-shadow:0 0 0 1px var(--navy) inset,var(--shadow)}" +
-      ".kn-card-media{flex:0 0 auto;display:flex;align-items:center;justify-content:center}" +
-      ".kn-card-img{width:76px;height:60px;object-fit:cover;border-radius:8px;display:block}" +
-      ".kn-card-body{display:flex;flex-direction:column;gap:3px;min-width:0;flex:1}" +
-      ".kn-card-icon{font-size:1.7rem;width:48px;height:48px;line-height:48px;text-align:center;background:var(--rose);border-radius:50%}" +
-      ".kn-card-title{font-weight:600;font-size:1.02rem;color:var(--navy)}.kn-card-desc{color:var(--muted);font-size:.86rem;line-height:1.4}" +
-      ".kn-card-price{font-weight:700;color:var(--navy);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:.95rem;margin-top:2px}" +
-      // Variantes : pas de description, le prix se lit mieux à droite.
-      ".kn-cards-sm .kn-card-body{flex-direction:row;align-items:center;justify-content:space-between;gap:12px}" +
-      ".kn-cards-sm .kn-card-price{margin-top:0}" +
-      ".kn-card-arrow{flex:0 0 auto;color:#6B7184;font-size:1.4rem;line-height:1;margin-left:-4px}" +
-      ".kn-card.on .kn-card-arrow{color:var(--navy)}" +
-      ".kn-extra-img{width:48px;height:48px;object-fit:cover;border-radius:6px;flex:0 0 auto}.kn-extra-txt{flex:1;min-width:0}" +
-      // Champs : fond crème, comme le simulateur du site.
-      ".kn-field{margin:12px 0}.kn-field label,.kn-field-label{display:block;font-size:.86rem;font-weight:600;color:var(--ink);margin-bottom:6px}" +
+      ".kn [hidden]{display:none!important}" +
+      ".kn-ico{flex:0 0 auto;display:block}" +
+      // En-tête navy fixe : retour, étape, panier rose, progression.
+      ".kn-head{position:fixed;top:var(--kn-vv-top,0px);left:0;right:0;z-index:30;background:var(--navy);color:#fff;padding:max(10px,env(safe-area-inset-top)) 16px 0;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
+      ".kn-head-inner{max-width:600px;margin:0 auto;display:flex;align-items:center;gap:8px;min-height:44px}" +
+      ".kn-head-back{width:44px;height:44px;border-radius:22px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:0}" +
+      ".kn-head-back:focus-visible,.kn-cartpill:focus-visible{outline:2px solid var(--blush);outline-offset:2px}" +
+      ".kn-head-step{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}" +
+      ".kn-head-count{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--blush);font-weight:600}" +
+      ".kn-head-label{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
+      ".kn-head-rating{font-size:14px;white-space:nowrap}" +
+      ".kn-cartpill{height:44px;padding:0 14px;border-radius:22px;border:0;background:var(--blush);color:var(--navy-deep);display:flex;align-items:center;gap:8px;font:inherit;font-weight:700;cursor:pointer;flex:0 0 auto}" +
+      ".kn-head-track{max-width:600px;margin:10px auto 10px;height:4px;background:rgba(255,255,255,.18);border-radius:2px;overflow:hidden}" +
+      ".kn-head-fill{height:100%;background:var(--blush);border-radius:2px;transition:width .35s ease}" +
+      // Écran : une étape à la fois, sous l'en-tête et au-dessus de la barre du bas.
+      ".kn-scroller{display:block;padding:calc(92px + var(--kn-vv-top,0px)) 16px calc(var(--kn-foot-h,0px) + 28px)}" +
+      ".kn-step-panel{margin:0 auto;width:100%;max-width:600px;outline:none;display:flex;flex-direction:column;gap:14px}" +
+      ".kn-step-panel>*{margin-top:0;margin-bottom:0}" +
+      ".kn-step-panel p{margin:0}" +
+      ".kn-title{display:flex;flex-direction:column;gap:6px}" +
+      ".kn-h{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:clamp(1.75rem,6.5vw,2.1rem);line-height:1.15;color:var(--navy);margin:0;letter-spacing:-.01em}" +
+      ".kn-h2{font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:1.25rem;line-height:1.2;color:var(--navy);margin:6px 0 0}" +
+      ".kn-sub{font-size:15px;line-height:1.45;color:var(--text-2)}" +
+      ".kn-section-label{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-top:4px!important}" +
+      ".kn-muted{color:var(--muted);font-size:.9rem}.kn-small{font-size:.82rem}" +
+      // Photo du premier écran (modifiable dans l'admin).
+      ".kn-hero{position:relative;height:128px;border-radius:12px;overflow:hidden;background:var(--line)}" +
+      "@media(min-width:600px){.kn-hero{height:180px}}" +
+      ".kn-hero img{width:100%;height:100%;object-fit:cover;display:block}" +
+      ".kn-hero-badge{position:absolute;left:10px;bottom:10px;padding:6px 12px;border-radius:999px;background:rgba(20,31,56,.82);color:#fff;font-size:14px;font-weight:500}" +
+      // Rappel des choix précédents.
+      ".kn-ctx{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.kn-ctx:empty{display:none}" +
+      ".kn-ctx-chip{font-size:14px;padding:6px 12px;border-radius:999px;background:var(--surface);border:1px solid var(--line)}" +
+      ".kn-ctx-edit{background:none;border:0;padding:6px 4px;font:inherit;font-size:14px;font-weight:600;color:var(--ai);text-decoration:underline;cursor:pointer}" +
+      // Cartes qui font avancer.
+      ".kn-navlist{display:flex;flex-direction:column;gap:10px}" +
+      ".kn-nav{display:flex;align-items:center;gap:14px;width:100%;text-align:left;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:10px;color:var(--navy);font:inherit;cursor:pointer;box-shadow:var(--card-shadow);transition:border-color .15s,box-shadow .15s}" +
+      ".kn-nav:hover{border-color:var(--line-strong);box-shadow:var(--shadow)}" +
+      ".kn-nav:focus-visible{outline:2px solid var(--ai);outline-offset:2px}" +
+      ".kn-nav-img{width:76px;height:76px;border-radius:8px;object-fit:cover;flex:0 0 auto;display:block}" +
+      ".kn-nav-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}" +
+      ".kn-nav-title{font-size:17px;font-weight:600;line-height:1.3}" +
+      ".kn-nav-desc,.kn-nav-price{font-size:14px;color:var(--muted);line-height:1.35}" +
+      ".kn-nav-price strong{color:var(--navy);font-size:15px;font-variant-numeric:tabular-nums}" +
+      ".kn-incart{font-size:12px;font-weight:600;color:var(--ok);margin-left:6px;white-space:nowrap}" +
+      ".kn-badge{display:inline-block;vertical-align:2px;font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;background:var(--grey-chip);color:var(--text-2);border-radius:999px;padding:2px 8px;margin-left:6px}" +
+      ".kn-back{align-self:flex-start;background:none;border:0;color:var(--ai);cursor:pointer;font:inherit;font-size:15px;padding:6px 0;text-decoration:underline}" +
+      // Options à choisir (rond = un seul choix, case = plusieurs).
+      ".kn-opts{display:flex;flex-direction:column;gap:8px}" +
+      ".kn-opt{background:var(--surface);border:1px solid var(--line);border-radius:10px;transition:border-color .15s,background .15s}" +
+      ".kn-opt-row{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 16px;cursor:pointer;border-radius:10px;outline:none}" +
+      ".kn-opt-row:focus-visible{box-shadow:0 0 0 2px var(--ai)}" +
+      ".kn-opt:hover{border-color:var(--line-strong)}" +
+      ".kn-opt.on{background:var(--rose);border:2px solid var(--navy)}" +
+      ".kn-opt.on>.kn-opt-row{padding:7px 15px}" +
+      ".kn-radio{width:22px;height:22px;border-radius:11px;border:2px solid #8B93A7;flex:0 0 auto;display:flex;align-items:center;justify-content:center}" +
+      ".kn-opt.on .kn-radio{border-color:var(--navy)}" +
+      ".kn-opt.on .kn-radio::after{content:'';width:10px;height:10px;border-radius:5px;background:var(--navy)}" +
+      ".kn-checkbox{width:22px;height:22px;border-radius:5px;border:2px solid #8B93A7;flex:0 0 auto;display:flex;align-items:center;justify-content:center;color:transparent}" +
+      ".kn-opt.on .kn-checkbox{background:var(--navy);border-color:var(--navy);color:#fff}" +
+      ".kn-opt-label{flex:1;min-width:0;font-size:16px;font-weight:500}" +
+      ".kn-opt.on .kn-opt-label,.kn-opt.on .kn-opt-price{font-weight:700;color:var(--navy-deep)}" +
+      ".kn-opt-price{font-size:16px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}" +
+      ".kn-opt-img{width:44px;height:44px;border-radius:6px;object-fit:cover;flex:0 0 auto}" +
+      // Grandes options du premier écran (icône dans un rond rose).
+      ".kn-opt-lg{border-radius:12px;box-shadow:var(--card-shadow)}" +
+      ".kn-opt-lg>.kn-opt-row{min-height:72px;padding:12px 14px;border-radius:12px}" +
+      ".kn-opt-lg.on>.kn-opt-row{padding:11px 13px}" +
+      ".kn-opt-ico{width:40px;height:40px;border-radius:20px;background:var(--rose);color:var(--rose-ink);display:flex;align-items:center;justify-content:center;flex:0 0 auto}" +
+      ".kn-opt-lg.on .kn-opt-ico{background:#fff}" +
+      ".kn-opt-txt{display:flex;flex-direction:column;gap:2px;min-width:0}" +
+      ".kn-opt-title{font-size:17px;font-weight:600}.kn-opt-lg.on .kn-opt-title{font-weight:700}" +
+      ".kn-opt-sub{font-size:14px;color:var(--muted);line-height:1.4}.kn-opt-lg.on .kn-opt-sub{color:var(--text-2)}" +
+      ".kn-postal{padding:0 13px 14px;display:flex;flex-direction:column;gap:10px}" +
+      ".kn-postal input{font-size:18px!important;letter-spacing:.04em}" +
+      ".kn-postal-msg:empty{display:none}" +
+      ".kn-checks{list-style:none;margin:2px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;font-size:14px;color:var(--text-2)}" +
+      ".kn-checks li{display:flex;align-items:center;gap:8px}.kn-checks .kn-ico{color:var(--ok)}" +
+      ".kn-ok-line{display:flex;gap:8px;align-items:flex-start;font-size:14px;color:var(--ok);font-weight:500;line-height:1.4}" +
+      ".kn-ok-line .kn-ico{margin-top:2px}" +
+      // Champs.
+      ".kn-field{margin:0;min-width:0}.kn-field label,.kn-field-label{display:block;font-size:14px;font-weight:600;color:var(--navy);margin-bottom:6px}" +
       ".kn-req{color:var(--alert)}" +
-      ".kn-field-error{margin:6px 0 0;font-size:.84rem;color:var(--alert)}" +
+      ".kn-field-error{margin:6px 0 0!important;font-size:.84rem;color:var(--alert)}" +
       ".kn-field.has-error input,.kn-field.has-error textarea,.kn-field.has-error select{border-color:var(--alert);outline-color:var(--alert)}" +
       ".kn-field.has-error .kn-choice-row{outline:1px solid var(--alert);outline-offset:4px;border-radius:8px}" +
-      // Honeypot : display:none, et non un simple décalage hors écran — un
-      // champ seulement déplacé reste remplissable par le navigateur.
-      ".kn-hp{display:none}" +
-      ".kn input[type=text],.kn input[type=email],.kn input[type=tel],.kn input:not([type]),.kn textarea,.kn select{width:100%;min-height:52px;padding:0 14px;font-size:16px;font-family:inherit;border:1px solid var(--line);border-radius:6px;background:var(--cream);color:var(--ink);transition:border-color .15s,background .15s}" +
+      ".kn-hp{display:none!important}" +
+      ".kn input[type=text],.kn input[type=email],.kn input[type=tel],.kn input[type=number],.kn input[type=date],.kn input:not([type]),.kn textarea,.kn select{width:100%;min-height:50px;padding:0 14px;font-size:16px;font-family:inherit;border:1px solid var(--line-strong);border-radius:8px;background:#fff;color:var(--navy);transition:border-color .15s}" +
       ".kn textarea{padding:12px 14px;min-height:96px}" +
-      ".kn input:hover,.kn textarea:hover{border-color:#C9C2AF}" +
-      ".kn input:focus,.kn textarea:focus,.kn select:focus{outline:2px solid var(--a);outline-offset:1px;background:#fff;border-color:var(--a)}" +
-      ".kn-extras{display:flex;flex-direction:column;gap:8px}" +
+      ".kn input:focus,.kn textarea:focus,.kn select:focus{outline:2px solid var(--ai);outline-offset:1px;border-color:var(--ai)}" +
+      ".kn-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}" +
+      ".kn-grid-31{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1fr);gap:12px}" +
+      ".kn-grid-12{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:12px}" +
+      ".kn-intake{display:flex;flex-direction:column;gap:14px}.kn-intake:empty{display:none}" +
+      ".kn-intake-fields{display:flex;flex-direction:column;gap:14px}" +
       ".kn-extra{display:flex;justify-content:space-between;align-items:center;gap:12px;border:1px solid var(--line);border-radius:10px;padding:12px 14px;min-height:56px;cursor:pointer;background:var(--surface)}" +
       ".kn-extra input{width:22px;height:22px;accent-color:var(--navy)}" +
       ".kn-choice-row{display:flex;gap:8px;flex-wrap:wrap}" +
-      ".kn-chip{min-height:48px;padding:0 20px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--navy);font:inherit;font-weight:500;cursor:pointer}" +
-      ".kn-chip.on{border-color:var(--navy);background:var(--navy);color:#fff}" +
-      // Carte de prix navy : « Votre prix tout compris ».
-      ".kn-live{margin:18px 0}" +
-      ".kn-price-card{background:var(--navy);color:#fff;border-radius:10px;padding:18px 20px;box-shadow:var(--shadow)}" +
-      ".kn-price-eyebrow{margin:0 0 4px;font-size:.72rem;font-weight:600;letter-spacing:.16em;text-transform:uppercase;color:var(--blush)}" +
-      ".kn-price-amount{margin:0;font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:2.4rem;line-height:1.1;font-variant-numeric:tabular-nums}" +
-      ".kn-price-note{margin:6px 0 0;font-size:.85rem;color:#DCE2F2}" +
-      // Boutons : action principale navy en pilule, comme « Prendre RDV ».
-      ".kn-actions{display:flex;flex-direction:column;gap:10px;margin:18px 0 8px}" +
-      ".kn-btn{min-height:54px;padding:0 28px;border-radius:999px;font:inherit;font-weight:600;font-size:1.02rem;border:1px solid transparent;cursor:pointer;transition:background .15s,box-shadow .15s,transform .1s}" +
-      ".kn-btn:active{transform:translateY(1px)}" +
-      ".kn-btn:focus-visible{outline:2px solid var(--a);outline-offset:3px}" +
-      ".kn-btn-primary{background:var(--navy);color:#fff;box-shadow:0 2px 6px rgba(27,42,74,.10),0 12px 32px rgba(27,42,74,.14)}" +
-      ".kn-btn-primary::after{content:' →'}" +
-      ".kn-btn-primary:hover{background:var(--navy-deep)}" +
-      ".kn-btn-ghost{background:transparent;color:var(--navy);border-color:#C9C2AF}" +
+      ".kn-chip{min-height:46px;padding:0 18px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);color:var(--navy);font:inherit;font-weight:500;cursor:pointer}" +
+      ".kn-chip.on{border:2px solid var(--navy);background:var(--rose);font-weight:700;padding:0 17px}" +
+      ".kn-consent{display:flex;gap:12px;align-items:flex-start;font-size:15px;line-height:1.45;cursor:pointer;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}" +
+      ".kn-consent input{width:22px;height:22px;flex:0 0 auto;margin:1px 0 0;accent-color:var(--navy)}" +
+      ".kn-consent.has-error{border-color:var(--alert);box-shadow:0 0 0 1px var(--alert)}" +
+      // Boutons.
+      ".kn-btn{min-height:52px;padding:0 24px;border-radius:999px;font:inherit;font-weight:600;font-size:17px;border:1px solid transparent;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;transition:background .15s,box-shadow .15s,transform .1s}" +
+      ".kn-btn:active:not(:disabled){transform:translateY(1px)}" +
+      ".kn-btn:focus-visible{outline:2px solid var(--ai);outline-offset:3px}" +
+      ".kn-btn-primary{background:var(--navy);color:#fff}" +
+      ".kn-btn-primary:hover:not(:disabled){background:var(--navy-deep)}" +
+      ".kn-btn-primary:disabled{background:var(--line);color:var(--muted);cursor:not-allowed}" +
+      ".kn-btn-ghost{background:transparent;color:var(--navy);border-color:var(--line-strong)}" +
       ".kn-btn-ghost:hover{background:var(--surface)}" +
+      ".kn-btn-block{width:100%}" +
       ".kn-link{background:none;border:0;color:var(--ai);text-decoration:underline;cursor:pointer;font:inherit;padding:4px 0}" +
-      ".kn-back{background:none;border:0;color:var(--muted);cursor:pointer;font:inherit;margin-top:8px}" +
-      ".kn-badge{display:inline-block;vertical-align:2px;font-size:.66rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;background:var(--blush);color:var(--navy-deep);border-radius:999px;padding:2px 8px;margin-left:4px}" +
-      ".kn-reassure{display:flex;gap:8px;align-items:flex-start;background:var(--royal-soft);padding:10px 14px;border-radius:8px;font-size:.88rem;color:var(--ai);margin:14px 0}" +
-      ".kn-reassure::before{content:'✓';font-weight:700}" +
-      ".kn-alert{background:#F7E4E2;color:var(--alert);padding:12px;border-radius:8px}" +
+      // Barre du bas : prix à gauche, action principale à droite.
+      ".kn-foot{position:fixed;left:0;right:0;bottom:var(--kn-vv-bottom,0px);z-index:25;background:#fff;border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(27,42,74,.08);padding:12px 16px max(14px,env(safe-area-inset-bottom))}" +
+      ".kn-foot-inner{max-width:600px;margin:0 auto;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}" +
+      ".kn-foot-hint{flex:1 0 100%;margin:0;font-size:14px;color:var(--muted);text-align:center}" +
+      ".kn-foot-price{display:flex;flex-direction:column;line-height:1.15}" +
+      ".kn-foot-label{font-size:13px;color:var(--muted)}" +
+      ".kn-foot-amount{font-family:'Playfair Display',Georgia,serif;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--navy);white-space:nowrap}" +
+      ".kn-foot-btn{flex:1 1 180px;white-space:nowrap;padding:0 18px;font-size:clamp(15px,4.3vw,17px)}" +
+      "@media(max-width:380px){.kn-foot-amount{font-size:22px}}" +
+      // Tiroir du panier.
+      ".kn-drawer-wrap{position:fixed;inset:0;z-index:50}" +
+      ".kn-drawer-backdrop{position:absolute;inset:0;background:rgba(20,31,56,.55);opacity:0;transition:opacity .25s ease}" +
+      ".kn-drawer-wrap.open .kn-drawer-backdrop{opacity:1}" +
+      ".kn-drawer{position:absolute;left:0;right:0;bottom:0;max-width:600px;margin:0 auto;max-height:88vh;overflow-y:auto;background:#fff;border-radius:18px 18px 0 0;padding:10px 16px max(22px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;box-shadow:0 -10px 30px rgba(20,31,56,.25);transform:translateY(100%);transition:transform .25s ease;outline:none}" +
+      ".kn-drawer-wrap.open .kn-drawer{transform:none}" +
+      "@media(min-width:900px){.kn-drawer{left:auto;right:0;top:0;bottom:0;width:420px;max-width:none;max-height:none;border-radius:0;padding:24px;transform:translateX(100%)}.kn-drawer-grip{display:none}}" +
+      ".kn-drawer p{margin:0}" +
+      ".kn-drawer-grip{width:40px;height:4px;border-radius:2px;background:var(--line-strong);align-self:center;flex:0 0 auto}" +
+      ".kn-added{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--ok-bg);border-radius:10px;color:var(--ok);font-size:15px;font-weight:600}" +
+      ".kn-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px}" +
+      ".kn-drawer-head .kn-h2{margin:0;font-size:26px}" +
+      ".kn-drawer-close{width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:0}" +
+      ".kn-cart-lines{list-style:none;margin:0;padding:0}" +
+      ".kn-cart-lines li{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #EFEAE0}" +
+      ".kn-cart-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}" +
+      ".kn-cart-name{font-size:16px;font-weight:600}.kn-cart-meta{font-size:13px;color:var(--muted)}" +
+      ".kn-cart-price{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}" +
+      ".kn-cart-del{width:44px;height:44px;border:0;background:transparent;color:var(--alert);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;margin-right:-10px;border-radius:22px}" +
+      ".kn-cart-del:hover{background:#F7E4E2}" +
+      ".kn-cart-row{display:flex;justify-content:space-between;font-size:15px}" +
+      ".kn-cart-total{display:flex;align-items:baseline;justify-content:space-between;font-size:16px;font-weight:600}" +
+      ".kn-cart-total strong{font-family:'Playfair Display',Georgia,serif;font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}" +
+      ".kn-cart-foot{margin-top:-8px!important;font-size:13px;color:var(--muted)}" +
+      ".kn-addmore{align-self:center;display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:var(--ai);font:inherit;font-size:16px;font-weight:600;cursor:pointer;padding:8px 4px;text-decoration:underline}" +
+      ".kn-alert{background:#F7E4E2;color:var(--alert);padding:12px 14px;border-radius:10px;display:flex;flex-direction:column;gap:6px;font-size:15px}" +
+      ".kn-alert p{margin:0}.kn-alert-title{font-weight:700}" +
       // Avis client au moment de s'engager.
-      ".kn-review{margin:16px 0 4px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px}" +
+      ".kn-review{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 16px}" +
       ".kn-review-stars{color:var(--gold);letter-spacing:2px;font-size:.9rem}" +
       ".kn-review blockquote{margin:6px 0;font-family:'Playfair Display',Georgia,serif;font-style:italic;font-size:1.05rem;color:var(--navy);line-height:1.4}" +
       ".kn-review figcaption{font-size:.82rem;color:var(--muted)}" +
-      ".kn-help{text-align:center;font-size:.88rem;color:var(--muted);margin:10px 0 0}" +
+      ".kn-help{text-align:center;font-size:.88rem;color:var(--muted)}" +
       ".kn a[href^='tel:']{white-space:nowrap}" +
-      ".kn-ticket{font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:10px;padding:6px 16px;background:var(--surface);box-shadow:var(--shadow)}" +
-      ".kn-line{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px dashed var(--line)}" +
-      ".kn-line>span:last-child,.kn-line-r>span{white-space:nowrap}" +
+      ".kn-ticket{font-variant-numeric:tabular-nums;border:1px solid var(--line);border-radius:10px;padding:4px 16px;background:var(--surface)}" +
+      ".kn-line{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid #EFEAE0}" +
+      ".kn-line>span:last-child{white-space:nowrap}" +
+      ".kn-total{border-bottom:0;font-weight:700;font-size:1.15rem}" +
+      ".kn-ok{color:var(--ok)}" +
       // Récapitulatif : quand / où / qui, chacun modifiable.
-      ".kn-recap-info{margin:0 0 14px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:4px 16px}" +
+      ".kn-recap-info{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:4px 16px}" +
       ".kn-recap-row{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:12px 0;border-bottom:1px solid var(--line)}" +
       ".kn-recap-row:last-child{border-bottom:0}" +
-      ".kn-recap-row dt{grid-column:1/-1;font-size:.72rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--rose-ink)}" +
+      ".kn-recap-row dt{grid-column:1/-1;font-size:12px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}" +
       ".kn-recap-row dd{margin:0;display:flex;flex-direction:column;gap:2px;color:var(--navy)}" +
       ".kn-recap-row dd small{color:var(--muted);font-size:.86rem}" +
-      ".kn-recap-edit{align-self:center;background:none;border:0;color:var(--ai);text-decoration:underline;font:inherit;font-size:.86rem;cursor:pointer;padding:8px 0 8px 8px}" +
-      ".kn-promo{margin:14px 0 0}.kn-promo summary{cursor:pointer;color:var(--ai);font-size:.92rem;text-decoration:underline;padding:6px 0}" +
-      ".kn-line-r{display:flex;flex-direction:column;align-items:flex-end;gap:4px}" +
-      ".kn-total{border-bottom:0;border-top:2px solid var(--navy);color:var(--navy);font-weight:700;font-size:1.2rem;margin-top:4px;padding-top:12px}" +
-      ".kn-ok{color:var(--ok)}" +
-      // Calendrier mensuel. Un jour fermé est barré plutôt que simplement
-      // pâle, pour rester lisible sans dépendre uniquement de la couleur.
-      ".kn-month-nav{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 12px}" +
-      ".kn-month-arrow{width:48px;height:48px;border:1px solid var(--line);border-radius:50%;background:var(--surface);color:var(--navy);font-size:1.5rem;line-height:1;cursor:pointer}" +
-      ".kn-month-arrow:disabled{opacity:.35;cursor:default}" +
-      ".kn-month-label{flex:1;text-align:center;font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:1.2rem;color:var(--navy)}" +
-      ".kn-cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;border:1px solid var(--line);border-radius:10px;padding:12px;background:var(--surface);box-shadow:var(--shadow)}" +
-      ".kn-cal-wd{text-align:center;font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;padding-bottom:4px}" +
-      ".kn-cal-pad{min-height:44px}" +
-      ".kn-cal-day{min-height:44px;border:0;border-radius:50%;background:transparent;color:var(--navy);font:inherit;font-weight:600;cursor:pointer}" +
-      ".kn-cal-day:hover:not(.off):not(.on){background:var(--rose)}" +
-      ".kn-cal-day.off{color:var(--muted);opacity:.55;text-decoration:line-through;cursor:default;font-weight:400}" +
-      ".kn-cal-day.on{background:var(--navy);color:#fff}" +
-      // Hauteur plafonnée + défilement interne : une journée chargée reste
-      // scannable sans faire défiler toute la page.
-      ".kn-slot-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:10px;max-height:min(50vh,420px);overflow-y:auto;padding-right:2px}" +
-      ".kn-slot-heading{grid-column:1/-1;font-size:.72rem;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.12em;margin:8px 0 2px}" +
-      ".kn-slot-heading:first-child{margin-top:0}" +
-      ".kn-slot{min-height:48px;border:1px solid var(--line);border-radius:999px;background:var(--surface);color:var(--navy);font:inherit;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}" +
+      ".kn-recap-edit{align-self:center;background:none;border:0;color:var(--ai);text-decoration:underline;font:inherit;font-size:.9rem;cursor:pointer;padding:8px 0 8px 8px}" +
+      ".kn-promo summary{cursor:pointer;color:var(--ai);font-size:.95rem;text-decoration:underline;padding:6px 0}" +
+      ".kn-promo .kn-field{margin:8px 0 4px}" +
+      // Calendrier : jours libres en pastilles blanches, jours fermés en texte gris.
+      ".kn-month-nav{display:flex;align-items:center;justify-content:space-between;gap:8px}" +
+      ".kn-month-arrow{width:44px;height:44px;border:1px solid var(--line-strong);border-radius:22px;background:var(--surface);color:var(--navy);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0}" +
+      ".kn-month-arrow:disabled{border-color:var(--line);background:transparent;color:var(--line-strong);cursor:default}" +
+      ".kn-month-label{flex:1;text-align:center;font-family:'Playfair Display',Georgia,serif;font-weight:700;font-size:20px;color:var(--navy)}" +
+      ".kn-slots{display:flex;flex-direction:column;gap:14px}" +
+      ".kn-cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px 6px}" +
+      ".kn-cal-wd{text-align:center;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:.04em}" +
+      ".kn-cal-pad{min-height:40px}" +
+      ".kn-cal-day{height:40px;border:1px solid var(--line-strong);border-radius:20px;background:#fff;color:var(--navy);font:inherit;font-size:15px;font-weight:600;cursor:pointer;padding:0;font-variant-numeric:tabular-nums}" +
+      ".kn-cal-day:hover:not(.off):not(.on){border-color:var(--navy)}" +
+      ".kn-cal-day.off{border-color:transparent;background:transparent;color:#A8A292;font-weight:400;cursor:default}" +
+      ".kn-cal-day.on{background:var(--navy);border-color:var(--navy);color:#fff;font-weight:700}" +
+      ".kn-slot-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}" +
+      ".kn-slot-day{grid-column:1/-1;font-size:17px;font-weight:600;margin-top:4px}" +
+      ".kn-slot-heading{grid-column:1/-1;font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-top:6px}" +
+      ".kn-slot{min-height:46px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);color:var(--navy);font:inherit;font-size:16px;font-weight:500;cursor:pointer;font-variant-numeric:tabular-nums;padding:4px 6px;line-height:1.25}" +
       ".kn-slot:hover:not(.on){border-color:var(--navy)}" +
-      ".kn-slot.on{border-color:var(--navy);background:var(--navy);color:#fff}" +
-      // Barre panier : fixe en bas du vrai viewport. --kn-vv-bottom
-      // (setupViewportGuard()) compense la barre d'outils de Safari iOS.
-      ".kn-quotebar-slot{position:fixed;left:0;right:0;bottom:var(--kn-vv-bottom,0px);z-index:20;padding:8px 16px max(10px,env(safe-area-inset-bottom));pointer-events:none}" +
-      ".kn-quotebar-slot:empty{display:none}" +
-      ".kn-quotebar{pointer-events:auto;width:100%;max-width:600px;margin:0 auto;display:flex;justify-content:space-between;align-items:center;min-height:58px;padding:0 22px;background:var(--navy);color:#fff;border:0;border-radius:999px;font:inherit;font-weight:600;cursor:pointer;box-shadow:0 8px 24px rgba(27,42,74,.28)}" +
-      ".kn-quotebar-total{font-weight:700;font-size:1.15rem;font-variant-numeric:tabular-nums}" +
-      ".kn-flash{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--navy-deep);color:#fff;padding:12px 20px;border-radius:999px;z-index:9999;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}" +
-      ".kn-done{text-align:center;padding:24px 0}.kn-done-mark{width:72px;height:72px;line-height:72px;border-radius:50%;background:var(--navy);color:var(--blush);font-size:2rem;margin:0 auto 18px;box-shadow:0 0 0 8px var(--rose)}" +
-      ".kn-done p{margin:8px 0}" +
+      ".kn-slot.on{border:2px solid var(--navy);background:var(--rose);color:var(--navy-deep);font-weight:700}" +
+      ".kn-slot-confirm:empty{display:none}.kn-slot-confirm{display:flex;flex-direction:column;gap:6px}" +
+      ".kn-callback{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding-top:6px;border-top:1px solid var(--line)}" +
+      ".kn-flash{position:fixed;left:50%;bottom:calc(var(--kn-foot-h,0px) + var(--kn-vv-bottom,0px) + 16px);transform:translateX(-50%);background:var(--navy-deep);color:#fff;padding:12px 20px;border-radius:999px;z-index:60;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}" +
+      ".kn-done{text-align:center;padding:24px 0;display:flex;flex-direction:column;gap:10px;align-items:center}" +
+      ".kn-done-mark{width:72px;height:72px;border-radius:50%;background:var(--navy);color:var(--blush);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;box-shadow:0 0 0 8px var(--rose)}" +
+      ".kn-done p{margin:0}" +
+      "@media(max-width:360px){.kn-head-rating{display:none}.kn-grid2{grid-template-columns:1fr}}" +
       "@media(prefers-reduced-motion:reduce){.kn *{scroll-behavior:auto!important;transition:none!important}}"
     );
   }

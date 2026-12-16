@@ -113,6 +113,8 @@ final class CatalogApiController
             // condition au démarrage du widget) pour être disponibles dès la
             // première étape, contrairement à /api/form (fetché tardivement).
             'texts' => TunnelTexts::resolve($this->db),
+            // Photo du premier écran, modifiable dans Admin → Textes du formulaire.
+            'hero_image' => TunnelTexts::heroImageUrl($this->db),
         ]);
     }
 

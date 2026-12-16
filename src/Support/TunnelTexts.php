@@ -7,7 +7,7 @@ namespace Keepnew\Support;
 use Keepnew\Core\Database;
 
 /**
- * Textes fixes des 9 étapes du tunnel public (public/widget.js), éditables
+ * Textes fixes des étapes du tunnel public (public/widget.js), éditables
  * depuis /admin/formulaire/textes. Stockage : un seul enregistrement JSON
  * (`settings.key = 'widget.tunnel_texts'`) fusionné sur ces valeurs par
  * défaut — une clé absente du JSON stocké (nouveau texte ajouté au code
@@ -18,21 +18,34 @@ final class TunnelTexts
     /** @var array<string, array<string, string>> */
     public const DEFAULTS = [
         'where' => [
-            'title' => "À domicile ou à l'atelier ?",
-            'onsite_title' => "Je veux qu'on vienne chez moi",
-            'onsite_subtitle' => 'Un technicien vient chez vous. Déplacement offert.',
-            'workshop_title' => "Je viens à l'atelier",
-            'workshop_subtitle' => 'À notre atelier de Visé. Moins cher pour les véhicules.',
+            'title' => 'Bonjour ! Où pouvons-nous intervenir ?',
+            'subtitle' => 'Deux minutes pour réserver. Nous nous occupons du reste.',
+            'hero_badge' => '✦ Entreprise familiale liégeoise',
+            'hero_alt' => 'Un technicien Keepnew nettoie un canapé chez un client',
+            'onsite_title' => 'Chez moi',
+            'onsite_subtitle' => 'Nous venons à votre adresse. Déplacement offert.',
+            'workshop_title' => "À l'atelier de Visé",
+            'workshop_subtitle' => 'Vous déposez le véhicule. Moins cher pour les voitures.',
             'postal_label' => 'Votre code postal',
             'postal_placeholder' => 'Ex. 4000',
-            'continue_button' => 'Continuer',
+            'continue_button' => 'Voir les prestations',
+            'choose_hint' => 'Choisissez un lieu pour continuer',
+            'postal_hint' => 'Indiquez votre code postal pour continuer',
+            'zone_ok' => 'Nous intervenons chez vous, déplacement offert.',
+            'out_of_zone_title' => 'Nous ne venons pas encore à cette adresse.',
+            'out_of_zone_workshop_button' => "Choisir l'atelier de Visé",
+            'trust_price' => 'Prix ferme, connu avant de réserver',
+            'trust_payment' => "Vous payez seulement après l'intervention",
             'zone_reassurance' => "Déplacement offert dans toute notre zone d'intervention.",
             'postal_required_error' => "Indiquez d'abord votre code postal.",
             'zone_check_error' => 'Impossible de vérifier votre zone pour le moment.',
         ],
         'what' => [
             'title' => 'Que souhaitez-vous nettoyer ?',
-            'back_link' => '← Revenir',
+            'back_link' => '← Toutes les catégories',
+            'edit_link' => 'Modifier',
+            'in_cart_label' => '✓ dans le panier',
+            'cart_button' => 'Voir mon panier',
         ],
         'details' => [
             'title' => 'Configurez votre prestation',
@@ -40,13 +53,19 @@ final class TunnelTexts
             'extras_heading' => 'Options',
             'price_reassurance' => 'Prix ferme. Aucun supplément le jour de l\'intervention.',
             'add_to_cart_button' => 'Ajouter au panier',
+            'footer_label' => 'Cette prestation',
             'price_duration_label' => 'TVAC · durée estimée',
             'unavailable_mode_error' => 'Indisponible dans ce mode.',
             'add_to_cart_error' => 'Impossible d\'ajouter cette prestation au panier.',
             'quote_reassurance' => 'Prix indicatif, confirmé dans votre devis gratuit et sans engagement.',
         ],
         'cart' => [
-            'title' => 'Votre sélection',
+            'title' => 'Votre panier',
+            'added_suffix' => ' ajouté',
+            'close_label' => 'Fermer le panier',
+            'open_label' => 'Ouvrir le panier',
+            'footnote' => "Déplacement offert · vous payez après l'intervention",
+            'remove_label' => 'Retirer',
             'empty_message' => 'Votre panier est vide. Ajoutez une prestation pour commencer.',
             'empty_button' => 'Choisir une prestation',
             'onsite_badge' => 'À domicile',
@@ -54,7 +73,7 @@ final class TunnelTexts
             'discount_label' => 'Remise groupée',
             'total_label' => 'Total TVAC',
             'add_another_button' => 'Ajouter une autre prestation',
-            'checkout_button' => 'Finaliser ma réservation',
+            'checkout_button' => 'Choisir mon rendez-vous',
             'checkout_quote_button' => 'Demander mon devis',
             'quote_notice' => 'Votre sélection contient une prestation sur devis : nous confirmons le prix et la date avec vous, avant toute intervention.',
         ],
@@ -78,13 +97,14 @@ final class TunnelTexts
             'privacy_reassurance' => 'Vos données servent à organiser votre rendez-vous et à vous recontacter au sujet de nos services (désinscription en un clic). Si vous n\'allez pas au bout, un e-mail vous permettra de reprendre votre réservation.',
             'consent_label' => "J'accepte les conditions générales et la politique de confidentialité.",
             'consent_link_label' => 'Lire les conditions générales',
-            'continue_button' => 'Choisir un créneau',
+            'continue_button' => 'Continuer',
             'required_error' => "Merci d'indiquer au moins votre prénom et votre email.",
             'consent_error' => 'Merci d\'accepter les conditions pour continuer.',
             'continue_quote_button' => 'Vérifier ma demande',
         ],
         'slot' => [
-            'title' => 'Choisissez votre créneau',
+            'title' => 'Votre rendez-vous',
+            'duration_prefix' => 'durée estimée ',
             'empty_onsite' => 'Aucun créneau à domicile ce mois-ci.',
             'empty_workshop' => 'Aucun créneau atelier ce mois-ci.',
             'onsite_heading' => 'À domicile',
@@ -100,6 +120,7 @@ final class TunnelTexts
             'kept_choice_prefix' => 'Créneau retenu : ',
             'callback_hint' => "Vous préférez qu'on vous rappelle ? Nous vous proposons une date par e-mail, sans engagement.",
             'callback_button' => 'Être rappelé',
+            'callback_chosen' => 'Nous vous proposerons une date par e-mail.',
             'load_error' => 'Impossible de vérifier les disponibilités pour le moment.',
             'retry_button' => 'Réessayer',
             'morning_label' => 'Matin',
@@ -116,6 +137,7 @@ final class TunnelTexts
             'promo_button' => 'Appliquer le code',
             'cancellation_reassurance' => 'Annulation sans frais jusqu\'à 24 h avant. Vous payez après l\'intervention.',
             'confirm_button' => 'Confirmer mon rendez-vous',
+            'callback_button' => 'Envoyer ma demande',
             'slot_taken_error' => "Ce créneau vient d'être réservé. Merci d'en choisir un autre.",
             'quote_title' => 'Votre demande de devis',
             'quote_button' => 'Envoyer ma demande de devis',
@@ -154,6 +176,8 @@ final class TunnelTexts
             'out_of_zone_fallback' => 'Contactez-nous depuis notre site.',
             'step_prefix' => 'Étape',
             'trust_rating' => '4,9/5 · 162 avis Google',
+            'back_label' => 'Étape précédente',
+            'step_of' => 'sur',
             'trust_travel' => 'Déplacement offert',
             'trust_payment' => 'Paiement après la prestation',
             'price_eyebrow' => 'Votre prix tout compris',
@@ -171,6 +195,29 @@ final class TunnelTexts
     ];
 
     /**
+     * Anciens textes par défaut remplacés depuis (refonte du formulaire,
+     * décembre 2026). L'écran d'édition enregistrait TOUS les champs, défauts
+     * compris : une valeur stockée identique à l'ancien défaut n'est pas un
+     * choix de l'équipe, elle laisse donc place au nouveau défaut.
+     *
+     * @var array<string, array<string, string>>
+     */
+    public const RETIRED = [
+        'where' => [
+            'title' => "À domicile ou à l'atelier ?",
+            'onsite_title' => "Je veux qu'on vienne chez moi",
+            'onsite_subtitle' => 'Un technicien vient chez vous. Déplacement offert.',
+            'workshop_title' => "Je viens à l'atelier",
+            'workshop_subtitle' => 'À notre atelier de Visé. Moins cher pour les véhicules.',
+            'continue_button' => 'Continuer',
+        ],
+        'what' => ['back_link' => '← Revenir'],
+        'cart' => ['title' => 'Votre sélection', 'checkout_button' => 'Finaliser ma réservation'],
+        'contact' => ['continue_button' => 'Choisir un créneau'],
+        'slot' => ['title' => 'Choisissez votre créneau'],
+    ];
+
+    /**
      * @return array<string, array<string, string>>
      */
     public static function resolve(Database $db): array
@@ -180,7 +227,87 @@ final class TunnelTexts
         if (!is_array($stored)) {
             $stored = [];
         }
+        foreach (self::RETIRED as $step => $keys) {
+            foreach ($keys as $key => $old) {
+                if (($stored[$step][$key] ?? null) === $old) {
+                    unset($stored[$step][$key]);
+                }
+            }
+        }
+        // Valeurs identiques au défaut aux espaces près (l'ancien écran
+        // d'admin enregistrait tout, espaces de bord retirés) : le défaut
+        // reprend la main. Les autres retrouvent les espaces de bord du défaut.
+        foreach ($stored as $step => $keys) {
+            if (!is_array($keys)) {
+                unset($stored[$step]);
+                continue;
+            }
+            foreach ($keys as $key => $value) {
+                $default = self::DEFAULTS[$step][$key] ?? null;
+                if ($default === null || !is_string($value)) {
+                    continue;
+                }
+                if (trim($value) === trim($default)) {
+                    unset($stored[$step][$key]);
+                } else {
+                    $stored[$step][$key] = self::padLike($value, $default);
+                }
+            }
+        }
 
         return array_replace_recursive(self::DEFAULTS, $stored);
+    }
+
+    /**
+     * Ce qu'il faut stocker : seulement ce qui diffère du texte par défaut,
+     * pour qu'une évolution future des défauts s'applique d'elle-même.
+     *
+     * @param array<string, array<string, string>> $submitted
+     * @return array<string, array<string, string>>
+     */
+    public static function overrides(array $submitted): array
+    {
+        $out = [];
+        foreach ($submitted as $step => $keys) {
+            foreach ($keys as $key => $value) {
+                $default = self::DEFAULTS[$step][$key] ?? null;
+                if ($default === null || trim($value) === '' || trim($value) === trim($default)) {
+                    continue;
+                }
+                $out[$step][$key] = self::padLike($value, $default);
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Certains textes sont des morceaux de phrase (« Votre demande » + n°) :
+     * le formulaire d'admin retire les espaces de bord, on remet ceux du défaut.
+     */
+    private static function padLike(string $value, string $default): string
+    {
+        $value = trim($value);
+        $lead = strlen($default) - strlen(ltrim($default));
+        $tail = strlen($default) - strlen(rtrim($default));
+
+        return substr($default, 0, $lead) . $value . ($tail > 0 ? substr($default, -$tail) : '');
+    }
+
+    /** Image livrée avec l'application, tant qu'aucune autre n'est envoyée. */
+    public const HERO_DEFAULT = '/assets/formulaire-accueil.jpg';
+
+    /** Chemin enregistré (relatif à public/uploads), ou '' pour l'image d'origine. */
+    public static function heroImagePath(Database $db): string
+    {
+        return trim((string) $db->scalar("SELECT `value` FROM settings WHERE `key` = 'widget.hero_image'"));
+    }
+
+    /** Adresse de l'image, relative à la racine du site. */
+    public static function heroImageUrl(Database $db): string
+    {
+        $path = self::heroImagePath($db);
+
+        return $path === '' ? self::HERO_DEFAULT : '/uploads/' . ltrim($path, '/');
     }
 }
