@@ -54,7 +54,7 @@ final class FallbackMailer implements TemplateMailerInterface, AttachmentMailerI
         }
     }
 
-    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
+    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments, ?string $fromAddress = null): string
     {
         if (!$this->primary instanceof AttachmentMailerInterface) {
             if (!$this->fallback instanceof AttachmentMailerInterface) {
@@ -62,10 +62,10 @@ final class FallbackMailer implements TemplateMailerInterface, AttachmentMailerI
             }
             $this->lastUsed = $this->fallback->name();
 
-            return $this->fallback->sendWithAttachments($to, $subject, $htmlBody, $attachments);
+            return $this->fallback->sendWithAttachments($to, $subject, $htmlBody, $attachments, $fromAddress);
         }
         try {
-            $ref = $this->primary->sendWithAttachments($to, $subject, $htmlBody, $attachments);
+            $ref = $this->primary->sendWithAttachments($to, $subject, $htmlBody, $attachments, $fromAddress);
             $this->lastUsed = $this->primary->name();
 
             return $ref;
@@ -73,7 +73,7 @@ final class FallbackMailer implements TemplateMailerInterface, AttachmentMailerI
             if (!$this->fallback instanceof AttachmentMailerInterface) {
                 throw $e;
             }
-            $ref = $this->fallback->sendWithAttachments($to, $subject, $htmlBody, $attachments);
+            $ref = $this->fallback->sendWithAttachments($to, $subject, $htmlBody, $attachments, $fromAddress);
             $this->lastUsed = $this->fallback->name();
             error_log('Envoi Brevo en échec, secours ' . $this->fallback->name() . ' utilisé : ' . $e->getMessage());
 

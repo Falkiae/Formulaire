@@ -29,7 +29,7 @@ final class SmtpMailer implements AttachmentMailerInterface
         return $this->sendWithAttachments($to, $subject, $htmlBody, []);
     }
 
-    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
+    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments, ?string $fromAddress = null): string
     {
         $class = 'PHPMailer\\PHPMailer\\PHPMailer';
         if (!class_exists($class)) {
@@ -46,7 +46,7 @@ final class SmtpMailer implements AttachmentMailerInterface
         $mail->Password = $this->config['password'];
         $mail->SMTPSecure = $this->config['encryption'];
         $mail->CharSet = 'UTF-8';
-        $mail->setFrom($this->config['from_address'], $this->config['from_name']);
+        $mail->setFrom($fromAddress ?: $this->config['from_address'], $this->config['from_name']);
         $mail->addAddress($to);
         $mail->isHTML(true);
         $mail->Subject = $subject;

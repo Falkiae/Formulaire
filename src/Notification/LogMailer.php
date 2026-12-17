@@ -24,16 +24,17 @@ final class LogMailer implements AttachmentMailerInterface
         return $this->sendWithAttachments($to, $subject, $htmlBody, []);
     }
 
-    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
+    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments, ?string $fromAddress = null): string
     {
         if (!is_dir($this->logDir)) {
             @mkdir($this->logDir, 0775, true);
         }
         $ref = 'log:' . substr(sha1($to . $subject . microtime()), 0, 12);
         $entry = sprintf(
-            "[%s] To: %s | Subject: %s | Ref: %s\n%s\n%s\n",
+            "[%s] To: %s%s | Subject: %s | Ref: %s\n%s\n%s\n",
             gmdate('c'),
             $to,
+            $fromAddress !== null ? ' | From: ' . $fromAddress : '',
             $subject,
             $ref,
             $htmlBody . implode('', array_map(static fn (array $a): string => "\n[Pièce jointe : " . $a['name'] . ', ' . strlen($a['content']) . ' octets]', $attachments)),

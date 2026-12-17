@@ -27,6 +27,7 @@ final class SchemaStatus
         '012_facture_email.sql' => ['event', 'invoice_issued'],
         '013_facturation_series.sql' => ['invoices', 'series'],
         '014_note_de_credit.sql' => ['invoices', 'credits_invoice_id'],
+        '015_accountable.sql' => ['invoices', 'to_accountable'],
     ];
 
     /**

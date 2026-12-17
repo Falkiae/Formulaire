@@ -294,6 +294,11 @@ return static function (Router $router, Container $container): void {
     $container->singleton(FinanceService::class, static fn (Container $c): FinanceService => new FinanceService($c->get(Database::class)));
     $container->singleton(BillingProfile::class, static fn (Container $c): BillingProfile => new BillingProfile($c->get(Database::class)));
     $container->singleton(InvoicePdf::class, static fn (Container $c): InvoicePdf => new InvoicePdf($c->get(Database::class)));
+    $container->singleton(\Keepnew\Invoice\AccountableBridge::class, static fn (Container $c): \Keepnew\Invoice\AccountableBridge => new \Keepnew\Invoice\AccountableBridge(
+        $c->get(Database::class),
+        $c->get(MailerInterface::class),
+        $c->get(InvoicePdf::class),
+    ));
     $container->singleton(UblGenerator::class, static fn (): UblGenerator => new UblGenerator());
     $container->singleton(JournalExporter::class, static fn (Container $c): JournalExporter => new JournalExporter($c->get(Database::class)));
     $container->singleton(TimeEntryService::class, static fn (Container $c): TimeEntryService => new TimeEntryService($c->get(Database::class)));
@@ -309,6 +314,7 @@ return static function (Router $router, Container $container): void {
         $c->get(FinanceService::class),
         $c->get(InvoicePdf::class),
         $c->get(NotificationService::class),
+        $c->get(\Keepnew\Invoice\AccountableBridge::class),
     ));
     $container->singleton(TechController::class, static fn (Container $c): TechController => new TechController(
         $c->get(View::class),
@@ -444,6 +450,7 @@ return static function (Router $router, Container $container): void {
         $c->get(FinanceService::class),
         $c->get(InvoiceService::class),
         $c->get(BillingProfile::class),
+        $c->get(\Keepnew\Invoice\AccountableBridge::class),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -797,10 +804,12 @@ return static function (Router $router, Container $container): void {
             // Factures & Peppol
             $r->get('/factures', [InvoiceController::class, 'index']);
             $r->get('/factures/journal', [InvoiceController::class, 'journal']);
+            $r->get('/factures/recap-tickets', [InvoiceController::class, 'ticketRecap']);
             $r->post('/factures/commande/{bookingId}', [InvoiceController::class, 'generate'], [CsrfMiddleware::class]);
             $r->post('/factures/tout', [InvoiceController::class, 'generateAll'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/payee', [InvoiceController::class, 'markPaid'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/envoyer', [InvoiceController::class, 'resend'], [CsrfMiddleware::class]);
+            $r->post('/factures/{id}/accountable', [InvoiceController::class, 'pushAccountable'], [CsrfMiddleware::class]);
             $r->get('/factures/{id}/ubl', [InvoiceController::class, 'ubl']);
             $r->get('/factures/{id}', [InvoiceController::class, 'show']);
         });

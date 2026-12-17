@@ -13,7 +13,8 @@ use Keepnew\Support\Clock;
  * Facturation conforme TVA belge :
  *  - deux séries numérotées SANS TROU, chacune avec son compteur verrouillé
  *    par année : T (tickets simplifiés, « T2026-00001 ») et F (factures
- *    complètes, « F2026-00001 ») ;
+ *    complètes, « INV / 2027 / 00001 », le format d'Accountable). Format
+ *    réglable par série dans Réglages → Comptabilité ;
  *  - « Facturé à » copié sur la facture à l'émission (BillingProfile) : la
  *    facture ne change plus si la fiche client change ensuite ;
  *  - facture simplifiée (ticket) pour un particulier sans numéro de TVA
@@ -67,11 +68,14 @@ final class InvoiceService
 
             $bill = (new BillingProfile($db))->snapshot($bookingId);
             $isB2b = $bill['is_company'];
-            $simplified = !$isB2b && $bill['bill_vat'] === null && $total < $threshold;
+            // Facture complète demandée par le client (case « Facturer à ») :
+            // série F quel que soit le montant.
+            $wantsFull = (int) ($booking['bill_full'] ?? 0) === 1;
+            $simplified = !$isB2b && !$wantsFull && $bill['bill_vat'] === null && $total < $threshold;
             $series = $simplified ? 'T' : 'F';
             unset($bill['is_company']);
 
-            $number = $this->nextNumber($db, $simplified ? 'T' : 'F', $year);
+            $number = $this->nextNumber($db, $series, $year);
 
             $invoiceId = $db->insert('invoices', $bill + [
                 'booking_id' => $bookingId,
@@ -109,6 +113,15 @@ final class InvoiceService
             $paidId = $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
             if ($paidId !== null) {
                 $db->run("UPDATE invoices SET status = 'paid' WHERE id = :id", ['id' => $invoiceId]);
+            }
+            // Accountable (Réglages → Comptabilité) : la facture complète y
+            // part en PDF. Pas encore payée (« sur facture ») : c'est
+            // Accountable qui l'envoie au client, Keepnew ne lui envoie rien.
+            if (!$simplified && self::accountableEnabled($db)) {
+                $db->run(
+                    'UPDATE invoices SET to_accountable = 1, client_via_accountable = :v WHERE id = :id',
+                    ['v' => $paidId === null ? 1 : 0, 'id' => $invoiceId],
+                );
             }
             $db->run('UPDATE payments SET invoice_id = :i WHERE booking_id = :b', ['i' => $invoiceId, 'b' => $bookingId]);
 
@@ -162,7 +175,12 @@ final class InvoiceService
                 'total_cents' => (int) $invoice['total_cents'],
                 'vat_rate_bp' => (int) $invoice['vat_rate_bp'],
                 'peppol_status' => $invoice['peppol_status'] === 'not_applicable' ? 'not_applicable' : 'pending',
-            ]);
+            ] + (array_key_exists('to_accountable', $invoice) ? [
+                // Suit la facture annulée : envoyée à Accountable si elle
+                // l'était, au client par Accountable si elle l'était.
+                'to_accountable' => (int) $invoice['to_accountable'],
+                'client_via_accountable' => (int) $invoice['client_via_accountable'],
+            ] : []));
             $db->run(
                 'INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price_cents, vat_rate_bp, line_total_cents, sort_order)
                  SELECT :c, description, quantity, unit_price_cents, vat_rate_bp, line_total_cents, sort_order
@@ -185,6 +203,51 @@ final class InvoiceService
     public const SERIES = ['T' => 'Tickets simplifiés', 'F' => 'Factures complètes', 'NC' => 'Notes de crédit'];
 
     /**
+     * Format des numéros par série (Réglages → Comptabilité) : {AAAA} =
+     * l'année, {00000} = le numéro complété de zéros (autant de chiffres que
+     * de zéros). F reprend le format d'Accountable.
+     */
+    public const DEFAULT_FORMATS = ['T' => 'T{AAAA}-{00000}', 'F' => 'INV / {AAAA} / {00000}', 'NC' => 'NC{AAAA}-{00000}'];
+
+    public static function accountableEnabled(Database $db): bool
+    {
+        return (string) ($db->scalar("SELECT `value` FROM settings WHERE `key` = 'accountable.enabled'") ?? '0') === '1';
+    }
+
+    /** Numéro mis en forme : « INV / {AAAA} / {00000} », 2027, 1 → « INV / 2027 / 00001 ». */
+    public static function applyFormat(string $format, int $year, int $n): string
+    {
+        $out = str_replace('{AAAA}', (string) $year, $format);
+
+        return (string) preg_replace_callback('/\{(0+)\}/', static fn (array $m): string => str_pad((string) $n, strlen($m[1]), '0', STR_PAD_LEFT), $out);
+    }
+
+    /** Pourquoi un format de numéro est refusé, ou null s'il convient. */
+    public static function formatError(string $format): ?string
+    {
+        if (preg_match_all('/\{0+\}/', $format) !== 1) {
+            return 'il faut une seule fois {00000} (le numéro)';
+        }
+        if (!str_contains($format, '{AAAA}')) {
+            return 'il faut {AAAA} (l\'année), sinon les numéros se répètent d\'une année à l\'autre';
+        }
+        if (mb_strlen(self::applyFormat($format, 2027, 1)) > 30) {
+            return '30 caractères au plus';
+        }
+        if (preg_match('/[^\p{L}\p{N} \/._\-{}]/u', $format) === 1) {
+            return 'lettres, chiffres, espaces, « / », « - », « . » et « _ » seulement';
+        }
+
+        return null;
+    }
+
+    /** Numéro sans espaces ni « / », pour un nom de fichier (« INV-2027-00001 »). */
+    public static function fileSafe(string $number): string
+    {
+        return trim((string) preg_replace('/[^A-Za-z0-9]+/', '-', $number), '-');
+    }
+
+    /**
      * Numéro séquentiel sans trou dans sa série : compteur par série et par
      * année, verrouillé (FOR UPDATE).
      */
@@ -202,7 +265,12 @@ final class InvoiceService
         $next = $current + 1;
         $db->run("UPDATE settings SET `value` = :v WHERE `key` = :k", ['v' => (string) $next, 'k' => $key]);
 
-        return sprintf('%s%d-%05d', $series, $year, $next);
+        $format = (string) ($db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => 'finance.number_format_' . $series]) ?? '');
+        if ($format === '' || self::formatError($format) !== null) {
+            $format = self::DEFAULT_FORMATS[$series];
+        }
+
+        return self::applyFormat($format, $year, $next);
     }
 
     /**

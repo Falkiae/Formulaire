@@ -674,6 +674,8 @@ CREATE TABLE bookings (
     notes              TEXT            NULL,
     -- origine (UTM, identifiants de clic Google/Meta, page d'arrivée), JSON
     source             TEXT            NULL,
+    -- le client veut une facture complète, même sous le seuil du ticket
+    bill_full          TINYINT(1)      NOT NULL DEFAULT 0,
     created_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
@@ -992,6 +994,14 @@ CREATE TABLE invoices (
     -- Peppol / UBL BIS 3.0 : suivi de l'export B2B.
     peppol_status   ENUM('not_applicable','pending','sent','failed') NOT NULL DEFAULT 'not_applicable',
     peppol_sent_at  DATETIME        NULL,
+    -- Accountable : factures complètes (et leurs notes de crédit) transmises
+    -- en PDF à l'adresse d'import ; « sur facture » envoyée au client par
+    -- Accountable (Keepnew ne lui envoie rien).
+    to_accountable  TINYINT(1)      NOT NULL DEFAULT 0,
+    client_via_accountable TINYINT(1) NOT NULL DEFAULT 0,
+    accountable_sent_at DATETIME    NULL,
+    accountable_error VARCHAR(255)  NULL,
+    accountable_attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
     ubl_path        VARCHAR(255)    NULL,
     pdf_path        VARCHAR(255)    NULL,
     created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,

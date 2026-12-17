@@ -83,7 +83,7 @@ final class InvoiceSeriesTest extends TestCase
         self::assertSame('F', $f1['series']);
         self::assertSame('F', $f2['series'], 'Un particulier au-delà du seuil reçoit une facture complète, série F.');
         self::assertMatchesRegularExpression('/^T' . $year . '-\d{5}$/', (string) $t1['number']);
-        self::assertMatchesRegularExpression('/^F' . $year . '-\d{5}$/', (string) $f1['number']);
+        self::assertMatchesRegularExpression('#^INV / ' . $year . ' / \d{5}$#', (string) $f1['number'], 'Format d\'Accountable par défaut.');
 
         $seq = static fn (array $i): int => (int) substr((string) $i['number'], -5);
         self::assertSame($seq($t1) + 1, $seq($t2), 'Les tickets se suivent sans trou, même avec des factures F entre eux.');

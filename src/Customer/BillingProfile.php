@@ -19,7 +19,7 @@ use Keepnew\Core\Database;
 final class BillingProfile
 {
     /** Champs du formulaire « Facturer à » (views/_billing_fields.php). */
-    public const FIELDS = ['bill_edit', 'bill_kind', 'bill_company', 'bill_vat', 'bill_street', 'bill_number', 'bill_postal', 'bill_city', 'bill_email'];
+    public const FIELDS = ['bill_edit', 'bill_kind', 'bill_company', 'bill_vat', 'bill_street', 'bill_number', 'bill_postal', 'bill_city', 'bill_email', 'bill_full'];
 
     public function __construct(private readonly Database $db)
     {
@@ -30,7 +30,7 @@ final class BillingProfile
      *
      * @return array{kind:string, company:string, vat:string, contact:string, name:string,
      *               street:string, number:string, box:string, postal:string, city:string,
-     *               email:string, billing_email:string, custom_address:bool}
+     *               email:string, billing_email:string, custom_address:bool, full:bool}
      */
     public function forBooking(int $bookingId): array
     {
@@ -58,6 +58,9 @@ final class BillingProfile
         $contact = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
         $isCompany = ($row['type'] ?? 'b2c') === 'b2b' || $vat !== '';
         $billingEmail = trim((string) ($row['billing_email'] ?? ''));
+        // « Le client veut une facture complète » (lu à part : colonne
+        // ajoutée par la migration 015).
+        $booking = $this->db->selectOne('SELECT * FROM bookings WHERE id = :b', ['b' => $bookingId]) ?? [];
 
         return [
             'kind' => $isCompany ? 'entreprise' : 'particulier',
@@ -73,6 +76,7 @@ final class BillingProfile
             'email' => $billingEmail !== '' ? $billingEmail : (string) ($row['email'] ?? ''),
             'billing_email' => $billingEmail,
             'custom_address' => $custom,
+            'full' => (int) ($booking['bill_full'] ?? 0) === 1,
         ];
     }
 
@@ -111,6 +115,7 @@ final class BillingProfile
             'bill_kind' => $p['kind'], 'bill_company' => $p['company'], 'bill_vat' => $p['vat'],
             'bill_street' => $p['street'], 'bill_number' => $p['number'], 'bill_postal' => $p['postal'],
             'bill_city' => $p['city'], 'bill_email' => $p['billing_email'],
+            'bill_full' => $p['full'] ? '1' : '',
         ];
         foreach ($now as $k => $v) {
             if (trim((string) ($in[$k] ?? '')) !== trim((string) $v)) {
@@ -169,6 +174,11 @@ final class BillingProfile
         }
 
         $customerId = (int) $row['customer_id'];
+        // Facture complète demandée (particulier sous le seuil du ticket).
+        $wantsFull = !$isCompany && $get('bill_full') === '1';
+        if ($wantsFull !== $current['full']) {
+            $this->db->run('UPDATE bookings SET bill_full = :f WHERE id = :b', ['f' => $wantsFull ? 1 : 0, 'b' => $bookingId]);
+        }
         $this->db->transaction(function (Database $db) use ($row, $customerId, $isCompany, $company, $vat, $email, $address, $sameAsJob, $current): void {
             $billingAddressId = $row['billing_address_id'] !== null ? (int) $row['billing_address_id'] : null;
             if ($sameAsJob) {

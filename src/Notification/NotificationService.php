@@ -676,6 +676,10 @@ final class NotificationService
         if ($log['event_key'] === self::CREDIT_NOTE_ISSUED && $context['_credit_id'] === null) {
             return 'Pas de note de crédit';
         }
+        if (($log['event_key'] === self::INVOICE_ISSUED && $context['_invoice_via_accountable'])
+            || ($log['event_key'] === self::CREDIT_NOTE_ISSUED && $context['_credit_via_accountable'])) {
+            return 'Envoyée au client depuis Accountable';
+        }
         if (in_array($log['event_key'], [self::BOOKING_LINK, self::BOOKING_LINK_REMINDER], true) && !$context['_awaiting_choice']) {
             return 'Date déjà choisie';
         }
@@ -901,13 +905,13 @@ final class NotificationService
 
         // Dernière facture valable de la commande ({{invoice.*}}).
         $invoice = $this->db->selectOne(
-            "SELECT id, number, total_cents, issued_at, bill_email FROM invoices
+            "SELECT * FROM invoices
               WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') AND invoice_type <> 'credit_note' ORDER BY id DESC LIMIT 1",
             ['b' => $bookingId],
         );
         // Dernière note de crédit ({{credit_note.*}}).
         $credit = $this->db->selectOne(
-            "SELECT nc.id, nc.number, nc.total_cents, nc.issued_at, nc.note, nc.bill_email, o.number AS invoice_number
+            "SELECT nc.*, o.number AS invoice_number
                FROM invoices nc LEFT JOIN invoices o ON o.id = nc.credits_invoice_id
               WHERE nc.booking_id = :b AND nc.invoice_type = 'credit_note' ORDER BY nc.id DESC LIMIT 1",
             ['b' => $bookingId],
@@ -926,6 +930,10 @@ final class NotificationService
             '_invoice_email' => trim((string) ($invoice['bill_email'] ?? '')),
             '_credit_id' => $credit !== null ? (int) $credit['id'] : null,
             '_credit_email' => trim((string) ($credit['bill_email'] ?? '')),
+            // Facture « sur facture » transmise à Accountable : c'est
+            // Accountable qui l'envoie au client.
+            '_invoice_via_accountable' => (int) ($invoice['client_via_accountable'] ?? 0) === 1,
+            '_credit_via_accountable' => (int) ($credit['client_via_accountable'] ?? 0) === 1,
             // Le client a-t-il encore une date à choisir ? (lien de prise de rendez-vous)
             '_awaiting_choice' => $booking['status'] === 'pending'
                 && (int) $this->db->scalar(

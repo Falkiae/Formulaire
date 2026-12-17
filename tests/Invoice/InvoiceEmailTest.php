@@ -102,7 +102,8 @@ final class InvoiceEmailTest extends TestCase
             $file = $pdf->render((int) $invoice['id']);
             self::assertNotNull($file);
             self::assertStringStartsWith('%PDF-', $file['content']);
-            self::assertSame('Facture-' . $invoice['number'] . '.pdf', $file['name']);
+            self::assertSame('Facture-' . InvoiceService::fileSafe((string) $invoice['number']) . '.pdf', $file['name']);
+            self::assertStringNotContainsString('/', $file['name']);
         }
     }
 
@@ -120,9 +121,9 @@ final class InvoiceEmailTest extends TestCase
                 return $this->sendWithAttachments($to, $subject, $htmlBody, []);
             }
 
-            public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
+            public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments, ?string $fromAddress = null): string
             {
-                $this->sent[] = ['to' => $to, 'subject' => $subject, 'body' => $htmlBody, 'attachments' => $attachments];
+                $this->sent[] = ['to' => $to, 'subject' => $subject, 'body' => $htmlBody, 'attachments' => $attachments, 'from' => $fromAddress];
 
                 return 'test-' . count($this->sent);
             }

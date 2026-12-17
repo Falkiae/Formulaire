@@ -101,6 +101,21 @@ final class SettingsController
             'help' => 'Le temps de corriger un prix avant que la facture soit créée toute seule (Finances → Factures).'],
         ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'finance.simplified_invoice_max_cents', 'name' => 'finance_simplified_invoice_max', 'label' => 'Facture simplifiée en dessous de', 'type' => 'money', 'suffix' => '€ TVAC',
             'help' => 'En dessous de ce montant, la facture ne reprend pas toutes les mentions.'],
+
+        // — Comptabilité : Accountable et numérotation
+        ['page' => 'comptabilite', 'section' => 'Envoi vers Accountable', 'key' => 'accountable.enabled', 'name' => 'accountable_enabled', 'label' => 'Envoyer les factures à Accountable', 'type' => 'select', 'min' => 0, 'max' => 1, 'default' => '0',
+            'options' => ['0' => 'Non', '1' => 'Oui'],
+            'help' => 'Chaque facture complète et chaque note de crédit part en PDF vers Accountable, dans « Factures à valider ». Une facture « sur facture » n\'est pas envoyée au client par Keepnew : vous l\'envoyez depuis Accountable. Les tickets restent dans Keepnew (récap mensuel dans Finances → Factures).'],
+        ['page' => 'comptabilite', 'section' => 'Envoi vers Accountable', 'key' => 'accountable.address', 'name' => 'accountable_address', 'label' => 'Adresse d\'import d\'Accountable', 'type' => 'email', 'default' => 'revenue@accountable.eu',
+            'help' => 'L\'adresse qui reçoit vos factures de vente.'],
+        ['page' => 'comptabilite', 'section' => 'Envoi vers Accountable', 'key' => 'accountable.from', 'name' => 'accountable_from', 'label' => 'Envoyé depuis', 'type' => 'email', 'default' => 'info@keepnew.be',
+            'help' => 'Doit être l\'adresse avec laquelle vous vous connectez à Accountable, sinon la facture est ignorée. Les autres e-mails partent toujours de l\'adresse habituelle.'],
+        ['page' => 'comptabilite', 'section' => 'Numérotation des factures', 'key' => 'finance.number_format_F', 'name' => 'finance_number_format_F', 'label' => 'Factures complètes', 'type' => 'numformat', 'default' => 'INV / {AAAA} / {00000}',
+            'help' => '{AAAA} = l\'année, {00000} = le numéro sur 5 chiffres. Exemple : INV / 2027 / 00001. La numérotation repart à 1 chaque année. Ne changez le format qu\'en début d\'année.'],
+        ['page' => 'comptabilite', 'section' => 'Numérotation des factures', 'key' => 'finance.number_format_T', 'name' => 'finance_number_format_T', 'label' => 'Tickets simplifiés', 'type' => 'numformat', 'default' => 'T{AAAA}-{00000}',
+            'help' => 'Exemple : T2027-00001.'],
+        ['page' => 'comptabilite', 'section' => 'Numérotation des factures', 'key' => 'finance.number_format_NC', 'name' => 'finance_number_format_NC', 'label' => 'Notes de crédit', 'type' => 'numformat', 'default' => 'NC{AAAA}-{00000}',
+            'help' => 'Exemple : NC2027-00001.'],
     ];
 
     /** Rubriques gérées par cette page : slug → titre. */
@@ -108,6 +123,7 @@ final class SettingsController
         'entreprise' => 'Entreprise',
         'reservation' => 'Réservation en ligne',
         'prix' => 'Prix et facturation',
+        'comptabilite' => 'Comptabilité',
     ];
 
     public function __construct(
@@ -174,7 +190,7 @@ final class SettingsController
             }
             // Un nombre laissé vide garde la valeur en place (ou celle du code)
             // au lieu de bloquer tout l'enregistrement de la page.
-            if ($raw === '' && in_array($f['type'], ['int', 'money', 'percent', 'select'], true)) {
+            if ($raw === '' && in_array($f['type'], ['int', 'money', 'percent', 'select', 'numformat'], true)) {
                 continue;
             }
 
@@ -306,6 +322,17 @@ final class SettingsController
                 }
 
                 return $iban;
+
+            case 'numformat':
+                $raw = trim((string) preg_replace('/\s+/u', ' ', $raw));
+                $why = \Keepnew\Invoice\InvoiceService::formatError($raw);
+                if ($why !== null) {
+                    $errors[] = "« {$f['label']} » : {$why}.";
+
+                    return null;
+                }
+
+                return $raw;
 
             case 'email':
                 if ($raw !== '' && !filter_var($raw, FILTER_VALIDATE_EMAIL)) {

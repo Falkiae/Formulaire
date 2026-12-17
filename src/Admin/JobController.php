@@ -17,6 +17,7 @@ use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Customer\BillingProfile;
 use Keepnew\Geo\NominatimGeocoder;
+use Keepnew\Invoice\AccountableBridge;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Support\Clock;
@@ -46,6 +47,7 @@ final class JobController
         private readonly FinanceService $finance,
         private readonly InvoiceService $invoices,
         private readonly BillingProfile $billing,
+        private readonly AccountableBridge $accountable,
     ) {
     }
 
@@ -144,6 +146,7 @@ final class JobController
             'csrf_token' => $this->csrf->token(),
             'link' => $link,
             'job' => $job,
+            'accountable_on' => InvoiceService::accountableEnabled($this->db),
             'statuses' => self::STATUSES,
             'technicians' => $this->dispatch->activeTechnicians(),
             'active_bays' => $this->dispatch->activeBays(),
@@ -227,6 +230,7 @@ final class JobController
             // Facture de la commande, et date de son envoi au client.
             'invoice' => $this->db->selectOne(
                 "SELECT i.id, i.number, i.invoice_type, i.status, i.bill_name, i.bill_vat, i.bill_address, i.bill_email,
+                        i.to_accountable, i.client_via_accountable, i.accountable_sent_at, i.accountable_error,
                         (SELECT MAX(n.sent_at) FROM notifications_log n
                           WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent' AND n.sent_at >= i.issued_at) AS emailed_at
                    FROM invoices i WHERE i.booking_id = :b AND i.status NOT IN ('cancelled', 'credited') AND i.invoice_type <> 'credit_note' ORDER BY i.id DESC LIMIT 1",
@@ -460,7 +464,10 @@ final class JobController
         }
 
         $messages = ['Note de crédit ' . $credit['number'] . ' créée : la facture est annulée'
-            . $this->sendOutcome($bookingId, NotificationService::CREDIT_NOTE_ISSUED, 'la note de crédit')];
+            . ((int) ($credit['client_via_accountable'] ?? 0) === 1
+                ? '.'
+                : $this->sendOutcome($bookingId, NotificationService::CREDIT_NOTE_ISSUED, 'la note de crédit'))
+            . $this->accountable->afterIssue($credit)];
         if ($request->bool('reissue')) {
             $messages[] = $this->issueInvoice($bookingId);
         } else {
@@ -578,6 +585,14 @@ final class JobController
         if (!$created && !$resend) {
             return 'Facture ' . $invoice['number'] . ' déjà créée.';
         }
+        $toAccountable = $created ? $this->accountable->afterIssue($invoice) : '';
+        // « Sur facture » transmise à Accountable : c'est de là qu'elle part
+        // au client, Keepnew ne lui envoie rien.
+        if ((int) ($invoice['client_via_accountable'] ?? 0) === 1) {
+            return $created
+                ? 'Facture ' . $invoice['number'] . ' créée.' . $toAccountable
+                : 'La facture ' . $invoice['number'] . ' s\'envoie au client depuis Accountable.';
+        }
 
         $before = (int) ($this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log') ?? 0);
         $this->notifications->trigger(NotificationService::INVOICE_ISSUED, $bookingId);
@@ -588,11 +603,11 @@ final class JobController
         );
         $head = 'Facture ' . $invoice['number'] . ($created ? ' créée' : '');
         if ($log !== null && $log['status'] === 'sent') {
-            return $head . ($created ? ' et envoyée' : ' envoyée') . ' à ' . $log['recipient'] . '.';
+            return $head . ($created ? ' et envoyée' : ' envoyée') . ' à ' . $log['recipient'] . '.' . $toAccountable;
         }
         $why = $log === null ? 'client sans e-mail, ou message « Facture envoyée au client » coupé' : (string) ($log['error'] ?? '');
 
-        return $head . ($created ? ', mais' : '') . ' non envoyée' . ($why !== '' ? ' : ' . $why : '') . '.';
+        return $head . ($created ? ', mais' : '') . ' non envoyée' . ($why !== '' ? ' : ' . $why : '') . '.' . $toAccountable;
     }
 
     /**

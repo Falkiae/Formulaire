@@ -124,14 +124,24 @@ final class CronTasks
             $invoiced = 0;
             foreach ($toInvoice as $row) {
             $invoice = $container->get(InvoiceService::class)->createFromBooking((int) $row['id']);
-            // Nouvelle facture : elle part au client, PDF joint.
-            if (!empty($invoice['just_created'])) {
+            // Nouvelle facture : elle part au client, PDF joint (sauf « sur
+            // facture » transmise à Accountable, qui l'envoie lui-même).
+            if (!empty($invoice['just_created']) && (int) ($invoice['client_via_accountable'] ?? 0) !== 1) {
                 $container->get(\Keepnew\Notification\NotificationService::class)
                     ->trigger(\Keepnew\Notification\NotificationService::INVOICE_ISSUED, (int) $row['id']);
             }
             $invoiced++;
             }
             $log("Factures générées : {$invoiced} (délai de grâce {$delayHours} h)");
+
+            // 4. Accountable : factures complètes et notes de crédit pas encore
+            //    transmises (nouvelles, ou envoi raté à retenter).
+            try {
+                $pushed = $container->get(\Keepnew\Invoice\AccountableBridge::class)->pushPending();
+                $log("Accountable : {$pushed} facture(s) transmise(s)");
+            } catch (\Throwable $e) {
+                $log('Accountable : ÉCHEC ' . $e->getMessage());
+            }
         } finally {
             if ($lock !== false) {
                 flock($lock, LOCK_UN);

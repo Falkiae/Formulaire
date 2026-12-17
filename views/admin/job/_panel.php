@@ -138,7 +138,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                             <?= $billBlock('kn-finish-bill') ?>
                             <label class="kn-jf-check">
                                 <input type="checkbox" name="invoice" value="1"<?= $hasEmail ? ' checked' : '' ?>>
-                                <span>Créer la facture<?= $hasEmail ? ' et l\'envoyer à ' . $e((string) $j['email']) : ' (client sans e-mail : à remettre en main propre)' ?></span>
+                                <span>Créer la facture<?php if ($hasEmail): ?><span class="kn-jf-to-client"> et l'envoyer à <?= $e((string) $j['email']) ?></span><?php else: ?> (client sans e-mail : à remettre en main propre)<?php endif; ?><?php if (!empty($data['accountable_on'])): ?><small class="kn-jf-to-acc">Facture complète : elle part vers Accountable, qui l'envoie au client.</small><?php endif; ?></span>
                             </label>
                             <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer la prestation</button>
                         </form>
@@ -552,8 +552,19 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                     <strong>Facture</strong>
                     <?php if ($inv !== null): ?>
                         <a href="/admin/factures/<?= (int) $inv['id'] ?>" target="_blank" rel="noopener"><?= $e((string) $inv['number']) ?></a>
-                        <span class="kn-muted"><?= $inv['invoice_type'] === 'simplified' ? 'ticket simplifié' : 'facture complète' ?> · <?= $inv['emailed_at'] !== null ? 'envoyée le ' . $e(DateFmt::eu((string) $inv['emailed_at'])) : 'pas encore envoyée' ?></span>
-                        <?php if ($hasEmail): ?>
+                        <?php
+                        $viaAcc = (int) ($inv['client_via_accountable'] ?? 0) === 1;
+                        $accLine = '';
+                        if ((int) ($inv['to_accountable'] ?? 0) === 1) {
+                            $accLine = $inv['accountable_sent_at'] !== null
+                                ? 'transmise à Accountable le ' . DateFmt::eu((string) $inv['accountable_sent_at'])
+                                : ($inv['accountable_error'] !== null ? 'envoi à Accountable en échec, nouvel essai automatique' : 'en route vers Accountable');
+                        }
+                        ?>
+                        <span class="kn-muted"><?= $inv['invoice_type'] === 'simplified' ? 'ticket simplifié' : 'facture complète' ?> · <?= $viaAcc
+                            ? $e($accLine) . ' · à envoyer au client depuis Accountable'
+                            : ($inv['emailed_at'] !== null ? 'envoyée le ' . $e(DateFmt::eu((string) $inv['emailed_at'])) : 'pas encore envoyée') . ($accLine !== '' ? ' · ' . $e($accLine) : '') ?></span>
+                        <?php if ($hasEmail && !$viaAcc): ?>
                             <form method="post" action="/admin/job/<?= $jobId ?>/facture" class="kn-jf-inline">
                                 <?= $data['csrf'] ?>
                                 <input type="hidden" name="resend" value="1">
@@ -574,7 +585,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                     <details class="kn-jf-money-more kn-jf-credit">
                         <summary>Corriger la facture</summary>
                         <form method="post" action="/admin/job/<?= $jobId ?>/note-de-credit" class="kn-jf-money-form is-stack"
-                              onsubmit="return confirm('Annuler la facture <?= $e((string) $inv['number']) ?> par une note de crédit ? Elle sera envoyée au client.');">
+                              onsubmit="return confirm('Annuler la facture <?= $e((string) $inv['number']) ?> par une note de crédit ? <?= (int) ($inv['client_via_accountable'] ?? 0) === 1 ? 'Elle partira vers Accountable.' : 'Elle sera envoyée au client.' ?>');">
                             <?= $data['csrf'] ?>
                             <p class="kn-jf-credit-help">Une facture émise ne se modifie pas : elle est annulée par une <b>note de crédit</b> (série NC, envoyée au client), puis une facture corrigée est émise.</p>
                             <label class="kn-jf-credit-reason">

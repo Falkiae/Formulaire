@@ -229,6 +229,10 @@ form.tk-inline { margin: 0; }
 .kn-bill-addr .is-postal { grid-area: postal; }
 .kn-bill-addr .is-city { grid-area: city; }
 .kn-bill small { font-weight: 400; color: var(--kn-muted); }
+.kn-bill-full { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.kn-bill-full input { margin: 3px 0 0; width: 18px; height: 18px; flex: none; accent-color: var(--kn-navy, #1B2A4A); }
+.kn-bill-full small { display: block; }
+.kn-bill:has(input[value="entreprise"]:checked) .kn-bill-full { display: none; }
 .tk-bill > summary { cursor: pointer; list-style: none; color: var(--kn-accent-ink); font-size: 15px; font-weight: 600; padding: 4px 0; }
 .tk-bill > summary::-webkit-details-marker { display: none; }
 .tk-bill[open] > summary { margin-bottom: 10px; color: var(--kn-ink); }

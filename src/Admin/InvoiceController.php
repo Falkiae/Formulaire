@@ -11,9 +11,11 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Invoice\AccountableBridge;
 use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Invoice\JournalExporter;
+use Keepnew\Invoice\TicketRecap;
 use Keepnew\Invoice\UblGenerator;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Support\Clock;
@@ -36,6 +38,7 @@ final class InvoiceController
         private readonly FinanceService $finance,
         private readonly InvoicePdf $pdf,
         private readonly NotificationService $notifications,
+        private readonly AccountableBridge $accountable,
     ) {
     }
 
@@ -77,6 +80,7 @@ final class InvoiceController
             'pages' => $pages,
             'export_months' => $months,
             'address_missing' => trim((string) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'company.address'") ?? '')) === '',
+            'accountable_on' => InvoiceService::accountableEnabled($this->db),
             'delay_hours' => (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'invoice.auto_delay_hours'") ?? 24),
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('inv_ok'),
@@ -96,7 +100,8 @@ final class InvoiceController
         $invoice = $this->invoices->createFromBooking($bookingId);
         $sent = $this->sendIfNew($invoice);
         $this->session->flash('inv_ok', 'Facture ' . ($invoice['number'] ?? '') . ' créée'
-            . ($sent ? ' et envoyée au client par e-mail.' : '.'));
+            . ($sent ? ' et envoyée au client par e-mail.' : '.')
+            . (!empty($invoice['just_created']) ? $this->accountable->afterIssue($invoice) : ''));
 
         return Response::redirect('/admin/factures');
     }
@@ -108,7 +113,11 @@ final class InvoiceController
     {
         $done = 0;
         foreach ($this->finance->toInvoice(200) as $row) {
-            $this->sendIfNew($this->invoices->createFromBooking((int) $row['id']));
+            $invoice = $this->invoices->createFromBooking((int) $row['id']);
+            $this->sendIfNew($invoice);
+            if (!empty($invoice['just_created'])) {
+                $this->accountable->afterIssue($invoice);
+            }
             $done++;
         }
         $this->session->flash('inv_ok', $done === 0
@@ -153,6 +162,11 @@ final class InvoiceController
             return Response::redirect('/admin/factures');
         }
         $what = $isCredit ? 'Note de crédit ' : 'Facture ';
+        if ((int) ($invoice['client_via_accountable'] ?? 0) === 1) {
+            $this->session->flash('inv_error', $what . $invoice['number'] . ' : elle s\'envoie au client depuis Accountable.');
+
+            return Response::redirect('/admin/factures');
+        }
         $outcome = $this->send((int) $invoice['booking_id'], $isCredit ? NotificationService::CREDIT_NOTE_ISSUED : NotificationService::INVOICE_ISSUED);
         if ($outcome['status'] === 'sent') {
             $this->session->flash('inv_ok', $what . $invoice['number'] . ' envoyée à ' . $outcome['recipient'] . '.');
@@ -160,6 +174,25 @@ final class InvoiceController
             $this->session->flash('inv_error', $what . $invoice['number'] . ' non envoyée'
                 . ($outcome['error'] !== '' ? ' : ' . $outcome['error'] : '.'));
         }
+        $back = $request->string('back');
+
+        return Response::redirect(str_starts_with($back, '/admin/factures') ? $back : '/admin/factures');
+    }
+
+    /**
+     * POST /admin/factures/{id}/accountable — (r)envoie le PDF à Accountable.
+     */
+    public function pushAccountable(Request $request): Response
+    {
+        $invoice = $this->invoices->find((int) $request->attribute('id'));
+        if ($invoice === null) {
+            throw new NotFoundException('Facture introuvable.');
+        }
+        $result = $this->accountable->push((int) $invoice['id']);
+        $what = ($invoice['invoice_type'] === 'credit_note' ? 'Note de crédit ' : 'Facture ') . $invoice['number'];
+        $this->session->flash($result['ok'] ? 'inv_ok' : 'inv_error', $what . ($result['ok']
+            ? ' envoyée à Accountable (« Factures à valider » dans quelques minutes).'
+            : ' non envoyée à Accountable : ' . $result['message']));
         $back = $request->string('back');
 
         return Response::redirect(str_starts_with($back, '/admin/factures') ? $back : '/admin/factures');
@@ -188,7 +221,8 @@ final class InvoiceController
      */
     private function sendIfNew(array $invoice): bool
     {
-        if (empty($invoice['just_created']) || $invoice['booking_id'] === null) {
+        if (empty($invoice['just_created']) || $invoice['booking_id'] === null
+            || (int) ($invoice['client_via_accountable'] ?? 0) === 1) {
             return false;
         }
 
@@ -250,7 +284,30 @@ final class InvoiceController
 
         return Response::html($xml)
             ->withHeader('Content-Type', 'application/xml; charset=utf-8')
-            ->withHeader('Content-Disposition', 'attachment; filename="' . ($invoice['invoice_type'] === 'credit_note' ? 'note-de-credit-' : 'facture-') . $invoice['number'] . '.xml"');
+            ->withHeader('Content-Disposition', 'attachment; filename="' . ($invoice['invoice_type'] === 'credit_note' ? 'note-de-credit-' : 'facture-') . InvoiceService::fileSafe((string) $invoice['number']) . '.xml"');
+    }
+
+    /**
+     * GET /admin/factures/recap-tickets?mois=AAAA-MM&format=pdf|csv — récap
+     * mensuel des tickets simplifiés, à reporter dans Accountable.
+     */
+    public function ticketRecap(Request $request): Response
+    {
+        $month = $request->string('mois');
+        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) !== 1) {
+            throw new NotFoundException('Mois invalide.');
+        }
+        $recap = new TicketRecap($this->db);
+        if ($request->string('format') === 'csv') {
+            return Response::html($recap->csv($month))
+                ->withHeader('Content-Type', 'text/csv; charset=utf-8')
+                ->withHeader('Content-Disposition', 'attachment; filename="recap-tickets-' . $month . '.csv"');
+        }
+
+        return Response::html($recap->pdf($month))
+            ->withHeader('Content-Type', 'application/pdf')
+            ->withHeader('Content-Disposition', 'inline; filename="recap-tickets-' . $month . '.pdf"')
+            ->withHeader('Cache-Control', 'private, no-store');
     }
 
     /**

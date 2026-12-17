@@ -60,11 +60,14 @@ $nToInvoice = (int) $k['to_invoice'];
         <header class="kn-jl-head">
             <div>
                 <h1>Factures</h1>
-                <p class="kn-cl-sub">Montants TVA comprise. Chaque facture part au client par e-mail, PDF joint, dès sa création.</p>
+                <p class="kn-cl-sub"><?= $data['accountable_on']
+                    ? 'Montants TVA comprise. Les factures complètes et notes de crédit partent vers Accountable ; « sur facture », c\'est Accountable qui les envoie au client. Les tickets partent au client par e-mail.'
+                    : 'Montants TVA comprise. Chaque facture part au client par e-mail, PDF joint, dès sa création.' ?></p>
             </div>
             <details class="kn-fi-export">
                 <summary class="kn-btn kn-btn-ghost">Exporter pour le comptable</summary>
-                <form method="get" action="/admin/factures/journal" class="kn-fi-export-pop">
+                <div class="kn-fi-export-pop">
+                <form method="get" action="/admin/factures/journal" class="kn-fi-export-form">
                     <label>
                         <span>Journal des recettes du mois de</span>
                         <select name="mois">
@@ -85,6 +88,22 @@ $nToInvoice = (int) $k['to_invoice'];
                     <small>Un fichier CSV (Excel) : série, numéro, date, client, n° de TVA, HTVA, TVA et TVAC de chaque facture, avec les totaux. Les notes de crédit y figurent en négatif.</small>
                     <button type="submit" class="kn-btn kn-btn-primary">Télécharger</button>
                 </form>
+                <form method="get" action="/admin/factures/recap-tickets" class="kn-fi-export-form kn-fi-recap" target="_blank">
+                    <label>
+                        <span>Récap des tickets du mois de</span>
+                        <select name="mois">
+                            <?php foreach ($data['export_months'] as $i => $ym): ?>
+                                <option value="<?= $e($ym) ?>"<?= $i === 1 ? ' selected' : '' ?>><?= $e($monthName($ym)) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <small>Tous les tickets simplifiés du mois, à ajouter à la main dans Accountable : totaux HTVA, TVA et TVAC, répartition par moyen de paiement, et la liste des tickets. Les tickets annulés y figurent en négatif.</small>
+                    <div class="kn-fi-recap-btns">
+                        <button type="submit" name="format" value="pdf" class="kn-btn kn-btn-primary">PDF</button>
+                        <button type="submit" name="format" value="csv" class="kn-btn kn-btn-ghost">Excel (CSV)</button>
+                    </div>
+                </form>
+                </div>
             </details>
         </header>
 
@@ -227,12 +246,23 @@ $nToInvoice = (int) $k['to_invoice'];
                             </span>
                             <span role="cell" class="kn-fi-who">
                                 <a href="/admin/client/<?= (int) $i['customer_id'] ?>"><?= $e((string) $i['customer']) ?></a>
-                                <?php if ($i['emailed_at'] !== null): ?>
+                                <?php if ((int) $i['client_via_accountable'] === 1): ?>
+                                    <small>Envoyée au client depuis Accountable</small>
+                                <?php elseif ($i['emailed_at'] !== null): ?>
                                     <small>Envoyée par e-mail le <?= $e(DateFmt::eu($i['emailed_at'])) ?></small>
                                 <?php elseif (trim((string) $i['customer_email']) === ''): ?>
                                     <small class="is-warn">Pas d'e-mail : à remettre en main propre</small>
                                 <?php else: ?>
                                     <small>Pas encore envoyée par e-mail</small>
+                                <?php endif; ?>
+                                <?php if ((int) $i['to_accountable'] === 1): ?>
+                                    <?php if ($i['accountable_sent_at'] !== null): ?>
+                                        <small class="kn-fi-acc">Transmise à Accountable le <?= $e(DateFmt::eu($i['accountable_sent_at'])) ?></small>
+                                    <?php elseif ($i['accountable_error'] !== null): ?>
+                                        <small class="is-warn">Accountable : envoi en échec (<?= $e((string) $i['accountable_error']) ?>)</small>
+                                    <?php else: ?>
+                                        <small class="kn-fi-acc">En route vers Accountable</small>
+                                    <?php endif; ?>
                                 <?php endif; ?>
                             </span>
                             <span role="cell" class="kn-fi-date"><?= $i['issued_at'] !== null ? $e(DateFmt::eu($i['issued_at'])) : '—' ?></span>
@@ -273,11 +303,18 @@ $nToInvoice = (int) $k['to_invoice'];
                                     <summary aria-label="Plus d'actions pour la facture <?= $e((string) $i['number']) ?>">⋯</summary>
                                     <div class="kn-svc-menu-pop">
                                         <a href="/admin/factures/<?= (int) $i['id'] ?>" target="_blank" rel="noopener">Voir le PDF</a>
-                                        <?php if (trim((string) $i['customer_email']) !== '' && $i['booking_id'] !== null && $state !== 'credited'): ?>
+                                        <?php if (trim((string) $i['customer_email']) !== '' && $i['booking_id'] !== null && $state !== 'credited' && (int) $i['client_via_accountable'] !== 1): ?>
                                             <form method="post" action="/admin/factures/<?= (int) $i['id'] ?>/envoyer">
                                                 <?= $data['csrf'] ?>
                                                 <input type="hidden" name="back" value="<?= $e($back) ?>">
                                                 <button type="submit"><?= $i['emailed_at'] !== null ? 'Renvoyer par e-mail' : 'Envoyer par e-mail' ?></button>
+                                            </form>
+                                        <?php endif; ?>
+                                        <?php if ($i['invoice_type'] !== 'simplified' && ($data['accountable_on'] || (int) $i['to_accountable'] === 1)): ?>
+                                            <form method="post" action="/admin/factures/<?= (int) $i['id'] ?>/accountable">
+                                                <?= $data['csrf'] ?>
+                                                <input type="hidden" name="back" value="<?= $e($back) ?>">
+                                                <button type="submit"><?= $i['accountable_sent_at'] !== null ? 'Renvoyer à Accountable' : 'Envoyer à Accountable' ?></button>
                                             </form>
                                         <?php endif; ?>
                                         <?php if ($i['peppol_status'] !== 'not_applicable'): ?>

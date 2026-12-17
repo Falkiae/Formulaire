@@ -1432,6 +1432,8 @@ a.kn-jl-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-jf-pms { display: flex; flex-wrap: wrap; gap: 6px; }
 .kn-jf-pm { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--kn-line); border-radius: 999px; font-size: var(--kn-fs-small); cursor: pointer; }
 .kn-jf-pm:has(input:checked) { border-color: var(--kn-accent); background: rgba(74, 99, 231, .08); color: var(--kn-accent-ink); font-weight: 600; }
+.kn-jf-to-acc { display: none; margin-top: 2px; color: var(--kn-muted); }
+form:has(input[name=method][value=invoice]:checked) .kn-jf-to-acc { display: block; }
 .kn-jf-pm input { margin: 0; accent-color: var(--kn-accent); }
 .kn-jf-amount { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--kn-fs-small); font-weight: 600; }
 .kn-jf-amount input { width: 7em; text-align: right; font-variant-numeric: tabular-nums; }
@@ -2103,6 +2105,10 @@ a.kn-fi-kpi:hover { border-color: var(--kn-line-strong); color: var(--kn-ink); }
 .kn-fi-mark > summary::-webkit-details-marker, .kn-fi-export > summary::-webkit-details-marker { display: none; }
 .kn-fi-mark-pop, .kn-fi-export-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 10px; width: 260px; padding: 14px; background: var(--kn-surface); border: 1px solid var(--kn-line); border-radius: 12px; box-shadow: var(--kn-shadow-raised); }
 .kn-fi-export-pop { width: 300px; }
+.kn-fi-export-form { display: flex; flex-direction: column; gap: 10px; }
+.kn-fi-recap { border-top: 1px solid var(--kn-line); padding-top: 12px; }
+.kn-fi-recap-btns { display: flex; gap: 8px; }
+.kn-fi-recap-btns .kn-btn { flex: 1; }
 .kn-fi-mark-pop fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 6px; }
 .kn-fi-mark-pop legend { margin-bottom: 4px; font-weight: 600; font-size: 14px; }
 .kn-fi-mark-pop label { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 32px; }
@@ -2208,6 +2214,10 @@ a.kn-fi-kpi:hover { border-color: var(--kn-line-strong); color: var(--kn-ink); }
 .kn-bill-addr .is-postal { grid-area: postal; }
 .kn-bill-addr .is-city { grid-area: city; }
 .kn-bill small { font-weight: 400; color: var(--kn-muted); }
+.kn-bill-full { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; font-weight: 600; cursor: pointer; }
+.kn-bill-full input { margin: 3px 0 0; width: 18px; height: 18px; flex: none; accent-color: var(--kn-navy, #1B2A4A); }
+.kn-bill-full small { display: block; }
+.kn-bill:has(input[value="entreprise"]:checked) .kn-bill-full { display: none; }
 .kn-bill-f { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: var(--kn-fs-small); font-weight: 600; }
 .kn-bill-f input { width: 100%; min-width: 0; }
 .kn-jf-bill > summary { cursor: pointer; font-size: var(--kn-fs-small); line-height: 1.4; }

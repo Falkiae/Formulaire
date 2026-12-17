@@ -175,6 +175,7 @@ final class FinanceService
 
         $rows = $this->db->select(
             "SELECT i.id, i.number, i.issued_at, i.total_cents, i.invoice_type, i.peppol_status, i.booking_id, i.status, i.note,
+                    i.to_accountable, i.client_via_accountable, i.accountable_sent_at, i.accountable_error,
                     (SELECT o.number FROM invoices o WHERE o.id = i.credits_invoice_id) AS credits_number,
                     (SELECT nc.number FROM invoices nc WHERE nc.credits_invoice_id = i.id ORDER BY nc.id DESC LIMIT 1) AS credited_by,
                     (SELECT MIN(j.id) FROM jobs j WHERE j.booking_id = i.booking_id) AS job_id,

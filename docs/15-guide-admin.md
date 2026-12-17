@@ -267,21 +267,58 @@ moment de terminer :
   Réglages → Prix et facturation (24 h par défaut) : le bureau peut encore
   corriger d'ici là.
 
+### Facture complète pour un particulier
+
+Dans l'encadré **Facturer à** (fiche prestation et app technicien), la case
+**« Le client veut une facture complète »** donne une facture `F` même pour un
+petit montant. Elle disparaît quand « Entreprise » est coché : une entreprise
+reçoit toujours une facture complète. Si le client la demande après avoir reçu
+un ticket : *Corriger la facture* (note de crédit), cochez la case, émettez.
+
 ### Numérotation des factures
 
-Deux séries distinctes, sans trou, remises à 1 chaque année :
+Trois séries, sans trou, remises à 1 chaque année. Leur format se règle dans
+**Réglages → Comptabilité** (`{AAAA}` = l'année, `{00000}` = le numéro sur
+5 chiffres) :
 
+- **F** — factures complètes (toute entreprise ou n° de TVA, tout montant de
+  250 € ou plus, ou « facture complète » demandée) : `INV / 2027 / 00001`… ;
 - **T** — tickets simplifiés (particulier sans n° de TVA, moins de 250 €) :
-  `T2026-00001`, `T2026-00002`…
-- **F** — factures complètes (toute entreprise ou n° de TVA, et tout montant
-  de 250 € ou plus) : `F2026-00001`…
+  `T2027-00001`… ;
+- **NC** — notes de crédit : `NC2027-00001`…
 
-- **NC** — notes de crédit : `NC2026-00001`…
+Ne changez un format qu'en début d'année. La remise à zéro de test
+(Réglages → Diagnostic) remet les compteurs à 0.
 
 La facture garde une copie du nom, de l'adresse et du n° de TVA au jour de
 son émission : modifier la fiche client ensuite ne la change pas. L'export
 comptable (Finances → Factures) se filtre par série ; les notes de crédit y
 figurent en négatif.
+
+### Accountable
+
+Activé dans **Réglages → Comptabilité** (désactivé par défaut) :
+
+- chaque facture **F** et chaque note de crédit qui l'annule part en PDF vers
+  l'adresse d'import d'Accountable (`revenue@accountable.eu`), **depuis
+  info@keepnew.be** — l'adresse de connexion à Accountable, sinon la facture
+  est ignorée. Elle arrive dans « Factures à valider » ;
+- **sur facture** (pas encore payée) : Keepnew n'envoie rien au client. Vous
+  validez puis envoyez depuis Accountable, qui suit aussi le paiement et les
+  rappels ;
+- **déjà payée** (QR, virement, cash) : Keepnew envoie la facture au client
+  et en dépose une copie dans Accountable (à marquer payée là-bas) ;
+- les **tickets T** ne partent jamais vers Accountable. Finances → Factures →
+  *Exporter pour le comptable* → **Récap des tickets du mois** (PDF ou CSV) :
+  totaux HTVA/TVA/TVAC, répartition par moyen de paiement et liste des
+  tickets, à encoder à la main ;
+- un envoi en échec est retenté par la tâche planifiée (5 essais), et peut
+  être relancé à la main : ⋯ → *Envoyer à Accountable*. La liste des factures
+  indique « Transmise à Accountable le … » ou l'échec.
+
+Dans Accountable, réglez l'import pour **ne pas renuméroter** les factures
+importées : le numéro Keepnew fait foi. Les notes de crédit des tickets ne
+partent pas : la série NC aura donc des trous côté Accountable.
 
 ### Corriger une facture déjà émise (note de crédit)
 

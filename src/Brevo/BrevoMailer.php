@@ -47,7 +47,7 @@ final class BrevoMailer implements TemplateMailerInterface, AttachmentMailerInte
         ]);
     }
 
-    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
+    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments, ?string $fromAddress = null): string
     {
         return $this->post([
             'to' => [['email' => $to]],
@@ -57,7 +57,7 @@ final class BrevoMailer implements TemplateMailerInterface, AttachmentMailerInte
                 static fn (array $a): array => ['name' => $a['name'], 'content' => base64_encode($a['content'])],
                 $attachments,
             ),
-        ]);
+        ], $fromAddress);
     }
 
     public function sendTemplate(string $to, int $templateId, array $params, string $subject = ''): string
@@ -77,9 +77,9 @@ final class BrevoMailer implements TemplateMailerInterface, AttachmentMailerInte
     }
 
     /** @param array<string, mixed> $body */
-    private function post(array $body): string
+    private function post(array $body, ?string $fromAddress = null): string
     {
-        $body['sender'] = ['email' => $this->fromAddress, 'name' => $this->fromName];
+        $body['sender'] = ['email' => $fromAddress ?: $this->fromAddress, 'name' => $this->fromName];
         if ($this->replyTo !== '') {
             $body['replyTo'] = ['email' => $this->replyTo];
         }

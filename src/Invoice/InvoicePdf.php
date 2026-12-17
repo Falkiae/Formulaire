@@ -55,7 +55,7 @@ final class InvoicePdf
         $content = $type === 'simplified' ? $this->ticket($d) : $this->full($d);
         $prefix = $type === 'credit_note' ? 'Note-de-credit-' : 'Facture-';
 
-        return ['name' => $prefix . $d['invoice']['number'] . '.pdf', 'content' => $content];
+        return ['name' => $prefix . InvoiceService::fileSafe((string) $d['invoice']['number']) . '.pdf', 'content' => $content];
     }
 
     /**
