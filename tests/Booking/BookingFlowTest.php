@@ -137,6 +137,25 @@ final class BookingFlowTest extends TestCase
      * tunnel ne fait choisir qu'un créneau, deux modes donneraient un second
      * rendez-vous jamais planifié.
      */
+    public function testCartExpiresAfterInactivityButActivityExtendsIt(): void
+    {
+        $token = $this->cart->create();
+        // Panier inactif depuis plus longtemps que sa durée de vie : fermé.
+        $this->db->run('UPDATE carts SET expires_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE token = :t', ['t' => $token]);
+        try {
+            $this->cart->snapshot($token);
+            self::fail('Un panier expiré ne doit plus être lisible.');
+        } catch (\Keepnew\Core\Exception\NotFoundException) {
+        }
+
+        // Une activité repousse l'échéance de toute la durée de vie.
+        $other = $this->cart->create();
+        $this->db->run('UPDATE carts SET expires_at = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE token = :t', ['t' => $other]);
+        $this->cart->addItem($other, 4, 'onsite', 21, [], 1);
+        $hours = (int) $this->db->scalar('SELECT TIMESTAMPDIFF(HOUR, UTC_TIMESTAMP(), expires_at) FROM carts WHERE token = :t', ['t' => $other]);
+        self::assertGreaterThanOrEqual(6 * 24, $hours);
+    }
+
     public function testMixingOnsiteAndWorkshopIsRejected(): void
     {
         $token = $this->cart->create();

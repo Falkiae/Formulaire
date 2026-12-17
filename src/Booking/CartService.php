@@ -68,7 +68,8 @@ final class CartService
     public function getOrFail(string $token): array
     {
         $cart = $this->db->selectOne(
-            "SELECT * FROM carts WHERE token = :t AND status = 'active'",
+            "SELECT * FROM carts WHERE token = :t AND status = 'active'
+               AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP())",
             ['t' => $token],
         );
         if ($cart === null) {
@@ -318,6 +319,7 @@ final class CartService
                 'id' => (int) $cart['id'],
             ],
         );
+        $this->touch($this->db, (int) $cart['id']);
 
         return true;
     }
@@ -384,8 +386,15 @@ final class CartService
         ];
     }
 
+    /**
+     * Activité sur le panier : la durée de vie (`cart.expiry_days`) repart de
+     * maintenant. Un panier n'expire donc qu'après N jours sans y toucher.
+     */
     private function touch(Database $db, int $cartId): void
     {
-        $db->run('UPDATE carts SET updated_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => $cartId]);
+        $db->run(
+            'UPDATE carts SET updated_at = UTC_TIMESTAMP(), expires_at = UTC_TIMESTAMP() + INTERVAL :d DAY WHERE id = :id',
+            ['id' => $cartId, 'd' => $this->expiryDays()],
+        );
     }
 }

@@ -45,8 +45,49 @@
   })();
   var linkMode = !!LINK_TOKEN;
 
+  // --- Durées de conservation ------------------------------------------------
+  // Après 2 h sans activité, le client revient au début : son panier est
+  // gardé, mais la date choisie (sans doute prise ou passée) et l'écran où il
+  // s'était arrêté sont oubliés. Après 7 jours sans activité, tout est
+  // effacé de ce navigateur. Le serveur, lui, ferme le panier après
+  // `cart.expiry_days` jours sans activité (7 par défaut).
+  var IDLE_MS = 2 * 3600 * 1000;
+  var FORGET_MS = 7 * 24 * 3600 * 1000;
+  function freshen(s) {
+    if (!s || typeof s !== "object") return null;
+    // Réservation terminée restée en mémoire : on repart de zéro.
+    if (s.step === "done") return null;
+    var age = s._at ? Date.now() - s._at : Infinity;
+    if (s._at && age > FORGET_MS) return null;
+    if (age > IDLE_MS) {
+      var items = s.cart && s.cart.item_count ? s.cart.item_count : 0;
+      s.step = items > 0 ? "what" : "where";
+      s._openCart = items > 0;
+      forgetDate(s);
+      forgetService(s);
+      s.categoryId = null;
+    }
+    return s;
+  }
+  // Date retenue et tout ce qui en découle.
+  function forgetDate(s) {
+    s.slots = {};
+    s.availability = null;
+    s._slotMonth = null;
+    s._slotMonthPicked = false;
+    s._dateless = false;
+  }
+  // Prestation en cours de configuration (pas encore dans le panier).
+  function forgetService(s) {
+    s.serviceId = null;
+    s.variantId = null;
+    s.extraIds = [];
+    s.quantity = 1;
+    s._serviceConfig = null;
+  }
+
   // --- État -----------------------------------------------------------------
-  var state = (!linkMode && load()) || {
+  var state = (!linkMode && freshen(load())) || {
     step: "where",
     token: null,
     postal: "",
@@ -76,6 +117,12 @@
   // --- Utilitaires ----------------------------------------------------------
   function save() {
     if (linkMode) return;
+    // Réservation confirmée : plus rien à garder dans ce navigateur.
+    if (state.step === "done") {
+      reset();
+      return;
+    }
+    state._at = Date.now();
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch (e) {}
@@ -267,6 +314,7 @@
       title: "Votre panier",
       added_suffix: " ajouté",
       close_label: "Fermer le panier",
+      expired_notice: "Votre panier a expiré : vos prestations ont été retirées.",
       open_label: "Ouvrir le panier",
       footnote: "Déplacement offert · vous payez après l'intervention",
       remove_label: "Retirer",
@@ -322,6 +370,7 @@
       month_hint: "Utilisez les flèches pour voir les mois suivants.",
       pick_a_day_hint: "Choisissez une date pour voir les heures disponibles.",
       kept_choice_prefix: "Créneau retenu : ",
+      choice_expired: "Le créneau que vous aviez choisi n'est plus disponible. Choisissez-en un autre.",
       callback_hint: "Vous préférez qu'on vous rappelle ? Nous vous proposons une date par e-mail, sans engagement.",
       callback_button: "Être rappelé",
       callback_chosen: "Nous vous proposerons une date par e-mail.",
@@ -510,7 +559,15 @@
         return;
       }
       var prev = previousStep(state.step);
-      if (prev) goto(prev);
+      if (!prev) return;
+      // Même geste que le bouton retour du téléphone : on recule dans
+      // l'historique au lieu d'y empiler un nouvel écran, sinon le bouton du
+      // téléphone repartirait ensuite vers l'avant.
+      if (historyIndex() > 0) {
+        history.back();
+        return;
+      }
+      goto(prev, { replace: true });
     });
     headPill.addEventListener("click", function () {
       openCart();
@@ -726,6 +783,9 @@
   function goto(step, opts) {
     opts = opts || {};
     closeCart({ keepHistory: true });
+    // Fiche quittée sans ajouter au panier : la prestation est oubliée, pour
+    // que le retour ne ramène pas plus tard sur cette fiche.
+    if (state.step === "details" && step !== "details") forgetService(state);
     var stale = shadow.querySelector(".kn-flash");
     if (stale) stale.remove();
     state.step = step;
@@ -740,7 +800,8 @@
     scroller.appendChild(panel);
     renderStepInto(panel, step);
     updateHeader(step);
-    if (!opts.noHistory) pushHistory(step);
+    if (opts.replace) replaceHistory(step);
+    else if (!opts.noHistory) pushHistory(step);
     if (!opts.initial) {
       scrollToWidgetTop();
       panel.focus({ preventScroll: true });
@@ -752,25 +813,51 @@
 
   // Le bouton « retour » du téléphone ramène à l'écran précédent du
   // formulaire au lieu de quitter la page.
+  // Chaque écran du formulaire porte son rang (`knIdx`) dans l'historique :
+  // 0 pour l'écran d'arrivée, +1 à chaque écran suivant. Au-dessus de 0, la
+  // flèche retour peut simplement reculer dans l'historique.
+  var lastIdx = 0; // rang de l'écran affiché, pour savoir dans quel sens on navigue
+  function historyIndex() {
+    var st = history.state;
+    return st && typeof st.knIdx === "number" ? st.knIdx : 0;
+  }
   function pushHistory(step) {
     try {
-      var st = Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null });
+      var st = Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null, knIdx: historyIndex() + 1 });
       history.pushState(st, "");
+      lastIdx = st.knIdx;
     } catch (e) {}
   }
-  function replaceHistory(step) {
+  function replaceHistory(step, idx) {
     try {
-      history.replaceState(Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null }), "");
+      var st = Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null });
+      st.knIdx = typeof idx === "number" ? idx : historyIndex();
+      history.replaceState(st, "");
+      lastIdx = st.knIdx;
     } catch (e) {}
   }
   function onPopState(e) {
     if (linkMode) return;
     var step = e.state && e.state.knStep;
+    var idx = historyIndex();
+    var forward = idx > lastIdx;
+    lastIdx = idx;
     if (drawerOpen) closeCart({ keepHistory: true });
     if (!step || state.step === "done") return;
+    // Entrée qui ne changerait rien à l'écran (fiche d'une prestation déjà
+    // ajoutée ou abandonnée, même liste) : on la saute, pour qu'un geste
+    // « retour » fasse toujours quelque chose de visible.
+    var cat = sameScreenCat((e.state && e.state.knCat) || null);
+    var target = usableStep(step);
+    // Fiche d'une prestation qui n'est plus en cours (ajoutée ou abandonnée).
+    var goneSheet = step === "details" && target !== "details";
+    if (goneSheet || (target === state.step && (target !== "what" || cat === sameScreenCat(state.categoryId || null)))) {
+      if (forward) history.forward();
+      else if (idx > 0) history.back();
+      return;
+    }
     if (step === state.step) {
       // Même écran, autre catégorie (liste des catégories ↔ prestations).
-      var cat = (e.state && e.state.knCat) || null;
       if (step === "what" && cat !== (state.categoryId || null)) {
         state.categoryId = cat;
         save();
@@ -779,7 +866,16 @@
       }
       return;
     }
-    goto(usableStep(step), { noHistory: true });
+    if (target === "what") state.categoryId = cat;
+    goto(target, { noHistory: true });
+  }
+
+  // Une catégorie à prestation unique (Matelas…) s'affiche comme la liste
+  // des catégories : pour l'historique, c'est le même écran.
+  function sameScreenCat(cat) {
+    if (!cat || !catalog) return cat;
+    var c = findCategory(cat);
+    return c && soleService(c) ? null : cat;
   }
 
   // Ramène une étape mémorisée (ou venue de l'historique) à un écran qui a
@@ -1256,7 +1352,9 @@
       amount: "…",
       button: t("details.add_to_cart_button"),
       icon: "plus",
-      onClick: addToCart,
+      onClick: function () {
+        addToCart();
+      },
     });
     livePrice(foot, cfg);
   }
@@ -1299,7 +1397,7 @@
       });
   }
   var adding = false;
-  function addToCart() {
+  function addToCart(retried) {
     if (adding) return;
     adding = true;
     var body = {
@@ -1329,6 +1427,12 @@
         })
         .catch(function (err) {
           adding = false;
+          if (err && err.status === 404 && !retried) {
+            // Panier expiré : on en ouvre un nouveau et on réessaie.
+            dropCart(true);
+            addToCart(true);
+            return;
+          }
           flash((err && err.data && err.data.error) || t("details.add_to_cart_error"));
         });
     }, function () {
@@ -1460,8 +1564,13 @@
               }
             }
           })
-          .catch(function () {
+          .catch(function (err) {
             del.disabled = false;
+            if (err && err.status === 404) {
+              closeCart();
+              dropCart();
+              return;
+            }
             flash(t("shared.generic_error"));
           });
       });
@@ -2088,6 +2197,34 @@
     return MONTHS_FR[+key.slice(5, 7) - 1] + " " + key.slice(0, 4);
   }
 
+  // Date retenue qui ne tient plus : passée, ou absente des disponibilités
+  // du mois affiché (prise entre-temps). On la retire tout de suite et on le
+  // dit, au lieu de laisser le client buter dessus à la confirmation.
+  function dropUnavailableChoices(av, monthKey) {
+    var dropped = false;
+    ["onsite", "workshop"].forEach(function (mode) {
+      var chosen = state.slots && state.slots[mode];
+      if (!chosen) return;
+      var start = Date.parse(chosen.start_utc || "");
+      var gone = !start || start <= Date.now();
+      if (!gone && chosen.start_local) {
+        var parts = chosen.start_local.split(" ")[0].split("/"); // JJ/MM/AAAA
+        var block = av[mode];
+        if (parts[2] + "-" + parts[1] === monthKey && block && block.status === "ok") {
+          gone = !(block.slots || []).some(function (s) { return s.start_utc === chosen.start_utc; });
+        }
+      }
+      if (gone) {
+        delete state.slots[mode];
+        dropped = true;
+      }
+    });
+    if (dropped) {
+      save();
+      flash(t("slot.choice_expired"));
+    }
+  }
+
   function renderSlot(body) {
     var foot = setFooter(body, {
       label: t("cart.total_label"),
@@ -2148,6 +2285,7 @@
           // le sien qui fait foi.
           var win = av.window || { month: monthKey, first_month: monthKey, last_month: monthKey };
           state._slotMonth = win.month;
+          dropUnavailableChoices(av, win.month);
 
           var withSlots = [];
           ["onsite", "workshop"].forEach(function (mode) {
@@ -2226,6 +2364,10 @@
         })
         .catch(function (err) {
           if (stale()) return;
+          if (err && err.status === 404) {
+            dropCart();
+            return;
+          }
           clear(body);
           body.appendChild(heading());
           body.appendChild(el('<p class="kn-alert">' + esc(t("slot.load_error")) + "</p>"));
@@ -2549,6 +2691,10 @@
       })
       .catch(function (e) {
         if (opts.onFail) opts.onFail();
+        if (e.status === 404 && e.data && /panier/i.test(e.data.error || "")) {
+          dropCart();
+          return;
+        }
         if (e.status === 409) {
           // Créneau pris entre-temps : retour au calendrier.
           if (state.mode && state.slots) state.slots = {};
@@ -2886,6 +3032,44 @@
       return d.token;
     });
   }
+  // Le panier n'existe plus côté serveur (expiré, ou déjà réservé ailleurs) :
+  // on le vide ici aussi, et on ramène le client à un écran utilisable.
+  function dropCart(silent) {
+    var had = cartCount() > 0;
+    state.token = null;
+    state.cart = null;
+    forgetDate(state);
+    save();
+    updateHeader(state.step);
+    var target = usableStep(state.step);
+    if (target !== state.step) goto(target, { replace: true });
+    else if (state.step === "what") {
+      var p = currentPanel();
+      if (p) renderStepInto(clear(p), "what");
+    }
+    if (had && !silent) flash(t("cart.expired_notice"));
+  }
+  // Au retour sur le formulaire : le panier gardé dans ce navigateur est
+  // comparé à celui du serveur, qui fait foi (prix, prestations, expiration).
+  function syncCart() {
+    if (!state.token) return;
+    var token = state.token;
+    api("/cart/" + token)
+      .then(function (snap) {
+        if (state.token !== token) return;
+        var before = cartCount();
+        state.cart = snap;
+        save();
+        updateHeader(state.step);
+        if (cartCount() !== before) {
+          var target = usableStep(state.step);
+          if (target !== state.step) goto(target, { replace: true });
+        }
+      })
+      .catch(function (err) {
+        if (err && err.status === 404 && state.token === token) dropCart();
+      });
+  }
   function refreshCart() {
     if (!state.token) return Promise.resolve();
     return api("/cart/" + state.token)
@@ -3141,12 +3325,13 @@
       });
   } else {
     start();
+    syncCart();
   }
 
   function start() {
     var step = usableStep(state.step || "where");
     goto(step, { noHistory: true, initial: true });
-    replaceHistory(step);
+    replaceHistory(step, 0);
     if (state._openCart) {
       state._openCart = false;
       save();
@@ -3162,6 +3347,9 @@
       state.cart = d.cart;
       state.step = "what";
       state._openCart = true;
+      forgetDate(state);
+      forgetService(state);
+      state.categoryId = null;
       state.customer = state.customer || {};
       ["first_name", "email", "phone"].forEach(function (k) {
         if (!state.customer[k] && d.contact[k]) state.customer[k] = d.contact[k];
