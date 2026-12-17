@@ -22,9 +22,8 @@ use Keepnew\Support\Money;
  * exactement la même arithmétique que CartPricer :
  *
  *     total de ligne = (prix unitaire + extras de la ligne) × quantité
- *     net            = sous-total − remise + supplément déplacement
- *     TVA            = Money::vat(net, taux figé sur la commande)
- *     total TVAC     = net + TVA
+ *     total TVAC     = somme des TVAC (lignes, − remise, + déplacement)
+ *     net, TVA       = déduits du total (Money::totalsFromTvacLines)
  *
  * Le taux de TVA reste celui figé sur la commande (`vat_rate_bp`) : une
  * commande passée sous un taux donné ne doit pas changer de taux parce qu'un
@@ -625,20 +624,21 @@ final class BookingEditService
             return;
         }
 
-        $subtotal = (int) $this->db->scalar(
-            'SELECT COALESCE(SUM(line_total_cents), 0) FROM booking_items WHERE booking_id = :b',
-            ['b' => $bookingId],
-        );
+        $lines = array_map('intval', array_column(
+            $this->db->select('SELECT line_total_cents FROM booking_items WHERE booking_id = :b', ['b' => $bookingId]),
+            'line_total_cents',
+        ));
+        $subtotal = array_sum($lines);
 
         // Une remise supérieure au sous-total après retrait d'une ligne serait
         // absurde : on la ramène au plafond.
         $discount = min((int) $booking['discount_cents'], $subtotal);
-        $net = max(0, $subtotal - $discount + (int) $booking['travel_surcharge_cents']);
-        $vat = Money::vat($net, (int) $booking['vat_rate_bp']);
+        // Total = somme des prix TVAC affichés (voir Money::totalsFromTvacLines).
+        $totals = Money::totalsFromTvacLines([...$lines, -$discount, (int) $booking['travel_surcharge_cents']], (int) $booking['vat_rate_bp']);
 
         $this->db->run(
             'UPDATE bookings SET subtotal_cents = :s, discount_cents = :d, vat_cents = :v, total_cents = :t WHERE id = :id',
-            ['s' => $subtotal, 'd' => $discount, 'v' => $vat, 't' => $net + $vat, 'id' => $bookingId],
+            ['s' => $subtotal, 'd' => $discount, 'v' => $totals['vat'], 't' => $totals['total'], 'id' => $bookingId],
         );
         // Brouillon de facture pas encore retouché : il suit la commande.
         (new InvoiceService($this->db))->syncDraft($bookingId);

@@ -190,7 +190,7 @@ include __DIR__ . '/_head.php';
         var n = 0;
         var initial = null;
 
-        function vat(ht) { return Math.round(ht * BP / 10000); }
+        function vat(ht) { var a = Math.abs(ht); return (ht < 0 ? -1 : 1) * Math.floor((a * BP + 5000) / 10000); }
         function tvac(ht) { return ht + vat(ht); }
         function fmt(c) {
             var neg = c < 0; c = Math.abs(c);
@@ -229,16 +229,17 @@ include __DIR__ . '/_head.php';
         }
 
         function refresh() {
-            var sub = 0;
+            // Total = somme des prix TVAC affichés (comme Money::totalsFromTvacLines).
+            var sub = 0, total = 0;
             form.querySelectorAll("[data-card]").forEach(function (card) {
                 var removeBox = card.querySelector("[data-remove]");
                 card.classList.toggle("is-removed", !!(removeBox && removeBox.checked));
                 var ht = lineHt(card);
                 sub += ht;
+                total += tvac(ht);
                 card.querySelector("[data-line]").textContent = card.classList.contains("is-removed") ? "retirée" : fmt(tvac(ht));
             });
-            var net = Math.max(0, sub - Math.min(DISCOUNT, sub) + TRAVEL);
-            var total = net + vat(net);
+            total = Math.max(0, total - tvac(Math.min(DISCOUNT, sub)) + tvac(TRAVEL));
             var delta = total - PLANNED;
             document.getElementById("tk-ed-total").textContent = fmt(total);
             var d = document.getElementById("tk-ed-delta");

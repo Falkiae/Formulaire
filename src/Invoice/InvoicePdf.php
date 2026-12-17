@@ -368,14 +368,19 @@ final class InvoicePdf
         $rate = (int) $inv['vat_rate_bp'];
         $sumTtc = 0;
         foreach ($d['lines'] as $l) {
-            $ttc = (int) round((int) $l['line_total_cents'] * (10000 + $rate) / 10000);
+            // L'arrondi HTVA ne se lit pas sur un ticket TVAC : les prix TVAC
+            // des lignes tombent déjà sur le total.
+            if ($l['description'] === InvoiceService::ROUNDING_LABEL) {
+                continue;
+            }
+            $ttc = \Keepnew\Support\Money::addVat((int) $l['line_total_cents'], $rate);
             $sumTtc += $ttc;
             foreach ($pdf->wrap((string) $l['description'], $right - $m, 'mono', $size) as $w) {
                 $pdf->text($m, $y, $w, 'mono', $size, self::INK);
                 $y += $lh;
             }
             $qty = $this->qty($l['quantity']);
-            $unitTtc = (int) round((int) $l['unit_price_cents'] * (10000 + $rate) / 10000);
+            $unitTtc = \Keepnew\Support\Money::addVat((int) $l['unit_price_cents'], $rate);
             $pair('  ' . $qty . ' x ' . $this->num($unitTtc), $this->eur($ttc));
             $y += 2;
         }

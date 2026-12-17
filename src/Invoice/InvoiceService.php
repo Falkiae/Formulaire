@@ -33,6 +33,13 @@ use Keepnew\Support\Money;
  */
 final class InvoiceService
 {
+    /**
+     * Ligne d'un ou deux centimes HTVA qui fait retomber le total TVAC sur la
+     * somme des prix TVAC (voir Money::totalsFromTvacLines). Gérée par le
+     * logiciel : jamais affichée dans l'écran d'édition ni sur le ticket.
+     */
+    public const ROUNDING_LABEL = 'Arrondi TVA';
+
     public function __construct(private readonly Database $db)
     {
     }
@@ -182,8 +189,8 @@ final class InvoiceService
             $desc = mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) ($row['description'] ?? ''))), 0, 255);
             $qtyRaw = str_replace([' ', ','], ['', '.'], trim((string) ($row['quantity'] ?? '')));
             $priceRaw = str_replace([' ', '€', ','], ['', '', '.'], trim((string) ($row['unit_ttc'] ?? '')));
-            if ($desc === '' && $priceRaw === '' && ($qtyRaw === '' || $qtyRaw === '1')) {
-                continue; // ligne vide
+            if (($desc === '' && $priceRaw === '' && ($qtyRaw === '' || $qtyRaw === '1')) || $desc === self::ROUNDING_LABEL) {
+                continue; // ligne vide, ou arrondi recalculé ci-dessous
             }
             $label = 'Ligne ' . (count($lines) + 1);
             if ($desc === '') {
@@ -379,41 +386,45 @@ final class InvoiceService
         $net = (int) $booking['total_cents'] - (int) $booking['vat_cents'];
         $gap = $net - array_sum(array_column($lines, 'line_total_cents'));
         if ($gap !== 0) {
-            $lines[] = ['description' => $gap < 0 ? 'Remise' : 'Ajustement', 'quantity' => 1, 'unit_price_cents' => $gap, 'line_total_cents' => $gap];
+            // Un ou deux centimes : l'arrondi qui fait tomber le total sur la
+            // somme des prix TVAC. Au-delà : ancienne commande à ajuster.
+            $label = abs($gap) <= 2 ? self::ROUNDING_LABEL : ($gap < 0 ? 'Remise' : 'Ajustement');
+            $lines[] = ['description' => $label, 'quantity' => 1, 'unit_price_cents' => $gap, 'line_total_cents' => $gap];
         }
         if ($lines === []) {
             $lines[] = ['description' => 'Prestation', 'quantity' => 1, 'unit_price_cents' => 0, 'line_total_cents' => 0];
         }
-        $this->replaceLines($db, $invoiceId, $lines, (int) $booking['vat_rate_bp']);
-        // Les montants de la commande font foi (TVA arrondie comme elle) : le
-        // paiement attendu et la facture tombent juste.
-        $db->run(
-            'UPDATE invoices SET subtotal_cents = :s, vat_cents = :v, total_cents = :t WHERE id = :id',
-            ['s' => $net, 'v' => (int) $booking['vat_cents'], 't' => (int) $booking['total_cents'], 'id' => $invoiceId],
-        );
+        // Les montants de la commande font foi : le paiement attendu et la
+        // facture tombent juste.
+        $this->replaceLines($db, $invoiceId, $lines, (int) $booking['vat_rate_bp'], [
+            'net' => $net, 'vat' => (int) $booking['vat_cents'], 'total' => (int) $booking['total_cents'],
+        ]);
     }
 
     /**
+     * Remplace les lignes et fixe les totaux : ceux donnés (repris de la
+     * commande), sinon la somme des prix TVAC des lignes, avec au besoin une
+     * ligne « Arrondi TVA » pour que le HTVA des lignes égale la base.
+     *
      * @param list<array{description: string, quantity: int|float, unit_price_cents: int, line_total_cents: int}> $lines
+     * @param array{net:int, vat:int, total:int}|null $totals
      */
-    private function replaceLines(Database $db, int $invoiceId, array $lines, int $rate): void
+    private function replaceLines(Database $db, int $invoiceId, array $lines, int $rate, ?array $totals = null): void
     {
+        $lines = array_values(array_filter($lines, static fn (array $l): bool => $totals !== null || $l['description'] !== self::ROUNDING_LABEL));
+        if ($totals === null) {
+            $totals = Money::totalsFromTvacLines(array_map(static fn (array $l): int => (int) $l['line_total_cents'], $lines), $rate);
+            if ($totals['rounding'] !== 0) {
+                $lines[] = ['description' => self::ROUNDING_LABEL, 'quantity' => 1, 'unit_price_cents' => $totals['rounding'], 'line_total_cents' => $totals['rounding']];
+            }
+        }
         $db->run('DELETE FROM invoice_lines WHERE invoice_id = :id', ['id' => $invoiceId]);
-        foreach (array_values($lines) as $i => $l) {
+        foreach ($lines as $i => $l) {
             $db->insert('invoice_lines', $l + ['invoice_id' => $invoiceId, 'vat_rate_bp' => $rate, 'sort_order' => $i]);
         }
-        $this->recomputeTotals($db, $invoiceId);
-    }
-
-    /** HTVA = somme des lignes ; TVA calculée sur le HTVA, comme la commande. */
-    private function recomputeTotals(Database $db, int $invoiceId): void
-    {
-        $rate = (int) $db->scalar('SELECT vat_rate_bp FROM invoices WHERE id = :id', ['id' => $invoiceId]);
-        $net = (int) $db->scalar('SELECT COALESCE(SUM(line_total_cents), 0) FROM invoice_lines WHERE invoice_id = :id', ['id' => $invoiceId]);
-        $vat = Money::vat($net, $rate);
         $db->run(
             'UPDATE invoices SET subtotal_cents = :s, vat_cents = :v, total_cents = :t WHERE id = :id',
-            ['s' => $net, 'v' => $vat, 't' => $net + $vat, 'id' => $invoiceId],
+            ['s' => $totals['net'], 'v' => $totals['vat'], 't' => $totals['total'], 'id' => $invoiceId],
         );
     }
 

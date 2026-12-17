@@ -54,6 +54,19 @@ final class CartPricerTest extends TestCase
         self::assertSame(133, $quote->totalActiveDurationMin);  // 140 − 10 % de 65 (=7)
     }
 
+    public function testCartTotalIsTheSumOfDisplayedTvacPrices(): void
+    {
+        $rules = new PricingRules(multiItemPercentBp: 0, vatRateBp: 2100);
+        $quote = $this->pricer->price([
+            $this->line(12397, 120, 'onsite:home'),     // 150 € TVAC
+            $this->line(7438, 45, 'onsite:home', 2),    // 2 × 90 € TVAC
+            $this->line(1240, 0, 'onsite:home'),        // 15 € TVAC
+        ], $rules);
+
+        self::assertSame(34500, $quote->totalTvacCents, 'Et non 345,01 € (TVA sur le HTVA cumulé).');
+        self::assertSame($quote->totalTvacCents, $quote->netHtvaCents + $quote->vatCents);
+    }
+
     public function testDifferentAddressesGetNoCumulDiscount(): void
     {
         $quote = $this->pricer->price([

@@ -19,7 +19,8 @@ use Keepnew\Support\Money;
  *      moins de temps total : le setup n'est fait qu'une fois).
  *   4. Coupon (fixe ou pourcentage), sur le sous-total après remise cumul.
  *   5. Supplément déplacement (hors zone), taxable.
- *   6. TVA sur la base nette, total TVAC.
+ *   6. Total TVAC = somme des prix TVAC affichés (Money::totalsFromTvacLines),
+ *      TVA et base nette déduites.
  *
  * Toutes les remises réduisent la base taxable AVANT TVA.
  */
@@ -68,9 +69,15 @@ final class CartPricer
         $afterCumul = $linesSubtotal - $cumulDiscount;
         $couponDiscount = $this->computeCoupon($coupon, $afterCumul);
 
-        // 5 & 6. Base taxable nette + TVA.
-        $netHtva = max(0, $linesSubtotal - $cumulDiscount - $couponDiscount + max(0, $travelSurchargeCents));
-        $vat = Money::vat($netHtva, $rules->vatRateBp);
+        // 5 & 6. Total TVAC = somme de ce que le client voit (prix TVAC de
+        // chaque ligne, remises, déplacement) ; base nette et TVA en découlent.
+        $parts = array_map(static fn (array $l): int => $l['line']->linePriceCents, $lineQuotes);
+        $parts[] = -$cumulDiscount;
+        $parts[] = -$couponDiscount;
+        $parts[] = max(0, $travelSurchargeCents);
+        $totals = Money::totalsFromTvacLines($parts, $rules->vatRateBp);
+        $netHtva = $totals['net'];
+        $vat = $totals['vat'];
 
         $totalDuration = max(0, $rawDuration - $durationDiscount);
 

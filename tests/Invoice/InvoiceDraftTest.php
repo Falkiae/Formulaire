@@ -87,6 +87,41 @@ final class InvoiceDraftTest extends TestCase
         self::assertSame((int) $draft['id'], (int) $service->draftFromBooking($booking)['id']);
     }
 
+    public function testEditedDraftTotalIsTheSumOfTvacLines(): void
+    {
+        $service = new InvoiceService($this->db);
+        $id = (int) $service->draftFromBooking($this->completedBooking(9000))['id'];
+
+        self::assertNull($service->updateDraft($id, [
+            'bill_kind' => 'particulier', 'bill_name' => 'Léa', 'vat_rate_bp' => 2100,
+            'lines' => [
+                ['description' => 'Canapé 4 à 5 places', 'quantity' => '1', 'unit_ttc' => '150'],
+                ['description' => 'Matelas 1 personne', 'quantity' => '2', 'unit_ttc' => '90'],
+                ['description' => 'Coussin', 'quantity' => '1', 'unit_ttc' => '15'],
+            ],
+        ]));
+
+        $row = $this->row($id);
+        self::assertSame(34500, (int) $row['total_cents'], 'Et non 345,01 €.');
+        self::assertSame((int) $row['total_cents'], (int) $row['subtotal_cents'] + (int) $row['vat_cents']);
+        $lines = $this->db->select('SELECT description, line_total_cents FROM invoice_lines WHERE invoice_id = ? ORDER BY sort_order', [$id]);
+        self::assertSame((int) $row['subtotal_cents'], array_sum(array_map('intval', array_column($lines, 'line_total_cents'))), 'Les lignes HTVA tombent sur la base.');
+        self::assertSame(InvoiceService::ROUNDING_LABEL, end($lines)['description']);
+
+        // Ré-enregistré avec la ligne d'arrondi renvoyée : elle n'est pas doublée.
+        self::assertNull($service->updateDraft($id, [
+            'bill_kind' => 'particulier', 'bill_name' => 'Léa', 'vat_rate_bp' => 2100,
+            'lines' => [
+                ['description' => 'Canapé 4 à 5 places', 'quantity' => '1', 'unit_ttc' => '150'],
+                ['description' => 'Matelas 1 personne', 'quantity' => '2', 'unit_ttc' => '90'],
+                ['description' => 'Coussin', 'quantity' => '1', 'unit_ttc' => '15'],
+                ['description' => InvoiceService::ROUNDING_LABEL, 'quantity' => '1', 'unit_ttc' => '-0,01'],
+            ],
+        ]));
+        self::assertSame(34500, (int) $this->row($id)['total_cents']);
+        self::assertSame(4, (int) $this->db->scalar('SELECT COUNT(*) FROM invoice_lines WHERE invoice_id = ?', [$id]));
+    }
+
     public function testEditedDraftIsIssuedWithItsChanges(): void
     {
         $service = new InvoiceService($this->db);

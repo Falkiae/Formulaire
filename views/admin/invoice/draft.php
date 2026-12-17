@@ -31,7 +31,11 @@ if ($form !== null) {
         'description' => (string) $l['description'],
         'quantity' => $qtyText($l['quantity']),
         'price' => $money(Money::addVat((int) $l['unit_price_cents'], $invRate)),
-    ], $data['lines']);
+    ], array_values(array_filter(
+        $data['lines'],
+        // L'arrondi TVA est recalculé à l'enregistrement : pas une ligne à saisir.
+        static fn (array $l): bool => $l['description'] !== \Keepnew\Invoice\InvoiceService::ROUNDING_LABEL,
+    )));
 }
 if ($lines === []) {
     $lines[] = ['description' => '', 'quantity' => '1', 'price' => ''];
@@ -262,10 +266,19 @@ $threshold = $money((int) $data['threshold']);
             var s = (c / 100).toFixed(2).replace(".", ",").replace(/\B(?=(\d{3})+(?!\d))/g, " ");
             return (neg ? "− " : "") + s + " €";
         };
-        // Même calcul que le serveur : HT unitaire arrondi, TVA sur le total HT.
+        // Même calcul que le serveur : HT unitaire arrondi ; le total TVAC est
+        // la somme des lignes TVAC, base et TVA en découlent (Money::totalsFromTvacLines).
+        function vatOf(c, rate) { var a = Math.abs(c); return (c < 0 ? -1 : 1) * Math.floor((a * rate + 5000) / 10000); }
+        function netForTvac(t, rate) {
+            if (t <= 0) return 0;
+            var s = Math.floor((t * 10000 + Math.floor((10000 + rate) / 2)) / (10000 + rate));
+            var ds = [0, -1, 1, -2, 2];
+            for (var i = 0; i < ds.length; i++) { var n = s + ds[i]; if (n >= 0 && n + vatOf(n, rate) === t) return n; }
+            return s;
+        }
         function recompute() {
             var rate = Number(rateSel.value);
-            var ht = 0;
+            var ht = 0, ttc = 0;
             box.querySelectorAll(".kn-dr-line:not(.kn-dr-line-th)").forEach(function (row) {
                 var q = num(row.querySelector('[name="line_quantity[]"]').value);
                 var p = num(row.querySelector('[name="line_price[]"]').value);
@@ -274,16 +287,19 @@ $threshold = $money((int) $data['threshold']);
                 if (p === null) { out.textContent = "—"; return; }
                 var unitHt = Math.round(Math.round(p * 100) * 10000 / (10000 + rate));
                 var lineHt = Math.round(q * unitHt);
+                var lineTtc = lineHt + vatOf(lineHt, rate);
                 ht += lineHt;
-                out.textContent = eur(lineHt + Math.round(lineHt * rate / 10000));
+                ttc += lineTtc;
+                out.textContent = eur(lineTtc);
             });
-            var vat = Math.round(ht * rate / 10000);
+            ttc = Math.max(0, ttc);
+            ht = netForTvac(ttc, rate);
             document.getElementById("kn-dr-ht").textContent = eur(ht);
-            document.getElementById("kn-dr-vat").textContent = eur(vat);
-            document.getElementById("kn-dr-ttc").textContent = eur(ht + vat);
-            updateKind(ht + vat);
+            document.getElementById("kn-dr-vat").textContent = eur(ttc - ht);
+            document.getElementById("kn-dr-ttc").textContent = eur(ttc);
+            updateKind(ttc);
             var diff = document.getElementById("kn-dr-diff");
-            if (diff) diff.hidden = Math.abs(ht + vat - Number(diff.dataset.booking)) < 2;
+            if (diff) diff.hidden = Math.abs(ttc - Number(diff.dataset.booking)) < 1;
         }
         // Ticket ou facture complète, et qui l'envoie : suit ce qui est tapé.
         function updateKind(ttc) {

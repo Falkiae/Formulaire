@@ -477,7 +477,8 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                     // que convertie séparément : la colonne s'additionne alors
                     // exactement, sans le centime d'écart qu'introduirait un
                     // arrondi de TVA sur chaque poste.
-                    $subtotalTvac = $tvac((int) $bk['subtotal_cents']);
+                    // Somme des lignes telles qu'affichées (TVAC ligne par ligne).
+                    $subtotalTvac = array_sum(array_map(static fn (array $it): int => $tvac((int) $it['line_total_cents']), $data['items']));
                     $travelTvac = $tvac((int) $bk['travel_surcharge_cents']);
                     $totalTvac = (int) $bk['total_cents'];
                     $discountTvac = max(0, $subtotalTvac + $travelTvac - $totalTvac);

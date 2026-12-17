@@ -43,6 +43,55 @@ final class Money
     }
 
     /**
+     * Totaux d'une commande dont les prix sont affichés TVA comprise.
+     *
+     * Le catalogue est stocké HTVA, mais le client voit des prix TVAC (90 €,
+     * 150 €…) : le total doit tomber sur la SOMME de ces prix, pas sur une TVA
+     * recalculée sur le HTVA cumulé (qui donnait 345,01 € pour 150 + 180 + 15).
+     *
+     * Le total est la somme des montants TVAC de chaque ligne (une remise se
+     * passe en montant négatif). On retient le HTVA dont la TVA (HTVA × taux,
+     * arrondi) retombe exactement sur ce total. Environ un total sur six n'en
+     * a pas (le TVAC avance par pas de 1,21 centime) : le total reste celui
+     * affiché et la TVA s'écarte alors d'un centime du calcul HTVA × taux.
+     * Quand le HTVA retenu diffère de la somme des lignes, l'écart
+     * (`rounding`, un ou deux centimes) est porté par une ligne « Arrondi TVA ».
+     *
+     * @param list<int> $linesHt montants HTVA des lignes (négatif = remise)
+     * @return array{net:int, vat:int, total:int, rounding:int}
+     */
+    public static function totalsFromTvacLines(array $linesHt, int $rateBp): array
+    {
+        $target = 0;
+        foreach ($linesHt as $ht) {
+            $target += self::addVat((int) $ht, $rateBp);
+        }
+        $target = max(0, $target);
+        $net = self::netForTvac($target, $rateBp);
+
+        return ['net' => $net, 'vat' => $target - $net, 'total' => $target, 'rounding' => $net - max(0, array_sum($linesHt))];
+    }
+
+    /**
+     * HTVA dont le TVAC (HTVA + TVA arrondie) vaut exactement $tvacCents ;
+     * s'il n'existe pas, le TVAC ramené hors TVA (la TVA est alors le reste).
+     */
+    public static function netForTvac(int $tvacCents, int $rateBp): int
+    {
+        if ($tvacCents <= 0) {
+            return 0;
+        }
+        $start = self::removeVat($tvacCents, $rateBp);
+        foreach ([0, -1, 1, -2, 2] as $d) {
+            if ($start + $d >= 0 && self::addVat($start + $d, $rateBp) === $tvacCents) {
+                return $start + $d;
+            }
+        }
+
+        return $start;
+    }
+
+    /**
      * Applique un pourcentage (en points de base) à un montant.
      * Ex. remise de 10 % sur 11900 → percentOf(11900, 1000) = 1190.
      */

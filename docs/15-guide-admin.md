@@ -414,6 +414,15 @@ chaque modification.
 **Tous les montants sont TVA comprise**, comme dans le catalogue : vous saisissez
 le prix client, la TVA est calculée pour vous.
 
+**Le total est toujours la somme des prix affichés** : 150 € + 2 × 90 € + 15 €
+font 345,00 €, pas 345,01 €. Le catalogue étant enregistré hors TVA, la base
+HTVA est ajustée d'un ou deux centimes quand il le faut : sur la facture
+complète, une ligne **« Arrondi TVA »** (−0,01 € par exemple) le montre ; elle
+n'apparaît ni sur le ticket ni dans l'écran d'édition du brouillon (elle est
+recalculée à chaque enregistrement). Dans environ un cas sur six, aucun HTVA ne
+donne exactement le total : la TVA s'écarte alors d'un centime du calcul
+« HTVA × 21 % ».
+
 Deux limites voulues : une commande **déjà facturée** n'est plus modifiable (la
 raison s'affiche en clair — passez par un avoir), et on ne peut pas retirer la
 dernière prestation (annulez la commande à la place).

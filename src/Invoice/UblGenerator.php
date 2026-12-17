@@ -111,7 +111,10 @@ final class UblGenerator
         foreach ($lines as $line) {
             $il = $doc->createElement($isCredit ? 'cac:CreditNoteLine' : 'cac:InvoiceLine');
             $il->appendChild($cbc('ID', (string) $i++));
-            $qty = $cbc($isCredit ? 'CreditedQuantity' : 'InvoicedQuantity', (string) ((int) ($line['quantity'] ?? 1)));
+            // Remise ou arrondi : la norme refuse un prix unitaire négatif
+            // (BR-27), c'est la quantité qui porte le signe.
+            $negative = (int) $line['unit_price_cents'] < 0;
+            $qty = $cbc($isCredit ? 'CreditedQuantity' : 'InvoicedQuantity', (string) (($negative ? -1 : 1) * (int) ($line['quantity'] ?? 1)));
             $qty->setAttribute('unitCode', 'C62');
             $il->appendChild($qty);
             $lea = $cbc('LineExtensionAmount', $this->money((int) $line['line_total_cents']));
@@ -121,7 +124,7 @@ final class UblGenerator
             $item->appendChild($cbc('Name', (string) ($line['description'] ?? 'Prestation')));
             $il->appendChild($item);
             $price = $doc->createElement('cac:Price');
-            $pa = $cbc('PriceAmount', $this->money((int) $line['unit_price_cents']));
+            $pa = $cbc('PriceAmount', $this->money(abs((int) $line['unit_price_cents'])));
             $pa->setAttribute('currencyID', 'EUR');
             $price->appendChild($pa);
             $il->appendChild($price);
