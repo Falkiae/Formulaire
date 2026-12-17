@@ -610,11 +610,12 @@ final class BookingService
     /**
      * Annulation via token de gestion (client).
      */
-    public function cancel(string $manageToken): void
+    public function cancel(string $manageToken, string $reason = ''): void
     {
         $booking = $this->findByManageToken($manageToken);
         $this->assertWithinSelfServiceWindow((int) $booking['id']);
-        $this->cancelBookingRow($booking, null, 'Annulée par le client');
+        $reason = trim(mb_substr($reason, 0, 120));
+        $this->cancelBookingRow($booking, null, 'Annulée par le client' . ($reason !== '' ? ' — raison : ' . $reason : ''));
     }
 
     /**

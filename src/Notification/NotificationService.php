@@ -1251,7 +1251,7 @@ final class NotificationService
      * @param list<array<string, mixed>> $items
      * @return list<string>
      */
-    private function prepTips(array $items): array
+    public function prepTips(array $items): array
     {
         $ids = array_values(array_unique(array_filter(array_map(static fn (array $it): int => (int) ($it['service_id'] ?? 0), $items))));
         if ($ids === [] || !SchemaStatus::hasColumn($this->db, 'services', 'prep_tips')) {

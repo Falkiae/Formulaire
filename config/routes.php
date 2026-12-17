@@ -596,6 +596,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         $c->get(BookingService::class),
         $c->get(RescheduleAvailabilityService::class),
+        $c->get(NotificationService::class),
     ));
     $container->singleton(\Keepnew\Public\ShortLinkController::class, static fn (Container $c): \Keepnew\Public\ShortLinkController => new \Keepnew\Public\ShortLinkController(
         $c->get(Database::class),

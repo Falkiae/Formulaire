@@ -1,0 +1,115 @@
+/* Page client « Mon rendez-vous » (/rdv/{jeton}) — maquette « Mon rendez-vous ». */
+.rdv {
+  --navy: #24355C; --ink: #1B2A4A; --cream: #F7F4EC; --line: #E4DECF; --line-strong: #C9C2AF;
+  --muted: #5C6479; --rose: #EFC6CB; --blush: #F8E7E9; --royal: #2F40A3; --danger: #A33A3A;
+  margin: 0; background: var(--cream); color: var(--navy);
+  font-family: Jost, "Helvetica Neue", Arial, sans-serif; font-size: 16px; line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
+}
+.rdv *, .rdv *::before, .rdv *::after { box-sizing: border-box; }
+.rdv [hidden] { display: none !important; }
+.rdv a { color: var(--royal); }
+.rdv button { font-family: inherit; line-height: 1.2; }
+
+.rdv-top { position: sticky; top: 0; z-index: 5; background: var(--navy); color: #fff; height: 56px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.rdv-logo { font-family: "Playfair Display", Georgia, serif; font-weight: 700; font-size: 18px; letter-spacing: .22em; text-transform: uppercase; }
+.rdv-back { display: flex; align-items: center; gap: 4px; background: none; border: 0; color: #fff; font-size: 15px; font-weight: 500; padding: 8px 4px 8px 0; cursor: pointer; }
+.rdv-phone { color: #fff !important; text-decoration: none; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500; white-space: nowrap; }
+
+.rdv-main { max-width: 560px; margin: 0 auto; padding: 20px 16px 32px; display: flex; flex-direction: column; gap: 14px; }
+.rdv-h1 { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: 30px; line-height: 1.15; font-weight: 700; }
+.rdv-h1-sm { font-size: 28px; }
+.rdv-h2 { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: 24px; line-height: 1.2; font-weight: 700; }
+.rdv-intro { margin: 6px 0 0; color: var(--muted); }
+.rdv-intro b { color: var(--navy); }
+.rdv-label { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.rdv-text { margin: 0; line-height: 1.5; }
+.rdv-note { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.rdv-ref { margin: 4px 0 0; text-align: center; font-size: 13px; color: var(--muted); }
+
+.rdv-flash { margin: 0; border-radius: 12px; padding: 12px 14px; display: flex; gap: 10px; align-items: flex-start; font-weight: 500; line-height: 1.4; }
+.rdv-flash svg { flex-shrink: 0; margin-top: 2px; }
+.rdv-flash-ok { background: #E6F2E8; color: #1F5130; }
+.rdv-flash-error { background: #FBE9E7; color: #8A2C22; }
+
+.rdv-when { background: var(--navy); color: #fff; border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 6px; }
+.rdv-when .rdv-label { color: var(--rose); }
+.rdv-when-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; }
+.rdv-badge { font-size: 13px; font-weight: 600; background: rgba(255,255,255,.14); padding: 4px 10px; border-radius: 12px; display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.rdv-dot { width: 7px; height: 7px; border-radius: 50%; background: #8FD19E; }
+.rdv-badge-wait .rdv-dot { background: #F2C46B; }
+.rdv-badge-off .rdv-dot { background: #E79A9A; }
+.rdv-day { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: 26px; font-weight: 700; line-height: 1.15; }
+.rdv-hours { margin: 0; color: #E8E4DA; }
+.rdv-when.is-off .rdv-day { text-decoration: line-through; opacity: .7; }
+.rdv-place { margin-top: 8px; border-top: 1px solid rgba(255,255,255,.18); padding-top: 12px; display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.4; }
+.rdv-place-ic { color: var(--rose); margin-top: 2px; }
+.rdv-place div { display: flex; flex-direction: column; gap: 2px; }
+.rdv-place span { color: #E8E4DA; }
+.rdv-place a { color: var(--rose); font-size: 14px; font-weight: 600; text-decoration: none; margin-top: 4px; }
+.rdv-old { margin: -4px 0 0 4px; font-size: 14px; color: var(--muted); }
+
+.rdv-actions { display: flex; gap: 10px; }
+.rdv-btn { min-height: 48px; border-radius: 26px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 18px; font-size: 16px; font-weight: 600; text-decoration: none; cursor: pointer; text-align: center; }
+.rdv-btn-primary { background: var(--navy); color: #fff !important; border: 0; min-height: 52px; font-size: 17px; }
+.rdv-btn-primary:hover { background: var(--ink); }
+.rdv-btn-primary:disabled { background: #A9AFBF; cursor: not-allowed; }
+.rdv-btn-sec { flex: 1; padding: 0 12px; font-size: 15px; white-space: nowrap; background: #fff; color: var(--navy) !important; border: 1px solid var(--line-strong); }
+.rdv-btn-sec:hover { border-color: var(--navy); }
+.rdv-btn-danger { background: var(--danger); color: #fff; border: 0; min-height: 52px; font-size: 17px; }
+.rdv-link { align-self: center; background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 15px; padding: 8px; cursor: pointer; }
+.rdv-link-strong { color: var(--royal); font-weight: 600; font-size: 16px; }
+.rdv-inline { background: none; border: 0; padding: 0; color: var(--royal); font-weight: 600; text-decoration: underline; cursor: pointer; }
+
+.rdv-card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.rdv-line { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid #EFEAE0; font-size: 15px; }
+.rdv-line b { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rdv-total { display: flex; justify-content: space-between; align-items: baseline; padding-top: 4px; font-weight: 600; }
+.rdv-total strong { font-family: "Playfair Display", Georgia, serif; font-size: 22px; }
+
+.rdv-tips { background: var(--blush); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+.rdv-tips .rdv-label { color: #8A3B47; }
+.rdv-tips ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.rdv-tips li { display: flex; gap: 10px; font-size: 15px; line-height: 1.45; }
+.rdv-tips li span:first-child { color: var(--royal); }
+
+/* Changer la date */
+.rdv-change { padding-bottom: 170px; gap: 12px; }
+.rdv-month { display: flex; align-items: center; justify-content: space-between; }
+.rdv-month span { font-family: "Playfair Display", Georgia, serif; font-size: 20px; font-weight: 700; text-transform: capitalize; }
+.rdv-round { width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line-strong); background: #fff; color: var(--navy); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.rdv-round:disabled { background: transparent; border-color: var(--line); color: var(--line-strong); cursor: default; }
+.rdv-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px 6px; }
+.rdv-wd { text-align: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+.rdv-d { height: 40px; display: flex; align-items: center; justify-content: center; font-size: 15px; color: #A8A292; border-radius: 20px; }
+button.rdv-d { border: 1px solid var(--line-strong); background: #fff; color: var(--navy); font-weight: 600; cursor: pointer; }
+button.rdv-d:hover { border-color: var(--navy); }
+.rdv-d.is-current { border: 2px dashed var(--rose); color: #8A3B47; font-weight: 600; }
+button.rdv-d.is-on { background: var(--navy); border-color: var(--navy); color: #fff; }
+.rdv-slot-day { margin: 6px 0 0; font-size: 17px; font-weight: 600; text-transform: none; }
+.rdv-slot-head { display: block; margin: 10px 0 8px; font-size: 13px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.rdv-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rdv-slot { height: 46px; border-radius: 10px; border: 1px solid var(--line-strong); background: #fff; color: var(--navy); font-size: 16px; font-weight: 500; font-variant-numeric: tabular-nums; cursor: pointer; }
+.rdv-slot:hover { border-color: var(--navy); }
+.rdv-slot.is-on { border: 2px solid var(--navy); background: var(--blush); color: var(--ink); font-weight: 700; }
+.rdv-muted { color: var(--muted); }
+
+.rdv-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: #fff; border-top: 1px solid var(--line); box-shadow: 0 -6px 20px rgba(27,42,74,.08); padding: 12px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; }
+.rdv-bar > * { width: 100%; max-width: 528px; margin: 0 auto; }
+.rdv-bar-text { display: flex; flex-direction: column; gap: 2px; }
+.rdv-bar-old { font-size: 13px; color: var(--muted); }
+.rdv-bar-new { font-size: 16px; font-weight: 700; }
+
+/* Annuler */
+.rdv-sheet-backdrop { position: fixed; inset: 0; z-index: 10; background: rgba(27,42,74,.45); display: flex; align-items: flex-end; justify-content: center; }
+.rdv-sheet { width: 100%; max-width: 560px; background: #fff; border-radius: 20px 20px 0 0; padding: 10px 20px calc(24px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+.rdv-grip { align-self: center; width: 40px; height: 4px; border-radius: 2px; background: var(--line); }
+.rdv-field { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 600; }
+.rdv-field select { height: 46px; border-radius: 10px; border: 1px solid var(--line-strong); background: #fff; font: inherit; font-size: 16px; font-weight: 400; padding: 0 12px; color: var(--navy); }
+.rdv-open-sheet { overflow: hidden; }
+
+@media (min-width: 600px) {
+  .rdv-main { padding-top: 32px; }
+  .rdv-sheet { border-radius: 20px; margin-bottom: 10vh; }
+  .rdv-sheet-backdrop { align-items: center; }
+}

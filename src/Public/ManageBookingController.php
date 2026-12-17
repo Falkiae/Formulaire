@@ -13,6 +13,9 @@ use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\View;
+use Keepnew\Notification\NotificationService;
+use Keepnew\Support\DateFmt;
+use Keepnew\Support\Money;
 use Keepnew\Support\Clock;
 
 /**
@@ -34,6 +37,7 @@ final class ManageBookingController
         private readonly Database $db,
         private readonly BookingService $bookings,
         private readonly RescheduleAvailabilityService $availability,
+        private readonly NotificationService $notifications,
     ) {
     }
 
@@ -43,19 +47,175 @@ final class ManageBookingController
     public function show(Request $request): Response
     {
         $token = $this->token($request);
-        $booking = $this->safeView($token);
-        if ($booking === null) {
-            return $this->view->render('public/manage-booking', ['booking' => null] + $this->contact(), 404);
+        $page = $this->page($token);
+        if ($page === null) {
+            return $this->view->render('public/manage-booking', ['page' => null] + $this->contact(), 404);
         }
+
+        // Retour d'un déplacement : « Ancienne date » barrée.
+        $before = $request->string('avant');
+        $moved = $request->string('deplace') === '1' && preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/', $before) === 1;
 
         return $this->view->render('public/manage-booking', [
             'token' => $token,
             'csrf' => $this->csrf->field(),
-            'booking' => $booking,
-            'within_window' => $this->bookings->withinSelfServiceWindow($token),
+            'page' => $page,
+            'moved_from' => $moved ? $this->dayAndHour(Clock::fromDisplay(str_replace('T', ' ', $before) . ':00')) : null,
             'msg' => $request->string('msg'),
             'msg_type' => $request->string('msgtype') === 'ok' ? 'ok' : 'error',
         ] + $this->contact());
+    }
+
+    /**
+     * Tout ce que la page affiche : prénom, rendez-vous, lieu, prestations TVAC, conseils.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function page(string $token): ?array
+    {
+        try {
+            $booking = $this->bookings->findByManageToken($token);
+        } catch (NotFoundException) {
+            return null;
+        }
+        $bookingId = (int) $booking['id'];
+        $customer = $this->db->selectOne(
+            'SELECT first_name, last_name, company_name FROM customers WHERE id = :id',
+            ['id' => (int) $booking['customer_id']],
+        ) ?? [];
+        $job = $this->db->selectOne(
+            "SELECT j.id, j.mode, j.status, j.scheduled_start, j.arrival_from, j.arrival_to,
+                    a.street, a.number, a.box, a.postal_code, a.city,
+                    l.name AS location_name, l.address_line AS location_street, l.postal_code AS location_postal,
+                    l.city AS location_city, l.lat AS location_lat, l.lng AS location_lng
+               FROM jobs j
+               LEFT JOIN addresses a ON a.id = j.address_id
+               LEFT JOIN locations l ON l.id = j.location_id
+              WHERE j.booking_id = :b
+              ORDER BY j.status = 'cancelled', j.id LIMIT 1",
+            ['b' => $bookingId],
+        );
+
+        $vatBp = (int) $booking['vat_rate_bp'];
+        $items = $this->db->select(
+            'SELECT service_id, label_snapshot, quantity, line_total_cents FROM booking_items WHERE booking_id = :b ORDER BY id',
+            ['b' => $bookingId],
+        );
+        $lines = [];
+        foreach ($items as $it) {
+            $label = (string) $it['label_snapshot'];
+            if ((int) $it['quantity'] > 1) {
+                $label .= ' ×' . (int) $it['quantity'];
+            }
+            $lines[] = [$label, Money::addVat((int) $it['line_total_cents'], $vatBp)];
+        }
+        if ((int) $booking['travel_surcharge_cents'] > 0) {
+            $lines[] = ['Déplacement', Money::addVat((int) $booking['travel_surcharge_cents'], $vatBp)];
+        }
+        if ((int) $booking['discount_cents'] > 0) {
+            $lines[] = ['Remise', -Money::addVat((int) $booking['discount_cents'], $vatBp)];
+        }
+
+        $status = (string) $booking['status'];
+        $workshop = ($job['mode'] ?? '') === 'workshop';
+        $start = ($job['scheduled_start'] ?? null) !== null ? new \DateTimeImmutable((string) $job['scheduled_start'], new \DateTimeZone('UTC')) : null;
+        $awaiting = $job !== null && $job['status'] === 'unscheduled' && !in_array($status, ['cancelled', 'completed'], true);
+
+        $name = trim(((string) ($customer['first_name'] ?? '')) . ' ' . ((string) ($customer['last_name'] ?? '')));
+        if ($workshop) {
+            $placeTitle = trim((string) ($job['location_name'] ?? '')) ?: 'Atelier Keepnew';
+            $placeLine = trim(((string) ($job['location_street'] ?? '')) . ', ' . trim(((string) ($job['location_postal'] ?? '')) . ' ' . ((string) ($job['location_city'] ?? ''))), ', ');
+            $destination = ($job['location_lat'] ?? null) !== null
+                ? $job['location_lat'] . ',' . $job['location_lng']
+                : $placeLine;
+            $mapUrl = $placeLine !== '' ? 'https://www.google.com/maps/dir/?api=1&destination=' . rawurlencode($destination) : '';
+        } else {
+            $placeTitle = 'Chez vous' . ($name !== '' ? ' · ' . $name : '');
+            $street = trim(((string) ($job['street'] ?? '')) . ' ' . ((string) ($job['number'] ?? '')));
+            if (($job['box'] ?? '') !== '' && $job['box'] !== null) {
+                $street .= ' bte ' . $job['box'];
+            }
+            $placeLine = trim($street . ', ' . trim(((string) ($job['postal_code'] ?? '')) . ' ' . ((string) ($job['city'] ?? ''))), ', ');
+            $mapUrl = '';
+        }
+
+        $rebookUrl = '';
+        if (in_array($status, ['cancelled', 'completed'], true)) {
+            try {
+                $links = $this->notifications->links();
+                $rebookUrl = $links->url($links->code('rebook', $bookingId, (int) $booking['customer_id']));
+            } catch (\Throwable) {
+                $rebookUrl = '';
+            }
+        }
+
+        return [
+            'reference' => (string) $booking['reference'],
+            'status' => $status,
+            'first_name' => trim((string) ($customer['first_name'] ?? '')),
+            'job_id' => $job !== null ? (int) $job['id'] : null,
+            'workshop' => $workshop,
+            'awaiting' => $awaiting,
+            'can_change' => !in_array($status, ['cancelled', 'completed', 'in_progress', 'no_show'], true)
+                && $job !== null && in_array($job['status'], ['unscheduled', 'scheduled'], true)
+                && $this->bookings->withinSelfServiceWindow($token),
+            'day' => $start !== null ? $this->dayTitle($start) : '',
+            'hours' => $start !== null ? $this->hoursText($start, $job, $workshop) : '',
+            'current' => $start !== null ? $this->dayAndHour($start) : '',
+            'current_date' => $start !== null ? Clock::format($start, 'Y-m-d') : '',
+            'current_month' => $start !== null ? Clock::format($start, 'Y-m') : '',
+            'place_title' => $placeTitle,
+            'place_line' => $placeLine,
+            'map_url' => $mapUrl,
+            'lines' => $lines,
+            'total_cents' => (int) $booking['total_cents'],
+            'pay_note' => $workshop ? 'À régler à la reprise : cash, QR code ou virement.' : 'À régler après l\'intervention : cash, QR code ou virement.',
+            'tips' => in_array($status, ['pending', 'confirmed'], true) ? $this->notifications->prepTips($items) : [],
+            'calendar_url' => $start !== null && $status === 'confirmed' ? '/rdv/' . $token . '/agenda' : '',
+            'rebook_url' => $rebookUrl,
+        ];
+    }
+
+    /** « Mardi 22 décembre », « Demain, mercredi 23 décembre », « Aujourd'hui, … ». */
+    private function dayTitle(\DateTimeImmutable $start): string
+    {
+        $local = Clock::toDisplay($start);
+        $today = Clock::toDisplay(Clock::nowUtc());
+        $long = DateFmt::long($local, $local->format('Y') !== $today->format('Y'));
+        $days = (int) $today->setTime(0, 0)->diff($local->setTime(0, 0))->format('%r%a');
+
+        return match ($days) {
+            0 => 'Aujourd\'hui, ' . $long,
+            1 => 'Demain, ' . $long,
+            default => mb_strtoupper(mb_substr($long, 0, 1)) . mb_substr($long, 1),
+        };
+    }
+
+    /** @param array<string, mixed> $job */
+    private function hoursText(\DateTimeImmutable $start, array $job, bool $workshop): string
+    {
+        if ($workshop) {
+            return 'Dépôt à ' . self::hour(Clock::toDisplay($start)) . ' à l\'atelier';
+        }
+        $from = ($job['arrival_from'] ?? null) !== null ? new \DateTimeImmutable((string) $job['arrival_from'], new \DateTimeZone('UTC')) : $start;
+        $to = ($job['arrival_to'] ?? null) !== null ? new \DateTimeImmutable((string) $job['arrival_to'], new \DateTimeZone('UTC')) : $from->modify('+120 minutes');
+
+        return 'Arrivée du technicien entre ' . self::hour(Clock::toDisplay($from)) . ' et ' . self::hour(Clock::toDisplay($to));
+    }
+
+    /** « mardi 22 décembre, 8 h 30 » */
+    private function dayAndHour(\DateTimeImmutable $utc): string
+    {
+        $local = Clock::toDisplay($utc);
+
+        return DateFmt::long($local, $local->format('Y') !== Clock::toDisplay(Clock::nowUtc())->format('Y')) . ', ' . self::hour($local);
+    }
+
+    private static function hour(\DateTimeImmutable $local): string
+    {
+        $m = (int) $local->format('i');
+
+        return (int) $local->format('G') . ' h' . ($m > 0 ? ' ' . sprintf('%02d', $m) : '');
     }
 
     /**
@@ -111,7 +271,7 @@ final class ManageBookingController
             return $this->redirectWithFlash($token, 'Créneau invalide.');
         }
 
-        $job = $this->db->selectOne('SELECT mode, technician_id FROM jobs WHERE id = :id', ['id' => $jobId]);
+        $job = $this->db->selectOne('SELECT mode, technician_id, scheduled_start FROM jobs WHERE id = :id', ['id' => $jobId]);
         if ($job === null) {
             return $this->redirectWithFlash($token, 'Prestation introuvable.');
         }
@@ -145,7 +305,12 @@ final class ManageBookingController
             return $this->redirectWithFlash($token, $e->getMessage());
         }
 
-        return $this->redirectWithFlash($token, 'Rendez-vous mis à jour.', 'ok');
+        if ($job['scheduled_start'] === null) {
+            return $this->redirectWithFlash($token, 'C\'est noté : votre rendez-vous est confirmé. Vous recevez la confirmation par e-mail.', 'ok');
+        }
+        $before = Clock::format(new \DateTimeImmutable((string) $job['scheduled_start'], new \DateTimeZone('UTC')), 'Y-m-d\\TH:i');
+
+        return Response::redirect('/rdv/' . $token . '?deplace=1&avant=' . rawurlencode($before));
     }
 
     /**
@@ -155,12 +320,12 @@ final class ManageBookingController
     {
         $token = $this->token($request);
         try {
-            $this->bookings->cancel($token);
+            $this->bookings->cancel($token, $request->string('raison'));
         } catch (HttpException $e) {
             return $this->redirectWithFlash($token, $e->getMessage());
         }
 
-        return $this->redirectWithFlash($token, 'Réservation annulée.', 'ok');
+        return $this->redirectWithFlash($token, 'Votre rendez-vous est annulé. Vous recevez la confirmation par e-mail.', 'ok');
     }
 
     // --- Helpers -----------------------------------------------------------
@@ -168,18 +333,6 @@ final class ManageBookingController
     private function token(Request $request): string
     {
         return (string) $request->attribute('token');
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    private function safeView(string $token): ?array
-    {
-        try {
-            return $this->bookings->view($token);
-        } catch (NotFoundException) {
-            return null;
-        }
     }
 
     /**
