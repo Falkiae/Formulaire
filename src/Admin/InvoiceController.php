@@ -11,14 +11,17 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Invoice\JournalExporter;
 use Keepnew\Invoice\UblGenerator;
+use Keepnew\Notification\NotificationService;
 use Keepnew\Support\Clock;
 
 /**
- * Factures : à facturer, factures émises et leur paiement, impression,
- * export UBL (Peppol) et journal des recettes pour le comptable.
+ * Factures : à facturer, factures émises et leur paiement, PDF (envoyé au
+ * client par e-mail dès sa création), export UBL (Peppol) et journal des
+ * recettes pour le comptable.
  */
 final class InvoiceController
 {
@@ -31,6 +34,8 @@ final class InvoiceController
         private readonly UblGenerator $ubl,
         private readonly JournalExporter $journal,
         private readonly FinanceService $finance,
+        private readonly InvoicePdf $pdf,
+        private readonly NotificationService $notifications,
     ) {
     }
 
@@ -71,6 +76,7 @@ final class InvoiceController
             'page' => $page,
             'pages' => $pages,
             'export_months' => $months,
+            'address_missing' => trim((string) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'company.address'") ?? '')) === '',
             'delay_hours' => (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'invoice.auto_delay_hours'") ?? 24),
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('inv_ok'),
@@ -88,7 +94,9 @@ final class InvoiceController
             return Response::redirect('/admin/factures');
         }
         $invoice = $this->invoices->createFromBooking($bookingId);
-        $this->session->flash('inv_ok', 'Facture ' . ($invoice['number'] ?? '') . ' créée.');
+        $sent = $this->sendIfNew($invoice);
+        $this->session->flash('inv_ok', 'Facture ' . ($invoice['number'] ?? '') . ' créée'
+            . ($sent ? ' et envoyée au client par e-mail.' : '.'));
 
         return Response::redirect('/admin/factures');
     }
@@ -100,7 +108,7 @@ final class InvoiceController
     {
         $done = 0;
         foreach ($this->finance->toInvoice(200) as $row) {
-            $this->invoices->createFromBooking((int) $row['id']);
+            $this->sendIfNew($this->invoices->createFromBooking((int) $row['id']));
             $done++;
         }
         $this->session->flash('inv_ok', $done === 0
@@ -130,16 +138,74 @@ final class InvoiceController
     }
 
     /**
-     * GET /admin/factures/{id} — la facture, prête à imprimer ou à enregistrer en PDF.
+     * POST /admin/factures/{id}/envoyer — renvoie la facture (PDF joint) au client.
+     */
+    public function resend(Request $request): Response
+    {
+        $invoice = $this->invoices->find((int) $request->attribute('id'));
+        if ($invoice === null || $invoice['booking_id'] === null) {
+            throw new NotFoundException('Facture introuvable.');
+        }
+        $outcome = $this->send((int) $invoice['booking_id']);
+        if ($outcome['status'] === 'sent') {
+            $this->session->flash('inv_ok', 'Facture ' . $invoice['number'] . ' envoyée à ' . $outcome['recipient'] . '.');
+        } else {
+            $this->session->flash('inv_error', 'Facture ' . $invoice['number'] . ' non envoyée'
+                . ($outcome['error'] !== '' ? ' : ' . $outcome['error'] : '.'));
+        }
+        $back = $request->string('back');
+
+        return Response::redirect(str_starts_with($back, '/admin/factures') ? $back : '/admin/factures');
+    }
+
+    /**
+     * GET /admin/factures/{id} — le PDF de la facture, tel que le client le reçoit.
      */
     public function show(Request $request): Response
     {
-        $data = $this->finance->invoiceForPrint((int) $request->attribute('id'));
-        if ($data === null) {
+        $pdf = $this->pdf->render((int) $request->attribute('id'));
+        if ($pdf === null) {
             throw new NotFoundException('Facture introuvable.');
         }
 
-        return $this->view->render('admin/invoice/show', $data);
+        return Response::html($pdf['content'])
+            ->withHeader('Content-Type', 'application/pdf')
+            ->withHeader('Content-Disposition', 'inline; filename="' . $pdf['name'] . '"')
+            ->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /**
+     * Facture qui vient d'être créée : elle part au client.
+     *
+     * @param array<string, mixed> $invoice
+     */
+    private function sendIfNew(array $invoice): bool
+    {
+        if (empty($invoice['just_created']) || $invoice['booking_id'] === null) {
+            return false;
+        }
+
+        return $this->send((int) $invoice['booking_id'])['status'] === 'sent';
+    }
+
+    /**
+     * @return array{status: string, recipient: string, error: string}
+     */
+    private function send(int $bookingId): array
+    {
+        $before = (int) ($this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log') ?? 0);
+        $this->notifications->trigger(NotificationService::INVOICE_ISSUED, $bookingId);
+        $log = $this->db->selectOne(
+            "SELECT status, recipient, error FROM notifications_log
+              WHERE id > :before AND booking_id = :b AND event_key = :k AND channel = 'email'
+              ORDER BY id DESC LIMIT 1",
+            ['before' => $before, 'b' => $bookingId, 'k' => NotificationService::INVOICE_ISSUED],
+        );
+        if ($log === null) {
+            return ['status' => 'none', 'recipient' => '', 'error' => 'message « Facture envoyée au client » coupé, ou client sans e-mail'];
+        }
+
+        return ['status' => (string) $log['status'], 'recipient' => (string) $log['recipient'], 'error' => (string) ($log['error'] ?? '')];
     }
 
     /**

@@ -1,0 +1,414 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Invoice;
+
+use Keepnew\Core\Database;
+use Keepnew\Support\DateFmt;
+use Keepnew\Support\Pdf;
+
+/**
+ * Le PDF d'une facture, en deux présentations :
+ *  - facture complète (A4) : clients professionnels, ou montant à partir du
+ *    seuil de la facture simplifiée ;
+ *  - facture simplifiée en forme de ticket de caisse (80 mm) : particuliers,
+ *    sous le seuil (250 € TVAC par défaut).
+ *
+ * Mentions d'une facture simplifiée (TVA belge) : date, numéro, identité et
+ * numéro de TVA du prestataire, nature du service, montant de la TVA (ou de
+ * quoi la calculer) et total.
+ */
+final class InvoicePdf
+{
+    public const METHODS = [
+        'qr' => 'QR code',
+        'transfer' => 'virement',
+        'cash' => 'cash',
+        'invoice' => 'virement',
+        'bancontact' => 'Bancontact',
+        'card' => 'carte',
+    ];
+
+    private const INK = [27, 42, 74];
+    private const MUTED = [92, 100, 121];
+    private const LINE = [228, 222, 207];
+    private const PAPER = [247, 244, 236];
+    private const GREEN = [30, 107, 60];
+    private const GREEN_BG = [234, 245, 238];
+
+    public function __construct(private readonly Database $db)
+    {
+    }
+
+    /**
+     * @return array{name: string, content: string}|null
+     */
+    public function render(int $invoiceId): ?array
+    {
+        $d = $this->data($invoiceId);
+        if ($d === null) {
+            return null;
+        }
+        $content = $d['invoice']['invoice_type'] === 'simplified' ? $this->ticket($d) : $this->full($d);
+
+        return ['name' => 'Facture-' . $d['invoice']['number'] . '.pdf', 'content' => $content];
+    }
+
+    /**
+     * Tout ce qu'il faut pour composer une facture.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function data(int $invoiceId): ?array
+    {
+        $invoice = $this->db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]);
+        if ($invoice === null) {
+            return null;
+        }
+        $customer = $this->db->selectOne('SELECT * FROM customers WHERE id = :id', ['id' => (int) $invoice['customer_id']]) ?? [];
+        $address = null;
+        $serviceDate = null;
+        $paid = null;
+        if ($invoice['booking_id'] !== null) {
+            $b = (int) $invoice['booking_id'];
+            $address = $this->db->selectOne('SELECT a.* FROM bookings bk JOIN addresses a ON a.id = bk.address_id WHERE bk.id = :b', ['b' => $b])
+                ?? $this->db->selectOne('SELECT a.* FROM jobs j JOIN addresses a ON a.id = j.address_id WHERE j.booking_id = :b ORDER BY j.id LIMIT 1', ['b' => $b]);
+            $serviceDate = $this->db->scalar('SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b', ['b' => $b]);
+            $paid = $this->db->selectOne("SELECT method, paid_at FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => $b]);
+        }
+        $company = [];
+        foreach ($this->db->select("SELECT `key`, `value` FROM settings WHERE `key` LIKE 'company.%'") as $s) {
+            $company[substr((string) $s['key'], 8)] = trim((string) $s['value']);
+        }
+
+        $lines = $this->db->select('SELECT * FROM invoice_lines WHERE invoice_id = :id ORDER BY sort_order, id', ['id' => $invoiceId]);
+        $linesHt = array_sum(array_map(static fn (array $l): int => (int) $l['line_total_cents'], $lines));
+
+        $name = trim((string) ($customer['company_name'] ?? '')) !== ''
+            ? (string) $customer['company_name']
+            : trim(($customer['first_name'] ?? '') . ' ' . ($customer['last_name'] ?? ''));
+        $contact = trim(($customer['first_name'] ?? '') . ' ' . ($customer['last_name'] ?? ''));
+
+        return [
+            'invoice' => $invoice,
+            'lines' => $lines,
+            'lines_ht' => $linesHt,
+            'customer' => $customer,
+            'customer_name' => $name,
+            'customer_contact' => $contact !== $name ? $contact : '',
+            'address' => $address,
+            'service_date' => $serviceDate,
+            'company' => $company,
+            'paid' => $paid,
+            'iban' => trim(chunk_split(str_replace(' ', '', $company['iban'] ?? ''), 4, ' ')),
+        ];
+    }
+
+    // =====================================================================
+    // Facture complète (A4)
+    // =====================================================================
+
+    /**
+     * @param array<string, mixed> $d
+     */
+    private function full(array $d): string
+    {
+        $inv = $d['invoice'];
+        $co = $d['company'];
+        $pdf = new Pdf();
+        $pdf->addPage();
+        $L = 50.0;
+        $R = 545.0;
+
+        // Prestataire
+        $pdf->text($L, 70, $co['name'] ?? 'Keepnew SRL', 'helv-b', 18, self::INK);
+        $y = 88.0;
+        foreach ($this->companyLines($co) as $line) {
+            $pdf->text($L, $y, $line, 'helv', 9.5, self::MUTED);
+            $y += 13;
+        }
+
+        // Titre et références
+        $pdf->text($R, 72, 'FACTURE', 'helv-b', 20, self::INK, 'R');
+        $meta = [['Numéro', (string) $inv['number']], ['Date', DateFmt::eu($inv['issued_at'])]];
+        if ($d['service_date'] !== null) {
+            $meta[] = ['Prestation du', DateFmt::eu($d['service_date'])];
+        }
+        $my = 94.0;
+        foreach ($meta as [$k, $v]) {
+            $pdf->text($R - 90, $my, $k, 'helv', 9.5, self::MUTED, 'R');
+            $pdf->text($R, $my, $v, 'helv-b', 9.5, self::INK, 'R');
+            $my += 14;
+        }
+
+        // Client
+        $to = array_values(array_filter([
+            $d['customer_contact'],
+            ...$this->addressLines($d['address']),
+            !empty($d['customer']['vat_number']) ? 'TVA ' . $d['customer']['vat_number'] : '',
+        ], static fn (string $v): bool => $v !== ''));
+        $boxY = max($y, $my) + 22;
+        $boxH = 40 + 13 * count($to);
+        $pdf->rect($L, $boxY, 250, $boxH, null, self::LINE, 8);
+        $pdf->text($L + 14, $boxY + 18, 'FACTURÉ À', 'helv', 8, self::MUTED);
+        $pdf->text($L + 14, $boxY + 33, $d['customer_name'], 'helv-b', 10.5, self::INK);
+        $ty = $boxY + 47;
+        foreach ($to as $line) {
+            $pdf->text($L + 14, $ty, $line, 'helv', 9.5, self::INK);
+            $ty += 13;
+        }
+
+        // Lignes
+        $y = $boxY + $boxH + 34;
+        $header = function (float $y) use ($pdf, $L, $R): float {
+            $pdf->text($L, $y, 'DESCRIPTION', 'helv-b', 8, self::MUTED);
+            $pdf->text(350, $y, 'QTÉ', 'helv-b', 8, self::MUTED, 'R');
+            $pdf->text(450, $y, 'PRIX UNIT. HTVA', 'helv-b', 8, self::MUTED, 'R');
+            $pdf->text($R, $y, 'TOTAL HTVA', 'helv-b', 8, self::MUTED, 'R');
+            $pdf->line($L, $y + 7, $R, $y + 7, 1.5, self::INK);
+
+            return $y + 24;
+        };
+        $y = $header($y);
+        $rows = [];
+        foreach ($d['lines'] as $l) {
+            $rows[] = [(string) $l['description'], $this->qty($l['quantity']), $this->eur((int) $l['unit_price_cents']), $this->eur((int) $l['line_total_cents'])];
+        }
+        $adjust = (int) $inv['subtotal_cents'] - (int) $d['lines_ht'];
+        if ($adjust !== 0) {
+            $rows[] = [$adjust < 0 ? 'Remise' : 'Déplacement et ajustements', '', '', ($adjust < 0 ? '- ' : '') . $this->eur(abs($adjust))];
+        }
+        foreach ($rows as [$desc, $qty, $unit, $total]) {
+            $wrapped = $pdf->wrap($desc, 260, 'helv', 10);
+            if ($y + 14 * count($wrapped) > 700) {
+                $pdf->addPage();
+                $y = $header(70);
+            }
+            $pdf->text(350, $y, $qty, 'helv', 10, self::INK, 'R');
+            $pdf->text(450, $y, $unit, 'helv', 10, self::INK, 'R');
+            $pdf->text($R, $y, $total, 'helv', 10, self::INK, 'R');
+            foreach ($wrapped as $i => $w) {
+                $pdf->text($L, $y + 14 * $i, $w, 'helv', 10, self::INK);
+            }
+            $y += 14 * count($wrapped) - 14 + 10;
+            $pdf->line($L, $y, $R, $y, 0.5, self::LINE);
+            $y += 18;
+        }
+
+        // Totaux
+        if ($y > 660) {
+            $pdf->addPage();
+            $y = 70;
+        }
+        $vatPct = rtrim(rtrim(number_format(((int) $inv['vat_rate_bp']) / 100, 2, ',', ''), '0'), ',');
+        $tx = 345.0;
+        $y += 4;
+        $pdf->text($tx, $y, 'Total HTVA', 'helv', 10, self::INK);
+        $pdf->text($R, $y, $this->eur((int) $inv['subtotal_cents']), 'helv', 10, self::INK, 'R');
+        $y += 17;
+        $pdf->text($tx, $y, 'TVA ' . $vatPct . ' %', 'helv', 10, self::INK);
+        $pdf->text($R, $y, $this->eur((int) $inv['vat_cents']), 'helv', 10, self::INK, 'R');
+        $y += 10;
+        $pdf->line($tx, $y, $R, $y, 1.5, self::INK);
+        $y += 20;
+        $pdf->text($tx, $y, 'Total TVAC', 'helv-b', 13, self::INK);
+        $pdf->text($R, $y, $this->eur((int) $inv['total_cents']), 'helv-b', 13, self::INK, 'R');
+
+        // Paiement
+        $y += 30;
+        $pay = $this->paymentSentence($d);
+        if ($pay !== '') {
+            $paid = $d['paid'] !== null;
+            $wrapped = $pdf->wrap($pay, $R - $L - 28, 'helv', 10);
+            $h = 22 + 14 * count($wrapped);
+            $pdf->rect($L, $y, $R - $L, $h, $paid ? self::GREEN_BG : self::PAPER, null, 8);
+            foreach ($wrapped as $i => $w) {
+                $pdf->text($L + 14, $y + 18 + 14 * $i, $w, $i === 0 && $paid ? 'helv-b' : 'helv', 10, $paid ? self::GREEN : self::INK);
+            }
+        }
+
+        // Pied de page
+        $foot = implode(' · ', array_filter([$co['name'] ?? '', !empty($co['vat']) ? 'TVA ' . $co['vat'] : '', $d['iban'] !== '' ? 'IBAN ' . $d['iban'] : '']));
+        $pdf->line($L, 790, $R, 790, 0.5, self::LINE);
+        $pdf->text(($L + $R) / 2, 805, $foot, 'helv', 8, self::MUTED, 'C');
+
+        return $pdf->output('Facture ' . $inv['number']);
+    }
+
+    // =====================================================================
+    // Facture simplifiée (ticket 80 mm)
+    // =====================================================================
+
+    /**
+     * @param array<string, mixed> $d
+     */
+    private function ticket(array $d): string
+    {
+        $inv = $d['invoice'];
+        $co = $d['company'];
+        $pdf = new Pdf();
+        $W = 80 * Pdf::MM;
+        $pdf->addPage($W, 2000);
+        $m = 14.0;
+        $right = $W - $m;
+        $mid = $W / 2;
+        $size = 8.0;
+        $lh = 10.5;
+        $y = 26.0;
+
+        $center = function (string $text, string $font = 'mono', float $s = 8.0) use ($pdf, &$y, $mid, $W, $m, $lh): void {
+            foreach ($pdf->wrap($text, $W - 2 * $m, $font, $s) as $line) {
+                $pdf->text($mid, $y, $line, $font, $s, self::INK, 'C');
+                $y += $lh + ($s - 8);
+            }
+        };
+        $pair = function (string $left, string $value, string $font = 'mono') use ($pdf, &$y, $m, $right, $size, $lh): void {
+            $pdf->text($m, $y, $left, $font, $size, self::INK);
+            $pdf->text($right, $y, $value, $font, $size, self::INK, 'R');
+            $y += $lh;
+        };
+        $rule = function () use ($pdf, &$y, $m, $right): void {
+            $y += 2;
+            $pdf->line($m, $y, $right, $y, 0.6, self::MUTED, true);
+            $y += 12;
+        };
+
+        $center(mb_strtoupper($co['name'] ?? 'Keepnew'), 'mono-b', 11);
+        foreach ($this->companyLines($co) as $line) {
+            $center($line);
+        }
+        $rule();
+        $center('FACTURE SIMPLIFIÉE', 'mono-b', 9);
+        $y += 2;
+        $pair('N°', (string) $inv['number']);
+        $pair('Date', DateFmt::eu($inv['issued_at'], true));
+        if ($d['service_date'] !== null) {
+            $pair('Prestation du', DateFmt::eu($d['service_date']));
+        }
+        if ($d['customer_name'] !== '') {
+            $pair('Client', $d['customer_name']);
+        }
+        $rule();
+
+        $rate = (int) $inv['vat_rate_bp'];
+        $sumTtc = 0;
+        foreach ($d['lines'] as $l) {
+            $ttc = (int) round((int) $l['line_total_cents'] * (10000 + $rate) / 10000);
+            $sumTtc += $ttc;
+            foreach ($pdf->wrap((string) $l['description'], $right - $m, 'mono', $size) as $w) {
+                $pdf->text($m, $y, $w, 'mono', $size, self::INK);
+                $y += $lh;
+            }
+            $qty = $this->qty($l['quantity']);
+            $unitTtc = (int) round((int) $l['unit_price_cents'] * (10000 + $rate) / 10000);
+            $pair('  ' . $qty . ' x ' . $this->num($unitTtc), $this->eur($ttc));
+            $y += 2;
+        }
+        $adjust = (int) $inv['total_cents'] - $sumTtc;
+        if (abs($adjust) >= 2) {
+            $pair($adjust < 0 ? 'Remise' : 'Déplacement / ajust.', ($adjust < 0 ? '-' : '') . $this->eur(abs($adjust)));
+        }
+        $rule();
+
+        $pdf->text($m, $y + 3, 'TOTAL TVAC', 'mono-b', 11, self::INK);
+        $pdf->text($right, $y + 3, $this->eur((int) $inv['total_cents']), 'mono-b', 11, self::INK, 'R');
+        $y += 18;
+        $vatPct = rtrim(rtrim(number_format($rate / 100, 2, ',', ''), '0'), ',');
+        $pair('Base HTVA', $this->eur((int) $inv['subtotal_cents']));
+        $pair('TVA ' . $vatPct . ' %', $this->eur((int) $inv['vat_cents']));
+        $rule();
+
+        $pay = $this->paymentSentence($d, true);
+        if ($pay !== '') {
+            foreach ($pdf->wrap($pay, $right - $m, 'mono', $size) as $w) {
+                $pdf->text($m, $y, $w, 'mono', $size, self::INK);
+                $y += $lh;
+            }
+            $y += 6;
+        }
+        $center('Merci pour votre confiance !', 'mono-b', 8);
+
+        $pdf->setPageHeight($y + 18);
+
+        return $pdf->output('Facture ' . $inv['number']);
+    }
+
+    // =====================================================================
+
+    /**
+     * @param array<string, string> $co
+     * @return list<string>
+     */
+    private function companyLines(array $co): array
+    {
+        $lines = [];
+        foreach (preg_split('/\R/u', $co['address'] ?? '') ?: [] as $l) {
+            if (trim($l) !== '') {
+                $lines[] = trim($l);
+            }
+        }
+        if (!empty($co['vat'])) {
+            $lines[] = 'TVA ' . $co['vat'];
+        }
+        $contact = implode(' · ', array_filter([$co['phone'] ?? '', $co['email'] ?? '']));
+        if ($contact !== '') {
+            $lines[] = $contact;
+        }
+
+        return $lines;
+    }
+
+    /**
+     * @param array<string, mixed>|null $a
+     * @return list<string>
+     */
+    private function addressLines(?array $a): array
+    {
+        if ($a === null) {
+            return [];
+        }
+
+        return [
+            trim($a['street'] . ' ' . ($a['number'] ?? '') . (!empty($a['box']) ? ' bte ' . $a['box'] : '')),
+            trim($a['postal_code'] . ' ' . $a['city']),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $d
+     */
+    public function paymentSentence(array $d, bool $short = false): string
+    {
+        if ($d['paid'] !== null) {
+            $how = self::METHODS[(string) $d['paid']['method']] ?? '';
+
+            return ($short ? 'Payé' : 'Payée') . ' le ' . DateFmt::eu($d['paid']['paid_at']) . ($how !== '' ? ' par ' . $how : '') . '.';
+        }
+        if ($d['iban'] === '') {
+            return '';
+        }
+        $bic = !empty($d['company']['bic']) ? ' (BIC ' . $d['company']['bic'] . ')' : '';
+
+        return $short
+            ? 'À régler par virement : ' . $d['iban'] . $bic . ' - communication : Facture ' . $d['invoice']['number']
+            : 'À régler par virement sur le compte ' . $d['iban'] . $bic . ', avec la communication : Facture ' . $d['invoice']['number'] . '.';
+    }
+
+    private function eur(int $cents): string
+    {
+        return $this->num($cents) . ' €';
+    }
+
+    private function num(int $cents): string
+    {
+        return number_format($cents / 100, 2, ',', ' ');
+    }
+
+    private function qty(mixed $q): string
+    {
+        $f = (float) $q;
+
+        return floor($f) === $f ? (string) (int) $f : number_format($f, 2, ',', '');
+    }
+}

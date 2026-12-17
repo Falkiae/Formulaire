@@ -165,7 +165,9 @@ final class FinanceService
             "SELECT i.id, i.number, i.issued_at, i.total_cents, i.invoice_type, i.peppol_status, i.booking_id,
                     COALESCE(NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
                     c.id AS customer_id, {$state} AS pay_state,
-                    p.paid_method, p.pending_method, p.paid_at
+                    p.paid_method, p.pending_method, p.paid_at, c.email AS customer_email,
+                    (SELECT MAX(n.sent_at) FROM notifications_log n
+                      WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent') AS emailed_at
                {$base}
               WHERE {$whereSql}{$filterSql}
               ORDER BY i.issued_at DESC, i.id DESC
@@ -231,46 +233,6 @@ final class FinanceService
 
             return true;
         });
-    }
-
-    /**
-     * Tout ce qu'il faut pour imprimer une facture.
-     *
-     * @return array<string, mixed>|null
-     */
-    public function invoiceForPrint(int $invoiceId): ?array
-    {
-        $invoice = $this->db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]);
-        if ($invoice === null) {
-            return null;
-        }
-        $customer = $this->db->selectOne('SELECT * FROM customers WHERE id = :id', ['id' => (int) $invoice['customer_id']]) ?? [];
-        $address = null;
-        $serviceDate = null;
-        if ($invoice['booking_id'] !== null) {
-            $address = $this->db->selectOne(
-                'SELECT a.* FROM bookings b JOIN addresses a ON a.id = b.address_id WHERE b.id = :b',
-                ['b' => (int) $invoice['booking_id']],
-            );
-            $serviceDate = $this->db->scalar('SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b', ['b' => (int) $invoice['booking_id']]);
-        }
-        $settings = [];
-        foreach ($this->db->select("SELECT `key`, `value` FROM settings WHERE `key` LIKE 'company.%'") as $s) {
-            $settings[$s['key']] = (string) $s['value'];
-        }
-        $paid = $invoice['booking_id'] !== null
-            ? $this->db->selectOne("SELECT method, paid_at FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => (int) $invoice['booking_id']])
-            : null;
-
-        return [
-            'invoice' => $invoice,
-            'lines' => $this->db->select('SELECT * FROM invoice_lines WHERE invoice_id = :id ORDER BY sort_order, id', ['id' => $invoiceId]),
-            'customer' => $customer,
-            'address' => $address,
-            'service_date' => $serviceDate,
-            'company' => $settings,
-            'paid' => $paid,
-        ];
     }
 
     // =====================================================================

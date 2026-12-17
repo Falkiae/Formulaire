@@ -8,7 +8,7 @@ namespace Keepnew\Notification;
  * Mailer de secours / développement : écrit l'email dans un fichier de log
  * (hors webroot) au lieu de l'envoyer. Actif tant qu'aucun SMTP n'est configuré.
  */
-final class LogMailer implements MailerInterface
+final class LogMailer implements AttachmentMailerInterface
 {
     public function __construct(private readonly string $logDir)
     {
@@ -21,6 +21,11 @@ final class LogMailer implements MailerInterface
 
     public function send(string $to, string $subject, string $htmlBody): string
     {
+        return $this->sendWithAttachments($to, $subject, $htmlBody, []);
+    }
+
+    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
+    {
         if (!is_dir($this->logDir)) {
             @mkdir($this->logDir, 0775, true);
         }
@@ -31,7 +36,7 @@ final class LogMailer implements MailerInterface
             $to,
             $subject,
             $ref,
-            $htmlBody,
+            $htmlBody . implode('', array_map(static fn (array $a): string => "\n[Pièce jointe : " . $a['name'] . ', ' . strlen($a['content']) . ' octets]', $attachments)),
             str_repeat('-', 60),
         );
         @file_put_contents($this->logDir . '/mail.log', $entry, FILE_APPEND);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Brevo;
 
+use Keepnew\Notification\AttachmentMailerInterface;
 use Keepnew\Notification\TemplateMailerInterface;
 
 /**
@@ -17,7 +18,7 @@ use Keepnew\Notification\TemplateMailerInterface;
  * L'identifiant renvoyé (messageId) est conservé dans notifications_log :
  * c'est lui que les retours de Brevo (délivré, ouvert, rebond…) citent.
  */
-final class BrevoMailer implements TemplateMailerInterface
+final class BrevoMailer implements TemplateMailerInterface, AttachmentMailerInterface
 {
     public function __construct(
         private readonly BrevoClient $client,
@@ -43,6 +44,19 @@ final class BrevoMailer implements TemplateMailerInterface
             'to' => [['email' => $to]],
             'subject' => $subject,
             'htmlContent' => $htmlBody,
+        ]);
+    }
+
+    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
+    {
+        return $this->post([
+            'to' => [['email' => $to]],
+            'subject' => $subject,
+            'htmlContent' => $htmlBody,
+            'attachment' => array_map(
+                static fn (array $a): array => ['name' => $a['name'], 'content' => base64_encode($a['content'])],
+                $attachments,
+            ),
         ]);
     }
 

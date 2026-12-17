@@ -53,11 +53,14 @@ $nToInvoice = (int) $k['to_invoice'];
     <main class="kn-wrap kn-jl kn-fi">
         <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
         <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error"><?= $e($data['error']) ?></p><?php endif; ?>
+        <?php if (!empty($data['address_missing'])): ?>
+            <p class="kn-alert kn-alert-warning">L'adresse du siège doit figurer sur chaque facture et elle n'est pas encore remplie. <a href="/admin/reglages/entreprise">La saisir dans Réglages → Entreprise</a></p>
+        <?php endif; ?>
 
         <header class="kn-jl-head">
             <div>
                 <h1>Factures</h1>
-                <p class="kn-cl-sub">Montants TVA comprise.</p>
+                <p class="kn-cl-sub">Montants TVA comprise. Chaque facture part au client par e-mail, PDF joint, dès sa création.</p>
             </div>
             <details class="kn-fi-export">
                 <summary class="kn-btn kn-btn-ghost">Exporter pour le comptable</summary>
@@ -205,9 +208,18 @@ $nToInvoice = (int) $k['to_invoice'];
                         <div class="kn-fi-row" role="row">
                             <span role="cell" class="kn-fi-num">
                                 <a href="/admin/factures/<?= (int) $i['id'] ?>" target="_blank" rel="noopener"><?= $e((string) $i['number']) ?></a>
-                                <?php if ($i['invoice_type'] === 'simplified'): ?><small>simplifiée</small><?php endif; ?>
+                                <small><?= $i['invoice_type'] === 'simplified' ? 'ticket simplifié' : 'facture complète' ?></small>
                             </span>
-                            <span role="cell" class="kn-fi-who"><a href="/admin/client/<?= (int) $i['customer_id'] ?>"><?= $e((string) $i['customer']) ?></a></span>
+                            <span role="cell" class="kn-fi-who">
+                                <a href="/admin/client/<?= (int) $i['customer_id'] ?>"><?= $e((string) $i['customer']) ?></a>
+                                <?php if ($i['emailed_at'] !== null): ?>
+                                    <small>Envoyée par e-mail le <?= $e(DateFmt::eu($i['emailed_at'])) ?></small>
+                                <?php elseif (trim((string) $i['customer_email']) === ''): ?>
+                                    <small class="is-warn">Pas d'e-mail : à remettre en main propre</small>
+                                <?php else: ?>
+                                    <small>Pas encore envoyée par e-mail</small>
+                                <?php endif; ?>
+                            </span>
                             <span role="cell" class="kn-fi-date"><?= $i['issued_at'] !== null ? $e(DateFmt::eu($i['issued_at'])) : '—' ?></span>
                             <span role="cell" class="kn-jl-num"><?= $e($eur((int) $i['total_cents'])) ?></span>
                             <span role="cell" class="kn-fi-pay-cell">
@@ -240,7 +252,14 @@ $nToInvoice = (int) $k['to_invoice'];
                                 <details class="kn-svc-menu">
                                     <summary aria-label="Plus d'actions pour la facture <?= $e((string) $i['number']) ?>">⋯</summary>
                                     <div class="kn-svc-menu-pop">
-                                        <a href="/admin/factures/<?= (int) $i['id'] ?>" target="_blank" rel="noopener">Voir et imprimer</a>
+                                        <a href="/admin/factures/<?= (int) $i['id'] ?>" target="_blank" rel="noopener">Voir le PDF</a>
+                                        <?php if (trim((string) $i['customer_email']) !== '' && $i['booking_id'] !== null): ?>
+                                            <form method="post" action="/admin/factures/<?= (int) $i['id'] ?>/envoyer">
+                                                <?= $data['csrf'] ?>
+                                                <input type="hidden" name="back" value="<?= $e($back) ?>">
+                                                <button type="submit"><?= $i['emailed_at'] !== null ? 'Renvoyer par e-mail' : 'Envoyer par e-mail' ?></button>
+                                            </form>
+                                        <?php endif; ?>
                                         <?php if ($i['peppol_status'] !== 'not_applicable'): ?>
                                             <a href="/admin/factures/<?= (int) $i['id'] ?>/ubl">Fichier Peppol (UBL)</a>
                                         <?php endif; ?>

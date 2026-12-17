@@ -2056,7 +2056,8 @@ a.kn-fi-kpi:hover { border-color: var(--kn-line-strong); color: var(--kn-ink); }
 .kn-fi-todo b { font-weight: 600; }
 .kn-fi-todo a, .kn-fi-who a { color: var(--kn-ink); }
 .kn-fi-num a { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--kn-ink); }
-.kn-fi-num small, .kn-fi-pay-cell small { display: block; font-size: 12px; color: var(--kn-muted); }
+.kn-fi-num small, .kn-fi-pay-cell small, .kn-fi-who small { display: block; font-size: 12px; color: var(--kn-muted); }
+.kn-fi-who small.is-warn { color: var(--kn-warning); }
 .kn-fi-date { font-size: 14px; color: var(--kn-muted); }
 .kn-fi-act { display: flex; justify-content: flex-end; align-items: center; gap: 4px; }
 .kn-fi-act form { margin: 0; }

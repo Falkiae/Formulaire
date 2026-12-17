@@ -74,6 +74,7 @@ use Keepnew\Form\FormRepository;
 use Keepnew\Form\FormValidator;
 use Keepnew\Admin\FinanceService;
 use Keepnew\Admin\InvoiceController;
+use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Invoice\JournalExporter;
 use Keepnew\Invoice\UblGenerator;
@@ -268,6 +269,8 @@ return static function (Router $router, Container $container): void {
         );
         // Chaque événement client part aussi vers Brevo (s'il est activé).
         $service->addListener($c->get(\Keepnew\Brevo\BrevoSync::class));
+        // L'e-mail « Facture envoyée au client » joint le PDF.
+        $service->setInvoicePdf($c->get(InvoicePdf::class));
 
         return $service;
     });
@@ -288,6 +291,7 @@ return static function (Router $router, Container $container): void {
     // --- Facturation & Peppol ----------------------------------------------
     $container->singleton(InvoiceService::class, static fn (Container $c): InvoiceService => new InvoiceService($c->get(Database::class)));
     $container->singleton(FinanceService::class, static fn (Container $c): FinanceService => new FinanceService($c->get(Database::class)));
+    $container->singleton(InvoicePdf::class, static fn (Container $c): InvoicePdf => new InvoicePdf($c->get(Database::class)));
     $container->singleton(UblGenerator::class, static fn (): UblGenerator => new UblGenerator());
     $container->singleton(JournalExporter::class, static fn (Container $c): JournalExporter => new JournalExporter($c->get(Database::class)));
     $container->singleton(TimeEntryService::class, static fn (Container $c): TimeEntryService => new TimeEntryService($c->get(Database::class)));
@@ -301,6 +305,8 @@ return static function (Router $router, Container $container): void {
         $c->get(UblGenerator::class),
         $c->get(JournalExporter::class),
         $c->get(FinanceService::class),
+        $c->get(InvoicePdf::class),
+        $c->get(NotificationService::class),
     ));
     $container->singleton(TechController::class, static fn (Container $c): TechController => new TechController(
         $c->get(View::class),
@@ -783,6 +789,7 @@ return static function (Router $router, Container $container): void {
             $r->post('/factures/commande/{bookingId}', [InvoiceController::class, 'generate'], [CsrfMiddleware::class]);
             $r->post('/factures/tout', [InvoiceController::class, 'generateAll'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/payee', [InvoiceController::class, 'markPaid'], [CsrfMiddleware::class]);
+            $r->post('/factures/{id}/envoyer', [InvoiceController::class, 'resend'], [CsrfMiddleware::class]);
             $r->get('/factures/{id}/ubl', [InvoiceController::class, 'ubl']);
             $r->get('/factures/{id}', [InvoiceController::class, 'show']);
         });

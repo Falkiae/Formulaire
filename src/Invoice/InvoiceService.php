@@ -11,7 +11,9 @@ use Keepnew\Support\Clock;
 /**
  * Facturation conforme TVA belge :
  *  - numérotation séquentielle SANS TROU (compteur verrouillé par année) ;
- *  - facture simplifiée si total TVAC < seuil (250 € par défaut), sinon complète ;
+ *  - facture simplifiée (ticket) pour un particulier sans numéro de TVA
+ *    dont le total TVAC est sous le seuil (250 € par défaut) ; sinon facture
+ *    complète (entreprise, numéro de TVA, ou montant au-delà du seuil) ;
  *  - lignes issues des lignes de commande, TVA 21 %.
  *
  * Idempotent : une commande déjà facturée renvoie sa facture existante.
@@ -24,6 +26,9 @@ final class InvoiceService
 
     /**
      * Génère (ou récupère) la facture d'une commande.
+     *
+     * La facture renvoyée porte `just_created` = true quand elle vient d'être
+     * créée : l'appelant sait alors qu'il faut l'envoyer au client.
      *
      * @return array<string, mixed>
      */
@@ -51,12 +56,14 @@ final class InvoiceService
 
             $customer = $db->selectOne('SELECT * FROM customers WHERE id = :id', ['id' => (int) $booking['customer_id']]);
             $isB2b = ($customer['type'] ?? 'b2c') === 'b2b';
+            $hasVat = trim((string) ($customer['vat_number'] ?? '')) !== '';
+            $simplified = !$isB2b && !$hasVat && $total < $threshold;
 
             $invoiceId = $db->insert('invoices', [
                 'booking_id' => $bookingId,
                 'customer_id' => (int) $booking['customer_id'],
                 'number' => $number,
-                'invoice_type' => $total < $threshold ? 'simplified' : 'full',
+                'invoice_type' => $simplified ? 'simplified' : 'full',
                 'status' => 'issued',
                 'issued_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
                 'subtotal_cents' => $subtotal,
@@ -82,7 +89,7 @@ final class InvoiceService
                 ]);
             }
 
-            return $db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]) ?? [];
+            return ($db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]) ?? []) + ['just_created' => true];
         });
     }
 

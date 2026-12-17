@@ -10,7 +10,7 @@ namespace Keepnew\Notification;
  * PHPMailer est chargé par Composer. Si la classe n'est pas disponible, la
  * fabrique retombe sur LogMailer — l'application démarre donc sans SMTP.
  */
-final class SmtpMailer implements MailerInterface
+final class SmtpMailer implements AttachmentMailerInterface
 {
     /**
      * @param array{host:string, port:int, user:string, password:string, encryption:string, from_address:string, from_name:string} $config
@@ -25,6 +25,11 @@ final class SmtpMailer implements MailerInterface
     }
 
     public function send(string $to, string $subject, string $htmlBody): string
+    {
+        return $this->sendWithAttachments($to, $subject, $htmlBody, []);
+    }
+
+    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
     {
         $class = 'PHPMailer\\PHPMailer\\PHPMailer';
         if (!class_exists($class)) {
@@ -46,6 +51,9 @@ final class SmtpMailer implements MailerInterface
         $mail->isHTML(true);
         $mail->Subject = $subject;
         $mail->Body = $htmlBody;
+        foreach ($attachments as $a) {
+            $mail->addStringAttachment($a['content'], $a['name']);
+        }
         $mail->send();
 
         return 'smtp:sent';

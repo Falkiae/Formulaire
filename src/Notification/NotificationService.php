@@ -6,6 +6,7 @@ namespace Keepnew\Notification;
 
 use Keepnew\Core\Config;
 use Keepnew\Core\Database;
+use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 
@@ -38,6 +39,8 @@ final class NotificationService
     /** Lien « choisissez votre rendez-vous » (prestation créée dans l'admin). */
     public const BOOKING_LINK = 'booking_link';
     public const BOOKING_LINK_REMINDER = 'booking_link_reminder';
+    /** Facture créée : l'e-mail part avec le PDF en pièce jointe. */
+    public const INVOICE_ISSUED = 'invoice_issued';
 
     /**
      * Événements « anti-rafale » : un nouveau déclenchement remplace celui qui
@@ -55,6 +58,8 @@ final class NotificationService
     /** @var list<NotificationListener> */
     private array $listeners = [];
 
+    private ?InvoicePdf $invoicePdf = null;
+
     public function __construct(
         private readonly Database $db,
         private readonly TemplateRenderer $renderer,
@@ -62,6 +67,12 @@ final class NotificationService
         private readonly SmsProviderInterface $sms,
         private readonly Config $config,
     ) {
+    }
+
+    /** Compose le PDF joint à l'e-mail de facture (et la phrase de paiement). */
+    public function setInvoicePdf(InvoicePdf $pdf): void
+    {
+        $this->invoicePdf = $pdf;
     }
 
     public function addListener(NotificationListener $listener): void
@@ -586,6 +597,13 @@ final class NotificationService
                 $subject = $this->renderer->render((string) ($tpl['subject'] ?? ''), $context, false);
                 $brevoTemplate = (int) ($tpl['brevo_template_id'] ?? 0);
                 $ref = null;
+                $attachments = [];
+                if ($log['event_key'] === self::INVOICE_ISSUED) {
+                    // La facture voyage en pièce jointe : le texte de
+                    // l'application part toujours (pas de modèle Brevo ici).
+                    $attachments = $this->invoiceAttachments($context);
+                    $brevoTemplate = 0;
+                }
                 if ($brevoTemplate > 0 && $this->mailer instanceof TemplateMailerInterface && $this->mailer->supportsTemplates()) {
                     // Mise en forme confiée au modèle conçu dans Brevo : les
                     // variables y sont {{ params.customer.first_name }}, etc.
@@ -599,7 +617,9 @@ final class NotificationService
                 }
                 if ($ref === null) {
                     $body = $this->renderer->render((string) $tpl['body'], $context, true) . $this->emailSignature($context);
-                    $ref = $this->mailer->send($recipient, $subject, $body);
+                    $ref = $attachments !== [] && $this->mailer instanceof AttachmentMailerInterface
+                        ? $this->mailer->sendWithAttachments($recipient, $subject, $body, $attachments)
+                        : $this->mailer->send($recipient, $subject, $body);
                 }
             }
             $this->db->run(
@@ -645,6 +665,9 @@ final class NotificationService
         $status = $context['_booking_status'];
         if ($status === 'cancelled' && $log['event_key'] !== 'booking_cancelled') {
             return 'Réservation annulée';
+        }
+        if ($log['event_key'] === self::INVOICE_ISSUED && $context['_invoice_id'] === null) {
+            return 'Pas de facture';
         }
         if (in_array($log['event_key'], [self::BOOKING_LINK, self::BOOKING_LINK_REMINDER], true) && !$context['_awaiting_choice']) {
             return 'Date déjà choisie';
@@ -851,9 +874,22 @@ final class NotificationService
 
         $manageUrl = rtrim((string) $this->config->get('app.url', ''), '/') . '/rdv/' . $booking['manage_token'];
 
+        // Dernière facture valable de la commande ({{invoice.*}}).
+        $invoice = $this->db->selectOne(
+            "SELECT id, number, total_cents, issued_at FROM invoices
+              WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') ORDER BY id DESC LIMIT 1",
+            ['b' => $bookingId],
+        );
+        $invoicePayment = '';
+        if ($invoice !== null && $this->invoicePdf !== null) {
+            $data = $this->invoicePdf->data((int) $invoice['id']);
+            $invoicePayment = $data !== null ? $this->invoicePdf->paymentSentence($data) : '';
+        }
+
         return [
             '_job_start' => $job['scheduled_start'] ?? null,
             '_booking_status' => $booking['status'],
+            '_invoice_id' => $invoice !== null ? (int) $invoice['id'] : null,
             // Le client a-t-il encore une date à choisir ? (lien de prise de rendez-vous)
             '_awaiting_choice' => $booking['status'] === 'pending'
                 && (int) $this->db->scalar(
@@ -889,6 +925,13 @@ final class NotificationService
             ],
             'technician' => [
                 'first_name' => $job['tech_first'] ?? '',
+            ],
+            'invoice' => [
+                'number' => $invoice['number'] ?? '',
+                'total' => $invoice !== null ? $this->money((int) $invoice['total_cents']) : '',
+                'date' => $invoice !== null && $invoice['issued_at'] !== null ? DateFmt::eu($invoice['issued_at']) : '',
+                // « Payée le 12/12/2026 par QR code. » ou « À régler par virement… »
+                'payment' => $invoicePayment,
             ],
             'company' => $this->companyContext(),
             // Lien public où déposer un avis (Google, Trustpilot…), réglé une
@@ -972,6 +1015,27 @@ final class NotificationService
         }
 
         return implode(', ', $labels);
+    }
+
+    /**
+     * Le PDF de la facture, à joindre à l'e-mail. Sans PDF, l'e-mail ne part
+     * pas : un message « votre facture en pièce jointe » sans pièce jointe
+     * serait pire que rien.
+     *
+     * @param array<string, mixed> $context
+     * @return list<array{name: string, content: string}>
+     */
+    private function invoiceAttachments(array $context): array
+    {
+        if (!$this->mailer instanceof AttachmentMailerInterface) {
+            throw new \RuntimeException('L\'envoi de pièces jointes n\'est pas disponible avec ce mode d\'envoi.');
+        }
+        $pdf = $this->invoicePdf?->render((int) $context['_invoice_id']);
+        if ($pdf === null) {
+            throw new \RuntimeException('PDF de la facture impossible à composer.');
+        }
+
+        return [$pdf];
     }
 
     /**

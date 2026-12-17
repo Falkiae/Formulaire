@@ -120,7 +120,12 @@ final class CronTasks
 
             $invoiced = 0;
             foreach ($toInvoice as $row) {
-            $container->get(InvoiceService::class)->createFromBooking((int) $row['id']);
+            $invoice = $container->get(InvoiceService::class)->createFromBooking((int) $row['id']);
+            // Nouvelle facture : elle part au client, PDF joint.
+            if (!empty($invoice['just_created'])) {
+                $container->get(\Keepnew\Notification\NotificationService::class)
+                    ->trigger(\Keepnew\Notification\NotificationService::INVOICE_ISSUED, (int) $row['id']);
+            }
             $invoiced++;
             }
             $log("Factures générées : {$invoiced} (délai de grâce {$delayHours} h)");

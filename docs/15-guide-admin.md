@@ -202,10 +202,23 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
   son paiement : « Payée · QR code », « En attente · 4 jours »…
   **Marquer payée** pointe un virement reçu (ou un paiement en cash / QR code) ;
   le paiement attendu passe à « payé », sans doublon.
-- **Voir et imprimer** (menu ⋯) ouvre la facture en A4 ; « Enregistrer au
-  format PDF » dans la fenêtre d'impression pour l'envoyer par e-mail. L'adresse
-  du siège se règle dans *Réglages → Entreprise*. Pour un client B2B, le menu
-  propose aussi le fichier **Peppol (UBL)**.
+- **Envoi au client** : dès qu'une facture est créée (à la main ou
+  automatiquement), elle part au client par e-mail avec le **PDF en pièce
+  jointe**. Le texte de cet e-mail se modifie dans *Messages aux clients →
+  Facture envoyée au client* ; `{{invoice.payment}}` y dit « Payée le … par
+  QR code » ou donne l'IBAN et la communication. Sous le nom du client, la
+  liste indique « Envoyée par e-mail le … ». Le menu ⋯ propose **Envoyer** ou
+  **Renvoyer par e-mail**.
+- **Deux formats de PDF** :
+  - **ticket simplifié** (format ticket de caisse, 80 mm) pour un particulier
+    sans numéro de TVA, quand le total est sous 250 € TVAC (seuil dans
+    *Réglages → Prix et facturation*) ;
+  - **facture complète** (A4) pour une entreprise, un client avec numéro de
+    TVA, ou au-delà du seuil.
+- **Voir le PDF** (menu ⋯, ou clic sur le numéro) ouvre la facture telle que
+  le client la reçoit. L'adresse du siège et l'IBAN se règlent dans
+  *Réglages → Entreprise* ; un bandeau prévient si l'adresse manque. Pour un
+  client B2B, le menu propose aussi le fichier **Peppol (UBL)**.
 - **Exporter pour le comptable** : le journal des recettes d'un mois (CSV) —
   numéro, date, client, HTVA, TVA, TVAC, avec les totaux.
 

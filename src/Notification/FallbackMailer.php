@@ -13,7 +13,7 @@ namespace Keepnew\Notification;
  * en forme n'existe que chez Brevo. NotificationService retombe alors sur le
  * HTML de l'application via send().
  */
-final class FallbackMailer implements TemplateMailerInterface
+final class FallbackMailer implements TemplateMailerInterface, AttachmentMailerInterface
 {
     private string $lastUsed = '';
 
@@ -47,6 +47,33 @@ final class FallbackMailer implements TemplateMailerInterface
             return $ref;
         } catch (\Throwable $e) {
             $ref = $this->fallback->send($to, $subject, $htmlBody);
+            $this->lastUsed = $this->fallback->name();
+            error_log('Envoi Brevo en échec, secours ' . $this->fallback->name() . ' utilisé : ' . $e->getMessage());
+
+            return $this->fallback->name() . ':' . $ref;
+        }
+    }
+
+    public function sendWithAttachments(string $to, string $subject, string $htmlBody, array $attachments): string
+    {
+        if (!$this->primary instanceof AttachmentMailerInterface) {
+            if (!$this->fallback instanceof AttachmentMailerInterface) {
+                throw new \RuntimeException('Aucun mode d\'envoi ne sait joindre de fichier.');
+            }
+            $this->lastUsed = $this->fallback->name();
+
+            return $this->fallback->sendWithAttachments($to, $subject, $htmlBody, $attachments);
+        }
+        try {
+            $ref = $this->primary->sendWithAttachments($to, $subject, $htmlBody, $attachments);
+            $this->lastUsed = $this->primary->name();
+
+            return $ref;
+        } catch (\Throwable $e) {
+            if (!$this->fallback instanceof AttachmentMailerInterface) {
+                throw $e;
+            }
+            $ref = $this->fallback->sendWithAttachments($to, $subject, $htmlBody, $attachments);
             $this->lastUsed = $this->fallback->name();
             error_log('Envoi Brevo en échec, secours ' . $this->fallback->name() . ' utilisé : ' . $e->getMessage());
 
