@@ -427,6 +427,9 @@ CREATE TABLE customers (
     last_name      VARCHAR(120)    NULL,
     company_name   VARCHAR(190)    NULL,
     vat_number     VARCHAR(20)     NULL,   -- TVA intracom (B2B / Peppol)
+    -- Facturation (facultatif) : sinon adresse de l'intervention et e-mail du client.
+    billing_address_id BIGINT UNSIGNED NULL,
+    billing_email  VARCHAR(190)    NULL,
     email          VARCHAR(190)    NOT NULL,
     email_status   VARCHAR(30)     NULL,   -- retour Brevo : hard_bounce, invalid, blocked, spam
     unsubscribed_at DATETIME       NULL,   -- désinscription des communications commerciales
@@ -464,6 +467,10 @@ CREATE TABLE addresses (
     KEY idx_addresses_postal (postal_code),
     CONSTRAINT fk_addresses_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Adresse de facturation d'un client (la table addresses vient après customers).
+ALTER TABLE customers ADD CONSTRAINT fk_customers_billing_address
+    FOREIGN KEY (billing_address_id) REFERENCES addresses(id) ON DELETE SET NULL;
 
 CREATE TABLE customer_notes (
     id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -964,8 +971,15 @@ CREATE TABLE invoices (
     booking_id      BIGINT UNSIGNED NULL,
     customer_id     BIGINT UNSIGNED NOT NULL,
     -- Numérotation séquentielle SANS TROU (obligation TVA belge).
-    number          VARCHAR(30)     NOT NULL,   -- ex. '2026-000042'
-    invoice_type    ENUM('simplified','full') NOT NULL DEFAULT 'full',  -- <250€ TVAC = simplifiée
+    number          VARCHAR(30)     NOT NULL,   -- ex. 'T2026-00042' (ticket) ou 'F2026-00042'
+    series          VARCHAR(4)      NOT NULL DEFAULT '',  -- T = ticket simplifié, F = facture complète
+    invoice_type    ENUM('simplified','full') NOT NULL DEFAULT 'full',  -- particulier sans TVA < 250 € TVAC = simplifiée
+    -- « Facturé à », figé à l'émission.
+    bill_name       VARCHAR(190)    NULL,
+    bill_contact    VARCHAR(190)    NULL,
+    bill_vat        VARCHAR(20)     NULL,
+    bill_address    VARCHAR(500)    NULL,
+    bill_email      VARCHAR(190)    NULL,
     status          ENUM('draft','issued','paid','cancelled','credited') NOT NULL DEFAULT 'draft',
     issued_at       DATETIME        NULL,
     due_at          DATETIME        NULL,

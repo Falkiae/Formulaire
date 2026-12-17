@@ -11,6 +11,7 @@
  * @var callable $e
  */
 use Keepnew\Admin\FinanceService;
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
@@ -58,6 +59,28 @@ $statusForm = static function (string $status, string $label, string $class = 'k
         . '<button type="submit" class="' . $class . '">' . $e($label) . '</button></form>';
 };
 $stats = $data['customer_stats'] ?? ['since' => null, 'done' => 0];
+$bill = $data['bill'];
+$billSummary = BillingProfile::summary($bill);
+// Bloc « Facturer à » repliable sans JavaScript (le panneau est chargé en
+// fetch : ses scripts en ligne ne s'exécuteraient pas). Il s'ouvre aussi tout
+// seul quand « Sur facture » est choisi.
+$billBlock = static function (string $id) use ($bill, $billSummary, $e): string {
+    ob_start();
+    $fieldClass = 'kn-bill-f';
+    $billId = $id;
+    ?>
+    <div class="kn-jf-bill">
+        <div class="kn-jf-bill-head">
+            <span><span class="kn-muted">Facturer à :</span> <?= $e($billSummary) ?></span>
+            <label class="kn-jf-bill-toggle"><input type="checkbox" class="kn-visually-hidden"> Modifier</label>
+        </div>
+        <div class="kn-jf-bill-body">
+            <?php include dirname(__DIR__, 2) . '/_billing_fields.php'; ?>
+        </div>
+    </div>
+    <?php
+    return (string) ob_get_clean();
+};
 $pay = $data['payment'] ?? null;
 $isPaid = $pay !== null && $pay['status'] === 'paid';
 $hasEmail = trim((string) ($j['email'] ?? '')) !== '';
@@ -112,6 +135,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                     <span><input type="text" name="amount" inputmode="decimal" value="<?= $e($amountValue) ?>"> €</span>
                                 </label>
                             <?php endif; ?>
+                            <?= $billBlock('kn-finish-bill') ?>
                             <label class="kn-jf-check">
                                 <input type="checkbox" name="invoice" value="1"<?= $hasEmail ? ' checked' : '' ?>>
                                 <span>Créer la facture<?= $hasEmail ? ' et l\'envoyer à ' . $e((string) $j['email']) : ' (client sans e-mail : à remettre en main propre)' ?></span>
@@ -160,6 +184,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
     </header>
 
     <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
+    <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error" role="alert"><?= $e($data['error']) ?></p><?php endif; ?>
     <?php if ($isException): ?>
         <p class="kn-alert"><?= $j['status'] === 'cancelled' ? 'Prestation annulée.' : 'Le client était absent.' ?></p>
     <?php elseif ($late): ?>
@@ -511,6 +536,18 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                     </details>
                 <?php endif; ?>
 
+                <?php if ($inv !== null && !empty($inv['bill_name'])): ?>
+                    <div class="kn-jf-money-row">
+                        <strong>Facturé à</strong>
+                        <span><?= $e((string) $inv['bill_name']) ?><?= !empty($inv['bill_vat']) ? ' · TVA ' . $e(BillingProfile::formatVat((string) $inv['bill_vat'])) : '' ?><?= !empty($inv['bill_address']) ? ' · ' . $e(str_replace("\n", ', ', (string) $inv['bill_address'])) : '' ?></span>
+                    </div>
+                <?php elseif ($inv === null): ?>
+                    <form method="post" action="/admin/job/<?= $jobId ?>/facturation" class="kn-jf-money-bill">
+                        <?= $data['csrf'] ?>
+                        <?= $billBlock('kn-money-bill') ?>
+                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm kn-jf-bill-save">Enregistrer</button>
+                    </form>
+                <?php endif; ?>
                 <div class="kn-jf-money-row">
                     <strong>Facture</strong>
                     <?php if ($inv !== null): ?>

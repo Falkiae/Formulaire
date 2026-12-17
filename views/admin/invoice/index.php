@@ -73,7 +73,15 @@ $nToInvoice = (int) $k['to_invoice'];
                             <?php endforeach; ?>
                         </select>
                     </label>
-                    <small>Un fichier CSV (Excel) : numéro, date, client, HTVA, TVA et TVAC de chaque facture, avec les totaux.</small>
+                    <label>
+                        <span>Série</span>
+                        <select name="serie">
+                            <option value="">Toutes (T et F)</option>
+                            <option value="F">F · factures complètes</option>
+                            <option value="T">T · tickets simplifiés</option>
+                        </select>
+                    </label>
+                    <small>Un fichier CSV (Excel) : série, numéro, date, client, n° de TVA, HTVA, TVA et TVAC de chaque facture, avec les totaux.</small>
                     <button type="submit" class="kn-btn kn-btn-primary">Télécharger</button>
                 </form>
             </details>

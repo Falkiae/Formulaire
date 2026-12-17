@@ -224,10 +224,14 @@ final class InvoiceController
             'name' => (string) ($this->db->scalar("SELECT `value` FROM settings WHERE `key`='company.name'") ?? 'Keepnew SRL'),
             'vat' => (string) ($this->db->scalar("SELECT `value` FROM settings WHERE `key`='company.vat'") ?? 'BE1009875116'),
         ];
-        $customerParty = [
-            'name' => $customer['company_name'] ?: trim(($customer['first_name'] ?? '') . ' ' . ($customer['last_name'] ?? '')),
-            'vat' => $customer['vat_number'] ?? '',
-        ];
+        // La copie « Facturé à » de la facture fait foi ; la fiche client
+        // seulement pour les factures émises avant qu'elle existe.
+        $customerParty = !empty($invoice['bill_name'])
+            ? ['name' => (string) $invoice['bill_name'], 'vat' => (string) ($invoice['bill_vat'] ?? '')]
+            : [
+                'name' => $customer['company_name'] ?: trim(($customer['first_name'] ?? '') . ' ' . ($customer['last_name'] ?? '')),
+                'vat' => $customer['vat_number'] ?? '',
+            ];
 
         $xml = $this->ubl->generate($invoice, $supplier, $customerParty, $this->invoices->lines($id));
 
@@ -256,11 +260,13 @@ final class InvoiceController
         if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) !== 1 || preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) !== 1) {
             throw new NotFoundException('Période invalide.');
         }
-        $csv = $this->journal->csv($from, $to);
+        $series = $request->string('serie');
+        $series = array_key_exists($series, InvoiceService::SERIES) ? $series : '';
+        $csv = $this->journal->csv($from, $to, $series);
 
         return Response::html($csv)
             ->withHeader('Content-Type', 'text/csv; charset=utf-8')
-            ->withHeader('Content-Disposition', 'attachment; filename="journal-recettes-' . $from . '_' . $to . '.csv"');
+            ->withHeader('Content-Disposition', 'attachment; filename="journal-recettes-' . ($series !== '' ? $series . '-' : '') . $from . '_' . $to . '.csv"');
     }
 
 }

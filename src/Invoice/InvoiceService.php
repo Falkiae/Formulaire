@@ -6,11 +6,16 @@ namespace Keepnew\Invoice;
 
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\NotFoundException;
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Support\Clock;
 
 /**
  * Facturation conforme TVA belge :
- *  - numérotation séquentielle SANS TROU (compteur verrouillé par année) ;
+ *  - deux séries numérotées SANS TROU, chacune avec son compteur verrouillé
+ *    par année : T (tickets simplifiés, « T2026-00001 ») et F (factures
+ *    complètes, « F2026-00001 ») ;
+ *  - « Facturé à » copié sur la facture à l'émission (BillingProfile) : la
+ *    facture ne change plus si la fiche client change ensuite ;
  *  - facture simplifiée (ticket) pour un particulier sans numéro de TVA
  *    dont le total TVAC est sous le seuil (250 € par défaut) ; sinon facture
  *    complète (entreprise, numéro de TVA, ou montant au-delà du seuil) ;
@@ -47,22 +52,25 @@ final class InvoiceService
         $threshold = (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'finance.simplified_invoice_max_cents'") ?? 25000);
 
         return $this->db->transaction(function (Database $db) use ($booking, $bookingId, $threshold): array {
-            $year = (int) Clock::nowUtc()->format('Y');
-            $number = $this->nextNumber($db, $year);
+            $year = (int) Clock::toDisplay(Clock::nowUtc())->format('Y');
 
             $total = (int) $booking['total_cents'];
             $vat = (int) $booking['vat_cents'];
             $subtotal = $total - $vat; // net HTVA (base taxable après remises + déplacement)
 
-            $customer = $db->selectOne('SELECT * FROM customers WHERE id = :id', ['id' => (int) $booking['customer_id']]);
-            $isB2b = ($customer['type'] ?? 'b2c') === 'b2b';
-            $hasVat = trim((string) ($customer['vat_number'] ?? '')) !== '';
-            $simplified = !$isB2b && !$hasVat && $total < $threshold;
+            $bill = (new BillingProfile($db))->snapshot($bookingId);
+            $isB2b = $bill['is_company'];
+            $simplified = !$isB2b && $bill['bill_vat'] === null && $total < $threshold;
+            $series = $simplified ? 'T' : 'F';
+            unset($bill['is_company']);
 
-            $invoiceId = $db->insert('invoices', [
+            $number = $this->nextNumber($db, $simplified ? 'T' : 'F', $year);
+
+            $invoiceId = $db->insert('invoices', $bill + [
                 'booking_id' => $bookingId,
                 'customer_id' => (int) $booking['customer_id'],
                 'number' => $number,
+                'series' => $series,
                 'invoice_type' => $simplified ? 'simplified' : 'full',
                 'status' => 'issued',
                 'issued_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
@@ -93,24 +101,28 @@ final class InvoiceService
         });
     }
 
+    /** Séries de numérotation : T = tickets simplifiés, F = factures complètes. */
+    public const SERIES = ['T' => 'Tickets simplifiés', 'F' => 'Factures complètes'];
+
     /**
-     * Numéro séquentiel sans trou : compteur par année verrouillé (FOR UPDATE).
+     * Numéro séquentiel sans trou dans sa série : compteur par série et par
+     * année, verrouillé (FOR UPDATE).
      */
-    private function nextNumber(Database $db, int $year): string
+    private function nextNumber(Database $db, string $series, int $year): string
     {
-        $key = 'finance.invoice_seq_' . $year;
+        $key = 'finance.invoice_seq_' . $series . '_' . $year;
         // Garantit l'existence du compteur.
         $db->run(
             "INSERT INTO settings (`key`, `value`, value_type, `group`, label)
              VALUES (:k, '0', 'int', 'finance', :label)
              ON DUPLICATE KEY UPDATE `key` = `key`",
-            ['k' => $key, 'label' => 'Compteur de factures ' . $year],
+            ['k' => $key, 'label' => 'Compteur ' . self::SERIES[$series] . ' ' . $year],
         );
         $current = (int) $db->scalar("SELECT `value` FROM settings WHERE `key` = :k FOR UPDATE", ['k' => $key]);
         $next = $current + 1;
         $db->run("UPDATE settings SET `value` = :v WHERE `key` = :k", ['v' => (string) $next, 'k' => $key]);
 
-        return sprintf('%d-%06d', $year, $next);
+        return sprintf('%s%d-%05d', $series, $year, $next);
     }
 
     /**

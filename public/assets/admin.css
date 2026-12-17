@@ -2192,3 +2192,37 @@ a.kn-fi-kpi:hover { border-color: var(--kn-line-strong); color: var(--kn-ink); }
     .kn-rp-hb li { grid-template-columns: minmax(90px, 120px) 1fr 76px; }
     .kn-rp-split { grid-template-columns: 1fr; }
 }
+
+/* « Facturer à » (champs partagés admin / technicien : views/_billing_fields.php). */
+.kn-bill { display: grid; gap: 10px; }
+.kn-bill-kind { display: flex; gap: 6px; }
+.kn-bill-kind label { flex: 1; display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--kn-line); border-radius: 999px; font-size: 14px; font-weight: 600; cursor: pointer; background: #fff; }
+.kn-bill-kind label:has(input:checked) { border-color: var(--kn-navy, #1B2A4A); background: #F2EFE7; }
+.kn-bill-kind input { margin: 0; accent-color: var(--kn-navy, #1B2A4A); }
+.kn-bill:not(:has(input[value="entreprise"]:checked)) .kn-bill-co { display: none; }
+.kn-bill-co { display: grid; gap: 10px; }
+.kn-bill-addr { display: grid; grid-template-areas: "street street num" "postal city city"; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 5.5em; gap: 10px; }
+.kn-bill-addr .is-street { grid-area: street; }
+.kn-bill-addr .is-num { grid-area: num; }
+.kn-bill-addr .is-postal { grid-area: postal; }
+.kn-bill-addr .is-city { grid-area: city; }
+.kn-bill small { font-weight: 400; color: var(--kn-muted); }
+.kn-bill-f { display: flex; flex-direction: column; gap: 4px; margin: 0; font-size: var(--kn-fs-small); font-weight: 600; }
+.kn-bill-f input { width: 100%; min-width: 0; }
+.kn-jf-bill > summary { cursor: pointer; font-size: var(--kn-fs-small); line-height: 1.4; }
+.kn-jf-bill > summary b { color: var(--kn-accent-ink); }
+.kn-jf-bill[open] > summary { margin-bottom: 10px; }
+.kn-jf-bill { display: grid; gap: 8px; font-size: var(--kn-fs-small); }
+.kn-jf-bill-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 10px; line-height: 1.4; }
+.kn-jf-bill-toggle { margin: 0; font-weight: 600; color: var(--kn-accent-ink); text-decoration: underline; cursor: pointer; }
+.kn-jf-bill-body { display: none; }
+.kn-jf-bill:has(.kn-jf-bill-toggle input:checked) .kn-jf-bill-body,
+.kn-jf-finish-pop:has(input[name="method"][value="invoice"]:checked) .kn-jf-bill-body { display: block; }
+.kn-jf-bill:has(.kn-jf-bill-toggle input:checked) .kn-jf-bill-toggle,
+.kn-jf-finish-pop:has(input[name="method"][value="invoice"]:checked) .kn-jf-bill-toggle { display: none; }
+.kn-jf-bill-toggle:has(input:focus-visible) { outline: 2px solid var(--kn-accent); outline-offset: 2px; border-radius: 4px; }
+.kn-jf-money-bill { display: grid; gap: 8px; margin: 0; }
+.kn-jf-money-bill .kn-jf-bill-save { display: none; justify-self: start; }
+.kn-jf-money-bill:has(.kn-jf-bill-toggle input:checked) .kn-jf-bill-save { display: inline-flex; }
+.kn-jf-finish-pop { max-height: calc(100vh - 140px); overflow-y: auto; }
+

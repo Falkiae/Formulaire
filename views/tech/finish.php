@@ -90,6 +90,16 @@ include __DIR__ . '/_head.php';
                 </fieldset>
             <?php endif; ?>
 
+            <?php
+            $bill = $data['bill'];
+            $billSummary = \Keepnew\Customer\BillingProfile::summary($bill);
+            ?>
+            <details class="tk-card tk-bill" id="tk-bill"<?= $bill['kind'] === 'entreprise' ? ' open' : '' ?>>
+                <summary><?= $bill['kind'] === 'entreprise' ? 'Facturer à : ' . $e($billSummary) : 'Facture au nom d\'une entreprise ? Compléter la facturation' ?></summary>
+                <?php $fieldClass = 'tk-field'; $billId = 'tk-bill'; include dirname(__DIR__) . '/_billing_fields.php'; ?>
+                <p class="tk-muted" style="margin:10px 0 0;font-size:13px;">La facture part par e-mail automatiquement un peu plus tard : le bureau peut encore corriger ces informations d'ici là.</p>
+            </details>
+
             <section class="tk-card" aria-labelledby="h-sign">
                 <div class="tk-sighead">
                     <h2 id="h-sign">Signature du client</h2>
@@ -120,6 +130,7 @@ include __DIR__ . '/_head.php';
         var form = document.getElementById("tk-finish");
         var submit = document.getElementById("tk-submit");
         var amountInput = document.getElementById("tk-amount-input");
+        var billOpened = false;
 
         function cents() {
             if (!amountInput) return DUE;
@@ -168,6 +179,8 @@ include __DIR__ . '/_head.php';
             } else {
                 qrPanel.dataset.shown = "";
             }
+            // « Sur facture » : on ouvre « Facturer à » pour vérifier à qui l'adresser.
+            if (m === "invoice" && !billOpened) { billOpened = true; var b = document.getElementById("tk-bill"); if (b && !b.open) { b.open = true; b.scrollIntoView({ block: "start", behavior: "smooth" }); } }
             submit.disabled = !m;
             submit.textContent = m ? "Valider · " + fmt(c) + " " + LABEL[m] : "Choisissez le paiement";
         }

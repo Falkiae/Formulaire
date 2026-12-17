@@ -74,6 +74,7 @@ use Keepnew\Form\FormRepository;
 use Keepnew\Form\FormValidator;
 use Keepnew\Admin\FinanceService;
 use Keepnew\Admin\InvoiceController;
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Invoice\JournalExporter;
@@ -291,6 +292,7 @@ return static function (Router $router, Container $container): void {
     // --- Facturation & Peppol ----------------------------------------------
     $container->singleton(InvoiceService::class, static fn (Container $c): InvoiceService => new InvoiceService($c->get(Database::class)));
     $container->singleton(FinanceService::class, static fn (Container $c): FinanceService => new FinanceService($c->get(Database::class)));
+    $container->singleton(BillingProfile::class, static fn (Container $c): BillingProfile => new BillingProfile($c->get(Database::class)));
     $container->singleton(InvoicePdf::class, static fn (Container $c): InvoicePdf => new InvoicePdf($c->get(Database::class)));
     $container->singleton(UblGenerator::class, static fn (): UblGenerator => new UblGenerator());
     $container->singleton(JournalExporter::class, static fn (Container $c): JournalExporter => new JournalExporter($c->get(Database::class)));
@@ -317,6 +319,7 @@ return static function (Router $router, Container $container): void {
         $c->get(NotificationService::class),
         $c->get(ImageUpload::class),
         $c->get(BookingService::class),
+        $c->get(BillingProfile::class),
     ));
     $container->singleton(BookingApiController::class, static fn (Container $c): BookingApiController => new BookingApiController(
         $c->get(BookingService::class),
@@ -440,6 +443,7 @@ return static function (Router $router, Container $container): void {
         $c->get(CatalogRepository::class),
         $c->get(FinanceService::class),
         $c->get(InvoiceService::class),
+        $c->get(BillingProfile::class),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -724,6 +728,7 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/terminer', [JobController::class, 'complete'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/paiement', [JobController::class, 'recordPayment'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/facture', [JobController::class, 'invoice'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/facturation', [JobController::class, 'billing'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/note', [JobController::class, 'addNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/planifier', [JobController::class, 'updateSchedule'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/annuler-commande', [JobController::class, 'cancelBooking'], [CsrfMiddleware::class]);

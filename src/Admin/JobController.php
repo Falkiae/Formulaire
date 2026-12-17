@@ -15,6 +15,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Notification\NotificationService;
@@ -44,6 +45,7 @@ final class JobController
         private readonly CatalogRepository $catalog,
         private readonly FinanceService $finance,
         private readonly InvoiceService $invoices,
+        private readonly BillingProfile $billing,
     ) {
     }
 
@@ -219,9 +221,12 @@ final class JobController
             'notes' => $this->db->select('SELECT n.body, n.created_at, u.first_name FROM customer_notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.customer_id = :c ORDER BY n.id DESC', ['c' => (int) $job['customer_id']]),
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('job_ok'),
+            'error' => $this->session->pullFlash('job_error'),
+            // « Facturer à » tel qu'il figurera sur la prochaine facture.
+            'bill' => $this->billing->forBooking($bookingId) + ['customer_email' => (string) ($job['email'] ?? '')],
             // Facture de la commande, et date de son envoi au client.
             'invoice' => $this->db->selectOne(
-                "SELECT i.id, i.number, i.invoice_type, i.status,
+                "SELECT i.id, i.number, i.invoice_type, i.status, i.bill_name, i.bill_vat, i.bill_address, i.bill_email,
                         (SELECT MAX(n.sent_at) FROM notifications_log n
                           WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent') AS emailed_at
                    FROM invoices i WHERE i.booking_id = :b AND i.status NOT IN ('cancelled', 'credited') ORDER BY i.id DESC LIMIT 1",
@@ -332,6 +337,13 @@ final class JobController
             throw new NotFoundException('Job introuvable.');
         }
         $bookingId = (int) $job['booking_id'];
+        // « Facturer à » d'abord : une erreur ne clôture rien.
+        $billError = $this->saveBilling($request, $bookingId);
+        if ($billError !== null) {
+            $this->session->flash('job_error', $billError . ' La prestation n\'est pas encore terminée.');
+
+            return $this->finish($request, $id);
+        }
         $messages = [str_replace('Statut mis à jour.', 'Prestation terminée.', $this->applyStatus($id, 'completed'))];
 
         $method = $request->string('method');
@@ -383,6 +395,33 @@ final class JobController
         $this->session->flash('job_ok', $this->issueInvoice($bookingId, $request->bool('resend')));
 
         return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/facturation — « Facturer à » (particulier ou
+     * entreprise, TVA, adresse, e-mail de facturation).
+     */
+    public function billing(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]) ?? 0);
+        if ($bookingId === 0) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        $error = $this->saveBilling($request, $bookingId);
+        $this->session->flash($error !== null ? 'job_error' : 'job_ok', $error ?? 'Informations de facturation enregistrées. Elles figureront sur la facture.');
+
+        return $this->finish($request, $id);
+    }
+
+    private function saveBilling(Request $request, int $bookingId): ?string
+    {
+        $in = [];
+        foreach (BillingProfile::FIELDS as $k) {
+            $in[$k] = $request->string($k);
+        }
+
+        return $this->billing->changed($bookingId, $in) ? $this->billing->save($bookingId, $in) : null;
     }
 
     /** Met à jour le statut du rendez-vous et renvoie le message à afficher. */
@@ -445,7 +484,7 @@ final class JobController
             'paid' => 'Paiement reçu (' . ($method === 'qr' ? $label : mb_strtolower($label)) . ').',
             'pending' => $method === 'invoice' ? 'Paiement noté : sur facture.' : 'Paiement noté : virement attendu.',
             'already' => 'Cette prestation est déjà payée.',
-            default => 'Choisissez un mode de paiement.',
+            default => $label !== '' ? 'Montant à 0 € : paiement non noté.' : 'Choisissez un mode de paiement.',
         };
     }
 

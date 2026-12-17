@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Tech;
 
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Booking\BookingService;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
@@ -32,6 +33,7 @@ final class TechController
         private readonly NotificationService $notifications,
         private readonly ImageUpload $uploads,
         private readonly BookingService $bookings,
+        private readonly BillingProfile $billing,
     ) {
     }
 
@@ -180,6 +182,7 @@ final class TechController
                 'iban' => (string) $this->setting('company.iban'),
                 'bic' => (string) $this->setting('company.bic'),
             ],
+            'bill' => $this->billing->forBooking((int) $job['booking_id']) + ['customer_email' => (string) ($job['email'] ?? '')],
             'error' => $this->session->pullFlash('tech_error'),
             'user_name' => $this->session->get('user_name'),
         ]);
@@ -215,6 +218,21 @@ final class TechController
             $amount = $due;
         }
         $reason = trim($request->string('reason'));
+
+        // « Facturer à » : enregistré avant tout le reste ; une erreur (n° de
+        // TVA mal tapé…) renvoie sur l'écran de fin sans rien clôturer.
+        $bill = [];
+        foreach (BillingProfile::FIELDS as $k) {
+            $bill[$k] = $request->string($k);
+        }
+        if ($this->billing->changed($bookingId, $bill)) {
+            $error = $this->billing->save($bookingId, $bill);
+            if ($error !== null) {
+                $this->session->flash('tech_error', $error);
+
+                return Response::redirect('/tech/job/' . $jobId . '/fin');
+            }
+        }
 
         $signature = $this->storeSignature($request->string('signature'));
 

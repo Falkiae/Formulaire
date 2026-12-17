@@ -123,7 +123,7 @@ final class NotificationService
 
         $now = Clock::nowUtc();
         foreach ($templates as $tpl) {
-            $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
+            $recipient = $this->recipientForEvent($eventKey, (string) $tpl['channel'], $context);
             if ($recipient === '') {
                 continue;
             }
@@ -576,7 +576,9 @@ final class NotificationService
 
         // Coordonnées lues au moment de l'envoi : un numéro corrigé sur la
         // fiche client entre la programmation et l'envoi doit être utilisé.
-        $recipient = $this->recipientFor((string) $log['channel'], $context['customer']) ?: (string) $log['recipient'];
+        $recipient = ($log['cart_id'] !== null
+            ? $this->recipientFor((string) $log['channel'], $context['customer'])
+            : $this->recipientForEvent((string) $log['event_key'], (string) $log['channel'], $context)) ?: (string) $log['recipient'];
 
         // Sans fournisseur SMS, rien ne part : le dire, au lieu de noter
         // « envoyé » un SMS que personne ne recevra.
@@ -784,6 +786,21 @@ final class NotificationService
     }
 
     /**
+     * Destinataire d'un message de commande : la facture part à l'e-mail de
+     * facturation s'il y en a un, tout le reste au client.
+     *
+     * @param array<string, mixed> $context
+     */
+    private function recipientForEvent(string $eventKey, string $channel, array $context): string
+    {
+        if ($eventKey === self::INVOICE_ISSUED && $channel === 'email' && ($context['_invoice_email'] ?? '') !== '') {
+            return (string) $context['_invoice_email'];
+        }
+
+        return $this->recipientFor($channel, $context['customer']);
+    }
+
+    /**
      * @param array<string, mixed> $customer
      */
     private function recipientFor(string $channel, array $customer): string
@@ -876,7 +893,7 @@ final class NotificationService
 
         // Dernière facture valable de la commande ({{invoice.*}}).
         $invoice = $this->db->selectOne(
-            "SELECT id, number, total_cents, issued_at FROM invoices
+            "SELECT id, number, total_cents, issued_at, bill_email FROM invoices
               WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') ORDER BY id DESC LIMIT 1",
             ['b' => $bookingId],
         );
@@ -890,6 +907,8 @@ final class NotificationService
             '_job_start' => $job['scheduled_start'] ?? null,
             '_booking_status' => $booking['status'],
             '_invoice_id' => $invoice !== null ? (int) $invoice['id'] : null,
+            // E-mail de facturation (comptabilité de l'entreprise…), s'il y en a un.
+            '_invoice_email' => trim((string) ($invoice['bill_email'] ?? '')),
             // Le client a-t-il encore une date à choisir ? (lien de prise de rendez-vous)
             '_awaiting_choice' => $booking['status'] === 'pending'
                 && (int) $this->db->scalar(

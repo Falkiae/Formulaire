@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Invoice;
 
 use Keepnew\Core\Database;
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\Pdf;
 
@@ -89,6 +90,15 @@ final class InvoicePdf
             ? (string) $customer['company_name']
             : trim(($customer['first_name'] ?? '') . ' ' . ($customer['last_name'] ?? ''));
         $contact = trim(($customer['first_name'] ?? '') . ' ' . ($customer['last_name'] ?? ''));
+        $addressLines = $this->addressLines($address);
+        $vat = trim((string) ($customer['vat_number'] ?? ''));
+        // Facture émise avec sa copie « Facturé à » : c'est elle qui fait foi.
+        if ($invoice['bill_name'] !== null && $invoice['bill_name'] !== '') {
+            $name = (string) $invoice['bill_name'];
+            $contact = (string) ($invoice['bill_contact'] ?? '');
+            $vat = (string) ($invoice['bill_vat'] ?? '');
+            $addressLines = array_values(array_filter(preg_split('/\R/u', (string) ($invoice['bill_address'] ?? '')) ?: [], static fn (string $l): bool => trim($l) !== ''));
+        }
 
         return [
             'invoice' => $invoice,
@@ -98,6 +108,8 @@ final class InvoicePdf
             'customer_name' => $name,
             'customer_contact' => $contact !== $name ? $contact : '',
             'address' => $address,
+            'address_lines' => $addressLines,
+            'vat' => $vat !== '' ? BillingProfile::formatVat($vat) : '',
             'service_date' => $serviceDate,
             'company' => $company,
             'paid' => $paid,
@@ -145,8 +157,8 @@ final class InvoicePdf
         // Client
         $to = array_values(array_filter([
             $d['customer_contact'],
-            ...$this->addressLines($d['address']),
-            !empty($d['customer']['vat_number']) ? 'TVA ' . $d['customer']['vat_number'] : '',
+            ...$d['address_lines'],
+            $d['vat'] !== '' ? 'TVA ' . $d['vat'] : '',
         ], static fn (string $v): bool => $v !== ''));
         $boxY = max($y, $my) + 22;
         $boxH = 40 + 13 * count($to);

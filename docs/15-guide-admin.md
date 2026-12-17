@@ -246,6 +246,40 @@ technicien, et la conversion de la réservation en ligne.
   *Noter le paiement* s'il manque, *Marquer payé* un virement reçu, créer la
   facture, l'ouvrir en PDF ou la renvoyer par e-mail.
 
+### Facturer à (entreprise, n° de TVA, autre adresse)
+
+Le client ne donne pas son n° de TVA à la réservation. On le complète au
+moment de terminer :
+
+- **Fiche prestation** : dans « Marquer terminée », l'encadré **Facturer à**
+  s'ouvre de lui-même quand on choisit *Sur facture* (case « Modifier » pour
+  les autres modes). Tant que la facture n'existe pas, le même encadré est
+  aussi dans **Paiement · Facture**.
+- **App technicien** : sur l'écran de fin, « Facture au nom d'une
+  entreprise ? » s'ouvre quand on choisit *Sur facture*.
+- Champs : particulier ou entreprise, raison sociale, n° de TVA (format belge
+  contrôlé, clé incluse), adresse de facturation (par défaut celle de
+  l'intervention), e-mail pour la facture (par ex. la comptabilité du client).
+  Tout est enregistré sur la fiche client et prérempli la fois suivante.
+- Un n° de TVA mal tapé est refusé et **rien n'est clôturé** : on corrige et
+  on revalide.
+- Depuis l'app technicien, la facture part après le délai réglé dans
+  Réglages → Prix et facturation (24 h par défaut) : le bureau peut encore
+  corriger d'ici là.
+
+### Numérotation des factures
+
+Deux séries distinctes, sans trou, remises à 1 chaque année :
+
+- **T** — tickets simplifiés (particulier sans n° de TVA, moins de 250 €) :
+  `T2026-00001`, `T2026-00002`…
+- **F** — factures complètes (toute entreprise ou n° de TVA, et tout montant
+  de 250 € ou plus) : `F2026-00001`…
+
+La facture garde une copie du nom, de l'adresse et du n° de TVA au jour de
+son émission : modifier la fiche client ensuite ne la change pas. L'export
+comptable (Finances → Factures) se filtre par série.
+
 ## Modifier une commande déjà planifiée
 
 Depuis la fiche d'un rendez-vous (Planning → cliquer un rendez-vous), le bloc

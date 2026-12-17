@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace Keepnew\Admin;
 
 use Keepnew\Core\Database;
-use Keepnew\Support\Clock;
 
 /**
  * OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service réelle.
@@ -70,13 +69,15 @@ final class DevResetService
                 $customers = $db->run('DELETE FROM customers WHERE id NOT IN (SELECT customer_id FROM invoices)')->rowCount();
             }
 
-            // Numérotation des factures : la loi impose une suite sans trou.
-            // Si plus aucune facture de l'année n'existe, le compteur repart à
-            // zéro, pour que la première vraie facture porte le n° 1.
-            $year = (int) Clock::nowUtc()->format('Y');
-            if ((int) $db->scalar('SELECT COUNT(*) FROM invoices WHERE number LIKE :y', ['y' => $year . '-%']) === 0) {
-                $db->run("UPDATE settings SET `value` = '0' WHERE `key` = :k", ['k' => 'finance.invoice_seq_' . $year]);
+            // Numérotation des factures : la loi impose une suite sans trou dans
+            // chaque série (T, F). Quand plus aucune facture n'existe, tous les
+            // compteurs repartent à zéro : la première vraie facture de chaque
+            // série porte le n° 1 (T2026-00001, F2026-00001).
+            if ((int) $db->scalar('SELECT COUNT(*) FROM invoices') === 0) {
+                $db->run("UPDATE settings SET `value` = '0' WHERE `key` LIKE 'finance.invoice\\_seq\\_%'");
             }
+            // Paniers en cours et file d'envoi vers Brevo des essais.
+            $db->run('DELETE FROM notifications_log WHERE cart_id IS NOT NULL');
 
             return ['bookings' => $bookings, 'invoices' => $invoices, 'notifications' => $notifications, 'customers' => $customers];
         });
