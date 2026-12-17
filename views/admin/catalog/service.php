@@ -114,7 +114,7 @@ $on = (int) $s['is_active'] === 1;
                         <div class="kn-field">
                             <label for="prep_tips">Conseils de préparation pour le client</label>
                             <textarea id="prep_tips" name="prep_tips" rows="3" placeholder="Dégagez le canapé : coussins, plaids et petits objets.&#10;Une prise électrique à quelques mètres.&#10;Prévoyez 4 à 6 h de séchage avant de vous y asseoir."><?= $e($s['prep_tips'] ?? '') ?></textarea>
-                            <small class="kn-cf-hint">Un conseil par ligne. Ils apparaissent dans l'e-mail de confirmation et dans le rappel avant le rendez-vous.</small>
+                            <small class="kn-cf-hint">Un conseil par ligne. Ils apparaissent dans l'e-mail de confirmation, dans le rappel et sur la page « Mon rendez-vous » du client.</small>
                         </div>
                     </div>
                     <div class="kn-sv-photo">
