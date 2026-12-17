@@ -59,7 +59,7 @@ ses onglets — un admin voit les six, un dispatcher trois, un comptable trois.
 | **Clients** | Tous les clients · Doublons · Simulateur |
 | **Services** | Services · Options et extras |
 | **Équipe et zones** | Techniciens · Zones · Ateliers · Compétences |
-| **Finances** | Factures · Rapports |
+| **Finances** | Factures · Chiffres |
 | **Réglages** | Général · Formulaire · Textes du tunnel · Notifications · Utilisateurs · Diagnostic |
 
 Sous Planning, changer d'onglet **conserve la période et les filtres affichés** :
@@ -190,13 +190,35 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
 
 ## Factures (`/admin/factures`)
 
-Générer la facture d'une commande (numérotation séquentielle, simplifiée <250 €).
-Télécharger l'**UBL** (B2B/Peppol). Exporter le **journal des recettes** (CSV).
+- **En haut** : encaissé ce mois-ci, reste à encaisser (virements et
+  « sur facture » notés par le technicien) et nombre de prestations à facturer.
+- **À facturer** : les prestations terminées sans facture, la plus ancienne
+  d'abord. « Facturer » une par une, ou « Facturer les N ». Sans action, la
+  facture est créée toute seule après le délai choisi dans
+  *Réglages → Prix et facturation*. Une prestation non terminée ne peut pas
+  être facturée.
+- **Factures émises** : recherche (numéro, client, e-mail) et filtres
+  *En attente*, *Payées*, *Paiement non enregistré*. Chaque facture montre
+  son paiement : « Payée · QR code », « En attente · 4 jours »…
+  **Marquer payée** pointe un virement reçu (ou un paiement en cash / QR code) ;
+  le paiement attendu passe à « payé », sans doublon.
+- **Voir et imprimer** (menu ⋯) ouvre la facture en A4 ; « Enregistrer au
+  format PDF » dans la fenêtre d'impression pour l'envoyer par e-mail. L'adresse
+  du siège se règle dans *Réglages → Entreprise*. Pour un client B2B, le menu
+  propose aussi le fichier **Peppol (UBL)**.
+- **Exporter pour le comptable** : le journal des recettes d'un mois (CSV) —
+  numéro, date, client, HTVA, TVA, TVAC, avec les totaux.
 
-## Rapports (`/admin/rapports`)
+## Chiffres (`/admin/rapports`)
 
-Chiffre d'affaires, panier moyen, taux de conversion et d'annulation ; CA par
-prestation, technicien et mois.
+Choisir **Mois**, **Trimestre** ou **Année** et avancer avec les flèches. Le
+chiffre d'affaires compte les **prestations terminées, à la date de la
+prestation** (TVAC), comparé à la même période un an plus tôt. S'y ajoutent les
+prestations déjà réservées d'ici la fin de la période, le panier moyen et la
+part de clients revenus. Le graphique montre l'année mois par mois (survol :
+montant et nombre de prestations ; clic : ouvre le mois), avec un tableau
+dépliable. Puis le chiffre d'affaires par catégorie de service et par
+technicien, et la conversion de la réservation en ligne.
 
 ## Modifier une commande déjà planifiée
 

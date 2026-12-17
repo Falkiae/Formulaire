@@ -1,0 +1,518 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Admin;
+
+use Keepnew\Core\Database;
+use Keepnew\Support\Clock;
+
+/**
+ * Finances : ce qu'il reste à facturer, les factures et leur paiement, et les
+ * chiffres d'une période.
+ *
+ * Deux règles tiennent toute la page :
+ *  - le paiement d'une facture se lit dans `payments` (le technicien l'y écrit
+ *    en fin d'intervention, le bureau le pointe ici) ; `invoices.status = paid`
+ *    n'est qu'un reflet ;
+ *  - le chiffre d'affaires compte les commandes TERMINÉES, à la date de la
+ *    prestation (pas à la date de réservation) : c'est ce qui a été réalisé.
+ */
+final class FinanceService
+{
+    /** Libellés des modes de paiement, tels que les lit le bureau. */
+    public const METHODS = [
+        'qr' => 'QR code',
+        'transfer' => 'virement',
+        'cash' => 'cash',
+        'invoice' => 'sur facture',
+        'bancontact' => 'Bancontact',
+        'card' => 'carte',
+    ];
+
+    /** Modes proposés quand le bureau pointe un paiement reçu. */
+    public const MARK_METHODS = ['transfer' => 'Virement', 'qr' => 'QR code', 'cash' => 'Cash'];
+
+    public const FILTERS = [
+        'toutes' => 'Toutes',
+        'en-attente' => 'En attente',
+        'payees' => 'Payées',
+        'non-pointees' => 'Paiement non enregistré',
+    ];
+
+    public const PERIODS = ['mois' => 'Mois', 'trimestre' => 'Trimestre', 'annee' => 'Année'];
+
+    private const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+    private const MONTHS_SHORT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+
+    public function __construct(private readonly Database $db)
+    {
+    }
+
+    // =====================================================================
+    // Factures
+    // =====================================================================
+
+    /**
+     * Les trois chiffres du haut de la page Factures.
+     *
+     * @return array{month_label:string, collected:int, pending:int, pending_count:int, to_invoice:int}
+     */
+    public function invoiceKpis(): array
+    {
+        $local = Clock::toDisplay(Clock::nowUtc());
+        $from = Clock::fromDisplay($local->format('Y-m-01 00:00:00'));
+        $to = Clock::fromDisplay($local->modify('first day of next month')->format('Y-m-01 00:00:00'));
+
+        $collected = (int) $this->db->scalar(
+            "SELECT COALESCE(SUM(amount_cents), 0) FROM payments
+              WHERE status = 'paid' AND paid_at >= :f AND paid_at < :t",
+            ['f' => $from->format('Y-m-d H:i:s'), 't' => $to->format('Y-m-d H:i:s')],
+        );
+        $pending = $this->db->selectOne(
+            "SELECT COALESCE(SUM(p.amount_cents), 0) AS s, COUNT(*) AS n
+               FROM payments p JOIN bookings b ON b.id = p.booking_id
+              WHERE p.status = 'pending' AND b.status <> 'cancelled'",
+        ) ?? ['s' => 0, 'n' => 0];
+
+        return [
+            'month_label' => self::MONTHS[(int) $local->format('n') - 1],
+            'collected' => $collected,
+            'pending' => (int) $pending['s'],
+            'pending_count' => (int) $pending['n'],
+            'to_invoice' => (int) $this->db->scalar(
+                "SELECT COUNT(*) FROM bookings b LEFT JOIN invoices i ON i.booking_id = b.id
+                  WHERE i.id IS NULL AND b.status = 'completed'",
+            ),
+        ];
+    }
+
+    /**
+     * Commandes terminées sans facture, la plus ancienne d'abord : c'est elle
+     * qui attend depuis le plus longtemps.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function toInvoice(int $limit = 100): array
+    {
+        return $this->db->select(
+            "SELECT b.id, b.reference, b.total_cents,
+                    COALESCE(NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
+                    (SELECT GROUP_CONCAT(bi.label_snapshot ORDER BY bi.id SEPARATOR ' + ') FROM booking_items bi WHERE bi.booking_id = b.id) AS services,
+                    (SELECT MIN(j.id) FROM jobs j WHERE j.booking_id = b.id) AS job_id,
+                    COALESCE(
+                        (SELECT MAX(h.created_at) FROM booking_status_history h WHERE h.booking_id = b.id AND h.new_status = 'completed'),
+                        (SELECT MAX(j.scheduled_end) FROM jobs j WHERE j.booking_id = b.id)
+                    ) AS done_at
+               FROM bookings b
+               JOIN customers c ON c.id = b.customer_id
+               LEFT JOIN invoices i ON i.booking_id = b.id
+              WHERE i.id IS NULL AND b.status = 'completed'
+              ORDER BY done_at ASC, b.id ASC
+              LIMIT " . max(1, $limit),
+        );
+    }
+
+    /**
+     * Factures émises, avec l'état de leur paiement.
+     *
+     * @return array{rows:list<array<string,mixed>>, total:int, counts:array<string,int>}
+     */
+    public function invoices(string $q, string $filter, int $limit, int $offset): array
+    {
+        $base = "FROM invoices i
+                 JOIN customers c ON c.id = i.customer_id
+                 LEFT JOIN (
+                     SELECT booking_id,
+                            MAX(status = 'paid') AS has_paid,
+                            MAX(status = 'pending') AS has_pending,
+                            SUBSTRING_INDEX(GROUP_CONCAT(CASE WHEN status = 'paid' THEN method END ORDER BY id DESC), ',', 1) AS paid_method,
+                            SUBSTRING_INDEX(GROUP_CONCAT(CASE WHEN status = 'pending' THEN method END ORDER BY id DESC), ',', 1) AS pending_method,
+                            MAX(paid_at) AS paid_at
+                       FROM payments WHERE booking_id IS NOT NULL GROUP BY booking_id
+                 ) p ON p.booking_id = i.booking_id";
+        $state = "CASE WHEN i.status = 'paid' OR p.has_paid = 1 THEN 'paid'
+                       WHEN p.has_pending = 1 THEN 'pending'
+                       ELSE 'none' END";
+
+        $where = ["i.status <> 'cancelled'"];
+        $params = [];
+        $q = trim($q);
+        if ($q !== '') {
+            $where[] = "(i.number LIKE :q OR c.company_name LIKE :q OR c.email LIKE :q
+                         OR CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')) LIKE :q
+                         OR CONCAT(COALESCE(c.last_name,''), ' ', COALESCE(c.first_name,'')) LIKE :q)";
+            $params['q'] = '%' . $q . '%';
+        }
+        $whereSql = implode(' AND ', $where);
+
+        $countRows = $this->db->select("SELECT {$state} AS st, COUNT(*) AS n {$base} WHERE {$whereSql} GROUP BY st", $params);
+        $counts = ['toutes' => 0, 'en-attente' => 0, 'payees' => 0, 'non-pointees' => 0];
+        $map = ['paid' => 'payees', 'pending' => 'en-attente', 'none' => 'non-pointees'];
+        foreach ($countRows as $r) {
+            $counts[$map[$r['st']]] = (int) $r['n'];
+            $counts['toutes'] += (int) $r['n'];
+        }
+
+        $filterSql = match ($filter) {
+            'en-attente' => " AND {$state} = 'pending'",
+            'payees' => " AND {$state} = 'paid'",
+            'non-pointees' => " AND {$state} = 'none'",
+            default => '',
+        };
+
+        $rows = $this->db->select(
+            "SELECT i.id, i.number, i.issued_at, i.total_cents, i.invoice_type, i.peppol_status, i.booking_id,
+                    COALESCE(NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
+                    c.id AS customer_id, {$state} AS pay_state,
+                    p.paid_method, p.pending_method, p.paid_at
+               {$base}
+              WHERE {$whereSql}{$filterSql}
+              ORDER BY i.issued_at DESC, i.id DESC
+              LIMIT " . max(1, $limit) . ' OFFSET ' . max(0, $offset),
+            $params,
+        );
+
+        return [
+            'rows' => $rows,
+            'total' => $counts[array_key_exists($filter, $counts) ? $filter : 'toutes'],
+            'counts' => $counts,
+        ];
+    }
+
+    /**
+     * Pointe une facture comme payée : le paiement en attente passe à « payé »
+     * (avec le mode reçu), ou un paiement est créé s'il n'y en avait pas.
+     * Sans effet sur une facture déjà payée.
+     */
+    public function markPaid(int $invoiceId, string $method, ?int $userId): bool
+    {
+        if (!array_key_exists($method, self::MARK_METHODS)) {
+            $method = 'transfer';
+        }
+        $invoice = $this->db->selectOne('SELECT id, booking_id, total_cents, status FROM invoices WHERE id = :id', ['id' => $invoiceId]);
+        if ($invoice === null || $invoice['status'] === 'cancelled') {
+            return false;
+        }
+        $bookingId = $invoice['booking_id'] !== null ? (int) $invoice['booking_id'] : null;
+
+        return (bool) $this->db->transaction(function (Database $db) use ($invoice, $invoiceId, $bookingId, $method, $userId): bool {
+            $now = Clock::nowUtc()->format('Y-m-d H:i:s');
+            $alreadyPaid = $bookingId !== null
+                && $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' LIMIT 1", ['b' => $bookingId]) !== null;
+
+            if (!$alreadyPaid) {
+                $pendingId = $bookingId !== null
+                    ? $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'pending' ORDER BY id DESC LIMIT 1", ['b' => $bookingId])
+                    : null;
+                if ($pendingId !== null) {
+                    $db->run(
+                        "UPDATE payments SET status = 'paid', method = :m, paid_at = :now, invoice_id = :i WHERE id = :id",
+                        ['m' => $method, 'now' => $now, 'i' => $invoiceId, 'id' => (int) $pendingId],
+                    );
+                } else {
+                    $db->insert('payments', [
+                        'booking_id' => $bookingId,
+                        'invoice_id' => $invoiceId,
+                        'gateway' => 'null',
+                        'method' => $method,
+                        'amount_cents' => (int) $invoice['total_cents'],
+                        'status' => 'paid',
+                        'paid_at' => $now,
+                        'collected_by' => $userId,
+                    ]);
+                }
+            }
+
+            $db->run("UPDATE invoices SET status = 'paid' WHERE id = :id", ['id' => $invoiceId]);
+            if ($bookingId !== null) {
+                $db->run("UPDATE bookings SET payment_status = 'paid' WHERE id = :id", ['id' => $bookingId]);
+            }
+
+            return true;
+        });
+    }
+
+    /**
+     * Tout ce qu'il faut pour imprimer une facture.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function invoiceForPrint(int $invoiceId): ?array
+    {
+        $invoice = $this->db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]);
+        if ($invoice === null) {
+            return null;
+        }
+        $customer = $this->db->selectOne('SELECT * FROM customers WHERE id = :id', ['id' => (int) $invoice['customer_id']]) ?? [];
+        $address = null;
+        $serviceDate = null;
+        if ($invoice['booking_id'] !== null) {
+            $address = $this->db->selectOne(
+                'SELECT a.* FROM bookings b JOIN addresses a ON a.id = b.address_id WHERE b.id = :b',
+                ['b' => (int) $invoice['booking_id']],
+            );
+            $serviceDate = $this->db->scalar('SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b', ['b' => (int) $invoice['booking_id']]);
+        }
+        $settings = [];
+        foreach ($this->db->select("SELECT `key`, `value` FROM settings WHERE `key` LIKE 'company.%'") as $s) {
+            $settings[$s['key']] = (string) $s['value'];
+        }
+        $paid = $invoice['booking_id'] !== null
+            ? $this->db->selectOne("SELECT method, paid_at FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => (int) $invoice['booking_id']])
+            : null;
+
+        return [
+            'invoice' => $invoice,
+            'lines' => $this->db->select('SELECT * FROM invoice_lines WHERE invoice_id = :id ORDER BY sort_order, id', ['id' => $invoiceId]),
+            'customer' => $customer,
+            'address' => $address,
+            'service_date' => $serviceDate,
+            'company' => $settings,
+            'paid' => $paid,
+        ];
+    }
+
+    // =====================================================================
+    // Chiffres
+    // =====================================================================
+
+    /**
+     * Bornes locales d'une période : [début, fin) et ses voisines.
+     *
+     * @return array{period:string, from:\DateTimeImmutable, to:\DateTimeImmutable, year:int, label:string, prev:string, next:string, anchor:string, months:list<int>}
+     */
+    public function period(string $period, string $anchor): array
+    {
+        $period = array_key_exists($period, self::PERIODS) ? $period : 'mois';
+        $tz = new \DateTimeZone('Europe/Brussels');
+        $today = Clock::toDisplay(Clock::nowUtc());
+        $a = preg_match('/^\d{4}-\d{2}$/', $anchor) === 1
+            ? \DateTimeImmutable::createFromFormat('!Y-m', $anchor, $tz)
+            : (preg_match('/^\d{4}$/', $anchor) === 1 ? \DateTimeImmutable::createFromFormat('!Y-m', $anchor . '-' . $today->format('m'), $tz) : false);
+        if ($a === false || (int) $a->format('Y') < 2000 || (int) $a->format('Y') > 2100) {
+            $a = new \DateTimeImmutable($today->format('Y-m-01'), $tz);
+        }
+        $year = (int) $a->format('Y');
+        $month = (int) $a->format('n');
+
+        if ($period === 'annee') {
+            $from = new \DateTimeImmutable("{$year}-01-01", $tz);
+            $to = $from->modify('+1 year');
+            $label = (string) $year;
+            $step = '1 year';
+            $months = range(1, 12);
+        } elseif ($period === 'trimestre') {
+            $q = intdiv($month - 1, 3) + 1;
+            $first = ($q - 1) * 3 + 1;
+            $from = new \DateTimeImmutable(sprintf('%d-%02d-01', $year, $first), $tz);
+            $to = $from->modify('+3 months');
+            $label = ($q === 1 ? '1er' : $q . 'e') . ' trimestre ' . $year;
+            $step = '3 months';
+            $months = range($first, $first + 2);
+        } else {
+            $from = new \DateTimeImmutable(sprintf('%d-%02d-01', $year, $month), $tz);
+            $to = $from->modify('+1 month');
+            $label = ucfirst(self::MONTHS[$month - 1]) . ' ' . $year;
+            $step = '1 month';
+            $months = [$month];
+        }
+
+        return [
+            'period' => $period,
+            'from' => $from,
+            'to' => $to,
+            'year' => $year,
+            'label' => $label,
+            'prev' => $from->modify('-' . $step)->format('Y-m'),
+            'next' => $from->modify('+' . $step)->format('Y-m'),
+            'anchor' => $from->format('Y-m'),
+            'months' => $months,
+        ];
+    }
+
+    /**
+     * Les chiffres d'une période, et le détail mois par mois de son année.
+     *
+     * @param array{from:\DateTimeImmutable, to:\DateTimeImmutable, year:int, months:list<int>} $p
+     * @return array<string, mixed>
+     */
+    public function report(array $p): array
+    {
+        $tz = new \DateTimeZone('Europe/Brussels');
+        $year = $p['year'];
+        $yearFrom = new \DateTimeImmutable("{$year}-01-01", $tz);
+        $yearTo = $yearFrom->modify('+1 year');
+
+        // Commandes terminées de l'année, datées par leur prestation.
+        $rows = $this->completedBetween($yearFrom, $yearTo);
+
+        $nowLocal = Clock::toDisplay(Clock::nowUtc());
+        $byMonth = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $byMonth[$m] = ['month' => $m, 'label' => self::MONTHS_SHORT[$m - 1], 'name' => self::MONTHS[$m - 1],
+                'revenue' => 0, 'count' => 0, 'in_period' => in_array($m, $p['months'], true),
+                'current' => (int) $nowLocal->format('Y') === $year && (int) $nowLocal->format('n') === $m,
+                'future' => sprintf('%d-%02d', $year, $m) > $nowLocal->format('Y-m')];
+        }
+
+        $revenue = 0;
+        $count = 0;
+        $ids = [];
+        $customers = [];
+        foreach ($rows as $r) {
+            $local = Clock::toDisplay(new \DateTimeImmutable($r['first_start'] . ' UTC'));
+            $m = (int) $local->format('n');
+            $byMonth[$m]['revenue'] += (int) $r['total_cents'];
+            $byMonth[$m]['count']++;
+            if ($local >= $p['from'] && $local < $p['to']) {
+                $revenue += (int) $r['total_cents'];
+                $count++;
+                $ids[] = (int) $r['id'];
+                $customers[(int) $r['customer_id']] = true;
+            }
+        }
+
+        // Même période, un an plus tôt.
+        $prevRows = $this->completedBetween($p['from']->modify('-1 year'), $p['to']->modify('-1 year'));
+        $prevRevenue = array_sum(array_map(static fn (array $r): int => (int) $r['total_cents'], $prevRows));
+
+        // Clients revenus : déjà servis avant le début de la période.
+        $returning = 0;
+        if ($customers !== []) {
+            $in = implode(',', array_map('intval', array_keys($customers)));
+            $returning = (int) $this->db->scalar(
+                "SELECT COUNT(DISTINCT b.customer_id) FROM bookings b
+                  WHERE b.customer_id IN ({$in}) AND b.status = 'completed'
+                    AND (SELECT MIN(j.scheduled_start) FROM jobs j WHERE j.booking_id = b.id) < :f",
+                ['f' => Clock::toUtc($p['from'])->format('Y-m-d H:i:s')],
+            );
+        }
+
+        // Déjà réservé d'ici la fin de la période (prestations pas encore faites).
+        $booked = ['s' => 0, 'n' => 0];
+        $nowUtc = Clock::nowUtc();
+        $toUtc = Clock::toUtc($p['to']);
+        if ($toUtc > $nowUtc) {
+            $fromUtc = max($nowUtc, Clock::toUtc($p['from']));
+            $booked = $this->db->selectOne(
+                "SELECT COALESCE(SUM(t.total_cents), 0) AS s, COUNT(*) AS n FROM (
+                    SELECT b.total_cents, MIN(j.scheduled_start) AS first_start
+                      FROM bookings b JOIN jobs j ON j.booking_id = b.id
+                     WHERE b.status IN ('pending','confirmed','in_progress') AND j.status <> 'cancelled'
+                     GROUP BY b.id
+                 ) t WHERE t.first_start >= :f AND t.first_start < :t",
+                ['f' => $fromUtc->format('Y-m-d H:i:s'), 't' => $toUtc->format('Y-m-d H:i:s')],
+            ) ?? $booked;
+        }
+
+        // Réservation en ligne sur la période.
+        $fromSql = Clock::toUtc($p['from'])->format('Y-m-d H:i:s');
+        $toSql = $toUtc->format('Y-m-d H:i:s');
+        $carts = $this->db->selectOne(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(status = 'converted'), 0) AS ok FROM carts
+              WHERE created_at >= :f AND created_at < :t",
+            ['f' => $fromSql, 't' => $toSql],
+        ) ?? ['n' => 0, 'ok' => 0];
+        $cancel = $this->db->selectOne(
+            "SELECT COUNT(*) AS n, COALESCE(SUM(status = 'cancelled'), 0) AS c FROM bookings
+              WHERE status <> 'draft' AND created_at >= :f AND created_at < :t",
+            ['f' => $fromSql, 't' => $toSql],
+        ) ?? ['n' => 0, 'c' => 0];
+
+        return [
+            'revenue' => $revenue,
+            'count' => $count,
+            'avg' => $count > 0 ? intdiv($revenue, $count) : 0,
+            'prev_revenue' => $prevRevenue,
+            'growth' => $prevRevenue > 0 ? (int) round(($revenue - $prevRevenue) / $prevRevenue * 100) : null,
+            'customers' => count($customers),
+            'returning_pct' => $customers !== [] ? (int) round($returning / count($customers) * 100) : null,
+            'booked' => (int) $booked['s'],
+            'booked_count' => (int) $booked['n'],
+            'by_month' => array_values($byMonth),
+            'by_category' => $this->byCategory($ids),
+            'by_technician' => $this->byTechnician($ids),
+            'carts' => (int) $carts['n'],
+            'carts_ok' => (int) $carts['ok'],
+            'bookings_made' => (int) $cancel['n'],
+            'bookings_cancelled' => (int) $cancel['c'],
+        ];
+    }
+
+    /**
+     * @return list<array{id:int|string, customer_id:int|string, total_cents:int|string, first_start:string}>
+     */
+    private function completedBetween(\DateTimeImmutable $fromLocal, \DateTimeImmutable $toLocal): array
+    {
+        return $this->db->select(
+            "SELECT t.* FROM (
+                SELECT b.id, b.customer_id, b.total_cents, MIN(j.scheduled_start) AS first_start
+                  FROM bookings b JOIN jobs j ON j.booking_id = b.id
+                 WHERE b.status = 'completed'
+                 GROUP BY b.id
+             ) t WHERE t.first_start >= :f AND t.first_start < :t",
+            ['f' => Clock::toUtc($fromLocal)->format('Y-m-d H:i:s'), 't' => Clock::toUtc($toLocal)->format('Y-m-d H:i:s')],
+        );
+    }
+
+    /**
+     * Chiffre d'affaires par catégorie de service. Les lignes de commande sont
+     * HTVA avant remise ; chacune reçoit sa part du total TVAC de sa commande,
+     * pour que la somme retombe exactement sur le chiffre d'affaires.
+     *
+     * @param list<int> $bookingIds
+     * @return list<array{name:string, revenue:int}>
+     */
+    private function byCategory(array $bookingIds): array
+    {
+        if ($bookingIds === []) {
+            return [];
+        }
+        $in = implode(',', $bookingIds);
+
+        return array_map(static fn (array $r): array => ['name' => (string) $r['name'], 'revenue' => (int) $r['revenue']], $this->db->select(
+            "SELECT COALESCE(pc.name, sc.name, 'Autre') AS name,
+                    COALESCE(SUM(ROUND(bi.line_total_cents * b.total_cents / NULLIF(bt.ht_sum, 0))), 0) AS revenue
+               FROM booking_items bi
+               JOIN bookings b ON b.id = bi.booking_id
+               JOIN (SELECT booking_id, SUM(line_total_cents) AS ht_sum FROM booking_items WHERE booking_id IN ({$in}) GROUP BY booking_id) bt ON bt.booking_id = b.id
+               LEFT JOIN services s ON s.id = bi.service_id
+               LEFT JOIN service_categories sc ON sc.id = s.category_id
+               LEFT JOIN service_categories pc ON pc.id = sc.parent_id
+              WHERE bi.booking_id IN ({$in})
+              GROUP BY name ORDER BY revenue DESC",
+        ));
+    }
+
+    /**
+     * @param list<int> $bookingIds
+     * @return list<array{id:int, name:string, revenue:int, jobs:int}>
+     */
+    private function byTechnician(array $bookingIds): array
+    {
+        if ($bookingIds === []) {
+            return [];
+        }
+        $in = implode(',', $bookingIds);
+        // Une commande peut avoir plusieurs rendez-vous (anciennes commandes) :
+        // son total est partagé à parts égales entre ses rendez-vous terminés.
+        $rows = $this->db->select(
+            "SELECT t.id, t.first_name, t.last_name, COUNT(*) AS jobs,
+                    COALESCE(SUM(ROUND(b.total_cents / jc.n)), 0) AS revenue
+               FROM jobs j
+               JOIN bookings b ON b.id = j.booking_id
+               JOIN (SELECT booking_id, COUNT(*) AS n FROM jobs WHERE booking_id IN ({$in}) AND status <> 'cancelled' GROUP BY booking_id) jc ON jc.booking_id = b.id
+               JOIN technicians t ON t.id = j.technician_id
+              WHERE j.booking_id IN ({$in}) AND j.status <> 'cancelled'
+              GROUP BY t.id ORDER BY revenue DESC",
+        );
+
+        return array_map(static fn (array $r): array => [
+            'id' => (int) $r['id'],
+            'name' => trim($r['first_name'] . ' ' . mb_substr((string) $r['last_name'], 0, 1) . '.'),
+            'revenue' => (int) $r['revenue'],
+            'jobs' => (int) $r['jobs'],
+        ], $rows);
+    }
+}

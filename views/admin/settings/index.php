@@ -50,7 +50,8 @@ $wide = ['text', 'email', 'url', 'iban', 'secret'];
                             </div>
                             <div class="kn-set-ctl">
                                 <?php if ($f['type'] === 'textarea'): ?>
-                                    <textarea id="<?= $id ?>" name="<?= $id ?>" rows="5" class="kn-set-code"<?= $describedBy ?>><?= $e($f['value']) ?></textarea>
+                                    <?php $isCode = str_contains($f['key'], 'html'); ?>
+                                    <textarea id="<?= $id ?>" name="<?= $id ?>" rows="<?= $isCode ? 5 : 2 ?>"<?= $isCode ? ' class="kn-set-code"' : '' ?><?= $describedBy ?>><?= $e($f['value']) ?></textarea>
 
                                 <?php elseif ($f['type'] === 'secret'): ?>
                                     <input type="password" id="<?= $id ?>" name="<?= $id ?>" autocomplete="off"

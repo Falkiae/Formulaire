@@ -1,10 +1,42 @@
 <?php
 /**
- * Vue : factures.
+ * Vue : Finances → Factures.
  * @var array<string,mixed> $data
  * @var callable $e
  */
-$eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
+use Keepnew\Admin\FinanceService;
+use Keepnew\Support\Clock;
+use Keepnew\Support\DateFmt;
+
+$eur = static function (int $c): string {
+    return number_format($c / 100, $c % 100 === 0 ? 0 : 2, ',', ' ') . ' €';
+};
+$k = $data['kpis'];
+$counts = $data['counts'];
+$total = (int) $data['total'];
+$url = static function (array $set) use ($data): string {
+    $p = array_filter(['q' => $data['q'], 'filtre' => $data['filter'] !== 'toutes' ? $data['filter'] : null, 'page' => null], static fn ($v) => $v !== null && $v !== '');
+    foreach ($set as $key => $v) {
+        if ($v === null || $v === '' || ($key === 'filtre' && $v === 'toutes')) {
+            unset($p[$key]);
+        } else {
+            $p[$key] = $v;
+        }
+    }
+
+    return '/admin/factures' . ($p !== [] ? '?' . http_build_query($p) : '');
+};
+$back = $url(['page' => $data['page'] > 1 ? $data['page'] : null]);
+$monthName = static function (string $ym): string {
+    $names = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+    [$y, $m] = explode('-', $ym);
+
+    return $names[(int) $m - 1] . ' ' . $y;
+};
+$now = Clock::nowUtc();
+$delay = (int) $data['delay_hours'];
+$toInvoice = $data['to_invoice'];
+$nToInvoice = (int) $k['to_invoice'];
 ?>
 <!doctype html>
 <html lang="fr">
@@ -18,76 +50,229 @@ $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
 <body>
     <?php include dirname(__DIR__) . '/_nav.php'; ?>
 
-    <main class="kn-wrap">
+    <main class="kn-wrap kn-jl kn-fi">
         <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
-        <h1>Factures</h1>
+        <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error"><?= $e($data['error']) ?></p><?php endif; ?>
 
-        <p>
-            <a class="kn-btn kn-btn-ghost" href="/admin/factures/journal">Exporter le journal des recettes (CSV)</a>
-        </p>
-
-        <?php if ($data['to_invoice'] !== []): ?>
-            <section class="kn-card" style="margin-bottom:24px;">
-                <h2>Commandes à facturer</h2>
-                <div class="kn-table-wrap">
-                    <table class="kn-table kn-table-sticky">
-                        <?php foreach ($data['to_invoice'] as $b): ?>
-                            <tr>
-                                <td><?= $e($b['reference']) ?></td>
-                                <td class="kn-num"><?= $e($eur((int) $b['total_cents'])) ?> €</td>
-                                <td>
-                                    <form method="post" action="/admin/factures/commande/<?= (int) $b['id'] ?>">
-                                        <?= $data['csrf'] ?>
-                                        <button class="kn-btn kn-btn-primary kn-btn-sm">Générer la facture</button>
-                                    </form>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                    </table>
-                </div>
-            </section>
-        <?php if (($data['pages'] ?? 1) > 1): ?>
-            <nav class="kn-row kn-mt" aria-label="Pagination des factures">
-                <?php if ($data['page'] > 1): ?>
-                    <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/factures?page=<?= (int) $data['page'] - 1 ?>" rel="prev">← Précédentes</a>
-                <?php endif; ?>
-                <span class="kn-muted"><?= (int) $data['invoices_total'] ?> factures · page <?= (int) $data['page'] ?> sur <?= (int) $data['pages'] ?></span>
-                <?php if ($data['page'] < $data['pages']): ?>
-                    <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/factures?page=<?= (int) $data['page'] + 1 ?>" rel="next">Suivantes →</a>
-                <?php endif; ?>
-            </nav>
-        <?php endif; ?>
-
-        <?php endif; ?>
-
-        <section class="kn-card">
-            <h2>Factures émises</h2>
-            <div class="kn-table-wrap">
-                <table class="kn-table kn-table-sticky">
-                    <thead><tr><th>Numéro</th><th>Client</th><th>Type</th><th class="kn-num">TVAC</th><th>Peppol</th><th></th></tr></thead>
-                    <tbody>
-                        <?php foreach ($data['invoices'] as $i): ?>
-                            <tr>
-                                <td><?= $e($i['number']) ?><br><span class="kn-muted"><?= $e(\Keepnew\Support\DateFmt::eu($i['issued_at'])) ?></span></td>
-                                <td><?= $e($i['customer']) ?></td>
-                                <td><span class="kn-badge"><?= $i['invoice_type'] === 'simplified' ? 'simplifiée' : 'complète' ?></span></td>
-                                <td class="kn-num"><?= $e($eur((int) $i['total_cents'])) ?> €</td>
-                                <td>
-                                    <?php if ($i['peppol_status'] === 'not_applicable'): ?><span class="kn-muted">—</span>
-                                    <?php else: ?><span class="kn-badge kn-badge-on"><?= $e($i['peppol_status']) ?></span><?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php if ($i['peppol_status'] !== 'not_applicable'): ?>
-                                        <a href="/admin/factures/<?= (int) $i['id'] ?>/ubl">Télécharger UBL</a>
-                                    <?php endif; ?>
-                                </td>
-                            </tr>
-                        <?php endforeach; ?>
-                        <?php if ($data['invoices'] === []): ?><tr><td colspan="6" class="kn-muted">Aucune facture.</td></tr><?php endif; ?>
-                    </tbody>
-                </table>
+        <header class="kn-jl-head">
+            <div>
+                <h1>Factures</h1>
+                <p class="kn-cl-sub">Montants TVA comprise.</p>
             </div>
+            <details class="kn-fi-export">
+                <summary class="kn-btn kn-btn-ghost">Exporter pour le comptable</summary>
+                <form method="get" action="/admin/factures/journal" class="kn-fi-export-pop">
+                    <label>
+                        <span>Journal des recettes du mois de</span>
+                        <select name="mois">
+                            <?php foreach ($data['export_months'] as $i => $ym): ?>
+                                <option value="<?= $e($ym) ?>"<?= $i === 1 ? ' selected' : '' ?>><?= $e($monthName($ym)) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <small>Un fichier CSV (Excel) : numéro, date, client, HTVA, TVA et TVAC de chaque facture, avec les totaux.</small>
+                    <button type="submit" class="kn-btn kn-btn-primary">Télécharger</button>
+                </form>
+            </details>
+        </header>
+
+        <div class="kn-fi-kpis">
+            <div class="kn-fi-kpi">
+                <span>Encaissé en <?= $e($k['month_label']) ?></span>
+                <b><?= $e($eur((int) $k['collected'])) ?></b>
+            </div>
+            <a class="kn-fi-kpi" href="<?= $e($url(['filtre' => 'en-attente', 'q' => null])) ?>">
+                <span>Reste à encaisser</span>
+                <b<?= (int) $k['pending'] > 0 ? ' class="is-warn"' : '' ?>><?= $e($eur((int) $k['pending'])) ?></b>
+                <small><?= (int) $k['pending_count'] === 0 ? 'Aucun virement attendu' : ((int) $k['pending_count'] === 1 ? '1 virement ou facture en attente' : (int) $k['pending_count'] . ' virements ou factures en attente') ?></small>
+            </a>
+            <a class="kn-fi-kpi" href="#a-facturer">
+                <span>À facturer</span>
+                <b<?= $nToInvoice > 0 ? ' class="is-warn"' : '' ?>><?= $nToInvoice ?></b>
+                <small><?= $nToInvoice === 0 ? 'Tout est facturé' : ($nToInvoice === 1 ? 'prestation terminée' : 'prestations terminées') ?></small>
+            </a>
+        </div>
+
+        <?php if ($toInvoice !== []): ?>
+            <section class="kn-fi-card" id="a-facturer" aria-labelledby="h-todo">
+                <div class="kn-fi-card-head">
+                    <h2 id="h-todo">À facturer</h2>
+                    <?php if ($nToInvoice > 1): ?>
+                        <form method="post" action="/admin/factures/tout">
+                            <?= $data['csrf'] ?>
+                            <button class="kn-btn kn-btn-primary kn-btn-sm">Facturer les <?= $nToInvoice ?></button>
+                        </form>
+                    <?php endif; ?>
+                </div>
+                <div class="kn-fi-table" role="table" aria-label="Prestations à facturer">
+                    <div class="kn-fi-todo kn-jl-th" role="row">
+                        <span role="columnheader">Client</span>
+                        <span role="columnheader">Prestation</span>
+                        <span role="columnheader">Terminée le</span>
+                        <span role="columnheader" class="kn-jl-num">Montant</span>
+                        <span role="columnheader"><span class="kn-visually-hidden">Action</span></span>
+                    </div>
+                    <?php foreach ($toInvoice as $b): ?>
+                        <?php $services = (string) ($b['services'] ?? ''); ?>
+                        <div class="kn-fi-todo" role="row">
+                            <span role="cell"><b><?= $e((string) $b['customer']) ?></b></span>
+                            <span role="cell">
+                                <?php if ($b['job_id'] !== null): ?>
+                                    <a href="/admin/job/<?= (int) $b['job_id'] ?>"><?= $e($services !== '' ? $services : (string) $b['reference']) ?></a>
+                                <?php else: ?>
+                                    <?= $e($services !== '' ? $services : (string) $b['reference']) ?>
+                                <?php endif; ?>
+                            </span>
+                            <span role="cell" class="kn-fi-date"><?= $b['done_at'] !== null ? $e(DateFmt::long($b['done_at'], false)) : '—' ?></span>
+                            <span role="cell" class="kn-jl-num"><?= $e($eur((int) $b['total_cents'])) ?></span>
+                            <span role="cell" class="kn-fi-act">
+                                <form method="post" action="/admin/factures/commande/<?= (int) $b['id'] ?>">
+                                    <?= $data['csrf'] ?>
+                                    <button class="kn-btn kn-btn-ghost kn-btn-sm">Facturer</button>
+                                </form>
+                            </span>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+                <?php if ($nToInvoice > count($toInvoice)): ?>
+                    <p class="kn-fi-note">Les <?= count($toInvoice) ?> plus anciennes sont affichées. « Facturer les <?= $nToInvoice ?> » les traite toutes.</p>
+                <?php endif; ?>
+                <p class="kn-fi-note">Sans action de votre part, la facture est créée automatiquement <?= $delay === 0 ? 'dès la fin de la prestation' : $e($delay . ' heure' . ($delay > 1 ? 's' : '') . ' après la fin de la prestation') ?>. Le délai se règle dans <a href="/admin/reglages/prix">Réglages → Prix et facturation</a>.</p>
+            </section>
+        <?php endif; ?>
+
+        <section class="kn-fi-card" aria-labelledby="h-sent">
+            <div class="kn-fi-card-head">
+                <h2 id="h-sent">Factures émises</h2>
+            </div>
+
+            <form method="get" action="/admin/factures" class="kn-jl-tools" role="search">
+                <?php if ($data['filter'] !== 'toutes'): ?><input type="hidden" name="filtre" value="<?= $e($data['filter']) ?>"><?php endif; ?>
+                <label class="kn-jl-search">
+                    <span class="kn-visually-hidden">Rechercher une facture</span>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                    <input type="search" name="q" value="<?= $e($data['q']) ?>" placeholder="Numéro, nom du client, e-mail…" autocomplete="off">
+                </label>
+                <button type="submit" class="kn-btn kn-btn-ghost">Rechercher</button>
+                <?php if ($data['q'] !== ''): ?>
+                    <a class="kn-jl-clear" href="<?= $e($url(['q' => null])) ?>">Effacer</a>
+                <?php endif; ?>
+            </form>
+
+            <nav aria-label="Filtrer les factures">
+                <ul class="kn-jl-tabs">
+                    <?php foreach (FinanceService::FILTERS as $key => $label): ?>
+                        <li><a href="<?= $e($url(['filtre' => $key])) ?>"<?= $key === $data['filter'] ? ' aria-current="page"' : '' ?><?= $key === 'en-attente' && ($counts[$key] ?? 0) > 0 ? ' class="is-hot"' : '' ?>>
+                            <?= $e($label) ?> <span class="kn-jl-n"><?= (int) ($counts[$key] ?? 0) ?></span>
+                        </a></li>
+                    <?php endforeach; ?>
+                </ul>
+            </nav>
+
+            <?php if ($data['q'] !== ''): ?>
+                <p class="kn-jl-found"><?= $total ?> facture<?= $total > 1 ? 's' : '' ?> pour « <?= $e($data['q']) ?> »</p>
+            <?php endif; ?>
+
+            <?php if ($data['invoices'] === []): ?>
+                <div class="kn-jl-empty">
+                    <p><?= $e($data['q'] !== ''
+                        ? 'Aucune facture ne correspond à « ' . $data['q'] . ' ».'
+                        : match ($data['filter']) {
+                            'en-attente' => 'Aucun paiement en attente.',
+                            'payees' => 'Aucune facture payée pour l\'instant.',
+                            'non-pointees' => 'Toutes les factures ont un paiement enregistré.',
+                            default => 'Aucune facture pour l\'instant.',
+                        }) ?></p>
+                </div>
+            <?php else: ?>
+                <div class="kn-fi-table" role="table" aria-label="Factures émises">
+                    <div class="kn-fi-row kn-jl-th" role="row">
+                        <span role="columnheader">Numéro</span>
+                        <span role="columnheader">Client</span>
+                        <span role="columnheader">Date</span>
+                        <span role="columnheader" class="kn-jl-num">Montant</span>
+                        <span role="columnheader">Paiement</span>
+                        <span role="columnheader"><span class="kn-visually-hidden">Actions</span></span>
+                    </div>
+                    <?php foreach ($data['invoices'] as $i): ?>
+                        <?php
+                        $state = (string) $i['pay_state'];
+                        $days = $i['issued_at'] !== null ? (int) floor(($now->getTimestamp() - (new \DateTimeImmutable($i['issued_at'] . ' UTC'))->getTimestamp()) / 86400) : 0;
+                        $paidLabel = FinanceService::METHODS[(string) $i['paid_method']] ?? null;
+                        $pendingLabel = FinanceService::METHODS[(string) $i['pending_method']] ?? null;
+                        $default = $i['pending_method'] === 'qr' || $i['pending_method'] === 'cash' ? (string) $i['pending_method'] : 'transfer';
+                        ?>
+                        <div class="kn-fi-row" role="row">
+                            <span role="cell" class="kn-fi-num">
+                                <a href="/admin/factures/<?= (int) $i['id'] ?>" target="_blank" rel="noopener"><?= $e((string) $i['number']) ?></a>
+                                <?php if ($i['invoice_type'] === 'simplified'): ?><small>simplifiée</small><?php endif; ?>
+                            </span>
+                            <span role="cell" class="kn-fi-who"><a href="/admin/client/<?= (int) $i['customer_id'] ?>"><?= $e((string) $i['customer']) ?></a></span>
+                            <span role="cell" class="kn-fi-date"><?= $i['issued_at'] !== null ? $e(DateFmt::eu($i['issued_at'])) : '—' ?></span>
+                            <span role="cell" class="kn-jl-num"><?= $e($eur((int) $i['total_cents'])) ?></span>
+                            <span role="cell" class="kn-fi-pay-cell">
+                                <?php if ($state === 'paid'): ?>
+                                    <span class="kn-fi-pay is-paid">Payée<?= $paidLabel !== null ? ' · ' . $e($paidLabel) : '' ?></span>
+                                <?php elseif ($state === 'pending'): ?>
+                                    <span class="kn-fi-pay is-wait">En attente · <?= $days <= 0 ? 'aujourd\'hui' : $days . ' jour' . ($days > 1 ? 's' : '') ?></span>
+                                    <?php if ($pendingLabel !== null): ?><small><?= $e($pendingLabel) ?></small><?php endif; ?>
+                                <?php else: ?>
+                                    <span class="kn-fi-pay is-none">Non enregistré</span>
+                                <?php endif; ?>
+                            </span>
+                            <span role="cell" class="kn-fi-act">
+                                <?php if ($state !== 'paid'): ?>
+                                    <details class="kn-fi-mark">
+                                        <summary class="kn-btn kn-btn-ghost kn-btn-sm">Marquer payée</summary>
+                                        <form method="post" action="/admin/factures/<?= (int) $i['id'] ?>/payee" class="kn-fi-mark-pop">
+                                            <?= $data['csrf'] ?>
+                                            <input type="hidden" name="back" value="<?= $e($back) ?>">
+                                            <fieldset>
+                                                <legend><?= $e($eur((int) $i['total_cents'])) ?> reçus par</legend>
+                                                <?php foreach (FinanceService::MARK_METHODS as $m => $label): ?>
+                                                    <label><input type="radio" name="method" value="<?= $e($m) ?>"<?= $m === $default ? ' checked' : '' ?>> <?= $e($label) ?></label>
+                                                <?php endforeach; ?>
+                                            </fieldset>
+                                            <button class="kn-btn kn-btn-primary kn-btn-sm">Confirmer le paiement</button>
+                                        </form>
+                                    </details>
+                                <?php endif; ?>
+                                <details class="kn-svc-menu">
+                                    <summary aria-label="Plus d'actions pour la facture <?= $e((string) $i['number']) ?>">⋯</summary>
+                                    <div class="kn-svc-menu-pop">
+                                        <a href="/admin/factures/<?= (int) $i['id'] ?>" target="_blank" rel="noopener">Voir et imprimer</a>
+                                        <?php if ($i['peppol_status'] !== 'not_applicable'): ?>
+                                            <a href="/admin/factures/<?= (int) $i['id'] ?>/ubl">Fichier Peppol (UBL)</a>
+                                        <?php endif; ?>
+                                        <a href="/admin/client/<?= (int) $i['customer_id'] ?>">Fiche client</a>
+                                    </div>
+                                </details>
+                            </span>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+
+            <?php if ($data['pages'] > 1): ?>
+                <nav class="kn-jl-pages" aria-label="Pages" style="margin-top: var(--kn-space-4);">
+                    <?php if ($data['page'] > 1): ?>
+                        <a class="kn-btn kn-btn-ghost kn-btn-sm" href="<?= $e($url(['page' => $data['page'] - 1])) ?>" rel="prev">‹ Plus récentes</a>
+                    <?php endif; ?>
+                    <span>Page <?= (int) $data['page'] ?> sur <?= (int) $data['pages'] ?></span>
+                    <?php if ($data['page'] < $data['pages']): ?>
+                        <a class="kn-btn kn-btn-ghost kn-btn-sm" href="<?= $e($url(['page' => $data['page'] + 1])) ?>" rel="next">Plus anciennes ›</a>
+                    <?php endif; ?>
+                </nav>
+            <?php endif; ?>
         </section>
     </main>
+    <script>
+        // Un seul petit menu ouvert à la fois ; un clic ailleurs le referme.
+        document.addEventListener("click", function (ev) {
+            document.querySelectorAll(".kn-fi details[open]").forEach(function (d) {
+                if (!d.contains(ev.target)) { d.removeAttribute("open"); }
+            });
+        });
+    </script>
 </body>
 </html>

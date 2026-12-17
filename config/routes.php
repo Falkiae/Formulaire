@@ -72,6 +72,7 @@ use Keepnew\Admin\FormBuilderController;
 use Keepnew\Admin\TunnelTextsController;
 use Keepnew\Form\FormRepository;
 use Keepnew\Form\FormValidator;
+use Keepnew\Admin\FinanceService;
 use Keepnew\Admin\InvoiceController;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Invoice\JournalExporter;
@@ -286,6 +287,7 @@ return static function (Router $router, Container $container): void {
 
     // --- Facturation & Peppol ----------------------------------------------
     $container->singleton(InvoiceService::class, static fn (Container $c): InvoiceService => new InvoiceService($c->get(Database::class)));
+    $container->singleton(FinanceService::class, static fn (Container $c): FinanceService => new FinanceService($c->get(Database::class)));
     $container->singleton(UblGenerator::class, static fn (): UblGenerator => new UblGenerator());
     $container->singleton(JournalExporter::class, static fn (Container $c): JournalExporter => new JournalExporter($c->get(Database::class)));
     $container->singleton(TimeEntryService::class, static fn (Container $c): TimeEntryService => new TimeEntryService($c->get(Database::class)));
@@ -298,6 +300,7 @@ return static function (Router $router, Container $container): void {
         $c->get(InvoiceService::class),
         $c->get(UblGenerator::class),
         $c->get(JournalExporter::class),
+        $c->get(FinanceService::class),
     ));
     $container->singleton(TechController::class, static fn (Container $c): TechController => new TechController(
         $c->get(View::class),
@@ -328,7 +331,7 @@ return static function (Router $router, Container $container): void {
         return new MetaCapiClient((string) $cfg->get('tracking.meta_pixel_id', ''), (string) $cfg->get('tracking.meta_token', ''));
     });
     $container->singleton(TrackingService::class, static fn (Container $c): TrackingService => new TrackingService($c->get(Database::class), $c->get(MetaCapiClient::class)));
-    $container->singleton(ReportController::class, static fn (Container $c): ReportController => new ReportController($c->get(View::class), $c->get(Session::class), $c->get(Database::class)));
+    $container->singleton(ReportController::class, static fn (Container $c): ReportController => new ReportController($c->get(View::class), $c->get(Session::class), $c->get(FinanceService::class)));
     $container->singleton(FormBuilderController::class, static fn (Container $c): FormBuilderController => new FormBuilderController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -778,7 +781,10 @@ return static function (Router $router, Container $container): void {
             $r->get('/factures', [InvoiceController::class, 'index']);
             $r->get('/factures/journal', [InvoiceController::class, 'journal']);
             $r->post('/factures/commande/{bookingId}', [InvoiceController::class, 'generate'], [CsrfMiddleware::class]);
+            $r->post('/factures/tout', [InvoiceController::class, 'generateAll'], [CsrfMiddleware::class]);
+            $r->post('/factures/{id}/payee', [InvoiceController::class, 'markPaid'], [CsrfMiddleware::class]);
             $r->get('/factures/{id}/ubl', [InvoiceController::class, 'ubl']);
+            $r->get('/factures/{id}', [InvoiceController::class, 'show']);
         });
 
         // ===== Lecture partagée (admin + dispatcher + comptable) =====
