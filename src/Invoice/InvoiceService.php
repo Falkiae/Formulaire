@@ -8,6 +8,7 @@ use Keepnew\Core\Database;
 use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Customer\BillingProfile;
 use Keepnew\Support\Clock;
+use Keepnew\Support\Money;
 
 /**
  * Facturation conforme TVA belge :
@@ -24,6 +25,10 @@ use Keepnew\Support\Clock;
  *  - correction par note de crédit (série NC, « NC2026-00001 ») : elle
  *    annule la facture, qui peut alors être réémise corrigée.
  *
+ * Une facture naît en BROUILLON (sans numéro, modifiable : intitulés,
+ * quantités, prix, TVA, « Facturé à », mention), puis est ÉMISE : elle
+ * reçoit alors son numéro et ne se modifie plus.
+ *
  * Idempotent : une commande déjà facturée renvoie sa facture existante.
  */
 final class InvoiceService
@@ -33,14 +38,29 @@ final class InvoiceService
     }
 
     /**
-     * Génère (ou récupère) la facture d'une commande.
+     * Crée et émet tout de suite la facture d'une commande (brouillon puis
+     * émission). Facture déjà émise : elle est renvoyée telle quelle.
      *
      * La facture renvoyée porte `just_created` = true quand elle vient d'être
-     * créée : l'appelant sait alors qu'il faut l'envoyer au client.
+     * émise : l'appelant sait alors qu'il faut l'envoyer.
      *
      * @return array<string, mixed>
      */
     public function createFromBooking(int $bookingId): array
+    {
+        $draft = $this->draftFromBooking($bookingId);
+
+        return $draft['status'] === 'draft' ? $this->issue((int) $draft['id']) : $draft;
+    }
+
+    /**
+     * Brouillon de facture d'une commande : sans numéro, modifiable, rien
+     * n'est envoyé. Une commande qui a déjà sa facture (brouillon ou émise)
+     * la renvoie ; `just_created` = true pour un brouillon tout neuf.
+     *
+     * @return array<string, mixed>
+     */
+    public function draftFromBooking(int $bookingId): array
     {
         // Une facture annulée par une note de crédit ne compte plus : la
         // commande peut recevoir sa facture corrigée.
@@ -51,82 +71,350 @@ final class InvoiceService
         if ($existing !== null) {
             return $existing;
         }
-
         $booking = $this->db->selectOne('SELECT * FROM bookings WHERE id = :id', ['id' => $bookingId]);
         if ($booking === null) {
             throw new NotFoundException('Commande introuvable.');
         }
 
-        $threshold = (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'finance.simplified_invoice_max_cents'") ?? 25000);
-
-        return $this->db->transaction(function (Database $db) use ($booking, $bookingId, $threshold): array {
-            $year = (int) Clock::toDisplay(Clock::nowUtc())->format('Y');
-
-            $total = (int) $booking['total_cents'];
-            $vat = (int) $booking['vat_cents'];
-            $subtotal = $total - $vat; // net HTVA (base taxable après remises + déplacement)
-
-            $bill = (new BillingProfile($db))->snapshot($bookingId);
-            $isB2b = $bill['is_company'];
-            // Facture complète demandée par le client (case « Facturer à ») :
-            // série F quel que soit le montant.
-            $wantsFull = (int) ($booking['bill_full'] ?? 0) === 1;
-            $simplified = !$isB2b && !$wantsFull && $bill['bill_vat'] === null && $total < $threshold;
-            $series = $simplified ? 'T' : 'F';
-            unset($bill['is_company']);
-
-            $number = $this->nextNumber($db, $series, $year);
-
-            $invoiceId = $db->insert('invoices', $bill + [
+        return $this->db->transaction(function (Database $db) use ($booking, $bookingId): array {
+            $invoiceId = $db->insert('invoices', [
                 'booking_id' => $bookingId,
                 'customer_id' => (int) $booking['customer_id'],
-                'number' => $number,
-                'series' => $series,
-                'invoice_type' => $simplified ? 'simplified' : 'full',
-                'status' => 'issued',
-                'issued_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
-                'subtotal_cents' => $subtotal,
-                'vat_cents' => $vat,
-                'total_cents' => $total,
+                'number' => null,
+                'series' => '',
+                'invoice_type' => 'full',
+                'status' => 'draft',
                 'vat_rate_bp' => (int) $booking['vat_rate_bp'],
-                // Peppol uniquement pour le B2B (obligatoire BE depuis 2026).
-                'peppol_status' => $isB2b ? 'pending' : 'not_applicable',
+                'subtotal_cents' => 0,
+                'vat_cents' => 0,
+                'total_cents' => 0,
             ]);
-
-            // Lignes de facture depuis les lignes de commande.
-            $items = $db->select('SELECT * FROM booking_items WHERE booking_id = :b', ['b' => $bookingId]);
-            $order = 0;
-            foreach ($items as $item) {
-                $db->insert('invoice_lines', [
-                    'invoice_id' => $invoiceId,
-                    'description' => $item['label_snapshot'] ?? 'Prestation',
-                    'quantity' => (int) $item['quantity'],
-                    'unit_price_cents' => (int) $item['unit_price_cents'],
-                    'vat_rate_bp' => (int) $booking['vat_rate_bp'],
-                    'line_total_cents' => (int) $item['line_total_cents'],
-                    'sort_order' => $order++,
-                ]);
-            }
-
-            // Facture corrigée d'une commande déjà payée : elle naît payée, et
-            // le paiement pointe vers elle.
-            $paidId = $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
-            if ($paidId !== null) {
-                $db->run("UPDATE invoices SET status = 'paid' WHERE id = :id", ['id' => $invoiceId]);
-            }
-            // Accountable (Réglages → Comptabilité) : la facture complète y
-            // part en PDF. Pas encore payée (« sur facture ») : c'est
-            // Accountable qui l'envoie au client, Keepnew ne lui envoie rien.
-            if (!$simplified && self::accountableEnabled($db)) {
-                $db->run(
-                    'UPDATE invoices SET to_accountable = 1, client_via_accountable = :v WHERE id = :id',
-                    ['v' => $paidId === null ? 1 : 0, 'id' => $invoiceId],
-                );
-            }
-            $db->run('UPDATE payments SET invoice_id = :i WHERE booking_id = :b', ['i' => $invoiceId, 'b' => $bookingId]);
+            $this->fillFromBooking($db, $invoiceId, $booking);
 
             return ($db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]) ?? []) + ['just_created' => true];
         });
+    }
+
+    /**
+     * Reprend dans le brouillon les lignes, les montants et « Facturer à » de
+     * la commande (efface les retouches faites à la main).
+     */
+    public function refreshDraft(int $invoiceId): bool
+    {
+        return (bool) $this->db->transaction(function (Database $db) use ($invoiceId): bool {
+            $invoice = $db->selectOne("SELECT id, booking_id FROM invoices WHERE id = :id AND status = 'draft' FOR UPDATE", ['id' => $invoiceId]);
+            if ($invoice === null || $invoice['booking_id'] === null) {
+                return false;
+            }
+            $booking = $db->selectOne('SELECT * FROM bookings WHERE id = :id', ['id' => (int) $invoice['booking_id']]);
+            if ($booking === null) {
+                return false;
+            }
+            $db->run('UPDATE invoices SET vat_rate_bp = :r, note = NULL, edited_at = NULL WHERE id = :id', ['r' => (int) $booking['vat_rate_bp'], 'id' => $invoiceId]);
+            $this->fillFromBooking($db, $invoiceId, $booking);
+
+            return true;
+        });
+    }
+
+    /**
+     * La commande a changé (prestations, prix, « Facturer à ») : son brouillon
+     * suit, tant qu'il n'a pas été retouché à la main.
+     */
+    public function syncDraft(int $bookingId): void
+    {
+        $id = $this->db->scalar(
+            "SELECT id FROM invoices WHERE booking_id = :b AND status = 'draft' AND edited_at IS NULL ORDER BY id DESC LIMIT 1",
+            ['b' => $bookingId],
+        );
+        if ($id !== null) {
+            $this->refreshDraft((int) $id);
+        }
+    }
+
+    /**
+     * Enregistre les retouches d'un brouillon. Renvoie un message d'erreur, ou
+     * null si tout est enregistré.
+     *
+     * $in : bill_kind (particulier|entreprise), bill_name, bill_contact,
+     * bill_vat, bill_address, bill_email, bill_full, note, vat_rate_bp, et
+     * lines = liste de [description, quantity, unit_ttc] (texte saisi ; prix
+     * unitaire TVA comprise, en euros, négatif pour une remise).
+     *
+     * @param array<string, mixed> $in
+     */
+    public function updateDraft(int $invoiceId, array $in): ?string
+    {
+        $str = static fn (string $k, int $max): string => mb_substr(trim((string) preg_replace('/[ \t]+/u', ' ', (string) ($in[$k] ?? ''))), 0, $max);
+        $company = ($in['bill_kind'] ?? '') === 'entreprise';
+        $name = $str('bill_name', 190);
+        if ($name === '') {
+            return 'Indiquez le nom ' . ($company ? 'de l\'entreprise.' : 'du client.');
+        }
+        $vat = null;
+        // Particulier : le n° de TVA et le contact (champs masqués) ne comptent pas.
+        $rawVat = $company ? $str('bill_vat', 30) : '';
+        if ($rawVat !== '') {
+            $vat = BillingProfile::normalizeVat($rawVat);
+            if ($vat === null) {
+                return 'Numéro de TVA invalide : « ' . $rawVat . ' » (format belge BE0123.456.789).';
+            }
+            $company = true;
+        }
+        $email = $str('bill_email', 190);
+        if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            return 'Adresse e-mail de facturation invalide.';
+        }
+        $address = implode("\n", array_values(array_filter(
+            array_map(static fn (string $l): string => trim($l), preg_split('/\R/u', (string) ($in['bill_address'] ?? '')) ?: []),
+            static fn (string $l): bool => $l !== '',
+        )));
+        if (mb_strlen($address) > 500) {
+            return 'Adresse de facturation trop longue.';
+        }
+        $rate = (int) ($in['vat_rate_bp'] ?? 2100);
+        if (!array_key_exists($rate, self::VAT_RATES)) {
+            return 'Taux de TVA inconnu.';
+        }
+
+        $lines = [];
+        foreach (is_array($in['lines'] ?? null) ? $in['lines'] : [] as $n => $row) {
+            $desc = mb_substr(trim((string) preg_replace('/\s+/u', ' ', (string) ($row['description'] ?? ''))), 0, 255);
+            $qtyRaw = str_replace([' ', ','], ['', '.'], trim((string) ($row['quantity'] ?? '')));
+            $priceRaw = str_replace([' ', '€', ','], ['', '', '.'], trim((string) ($row['unit_ttc'] ?? '')));
+            if ($desc === '' && $priceRaw === '' && ($qtyRaw === '' || $qtyRaw === '1')) {
+                continue; // ligne vide
+            }
+            $label = 'Ligne ' . (count($lines) + 1);
+            if ($desc === '') {
+                return $label . ' : indiquez l\'intitulé.';
+            }
+            if ($qtyRaw === '') {
+                $qtyRaw = '1';
+            }
+            if (!is_numeric($qtyRaw) || (float) $qtyRaw <= 0 || (float) $qtyRaw > 99999) {
+                return $label . ' (« ' . $desc . ' ») : quantité invalide.';
+            }
+            if ($priceRaw === '' || !is_numeric($priceRaw) || abs((float) $priceRaw) > 100000) {
+                return $label . ' (« ' . $desc . ' ») : prix invalide.';
+            }
+            $qty = round((float) $qtyRaw, 2);
+            $unitHt = Money::removeVat((int) round((float) $priceRaw * 100), $rate);
+            $lines[] = [
+                'description' => $desc,
+                'quantity' => $qty,
+                'unit_price_cents' => $unitHt,
+                'line_total_cents' => (int) round($qty * $unitHt),
+            ];
+        }
+        if ($lines === []) {
+            return 'La facture doit compter au moins une ligne.';
+        }
+        if (array_sum(array_column($lines, 'line_total_cents')) < 0) {
+            return 'Le total de la facture ne peut pas être négatif.';
+        }
+
+        return $this->db->transaction(function (Database $db) use ($invoiceId, $company, $name, $vat, $email, $address, $rate, $lines, $in, $str): ?string {
+            $invoice = $db->selectOne('SELECT id, status FROM invoices WHERE id = :id FOR UPDATE', ['id' => $invoiceId]);
+            if ($invoice === null) {
+                return 'Facture introuvable.';
+            }
+            if ($invoice['status'] !== 'draft') {
+                return 'Cette facture est déjà émise : elle ne se modifie plus (corrigez-la par une note de crédit).';
+            }
+            $contact = $company ? $str('bill_contact', 190) : '';
+            $note = $str('note', 255);
+            $db->run(
+                'UPDATE invoices SET bill_name = :n, bill_contact = :c, bill_vat = :v, bill_address = :a, bill_email = :e,
+                        bill_company = :co, bill_full = :f, note = :note, vat_rate_bp = :r, edited_at = :at WHERE id = :id',
+                [
+                    'n' => $name, 'c' => $contact !== '' && $contact !== $name ? $contact : null, 'v' => $vat,
+                    'a' => $address !== '' ? $address : null, 'e' => $email !== '' ? $email : null,
+                    'co' => $company ? 1 : 0, 'f' => !$company && !empty($in['bill_full']) ? 1 : 0,
+                    'note' => $note !== '' ? $note : null, 'r' => $rate,
+                    'at' => Clock::nowUtc()->format('Y-m-d H:i:s'), 'id' => $invoiceId,
+                ],
+            );
+            $this->replaceLines($db, $invoiceId, $lines, $rate);
+
+            return null;
+        });
+    }
+
+    /**
+     * Émet un brouillon : il reçoit son numéro (ticket ou facture complète
+     * selon « Facturer à » et le montant), sa date, et ne se modifie plus.
+     * Déjà émise : renvoyée telle quelle (sans `just_created`).
+     *
+     * @return array<string, mixed>
+     * @throws \DomainException brouillon sans ligne
+     */
+    public function issue(int $invoiceId): array
+    {
+        return $this->db->transaction(function (Database $db) use ($invoiceId): array {
+            $invoice = $db->selectOne('SELECT * FROM invoices WHERE id = :id FOR UPDATE', ['id' => $invoiceId]);
+            if ($invoice === null) {
+                throw new NotFoundException('Facture introuvable.');
+            }
+            if ($invoice['status'] !== 'draft') {
+                return $invoice;
+            }
+            if ((int) $db->scalar('SELECT COUNT(*) FROM invoice_lines WHERE invoice_id = :id', ['id' => $invoiceId]) === 0) {
+                throw new \DomainException('La facture doit compter au moins une ligne.');
+            }
+            $kind = self::kindOf($invoice, self::threshold($db));
+            $year = (int) Clock::toDisplay(Clock::nowUtc())->format('Y');
+            $number = $this->nextNumber($db, $kind['series'], $year);
+            $bookingId = $invoice['booking_id'] !== null ? (int) $invoice['booking_id'] : null;
+            $paidId = $bookingId !== null
+                ? $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => $bookingId])
+                : null;
+            $isCompany = (int) $invoice['bill_company'] === 1;
+            // Accountable (Réglages → Comptabilité) : la facture complète y
+            // part en PDF. Pas encore payée (« sur facture ») : c'est
+            // Accountable qui l'envoie au client, Keepnew ne lui envoie rien.
+            $toAccountable = $kind['series'] === 'F' && self::accountableEnabled($db);
+
+            $db->run(
+                'UPDATE invoices SET number = :n, series = :s, invoice_type = :t, status = :st, issued_at = :at,
+                        peppol_status = :pp, to_accountable = :ta, client_via_accountable = :cv WHERE id = :id',
+                [
+                    'n' => $number, 's' => $kind['series'], 't' => $kind['type'],
+                    // Facture d'une commande déjà payée : elle naît payée.
+                    'st' => $paidId !== null ? 'paid' : 'issued',
+                    'at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
+                    // Peppol uniquement pour le B2B (obligatoire BE depuis 2026).
+                    'pp' => $isCompany ? 'pending' : 'not_applicable',
+                    'ta' => $toAccountable ? 1 : 0,
+                    'cv' => $toAccountable && $paidId === null ? 1 : 0,
+                    'id' => $invoiceId,
+                ],
+            );
+            if ($bookingId !== null) {
+                $db->run('UPDATE payments SET invoice_id = :i WHERE booking_id = :b', ['i' => $invoiceId, 'b' => $bookingId]);
+            }
+
+            return ($db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]) ?? []) + ['just_created' => true];
+        });
+    }
+
+    /** Supprime un brouillon (une facture émise, jamais). */
+    public function deleteDraft(int $invoiceId): bool
+    {
+        return $this->db->run("DELETE FROM invoices WHERE id = :id AND status = 'draft'", ['id' => $invoiceId])->rowCount() === 1;
+    }
+
+    /**
+     * Ticket ou facture complète, d'après « Facturer à » et le montant :
+     * ticket pour un particulier sans n° de TVA, sous le seuil, qui n'a pas
+     * demandé de facture complète.
+     *
+     * @param array<string, mixed> $invoice
+     * @return array{series: string, type: string}
+     */
+    public static function kindOf(array $invoice, int $threshold): array
+    {
+        $simplified = (int) ($invoice['bill_company'] ?? 0) === 0
+            && (int) ($invoice['bill_full'] ?? 0) === 0
+            && trim((string) ($invoice['bill_vat'] ?? '')) === ''
+            && (int) $invoice['total_cents'] < $threshold;
+
+        return $simplified ? ['series' => 'T', 'type' => 'simplified'] : ['series' => 'F', 'type' => 'full'];
+    }
+
+    /** Seuil TVAC de la facture simplifiée (250 € par défaut). */
+    public static function threshold(Database $db): int
+    {
+        return (int) ($db->scalar("SELECT `value` FROM settings WHERE `key` = 'finance.simplified_invoice_max_cents'") ?? 25000);
+    }
+
+    /**
+     * Lignes, montants et « Facturer à » repris de la commande.
+     *
+     * @param array<string, mixed> $booking
+     */
+    private function fillFromBooking(Database $db, int $invoiceId, array $booking): void
+    {
+        $bookingId = (int) $booking['id'];
+        $bill = (new BillingProfile($db))->snapshot($bookingId);
+        $db->run(
+            'UPDATE invoices SET customer_id = :cu, bill_name = :n, bill_contact = :c, bill_vat = :v, bill_address = :a, bill_email = :e,
+                    bill_company = :co, bill_full = :f WHERE id = :id',
+            [
+                'cu' => (int) $booking['customer_id'],
+                'n' => $bill['bill_name'], 'c' => $bill['bill_contact'] !== '' ? $bill['bill_contact'] : null, 'v' => $bill['bill_vat'],
+                'a' => $bill['bill_address'] !== '' ? $bill['bill_address'] : null, 'e' => $bill['bill_email'],
+                'co' => $bill['is_company'] ? 1 : 0,
+                'f' => !$bill['is_company'] && (int) ($booking['bill_full'] ?? 0) === 1 ? 1 : 0,
+                'id' => $invoiceId,
+            ],
+        );
+
+        // Une ligne par prestation, une par extra, puis remise et déplacement :
+        // le total des lignes est le HTVA de la commande.
+        $lines = [];
+        $items = $db->select('SELECT * FROM booking_items WHERE booking_id = :b ORDER BY id', ['b' => $bookingId]);
+        foreach ($items as $item) {
+            $qty = max(1, (int) $item['quantity']);
+            $unit = (int) $item['unit_price_cents'];
+            $lines[] = ['description' => (string) ($item['label_snapshot'] ?? 'Prestation'), 'quantity' => $qty, 'unit_price_cents' => $unit, 'line_total_cents' => $unit * $qty];
+            $extras = $db->select('SELECT label_snapshot, unit_price_cents FROM booking_item_extras WHERE booking_item_id = :i ORDER BY id', ['i' => (int) $item['id']]);
+            foreach ($extras as $x) {
+                $lines[] = ['description' => (string) $x['label_snapshot'], 'quantity' => $qty, 'unit_price_cents' => (int) $x['unit_price_cents'], 'line_total_cents' => (int) $x['unit_price_cents'] * $qty];
+            }
+            // Ancienne commande dont le total de ligne ne suit pas prix × quantité.
+            $gap = (int) $item['line_total_cents'] - array_sum(array_column(array_slice($lines, -1 - count($extras)), 'line_total_cents'));
+            if ($gap !== 0) {
+                $lines[] = ['description' => 'Ajustement', 'quantity' => 1, 'unit_price_cents' => $gap, 'line_total_cents' => $gap];
+            }
+        }
+        $discount = (int) ($booking['discount_cents'] ?? 0);
+        if ($discount > 0) {
+            $lines[] = ['description' => 'Remise', 'quantity' => 1, 'unit_price_cents' => -$discount, 'line_total_cents' => -$discount];
+        }
+        $travel = (int) ($booking['travel_surcharge_cents'] ?? 0);
+        if ($travel > 0) {
+            $lines[] = ['description' => 'Frais de déplacement', 'quantity' => 1, 'unit_price_cents' => $travel, 'line_total_cents' => $travel];
+        }
+        $net = (int) $booking['total_cents'] - (int) $booking['vat_cents'];
+        $gap = $net - array_sum(array_column($lines, 'line_total_cents'));
+        if ($gap !== 0) {
+            $lines[] = ['description' => $gap < 0 ? 'Remise' : 'Ajustement', 'quantity' => 1, 'unit_price_cents' => $gap, 'line_total_cents' => $gap];
+        }
+        if ($lines === []) {
+            $lines[] = ['description' => 'Prestation', 'quantity' => 1, 'unit_price_cents' => 0, 'line_total_cents' => 0];
+        }
+        $this->replaceLines($db, $invoiceId, $lines, (int) $booking['vat_rate_bp']);
+        // Les montants de la commande font foi (TVA arrondie comme elle) : le
+        // paiement attendu et la facture tombent juste.
+        $db->run(
+            'UPDATE invoices SET subtotal_cents = :s, vat_cents = :v, total_cents = :t WHERE id = :id',
+            ['s' => $net, 'v' => (int) $booking['vat_cents'], 't' => (int) $booking['total_cents'], 'id' => $invoiceId],
+        );
+    }
+
+    /**
+     * @param list<array{description: string, quantity: int|float, unit_price_cents: int, line_total_cents: int}> $lines
+     */
+    private function replaceLines(Database $db, int $invoiceId, array $lines, int $rate): void
+    {
+        $db->run('DELETE FROM invoice_lines WHERE invoice_id = :id', ['id' => $invoiceId]);
+        foreach (array_values($lines) as $i => $l) {
+            $db->insert('invoice_lines', $l + ['invoice_id' => $invoiceId, 'vat_rate_bp' => $rate, 'sort_order' => $i]);
+        }
+        $this->recomputeTotals($db, $invoiceId);
+    }
+
+    /** HTVA = somme des lignes ; TVA calculée sur le HTVA, comme la commande. */
+    private function recomputeTotals(Database $db, int $invoiceId): void
+    {
+        $rate = (int) $db->scalar('SELECT vat_rate_bp FROM invoices WHERE id = :id', ['id' => $invoiceId]);
+        $net = (int) $db->scalar('SELECT COALESCE(SUM(line_total_cents), 0) FROM invoice_lines WHERE invoice_id = :id', ['id' => $invoiceId]);
+        $vat = Money::vat($net, $rate);
+        $db->run(
+            'UPDATE invoices SET subtotal_cents = :s, vat_cents = :v, total_cents = :t WHERE id = :id',
+            ['s' => $net, 'v' => $vat, 't' => $net + $vat, 'id' => $invoiceId],
+        );
     }
 
     /**
@@ -149,6 +437,9 @@ final class InvoiceService
             if ($invoice['invoice_type'] === 'credit_note') {
                 throw new \DomainException('Une note de crédit ne s\'annule pas.');
             }
+            if ($invoice['status'] === 'draft') {
+                throw new \DomainException('Un brouillon ne s\'annule pas : modifiez-le ou supprimez-le.');
+            }
             if (in_array($invoice['status'], ['credited', 'cancelled'], true)) {
                 throw new \DomainException('La facture ' . $invoice['number'] . ' est déjà annulée.');
             }
@@ -168,6 +459,7 @@ final class InvoiceService
                 'bill_vat' => $invoice['bill_vat'],
                 'bill_address' => $invoice['bill_address'],
                 'bill_email' => $invoice['bill_email'],
+                'bill_company' => (int) ($invoice['bill_company'] ?? 0),
                 'status' => 'issued',
                 'issued_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
                 'subtotal_cents' => (int) $invoice['subtotal_cents'],
@@ -198,6 +490,12 @@ final class InvoiceService
      * annulée, ni créditée, ni elle-même une note de crédit.
      */
     public const ACTIVE = "status NOT IN ('cancelled', 'credited') AND invoice_type <> 'credit_note'";
+
+    /** Comme ACTIVE, sans les brouillons : la facture est émise (numérotée). */
+    public const ISSUED = "status NOT IN ('draft', 'cancelled', 'credited') AND invoice_type <> 'credit_note'";
+
+    /** Taux de TVA proposés sur un brouillon. */
+    public const VAT_RATES = [2100 => '21 %', 1200 => '12 %', 600 => '6 %', 0 => '0 %'];
 
     /** Séries de numérotation : T = tickets simplifiés, F = factures complètes, NC = notes de crédit. */
     public const SERIES = ['T' => 'Tickets simplifiés', 'F' => 'Factures complètes', 'NC' => 'Notes de crédit'];

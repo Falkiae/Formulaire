@@ -178,6 +178,11 @@ final class Database
      */
     public function transaction(callable $callback): mixed
     {
+        // Déjà dans une transaction : on s'y joint (elle validera ou annulera
+        // le tout).
+        if ($this->pdo->inTransaction()) {
+            return $callback($this);
+        }
         $this->pdo->beginTransaction();
         try {
             $result = $callback($this);

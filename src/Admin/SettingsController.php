@@ -97,8 +97,6 @@ final class SettingsController
         ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_min_items', 'name' => 'discount_multi_item_min_items', 'label' => 'À partir de', 'type' => 'int', 'min' => 2, 'max' => 20, 'suffix' => 'services dans le panier'],
         ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'finance.vat_rate_bp', 'name' => 'finance_vat_rate', 'label' => 'Taux de TVA', 'type' => 'percent', 'suffix' => '%',
             'help' => 'Appliqué à tout le catalogue. 21 % en Belgique pour ces prestations.'],
-        ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'invoice.auto_delay_hours', 'name' => 'invoice_auto_delay_hours', 'label' => 'Facture créée', 'type' => 'int', 'min' => 0, 'max' => 720, 'suffix' => 'heures après la prestation',
-            'help' => 'Le temps de corriger un prix avant que la facture soit créée toute seule (Finances → Factures).'],
         ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'finance.simplified_invoice_max_cents', 'name' => 'finance_simplified_invoice_max', 'label' => 'Facture simplifiée en dessous de', 'type' => 'money', 'suffix' => '€ TVAC',
             'help' => 'En dessous de ce montant, la facture ne reprend pas toutes les mentions.'],
 

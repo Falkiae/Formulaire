@@ -283,6 +283,11 @@ final class TechController
 
         $this->notifications->trigger('job_completed', $bookingId);
         $this->bookings->syncStatusFromJobs($bookingId, $this->session->userId());
+        // Commande terminée : son brouillon de facture attend le bureau, qui le
+        // relit puis l'émet.
+        if ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) === 'completed') {
+            (new \Keepnew\Invoice\InvoiceService($this->db))->draftFromBooking($bookingId);
+        }
 
         $this->session->flash('tech_ok', 'Prestation de ' . trim($job['first_name'] . ' ' . $job['last_name']) . ' terminée.');
 

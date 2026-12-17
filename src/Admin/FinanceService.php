@@ -88,9 +88,12 @@ final class FinanceService
             'collected' => $collected,
             'pending' => (int) $pending['s'],
             'pending_count' => (int) $pending['n'],
+            // Prestations terminées sans facture émise : brouillon à relire
+            // ou facture à préparer.
             'to_invoice' => (int) $this->db->scalar(
                 "SELECT COUNT(*) FROM bookings b
-                  WHERE b.status = 'completed' AND " . self::NO_ACTIVE_INVOICE,
+                  WHERE b.status = 'completed' AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id
+                     AND i.status NOT IN ('draft', 'cancelled', 'credited') AND i.invoice_type <> 'credit_note')",
             ),
         ];
     }
@@ -122,6 +125,27 @@ final class FinanceService
     }
 
     /**
+     * Brouillons de facture à relire puis émettre, le plus ancien d'abord.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function drafts(int $limit = 100): array
+    {
+        return $this->db->select(
+            "SELECT i.id, i.booking_id, i.total_cents, i.created_at, i.edited_at,
+                    COALESCE(NULLIF(i.bill_name, ''), NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
+                    (SELECT GROUP_CONCAT(l.description ORDER BY l.sort_order SEPARATOR ' + ') FROM invoice_lines l WHERE l.invoice_id = i.id AND l.line_total_cents > 0) AS services,
+                    (SELECT MIN(j.id) FROM jobs j WHERE j.booking_id = i.booking_id) AS job_id,
+                    (SELECT MAX(x.number) FROM invoices x WHERE x.booking_id = i.booking_id AND x.invoice_type = 'credit_note') AS credit_number
+               FROM invoices i
+               JOIN customers c ON c.id = i.customer_id
+              WHERE i.status = 'draft'
+              ORDER BY i.created_at ASC, i.id ASC
+              LIMIT " . max(1, $limit),
+        );
+    }
+
+    /**
      * Factures émises, avec l'état de leur paiement.
      *
      * @return array{rows:list<array<string,mixed>>, total:int, counts:array<string,int>}
@@ -145,7 +169,7 @@ final class FinanceService
                        WHEN p.has_pending = 1 THEN 'pending'
                        ELSE 'none' END";
 
-        $where = ["i.status <> 'cancelled'"];
+        $where = ["i.status NOT IN ('cancelled', 'draft')"];
         $params = [];
         $q = trim($q);
         if ($q !== '') {
@@ -210,7 +234,7 @@ final class FinanceService
             $method = 'transfer';
         }
         $invoice = $this->db->selectOne('SELECT id, booking_id, total_cents, status, invoice_type FROM invoices WHERE id = :id', ['id' => $invoiceId]);
-        if ($invoice === null || in_array($invoice['status'], ['cancelled', 'credited'], true) || $invoice['invoice_type'] === 'credit_note') {
+        if ($invoice === null || in_array($invoice['status'], ['draft', 'cancelled', 'credited'], true) || $invoice['invoice_type'] === 'credit_note') {
             return false;
         }
         $bookingId = $invoice['booking_id'] !== null ? (int) $invoice['booking_id'] : null;
@@ -273,7 +297,7 @@ final class FinanceService
             }
             $now = Clock::nowUtc()->format('Y-m-d H:i:s');
             $invoice = $db->selectOne(
-                'SELECT id FROM invoices WHERE booking_id = :b AND ' . InvoiceService::ACTIVE . ' ORDER BY id DESC LIMIT 1',
+                'SELECT id FROM invoices WHERE booking_id = :b AND ' . InvoiceService::ISSUED . ' ORDER BY id DESC LIMIT 1',
                 ['b' => $bookingId],
             );
             $fields = [

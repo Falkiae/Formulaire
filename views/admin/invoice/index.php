@@ -34,8 +34,8 @@ $monthName = static function (string $ym): string {
     return $names[(int) $m - 1] . ' ' . $y;
 };
 $now = Clock::nowUtc();
-$delay = (int) $data['delay_hours'];
 $toInvoice = $data['to_invoice'];
+$drafts = $data['drafts'];
 $nToInvoice = (int) $k['to_invoice'];
 ?>
 <!doctype html>
@@ -62,7 +62,7 @@ $nToInvoice = (int) $k['to_invoice'];
                 <h1>Factures</h1>
                 <p class="kn-cl-sub"><?= $data['accountable_on']
                     ? 'Montants TVA comprise. Les factures complètes et notes de crédit partent vers Accountable ; « sur facture », c\'est Accountable qui les envoie au client. Les tickets partent au client par e-mail.'
-                    : 'Montants TVA comprise. Chaque facture part au client par e-mail, PDF joint, dès sa création.' ?></p>
+                    : 'Montants TVA comprise. Chaque facture part au client par e-mail, PDF joint, quand vous l\'émettez.' ?></p>
             </div>
             <details class="kn-fi-export">
                 <summary class="kn-btn kn-btn-ghost">Exporter pour le comptable</summary>
@@ -120,34 +120,50 @@ $nToInvoice = (int) $k['to_invoice'];
             <a class="kn-fi-kpi" href="#a-facturer">
                 <span>À facturer</span>
                 <b<?= $nToInvoice > 0 ? ' class="is-warn"' : '' ?>><?= $nToInvoice ?></b>
-                <small><?= $nToInvoice === 0 ? 'Tout est facturé' : ($nToInvoice === 1 ? 'prestation terminée' : 'prestations terminées') ?></small>
+                <small><?= $nToInvoice === 0 ? 'Tout est facturé' : ($nToInvoice === 1 ? 'facture à relire ou préparer' : 'factures à relire ou préparer') ?></small>
             </a>
         </div>
 
-        <?php if ($toInvoice !== []): ?>
+        <?php if ($drafts !== [] || $toInvoice !== []): ?>
             <section class="kn-fi-card" id="a-facturer" aria-labelledby="h-todo">
                 <div class="kn-fi-card-head">
                     <h2 id="h-todo">À facturer</h2>
-                    <?php if ($nToInvoice > 1): ?>
-                        <form method="post" action="/admin/factures/tout">
-                            <?= $data['csrf'] ?>
-                            <button class="kn-btn kn-btn-primary kn-btn-sm">Facturer les <?= $nToInvoice ?></button>
-                        </form>
-                    <?php endif; ?>
                 </div>
-                <div class="kn-fi-table" role="table" aria-label="Prestations à facturer">
+                <p class="kn-fi-note kn-fi-note-top">Chaque facture est d'abord un brouillon : relisez-la, modifiez-la au besoin (intitulés, prix, client, n° de TVA…), puis émettez-la. Rien ne part au client avant.</p>
+                <div class="kn-fi-table" role="table" aria-label="Factures à relire et prestations à facturer">
                     <div class="kn-fi-todo kn-jl-th" role="row">
                         <span role="columnheader">Client</span>
                         <span role="columnheader">Prestation</span>
-                        <span role="columnheader">Terminée le</span>
+                        <span role="columnheader">Depuis le</span>
                         <span role="columnheader" class="kn-jl-num">Montant</span>
                         <span role="columnheader"><span class="kn-visually-hidden">Action</span></span>
                     </div>
+                    <?php foreach ($drafts as $d): ?>
+                        <?php $services = (string) ($d['services'] ?? ''); ?>
+                        <div class="kn-fi-todo" role="row">
+                            <span role="cell" class="kn-fi-who"><b><?= $e((string) $d['customer']) ?></b>
+                                <small class="kn-fi-draft-tag">Brouillon<?= $d['edited_at'] !== null ? ' modifié' : '' ?></small>
+                                <?php if ($d['credit_number'] !== null): ?><small class="is-warn">Facture corrigée (après <?= $e((string) $d['credit_number']) ?>)</small><?php endif; ?>
+                            </span>
+                            <span role="cell">
+                                <?php if ($d['job_id'] !== null): ?>
+                                    <a href="/admin/job/<?= (int) $d['job_id'] ?>"><?= $e($services !== '' ? $services : 'Prestation') ?></a>
+                                <?php else: ?>
+                                    <?= $e($services !== '' ? $services : 'Prestation') ?>
+                                <?php endif; ?>
+                            </span>
+                            <span role="cell" class="kn-fi-date"><?= $e(DateFmt::long($d['created_at'], false)) ?></span>
+                            <span role="cell" class="kn-jl-num"><?= $e($eur((int) $d['total_cents'])) ?></span>
+                            <span role="cell" class="kn-fi-act">
+                                <a class="kn-btn kn-btn-primary kn-btn-sm" href="/admin/factures/<?= (int) $d['id'] ?>/brouillon">Relire et émettre</a>
+                            </span>
+                        </div>
+                    <?php endforeach; ?>
                     <?php foreach ($toInvoice as $b): ?>
                         <?php $services = (string) ($b['services'] ?? ''); ?>
                         <div class="kn-fi-todo" role="row">
                             <span role="cell" class="kn-fi-who"><b><?= $e((string) $b['customer']) ?></b>
-                                <?php if ($b['credit_number'] !== null): ?><small class="is-warn">Annulée par <?= $e((string) $b['credit_number']) ?> : à refacturer à la main</small><?php endif; ?>
+                                <?php if ($b['credit_number'] !== null): ?><small class="is-warn">Annulée par <?= $e((string) $b['credit_number']) ?> : à refacturer</small><?php endif; ?>
                             </span>
                             <span role="cell">
                                 <?php if ($b['job_id'] !== null): ?>
@@ -161,16 +177,12 @@ $nToInvoice = (int) $k['to_invoice'];
                             <span role="cell" class="kn-fi-act">
                                 <form method="post" action="/admin/factures/commande/<?= (int) $b['id'] ?>">
                                     <?= $data['csrf'] ?>
-                                    <button class="kn-btn kn-btn-ghost kn-btn-sm">Facturer</button>
+                                    <button class="kn-btn kn-btn-ghost kn-btn-sm">Préparer la facture</button>
                                 </form>
                             </span>
                         </div>
                     <?php endforeach; ?>
                 </div>
-                <?php if ($nToInvoice > count($toInvoice)): ?>
-                    <p class="kn-fi-note">Les <?= count($toInvoice) ?> plus anciennes sont affichées. « Facturer les <?= $nToInvoice ?> » les traite toutes.</p>
-                <?php endif; ?>
-                <p class="kn-fi-note">Sans action de votre part, la facture est créée automatiquement <?= $delay === 0 ? 'dès la fin de la prestation' : $e($delay . ' heure' . ($delay > 1 ? 's' : '') . ' après la fin de la prestation') ?>. Le délai se règle dans <a href="/admin/reglages/prix">Réglages → Prix et facturation</a>.</p>
             </section>
         <?php endif; ?>
 

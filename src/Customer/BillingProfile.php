@@ -205,6 +205,8 @@ final class BillingProfile
                 ],
             );
         });
+        // Brouillon de facture pas encore retouché : il suit « Facturer à ».
+        (new \Keepnew\Invoice\InvoiceService($this->db))->syncDraft($bookingId);
 
         return null;
     }

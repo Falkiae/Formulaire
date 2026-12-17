@@ -6,6 +6,7 @@ namespace Keepnew\Invoice;
 
 use Keepnew\Core\Database;
 use Keepnew\Customer\BillingProfile;
+use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\Pdf;
 
@@ -37,6 +38,7 @@ final class InvoicePdf
     private const PAPER = [247, 244, 236];
     private const GREEN = [30, 107, 60];
     private const GREEN_BG = [234, 245, 238];
+    private const RED = [176, 40, 40];
 
     public function __construct(private readonly Database $db)
     {
@@ -68,6 +70,14 @@ final class InvoicePdf
         $invoice = $this->db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]);
         if ($invoice === null) {
             return null;
+        }
+        // Brouillon : aperçu de ce qui sera émis (type selon « Facturé à » et
+        // le montant), sans numéro, daté du jour.
+        $draft = $invoice['status'] === 'draft';
+        if ($draft) {
+            $invoice['invoice_type'] = InvoiceService::kindOf($invoice, InvoiceService::threshold($this->db))['type'];
+            $invoice['number'] = 'BROUILLON';
+            $invoice['issued_at'] = Clock::nowUtc()->format('Y-m-d H:i:s');
         }
         $customer = $this->db->selectOne('SELECT * FROM customers WHERE id = :id', ['id' => (int) $invoice['customer_id']]) ?? [];
         $address = null;
@@ -109,6 +119,7 @@ final class InvoicePdf
 
         return [
             'invoice' => $invoice,
+            'draft' => $draft,
             'credited' => $credited,
             'lines' => $lines,
             'lines_ht' => $linesHt,
@@ -147,6 +158,10 @@ final class InvoicePdf
         foreach ($this->companyLines($co) as $line) {
             $pdf->text($L, $y, $line, 'helv', 9.5, self::MUTED);
             $y += 13;
+        }
+
+        if ($d['draft']) {
+            $pdf->text($L, 40, 'BROUILLON — PAS ENCORE ÉMISE, NE PAS TRANSMETTRE', 'helv-b', 9, self::RED);
         }
 
         // Titre et références
@@ -251,6 +266,16 @@ final class InvoicePdf
             foreach ($wrapped as $i => $w) {
                 $pdf->text($L + 14, $y + 18 + 14 * $i, $w, $i === 0 && $paid ? 'helv-b' : 'helv', 10, $paid ? self::GREEN : self::INK);
             }
+            $y += $h;
+        }
+        // Mention libre de la facture (référence de commande du client…).
+        $note = trim((string) ($inv['note'] ?? ''));
+        if (!$isCredit && $note !== '') {
+            $y += 18;
+            foreach ($pdf->wrap('Remarque : ' . $note, $R - $L, 'helv', 9.5) as $w) {
+                $pdf->text($L, $y, $w, 'helv', 9.5, self::INK);
+                $y += 13;
+            }
         }
 
         // Pied de page
@@ -319,6 +344,10 @@ final class InvoicePdf
             $y += 12;
         };
 
+        if ($d['draft']) {
+            $center('*** BROUILLON - NON ÉMIS ***', 'mono-b', 8);
+            $y += 4;
+        }
         $center(mb_strtoupper($co['name'] ?? 'Keepnew'), 'mono-b', 11);
         foreach ($this->companyLines($co) as $line) {
             $center($line);
@@ -367,6 +396,14 @@ final class InvoicePdf
         $pay = $this->paymentSentence($d, true);
         if ($pay !== '') {
             foreach ($pdf->wrap($pay, $right - $m, 'mono', $size) as $w) {
+                $pdf->text($m, $y, $w, 'mono', $size, self::INK);
+                $y += $lh;
+            }
+            $y += 6;
+        }
+        $note = trim((string) ($inv['note'] ?? ''));
+        if ($note !== '') {
+            foreach ($pdf->wrap('Remarque : ' . $note, $right - $m, 'mono', $size) as $w) {
                 $pdf->text($m, $y, $w, 'mono', $size, self::INK);
                 $y += $lh;
             }

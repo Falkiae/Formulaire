@@ -13,7 +13,7 @@ Les réglages sont rangés en trois rubriques, une par onglet :
   minimum, pas des créneaux, marge par rendez-vous, durée maximale, délai de
   modification par le client, créneau gardé, effacement des paniers, clé ORS ;
 - **Prix et facturation** (`/admin/reglages/prix`) : remise groupée, TVA,
-  délai avant facturation, seuil de facture simplifiée.
+  seuil de facture simplifiée.
 
 Chaque rubrique n'enregistre que ses propres champs. Un nombre laissé vide garde
 la valeur en place au lieu de bloquer l'enregistrement.
@@ -191,19 +191,18 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
 ## Factures (`/admin/factures`)
 
 - **En haut** : encaissé ce mois-ci, reste à encaisser (virements et
-  « sur facture » notés par le technicien) et nombre de prestations à facturer.
-- **À facturer** : les prestations terminées sans facture, la plus ancienne
-  d'abord. « Facturer » une par une, ou « Facturer les N ». Sans action, la
-  facture est créée toute seule après le délai choisi dans
-  *Réglages → Prix et facturation*. Une prestation non terminée ne peut pas
-  être facturée.
+  « sur facture » notés par le technicien) et nombre de factures à relire.
+- **À facturer** : d'abord les **brouillons** à relire (« Relire et
+  émettre »), puis les prestations terminées sans facture (« Préparer la
+  facture »). Rien ne part au client sans votre clic. Une prestation non
+  terminée ne peut pas être facturée.
 - **Factures émises** : recherche (numéro, client, e-mail) et filtres
   *En attente*, *Payées*, *Paiement non enregistré*. Chaque facture montre
   son paiement : « Payée · QR code », « En attente · 4 jours »…
   **Marquer payée** pointe un virement reçu (ou un paiement en cash / QR code) ;
   le paiement attendu passe à « payé », sans doublon.
-- **Envoi au client** : dès qu'une facture est créée (à la main ou
-  automatiquement), elle part au client par e-mail avec le **PDF en pièce
+- **Envoi au client** : quand vous émettez une facture (case « L'envoyer au
+  client », cochée par défaut), elle part par e-mail avec le **PDF en pièce
   jointe**. Le texte de cet e-mail se modifie dans *Messages aux clients →
   Facture envoyée au client* ; `{{invoice.payment}}` y dit « Payée le … par
   QR code » ou donne l'IBAN et la communication. Sous le nom du client, la
@@ -222,6 +221,33 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
 - **Exporter pour le comptable** : le journal des recettes d'un mois (CSV) —
   numéro, date, client, HTVA, TVA, TVAC, avec les totaux.
 
+### Brouillon de facture : relire et modifier avant d'émettre
+
+Toute facture commence en **brouillon**, sans numéro. Il est préparé quand la
+prestation est terminée (fiche prestation, app technicien, ou la nuit par la
+tâche planifiée), et « Marquer terminée » vous y mène directement.
+
+Sur l'écran du brouillon, tout ce qui est imprimé se modifie :
+
+- **Facturé à** : particulier ou entreprise, nom ou raison sociale, contact,
+  n° de TVA (contrôlé), adresse, e-mail de facturation, « facture complète ».
+- **Lignes** : intitulé (par ex. celui demandé par le client), quantité, prix
+  unitaire **TVAC**, taux de TVA ; ajouter une ligne, une remise, en retirer.
+  Les totaux se recalculent en direct. Si le total ne correspond plus à la
+  prestation, un message le signale : le paiement attendu se règle sur la
+  fiche prestation.
+- **Remarque** imprimée sous les montants (bon de commande, période…).
+
+En haut, la page dit si ce sera un **ticket** ou une **facture complète**, et
+en bas qui l'envoie (vous par e-mail, ou Accountable). Boutons :
+*Enregistrer*, *Enregistrer et voir l'aperçu* (PDF marqué BROUILLON à droite
+sur grand écran), **Émettre la facture**. L'émission donne le numéro suivant
+de la série et fige la facture. En bas de page : *Reprendre depuis la
+prestation* (annule vos modifications) et *Supprimer le brouillon*.
+
+Tant que vous ne l'avez pas modifié, le brouillon suit la prestation (lignes,
+remise, « Facturer à »). Une fois modifié, il garde vos changements.
+
 ## Chiffres (`/admin/rapports`)
 
 Choisir **Mois**, **Trimestre** ou **Année** et avancer avec les flèches. Le
@@ -236,15 +262,15 @@ technicien, et la conversion de la réservation en ligne.
 ## Terminer une prestation, paiement et facture (fiche prestation)
 
 - **Marquer terminée** ouvre un petit encadré : mode de paiement (QR code,
-  Virement, Cash, Sur facture ou *Pas encore*), montant (le total par défaut),
-  et la case **Créer la facture et l'envoyer au client** (cochée si le client
-  a un e-mail). « Terminer la prestation » fait tout d'un coup : statut,
-  message « Intervention terminée », paiement, facture.
+  Virement, Cash, Sur facture ou *Pas encore*), montant (le total par défaut).
+  « Terminer la prestation » fait tout d'un coup : statut, message
+  « Intervention terminée », paiement, puis ouvre le **brouillon de facture**
+  à relire et émettre.
 - Même règle que l'app technicien : QR code et cash sont **payés** ; virement
   et « sur facture » restent **en attente**.
 - L'encadré **Paiement · Facture**, sous les prestations, permet ensuite de :
-  *Noter le paiement* s'il manque, *Marquer payé* un virement reçu, créer la
-  facture, l'ouvrir en PDF ou la renvoyer par e-mail.
+  *Noter le paiement* s'il manque, *Marquer payé* un virement reçu, relire le
+  brouillon, ouvrir la facture en PDF ou la renvoyer par e-mail.
 
 ### Facturer à (entreprise, n° de TVA, autre adresse)
 
@@ -263,9 +289,8 @@ moment de terminer :
   Tout est enregistré sur la fiche client et prérempli la fois suivante.
 - Un n° de TVA mal tapé est refusé et **rien n'est clôturé** : on corrige et
   on revalide.
-- Depuis l'app technicien, la facture part après le délai réglé dans
-  Réglages → Prix et facturation (24 h par défaut) : le bureau peut encore
-  corriger d'ici là.
+- Depuis l'app technicien, la fin de prestation prépare le brouillon : le
+  bureau le relit et l'émet depuis Finances → Factures.
 
 ### Facture complète pour un particulier
 
@@ -329,17 +354,17 @@ Facture** → **Corriger la facture** (ou Finances → Factures → ⋯ →
 1. un **motif** (facultatif, imprimé sur la note de crédit) ;
 2. **Facturer à** : corrigez le nom, la TVA, l'adresse ou l'e-mail si c'est
    l'erreur ;
-3. **Émettre tout de suite la facture corrigée** (coché par défaut).
+3. **Préparer tout de suite la facture corrigée** (coché par défaut).
 
 « Annuler par une note de crédit » crée la note `NC…` (mêmes lignes et
-montants que la facture annulée), l'envoie au client avec son PDF, puis émet
-et envoie la facture corrigée. Pour changer un **prix ou une prestation**,
-décochez la case : les prestations redeviennent modifiables, corrigez-les,
-puis « Créer et envoyer au client ». Une commande dont la facture a été
+montants que la facture annulée), l'envoie au client avec son PDF, puis ouvre
+le **brouillon** de la facture corrigée : changez ce qu'il faut (intitulés,
+prix, client), puis émettez-la. Si vous décochez la case, la prestation
+redevient modifiable et attend dans *À facturer* (« Préparer la facture »). Une commande dont la facture a été
 annulée n'est **pas** refacturée automatiquement : elle attend dans
 *À facturer*.
 
-Le paiement déjà reçu reste acquis : la facture corrigée naît « payée ».
+Le paiement déjà reçu reste acquis : la facture corrigée est émise « payée ».
 Le message envoyé avec la note de crédit se modifie dans Messages aux
 clients (« Note de crédit envoyée au client »). Pour une entreprise, le
 fichier Peppol (UBL) de la note de crédit est au format *CreditNote*.

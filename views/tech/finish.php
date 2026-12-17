@@ -97,7 +97,7 @@ include __DIR__ . '/_head.php';
             <details class="tk-card tk-bill" id="tk-bill"<?= $bill['kind'] === 'entreprise' ? ' open' : '' ?>>
                 <summary><?= $bill['kind'] === 'entreprise' ? 'Facturer à : ' . $e($billSummary) : 'Facture au nom d\'une entreprise ? Compléter la facturation' ?></summary>
                 <?php $fieldClass = 'tk-field'; $billId = 'tk-bill'; include dirname(__DIR__) . '/_billing_fields.php'; ?>
-                <p class="tk-muted" style="margin:10px 0 0;font-size:13px;">La facture part par e-mail automatiquement un peu plus tard : le bureau peut encore corriger ces informations d'ici là.</p>
+                <p class="tk-muted" style="margin:10px 0 0;font-size:13px;">Le bureau relit la facture puis l'envoie au client : il peut encore corriger ces informations.</p>
             </details>
 
             <section class="tk-card" aria-labelledby="h-sign">

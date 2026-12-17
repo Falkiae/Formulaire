@@ -906,7 +906,7 @@ final class NotificationService
         // Dernière facture valable de la commande ({{invoice.*}}).
         $invoice = $this->db->selectOne(
             "SELECT * FROM invoices
-              WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') AND invoice_type <> 'credit_note' ORDER BY id DESC LIMIT 1",
+              WHERE booking_id = :b AND status NOT IN ('draft', 'cancelled', 'credited') AND invoice_type <> 'credit_note' ORDER BY id DESC LIMIT 1",
             ['b' => $bookingId],
         );
         // Dernière note de crédit ({{credit_note.*}}).

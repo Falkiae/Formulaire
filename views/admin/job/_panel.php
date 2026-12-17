@@ -121,7 +121,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <?php if ($next !== null && $next[0] === 'completed'): ?>
                     <details class="kn-jf-finish">
                         <summary class="kn-btn kn-btn-primary">Marquer terminée</summary>
-                        <form method="post" action="/admin/job/<?= $jobId ?>/terminer" class="kn-jf-finish-pop">
+                        <form method="post" action="/admin/job/<?= $jobId ?>/terminer" class="kn-jf-finish-pop" data-kn-nav>
                             <?= $data['csrf'] ?>
                             <?php if ($isPaid): ?>
                                 <p class="kn-muted" style="margin:0;">Déjà payée : <?= $e($eur((int) $pay['amount_cents'])) ?> €.</p>
@@ -136,10 +136,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                 </label>
                             <?php endif; ?>
                             <?= $billBlock('kn-finish-bill') ?>
-                            <label class="kn-jf-check">
-                                <input type="checkbox" name="invoice" value="1"<?= $hasEmail ? ' checked' : '' ?>>
-                                <span>Créer la facture<?php if ($hasEmail): ?><span class="kn-jf-to-client"> et l'envoyer à <?= $e((string) $j['email']) ?></span><?php else: ?> (client sans e-mail : à remettre en main propre)<?php endif; ?><?php if (!empty($data['accountable_on'])): ?><small class="kn-jf-to-acc">Facture complète : elle part vers Accountable, qui l'envoie au client.</small><?php endif; ?></span>
-                            </label>
+                            <p class="kn-jf-note">Le brouillon de facture est préparé : vous le relisez (et le modifiez au besoin) avant de l'émettre.</p>
                             <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer la prestation</button>
                         </form>
                     </details>
@@ -541,7 +538,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         <strong>Facturé à</strong>
                         <span><?= $e((string) $inv['bill_name']) ?><?= !empty($inv['bill_vat']) ? ' · TVA ' . $e(BillingProfile::formatVat((string) $inv['bill_vat'])) : '' ?><?= !empty($inv['bill_address']) ? ' · ' . $e(str_replace("\n", ', ', (string) $inv['bill_address'])) : '' ?></span>
                     </div>
-                <?php elseif ($inv === null): ?>
+                <?php elseif ($inv === null || $inv['status'] === 'draft'): ?>
                     <form method="post" action="/admin/job/<?= $jobId ?>/facturation" class="kn-jf-money-bill">
                         <?= $data['csrf'] ?>
                         <?= $billBlock('kn-money-bill') ?>
@@ -550,7 +547,10 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <?php endif; ?>
                 <div class="kn-jf-money-row">
                     <strong>Facture</strong>
-                    <?php if ($inv !== null): ?>
+                    <?php if ($inv !== null && $inv['status'] === 'draft'): ?>
+                        <span class="kn-jf-draft">Brouillon · <?= $e($eur((int) $inv['total_cents'])) ?> € · pas encore émis</span>
+                        <a class="kn-btn kn-btn-primary kn-btn-sm" href="/admin/factures/<?= (int) $inv['id'] ?>/brouillon">Relire et émettre</a>
+                    <?php elseif ($inv !== null): ?>
                         <a href="/admin/factures/<?= (int) $inv['id'] ?>" target="_blank" rel="noopener"><?= $e((string) $inv['number']) ?></a>
                         <?php
                         $viaAcc = (int) ($inv['client_via_accountable'] ?? 0) === 1;
@@ -572,22 +572,22 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                             </form>
                         <?php endif; ?>
                     <?php elseif (($j['booking_status'] ?? '') === 'completed'): ?>
-                        <span class="kn-muted">Pas encore créée</span>
-                        <form method="post" action="/admin/job/<?= $jobId ?>/facture" class="kn-jf-inline">
+                        <span class="kn-muted">Pas encore préparée</span>
+                        <form method="post" action="/admin/job/<?= $jobId ?>/facture" class="kn-jf-inline" data-kn-nav>
                             <?= $data['csrf'] ?>
-                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm"><?= $hasEmail ? 'Créer et envoyer au client' : 'Créer la facture' ?></button>
+                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Préparer la facture</button>
                         </form>
                     <?php else: ?>
-                        <span class="kn-muted">Créée quand la prestation est terminée</span>
+                        <span class="kn-muted">Préparée quand la prestation est terminée</span>
                     <?php endif; ?>
                 </div>
-                <?php if ($inv !== null): ?>
+                <?php if ($inv !== null && $inv['status'] !== 'draft'): ?>
                     <details class="kn-jf-money-more kn-jf-credit">
                         <summary>Corriger la facture</summary>
-                        <form method="post" action="/admin/job/<?= $jobId ?>/note-de-credit" class="kn-jf-money-form is-stack"
+                        <form method="post" action="/admin/job/<?= $jobId ?>/note-de-credit" class="kn-jf-money-form is-stack" data-kn-nav
                               onsubmit="return confirm('Annuler la facture <?= $e((string) $inv['number']) ?> par une note de crédit ? <?= (int) ($inv['client_via_accountable'] ?? 0) === 1 ? 'Elle partira vers Accountable.' : 'Elle sera envoyée au client.' ?>');">
                             <?= $data['csrf'] ?>
-                            <p class="kn-jf-credit-help">Une facture émise ne se modifie pas : elle est annulée par une <b>note de crédit</b> (série NC, envoyée au client), puis une facture corrigée est émise.</p>
+                            <p class="kn-jf-credit-help">Une facture émise ne se modifie pas : elle est annulée par une <b>note de crédit</b> (série NC, envoyée au client), puis la facture corrigée est préparée en brouillon, à relire avant de l'émettre.</p>
                             <label class="kn-jf-credit-reason">
                                 <span>Motif <span class="kn-muted">(imprimé sur la note de crédit)</span></span>
                                 <input type="text" name="reason" maxlength="250" placeholder="Ex. Erreur de n° de TVA">
@@ -595,9 +595,9 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                             <?= $billBlock('kn-credit-bill') ?>
                             <label class="kn-jf-check">
                                 <input type="checkbox" name="reissue" value="1" checked>
-                                <span>Émettre tout de suite la facture corrigée<?= $hasEmail ? ' et l\'envoyer' : '' ?></span>
+                                <span>Préparer tout de suite la facture corrigée (brouillon à relire)</span>
                             </label>
-                            <p class="kn-jf-credit-help kn-muted">Un prix ou une prestation à changer ? Décochez : les prestations redeviennent modifiables, puis « Créer et envoyer au client ».</p>
+                            <p class="kn-jf-credit-help kn-muted">Un prix ou une prestation à changer ? Décochez : les prestations redeviennent modifiables, puis « Préparer la facture ».</p>
                             <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Annuler par une note de crédit</button>
                         </form>
                     </details>

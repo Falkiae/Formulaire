@@ -299,6 +299,11 @@ return static function (Router $router, Container $container): void {
         $c->get(MailerInterface::class),
         $c->get(InvoicePdf::class),
     ));
+    $container->singleton(\Keepnew\Invoice\InvoiceDispatcher::class, static fn (Container $c): \Keepnew\Invoice\InvoiceDispatcher => new \Keepnew\Invoice\InvoiceDispatcher(
+        $c->get(Database::class),
+        $c->get(NotificationService::class),
+        $c->get(\Keepnew\Invoice\AccountableBridge::class),
+    ));
     $container->singleton(UblGenerator::class, static fn (): UblGenerator => new UblGenerator());
     $container->singleton(JournalExporter::class, static fn (Container $c): JournalExporter => new JournalExporter($c->get(Database::class)));
     $container->singleton(TimeEntryService::class, static fn (Container $c): TimeEntryService => new TimeEntryService($c->get(Database::class)));
@@ -315,6 +320,7 @@ return static function (Router $router, Container $container): void {
         $c->get(InvoicePdf::class),
         $c->get(NotificationService::class),
         $c->get(\Keepnew\Invoice\AccountableBridge::class),
+        $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
     ));
     $container->singleton(TechController::class, static fn (Container $c): TechController => new TechController(
         $c->get(View::class),
@@ -451,6 +457,7 @@ return static function (Router $router, Container $container): void {
         $c->get(InvoiceService::class),
         $c->get(BillingProfile::class),
         $c->get(\Keepnew\Invoice\AccountableBridge::class),
+        $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -806,7 +813,9 @@ return static function (Router $router, Container $container): void {
             $r->get('/factures/journal', [InvoiceController::class, 'journal']);
             $r->get('/factures/recap-tickets', [InvoiceController::class, 'ticketRecap']);
             $r->post('/factures/commande/{bookingId}', [InvoiceController::class, 'generate'], [CsrfMiddleware::class]);
-            $r->post('/factures/tout', [InvoiceController::class, 'generateAll'], [CsrfMiddleware::class]);
+            $r->get('/factures/{id}/brouillon', [InvoiceController::class, 'draft']);
+            $r->post('/factures/{id}/brouillon', [InvoiceController::class, 'saveDraft'], [CsrfMiddleware::class]);
+            $r->post('/factures/{id}/brouillon/supprimer', [InvoiceController::class, 'deleteDraft'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/payee', [InvoiceController::class, 'markPaid'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/envoyer', [InvoiceController::class, 'resend'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/accountable', [InvoiceController::class, 'pushAccountable'], [CsrfMiddleware::class]);

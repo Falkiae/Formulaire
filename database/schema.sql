@@ -973,7 +973,7 @@ CREATE TABLE invoices (
     booking_id      BIGINT UNSIGNED NULL,
     customer_id     BIGINT UNSIGNED NOT NULL,
     -- Numérotation séquentielle SANS TROU (obligation TVA belge).
-    number          VARCHAR(30)     NOT NULL,   -- ex. 'T2026-00042' (ticket), 'F2026-00042', 'NC2026-00001' (note de crédit)
+    number          VARCHAR(30)     NULL,       -- NULL tant que c'est un brouillon ; ex. 'T2026-00042' (ticket), 'F2026-00042', 'NC2026-00001' (note de crédit)
     series          VARCHAR(4)      NOT NULL DEFAULT '',  -- T = ticket simplifié, F = facture complète, NC = note de crédit
     invoice_type    ENUM('simplified','full','credit_note') NOT NULL DEFAULT 'full',  -- particulier sans TVA < 250 € TVAC = simplifiée
     credits_invoice_id BIGINT UNSIGNED NULL,       -- note de crédit : la facture qu'elle annule
@@ -984,6 +984,9 @@ CREATE TABLE invoices (
     bill_vat        VARCHAR(20)     NULL,
     bill_address    VARCHAR(500)    NULL,
     bill_email      VARCHAR(190)    NULL,
+    bill_company    TINYINT(1)      NOT NULL DEFAULT 0,   -- facturé à une entreprise
+    bill_full       TINYINT(1)      NOT NULL DEFAULT 0,   -- facture complète demandée (même sous le seuil)
+    edited_at       DATETIME        NULL,                 -- brouillon retouché à la main
     status          ENUM('draft','issued','paid','cancelled','credited') NOT NULL DEFAULT 'draft',
     issued_at       DATETIME        NULL,
     due_at          DATETIME        NULL,

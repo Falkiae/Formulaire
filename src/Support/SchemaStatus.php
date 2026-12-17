@@ -28,6 +28,7 @@ final class SchemaStatus
         '013_facturation_series.sql' => ['invoices', 'series'],
         '014_note_de_credit.sql' => ['invoices', 'credits_invoice_id'],
         '015_accountable.sql' => ['invoices', 'to_accountable'],
+        '016_brouillon_facture.sql' => ['invoices', 'bill_company'],
     ];
 
     /**

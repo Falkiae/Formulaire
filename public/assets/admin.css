@@ -1432,8 +1432,6 @@ a.kn-jl-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-jf-pms { display: flex; flex-wrap: wrap; gap: 6px; }
 .kn-jf-pm { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--kn-line); border-radius: 999px; font-size: var(--kn-fs-small); cursor: pointer; }
 .kn-jf-pm:has(input:checked) { border-color: var(--kn-accent); background: rgba(74, 99, 231, .08); color: var(--kn-accent-ink); font-weight: 600; }
-.kn-jf-to-acc { display: none; margin-top: 2px; color: var(--kn-muted); }
-form:has(input[name=method][value=invoice]:checked) .kn-jf-to-acc { display: block; }
 .kn-jf-pm input { margin: 0; accent-color: var(--kn-accent); }
 .kn-jf-amount { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--kn-fs-small); font-weight: 600; }
 .kn-jf-amount input { width: 7em; text-align: right; font-variant-numeric: tabular-nums; }
@@ -2083,7 +2081,8 @@ a.kn-fi-kpi:hover { border-color: var(--kn-line-strong); color: var(--kn-ink); }
 .kn-fi-table > :first-child { border-radius: 12px 12px 0 0; }
 .kn-fi-todo, .kn-fi-row { display: grid; gap: 14px; align-items: center; padding: 10px 14px; border-top: 1px solid #EFEAE0; }
 .kn-fi-todo.kn-jl-th, .kn-fi-row.kn-jl-th { border-top: 0; }
-.kn-fi-todo { grid-template-columns: minmax(140px, 1.1fr) minmax(160px, 1.6fr) 170px 100px 100px; }
+.kn-fi-todo { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1.6fr) 130px 84px 168px; }
+.kn-fi-todo > .kn-fi-act { min-width: max-content; }
 .kn-fi-row { grid-template-columns: 120px minmax(150px, 1.4fr) 100px 100px minmax(150px, 1.2fr) 190px; }
 .kn-fi-todo > span, .kn-fi-row > span { min-width: 0; }
 .kn-fi-todo b { font-weight: 600; }
@@ -2245,3 +2244,90 @@ a.kn-fi-kpi:hover { border-color: var(--kn-line-strong); color: var(--kn-ink); }
 
 .kn-jf-credit .kn-jf-money-form.is-stack { justify-items: stretch; max-width: 560px; }
 .kn-jf-credit .kn-jf-money-form.is-stack > button { justify-self: start; }
+
+/* =====================================================================
+   Brouillon de facture (/admin/factures/{id}/brouillon)
+   ===================================================================== */
+.kn-dr { max-width: 1320px; }
+.kn-dr-back { margin: 0 0 12px; font-size: var(--kn-fs-small); }
+.kn-dr-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; margin-bottom: var(--kn-space-4); }
+.kn-dr-head h1 { margin: 2px 0 4px; }
+.kn-dr-eyebrow { margin: 0; font-size: 13px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--kn-warning); }
+.kn-dr-sub { margin: 0; color: var(--kn-muted); }
+.kn-dr-sub b { color: var(--kn-ink); }
+.kn-dr-send [hidden] { display: none !important; }
+.kn-dr-grid { display: grid; gap: var(--kn-space-4); align-items: start; }
+@media (min-width: 1180px) {
+    .kn-dr-grid { grid-template-columns: minmax(0, 1fr) minmax(340px, 400px); }
+    .kn-dr-pdf-link { display: none; }
+}
+.kn-dr-form { min-width: 0; }
+.kn-dr-card { padding: 6px 22px 20px; }
+.kn-dr-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.kn-dr-kind { display: flex; gap: 8px; margin: 10px 0 14px; }
+.kn-dr-kind label { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 16px; border: 1px solid var(--kn-line-strong); border-radius: 999px; cursor: pointer; font-weight: 500; }
+.kn-dr-kind label:has(input:checked) { border-color: var(--kn-accent); background: rgba(74, 99, 231, .08); color: var(--kn-accent-ink); font-weight: 600; }
+.kn-dr-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px 16px; }
+.kn-dr-f { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-size: 14px; font-weight: 600; color: var(--kn-ink); }
+.kn-dr-f small, .kn-dr-check small { font-weight: 400; color: var(--kn-muted); }
+.kn-dr-f.is-wide { grid-column: 1 / -1; }
+.kn-dr-f input, .kn-dr-f textarea, .kn-dr-line input, .kn-dr-rate select {
+    font: inherit; font-size: 15px; font-weight: 400; min-height: 42px; padding: 0 10px; width: 100%;
+    border: 1px solid var(--kn-line-strong); border-radius: 10px; color: var(--kn-ink); background: var(--kn-surface);
+}
+.kn-dr-f textarea { padding: 10px; min-height: 0; resize: vertical; }
+.kn-dr-check { display: flex; align-items: flex-start; gap: 8px; font-size: 14px; cursor: pointer; grid-column: 1 / -1; }
+.kn-dr-check input { margin-top: 3px; width: 18px; height: 18px; flex: none; }
+/* Entreprise / particulier : on ne montre que les champs qui servent. */
+.kn-dr-form:has([name=bill_kind][value=entreprise]:checked) .kn-dr-if-pa,
+.kn-dr-form:not(:has([name=bill_kind][value=entreprise]:checked)) .kn-dr-if-co { display: none; }
+.kn-dr-rate { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; margin-top: 10px; }
+.kn-dr-rate select { width: auto; min-width: 90px; }
+.kn-dr-lines { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.kn-dr-line { display: grid; grid-template-columns: minmax(0, 1fr) 60px 116px 100px 32px; gap: 8px; align-items: center; }
+.kn-dr-line-th { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; color: var(--kn-muted); }
+.kn-dr-line-th span:nth-child(n+2) { text-align: right; }
+.kn-dr-line label { margin: 0; min-width: 0; }
+.kn-dr-qty input, .kn-dr-price input { text-align: right; }
+.kn-dr-eur { display: flex; align-items: center; gap: 4px; color: var(--kn-muted); }
+.kn-dr-mlab { display: none; }
+.kn-dr-total { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+.kn-dr-del { width: 36px; height: 36px; border: 1px solid transparent; border-radius: 10px; background: none; color: var(--kn-muted); font-size: 22px; line-height: 1; cursor: pointer; }
+.kn-dr-del:hover, .kn-dr-del:focus-visible { border-color: var(--kn-alert-border); background: var(--kn-alert-bg); color: var(--kn-alert); }
+.kn-dr-add { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.kn-dr-sum { margin: 16px 0 0 auto; max-width: 300px; display: flex; flex-direction: column; gap: 6px; }
+.kn-dr-sum div { display: flex; justify-content: space-between; gap: 16px; }
+.kn-dr-sum dt { color: var(--kn-muted); }
+.kn-dr-sum dd { margin: 0; font-variant-numeric: tabular-nums; }
+.kn-dr-sum .is-total { padding-top: 8px; border-top: 1.5px solid var(--kn-ink); font-size: 1.125rem; font-weight: 700; }
+.kn-dr-sum .is-total dt { color: var(--kn-ink); }
+.kn-dr-hint { margin: 10px 0 0; font-size: 13px; color: var(--kn-muted); }
+#kn-dr-diff { color: var(--kn-warning); }
+.kn-dr-pay { margin: 14px 0 0; font-size: 14px; color: var(--kn-muted); }
+.kn-dr-pay b { color: var(--kn-ink); }
+.kn-dr-save { flex-wrap: wrap; }
+.kn-dr-send { font-size: 14px; color: var(--kn-muted); min-width: 0; }
+.kn-dr-send .kn-dr-check { color: var(--kn-ink); }
+.kn-dr-btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.kn-dr-preview { display: none; }
+@media (min-width: 1180px) {
+    .kn-dr-preview { display: block; position: sticky; top: 12px; }
+    .kn-dr-preview iframe { width: 100%; height: calc(100vh - 90px); min-height: 520px; border: 1px solid var(--kn-line); border-radius: 12px; background: var(--kn-surface); }
+}
+@media (max-width: 1179px) { .kn-dr-only-wide { display: none; } }
+.kn-dr-other { display: flex; flex-wrap: wrap; gap: 10px; margin: var(--kn-space-4) 0; }
+.kn-jf-draft { color: var(--kn-warning); font-weight: 600; }
+.kn-jf-note { margin: 4px 0 10px; font-size: 13px; color: var(--kn-muted); }
+.kn-fi-draft-tag { color: var(--kn-warning); font-weight: 600; }
+.kn-fi-note-top { margin: -4px 0 12px; }
+@media (max-width: 640px) {
+    .kn-dr-card { padding: 4px 16px 16px; }
+    .kn-dr-line-th { display: none; }
+    .kn-dr-line { grid-template-columns: 1fr 1fr 36px; padding: 10px 0; border-bottom: 1px solid var(--kn-line); }
+    .kn-dr-desc { grid-column: 1 / 3; }
+    .kn-dr-del { grid-column: 3; grid-row: 1; }
+    .kn-dr-mlab { display: block; font-size: 12px; color: var(--kn-muted); margin-bottom: 2px; }
+    .kn-dr-total { grid-column: 1 / -1; text-align: right; }
+    .kn-dr-btns { width: 100%; }
+    .kn-dr-btns .kn-btn { flex: 1 1 auto; }
+}

@@ -18,6 +18,7 @@ use Keepnew\Core\View;
 use Keepnew\Customer\BillingProfile;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Invoice\AccountableBridge;
+use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Support\Clock;
@@ -48,6 +49,7 @@ final class JobController
         private readonly InvoiceService $invoices,
         private readonly BillingProfile $billing,
         private readonly AccountableBridge $accountable,
+        private readonly InvoiceDispatcher $dispatcher,
     ) {
     }
 
@@ -146,7 +148,6 @@ final class JobController
             'csrf_token' => $this->csrf->token(),
             'link' => $link,
             'job' => $job,
-            'accountable_on' => InvoiceService::accountableEnabled($this->db),
             'statuses' => self::STATUSES,
             'technicians' => $this->dispatch->activeTechnicians(),
             'active_bays' => $this->dispatch->activeBays(),
@@ -229,7 +230,7 @@ final class JobController
             'bill' => $this->billing->forBooking($bookingId) + ['customer_email' => (string) ($job['email'] ?? '')],
             // Facture de la commande, et date de son envoi au client.
             'invoice' => $this->db->selectOne(
-                "SELECT i.id, i.number, i.invoice_type, i.status, i.bill_name, i.bill_vat, i.bill_address, i.bill_email,
+                "SELECT i.id, i.number, i.invoice_type, i.status, i.total_cents, i.edited_at, i.bill_name, i.bill_vat, i.bill_address, i.bill_email,
                         i.to_accountable, i.client_via_accountable, i.accountable_sent_at, i.accountable_error,
                         (SELECT MAX(n.sent_at) FROM notifications_log n
                           WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent' AND n.sent_at >= i.issued_at) AS emailed_at
@@ -362,8 +363,16 @@ final class JobController
             $outcome = $this->finance->recordPayment($bookingId, $method, $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId());
             $messages[] = $this->paymentMessage($outcome, $method);
         }
-        if ($request->bool('invoice')) {
-            $messages[] = $this->issueInvoice($bookingId);
+        // La facture naît en brouillon : relue (et retouchée au besoin) avant
+        // d'être émise et envoyée.
+        $draft = $this->invoices->draftFromBooking($bookingId);
+        if ($draft['status'] === 'draft') {
+            $messages[] = 'Le brouillon de facture est prêt : relisez-le, puis émettez-le.';
+            if (!$request->bool('ajax')) {
+                $this->session->flash('inv_ok', implode(' ', array_filter($messages)));
+
+                return Response::redirect('/admin/factures/' . (int) $draft['id'] . '/brouillon');
+            }
         }
         $this->session->flash('job_ok', implode(' ', array_filter($messages)));
 
@@ -403,9 +412,25 @@ final class JobController
         if ($bookingId === 0) {
             throw new NotFoundException('Job introuvable.');
         }
-        $this->session->flash('job_ok', $this->issueInvoice($bookingId, $request->bool('resend')));
+        if ($request->bool('resend')) {
+            $this->session->flash('job_ok', $this->resendInvoice($bookingId));
 
-        return $this->finish($request, $id);
+            return $this->finish($request, $id);
+        }
+        $status = $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]);
+        if ($status !== 'completed') {
+            $this->session->flash('job_error', 'La facture se prépare quand la prestation est terminée.');
+
+            return $this->finish($request, $id);
+        }
+        $invoice = $this->invoices->draftFromBooking($bookingId);
+        if ($invoice['status'] !== 'draft') {
+            $this->session->flash('job_ok', 'Facture ' . $invoice['number'] . ' déjà émise.');
+
+            return $this->finish($request, $id);
+        }
+
+        return Response::redirect('/admin/factures/' . (int) $invoice['id'] . '/brouillon');
     }
 
     /**
@@ -469,10 +494,14 @@ final class JobController
                 : $this->sendOutcome($bookingId, NotificationService::CREDIT_NOTE_ISSUED, 'la note de crédit'))
             . $this->accountable->afterIssue($credit)];
         if ($request->bool('reissue')) {
-            $messages[] = $this->issueInvoice($bookingId);
-        } else {
-            $messages[] = 'Corrigez les prestations si besoin, puis « Créer et envoyer au client ».';
+            // La facture corrigée naît en brouillon : relue avant d'être émise.
+            $draft = $this->invoices->draftFromBooking($bookingId);
+            $messages[] = 'Relisez la facture corrigée, puis émettez-la.';
+            $this->session->flash('inv_ok', implode(' ', $messages));
+
+            return Response::redirect('/admin/factures/' . (int) $draft['id'] . '/brouillon');
         }
+        $messages[] = 'Corrigez les prestations si besoin, puis « Préparer la facture ».';
         $this->session->flash('job_ok', implode(' ', $messages));
 
         return $this->finish($request, $id);
@@ -570,44 +599,24 @@ final class JobController
         };
     }
 
-    /**
-     * Crée la facture si la commande est terminée, et l'envoie au client.
-     * Facture déjà là : renvoyée seulement si $resend.
-     */
-    private function issueInvoice(int $bookingId, bool $resend = false): string
+    /** Renvoie au client la facture émise de la commande. */
+    private function resendInvoice(int $bookingId): string
     {
-        $status = $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]);
-        if ($status !== 'completed') {
-            return 'La facture se crée quand la prestation est terminée.';
-        }
-        $invoice = $this->invoices->createFromBooking($bookingId);
-        $created = !empty($invoice['just_created']);
-        if (!$created && !$resend) {
-            return 'Facture ' . $invoice['number'] . ' déjà créée.';
-        }
-        $toAccountable = $created ? $this->accountable->afterIssue($invoice) : '';
-        // « Sur facture » transmise à Accountable : c'est de là qu'elle part
-        // au client, Keepnew ne lui envoie rien.
-        if ((int) ($invoice['client_via_accountable'] ?? 0) === 1) {
-            return $created
-                ? 'Facture ' . $invoice['number'] . ' créée.' . $toAccountable
-                : 'La facture ' . $invoice['number'] . ' s\'envoie au client depuis Accountable.';
-        }
-
-        $before = (int) ($this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log') ?? 0);
-        $this->notifications->trigger(NotificationService::INVOICE_ISSUED, $bookingId);
-        $log = $this->db->selectOne(
-            "SELECT status, recipient, error FROM notifications_log
-              WHERE id > :before AND booking_id = :b AND event_key = :k AND channel = 'email' ORDER BY id DESC LIMIT 1",
-            ['before' => $before, 'b' => $bookingId, 'k' => NotificationService::INVOICE_ISSUED],
+        $invoice = $this->db->selectOne(
+            'SELECT number, client_via_accountable FROM invoices WHERE booking_id = :b AND ' . InvoiceService::ISSUED . ' ORDER BY id DESC LIMIT 1',
+            ['b' => $bookingId],
         );
-        $head = 'Facture ' . $invoice['number'] . ($created ? ' créée' : '');
-        if ($log !== null && $log['status'] === 'sent') {
-            return $head . ($created ? ' et envoyée' : ' envoyée') . ' à ' . $log['recipient'] . '.' . $toAccountable;
+        if ($invoice === null) {
+            return 'Aucune facture émise à renvoyer.';
         }
-        $why = $log === null ? 'client sans e-mail, ou message « Facture envoyée au client » coupé' : (string) ($log['error'] ?? '');
+        if ((int) $invoice['client_via_accountable'] === 1) {
+            return 'La facture ' . $invoice['number'] . ' s\'envoie au client depuis Accountable.';
+        }
+        $outcome = $this->dispatcher->sendToClient($bookingId);
 
-        return $head . ($created ? ', mais' : '') . ' non envoyée' . ($why !== '' ? ' : ' . $why : '') . '.' . $toAccountable;
+        return 'Facture ' . $invoice['number'] . ($outcome['status'] === 'sent'
+            ? ' envoyée à ' . $outcome['recipient'] . '.'
+            : ' non envoyée' . ($outcome['error'] !== '' ? ' : ' . $outcome['error'] : '') . '.');
     }
 
     /**

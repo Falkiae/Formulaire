@@ -85,54 +85,28 @@ final class CronTasks
                 $log("Paniers : coordonnées effacées sur {$forgotten} panier(s)");
             }
 
-            // 3. Facturation des commandes terminées non facturées.
-            //
-            //    Après un DÉLAI DE GRÂCE (24 h par défaut, réglage
-            //    `invoice.auto_delay_hours`) : une commande reste retouchable tant
-            //    qu'elle n'est pas facturée (BookingEditService), et facturer dans les
-            //    minutes qui suivent la fin de l'intervention priverait l'équipe de
-            //    toute correction de prix. Le repère est l'entrée d'historique posée au
-            //    passage en « terminée ».
+            // 3. Brouillons de facture des commandes terminées qui n'en ont pas
+            //    encore (filet de sécurité : la fiche prestation et l'app
+            //    technicien les préparent déjà à la clôture). Rien n'est émis
+            //    ni envoyé : le bureau relit chaque facture avant de l'émettre.
             $db = $container->get(Database::class);
-            $delayHours = (int) ($db->scalar(
-            "SELECT `value` FROM settings WHERE `key` = 'invoice.auto_delay_hours'",
-            ) ?? 24);
-
-            // Coupure calculée en PHP plutôt qu'avec « INTERVAL :delay HOUR » : un
-            // paramètre lié dans une expression INTERVAL est un terrain glissant selon
-            // le mode de préparation, et une date passée en paramètre reste lisible
-            // par n'importe quel moteur (donc testable hors MySQL).
-            $cutoff = Clock::nowUtc()->modify('-' . max(0, $delayHours) . ' hours')->format('Y-m-d H:i:s');
-
-            $toInvoice = $db->select(
-            "SELECT b.id
-               FROM bookings b
-               LEFT JOIN invoices i ON i.booking_id = b.id
-              WHERE i.id IS NULL
-                AND b.status = 'completed'
-                -- Facture annulée par une note de crédit : le bureau corrige
-                -- puis refacture à la main (LEFT JOIN ci-dessus : toute
-                -- facture, même créditée, exclut la commande).
-                AND (
-                    SELECT MAX(h.created_at) FROM booking_status_history h
-                     WHERE h.booking_id = b.id AND h.new_status = 'completed'
-                ) <= :cutoff
-              LIMIT 100",
-            ['cutoff' => $cutoff],
+            $toDraft = $db->select(
+                "SELECT b.id
+                   FROM bookings b
+                   LEFT JOIN invoices i ON i.booking_id = b.id
+                  WHERE i.id IS NULL
+                    -- Facture annulée par une note de crédit : le bureau
+                    -- corrige puis refacture à la main (LEFT JOIN ci-dessus :
+                    -- toute facture, même créditée, exclut la commande).
+                    AND b.status = 'completed'
+                  LIMIT 100",
             );
-
-            $invoiced = 0;
-            foreach ($toInvoice as $row) {
-            $invoice = $container->get(InvoiceService::class)->createFromBooking((int) $row['id']);
-            // Nouvelle facture : elle part au client, PDF joint (sauf « sur
-            // facture » transmise à Accountable, qui l'envoie lui-même).
-            if (!empty($invoice['just_created']) && (int) ($invoice['client_via_accountable'] ?? 0) !== 1) {
-                $container->get(\Keepnew\Notification\NotificationService::class)
-                    ->trigger(\Keepnew\Notification\NotificationService::INVOICE_ISSUED, (int) $row['id']);
+            $drafted = 0;
+            foreach ($toDraft as $row) {
+                $container->get(InvoiceService::class)->draftFromBooking((int) $row['id']);
+                $drafted++;
             }
-            $invoiced++;
-            }
-            $log("Factures générées : {$invoiced} (délai de grâce {$delayHours} h)");
+            $log("Brouillons de facture préparés : {$drafted}");
 
             // 4. Accountable : factures complètes et notes de crédit pas encore
             //    transmises (nouvelles, ou envoi raté à retenter).

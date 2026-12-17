@@ -12,6 +12,7 @@ use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Invoice\AccountableBridge;
+use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Invoice\JournalExporter;
@@ -21,8 +22,8 @@ use Keepnew\Notification\NotificationService;
 use Keepnew\Support\Clock;
 
 /**
- * Factures : à facturer, factures émises et leur paiement, PDF (envoyé au
- * client par e-mail dès sa création), export UBL (Peppol) et journal des
+ * Factures : brouillons à relire, à facturer, factures émises et leur
+ * paiement, PDF (envoyé au client par e-mail à l'émission), export UBL (Peppol) et journal des
  * recettes pour le comptable.
  */
 final class InvoiceController
@@ -39,6 +40,7 @@ final class InvoiceController
         private readonly InvoicePdf $pdf,
         private readonly NotificationService $notifications,
         private readonly AccountableBridge $accountable,
+        private readonly InvoiceDispatcher $dispatcher,
     ) {
     }
 
@@ -71,6 +73,7 @@ final class InvoiceController
             'csrf' => $this->csrf->field(),
             'kpis' => $this->finance->invoiceKpis(),
             'to_invoice' => $this->finance->toInvoice(),
+            'drafts' => $this->finance->drafts(),
             'invoices' => $list['rows'],
             'counts' => $list['counts'],
             'total' => $list['total'],
@@ -81,13 +84,16 @@ final class InvoiceController
             'export_months' => $months,
             'address_missing' => trim((string) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'company.address'") ?? '')) === '',
             'accountable_on' => InvoiceService::accountableEnabled($this->db),
-            'delay_hours' => (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'invoice.auto_delay_hours'") ?? 24),
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('inv_ok'),
             'error' => $this->session->pullFlash('inv_error'),
         ]);
     }
 
+    /**
+     * POST /admin/factures/commande/{bookingId} — prépare le brouillon de
+     * facture d'une prestation terminée et l'ouvre.
+     */
     public function generate(Request $request): Response
     {
         $bookingId = (int) $request->attribute('bookingId');
@@ -97,32 +103,136 @@ final class InvoiceController
 
             return Response::redirect('/admin/factures');
         }
-        $invoice = $this->invoices->createFromBooking($bookingId);
-        $sent = $this->sendIfNew($invoice);
-        $this->session->flash('inv_ok', 'Facture ' . ($invoice['number'] ?? '') . ' créée'
-            . ($sent ? ' et envoyée au client par e-mail.' : '.')
-            . (!empty($invoice['just_created']) ? $this->accountable->afterIssue($invoice) : ''));
+        $invoice = $this->invoices->draftFromBooking($bookingId);
+        if ($invoice['status'] !== 'draft') {
+            $this->session->flash('inv_ok', 'Facture ' . $invoice['number'] . ' déjà émise.');
 
-        return Response::redirect('/admin/factures');
+            return Response::redirect('/admin/factures');
+        }
+
+        return Response::redirect('/admin/factures/' . (int) $invoice['id'] . '/brouillon');
     }
 
     /**
-     * POST /admin/factures/tout — facture toutes les prestations terminées en attente.
+     * GET /admin/factures/{id}/brouillon — relire et modifier la facture
+     * avant de l'émettre : « Facturé à », lignes, TVA, mention, aperçu PDF.
      */
-    public function generateAll(Request $request): Response
+    public function draft(Request $request): Response
     {
-        $done = 0;
-        foreach ($this->finance->toInvoice(200) as $row) {
-            $invoice = $this->invoices->createFromBooking((int) $row['id']);
-            $this->sendIfNew($invoice);
-            if (!empty($invoice['just_created'])) {
-                $this->accountable->afterIssue($invoice);
-            }
-            $done++;
+        $id = (int) $request->attribute('id');
+        $invoice = $this->invoices->find($id);
+        if ($invoice === null) {
+            throw new NotFoundException('Facture introuvable.');
         }
-        $this->session->flash('inv_ok', $done === 0
-            ? 'Rien à facturer.'
-            : ($done === 1 ? '1 facture créée.' : $done . ' factures créées.'));
+        if ($invoice['status'] !== 'draft') {
+            $this->session->flash('inv_ok', 'La facture ' . $invoice['number'] . ' est émise : elle ne se modifie plus (corrigez-la par une note de crédit).');
+
+            return Response::redirect('/admin/factures');
+        }
+        $bookingId = $invoice['booking_id'] !== null ? (int) $invoice['booking_id'] : 0;
+        $customer = $this->db->selectOne('SELECT id, first_name, last_name, company_name, email FROM customers WHERE id = :id', ['id' => (int) $invoice['customer_id']]) ?? [];
+        $payment = $bookingId > 0
+            ? $this->db->selectOne("SELECT method, status, amount_cents FROM payments WHERE booking_id = :b AND status IN ('paid', 'pending') ORDER BY status = 'paid' DESC, id DESC LIMIT 1", ['b' => $bookingId])
+            : null;
+        $kind = InvoiceService::kindOf($invoice, InvoiceService::threshold($this->db));
+        $accountableOn = InvoiceService::accountableEnabled($this->db);
+        $clientEmail = trim((string) ($invoice['bill_email'] ?? '')) !== '' ? (string) $invoice['bill_email'] : (string) ($customer['email'] ?? '');
+
+        return $this->view->render('admin/invoice/draft', [
+            'csrf' => $this->csrf->field(),
+            'invoice' => $invoice,
+            'lines' => $this->invoices->lines($id),
+            'customer' => $customer,
+            'job_id' => $bookingId > 0 ? $this->db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b', ['b' => $bookingId]) : null,
+            'booking' => $bookingId > 0 ? $this->db->selectOne('SELECT reference, total_cents FROM bookings WHERE id = :id', ['id' => $bookingId]) : null,
+            'service_date' => $bookingId > 0 ? $this->db->scalar('SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b', ['b' => $bookingId]) : null,
+            'payment' => $payment,
+            'kind' => $kind,
+            'threshold' => InvoiceService::threshold($this->db),
+            'accountable_on' => $accountableOn,
+            'client_email' => $clientEmail,
+            'vat_rates' => InvoiceService::VAT_RATES,
+            'form' => $this->session->pullFlash('draft_form'),
+            'user_name' => $this->session->get('user_name'),
+            'flash' => $this->session->pullFlash('inv_ok'),
+            'error' => $this->session->pullFlash('inv_error'),
+        ]);
+    }
+
+    /**
+     * POST /admin/factures/{id}/brouillon — enregistre le brouillon ; selon
+     * `action` : « emettre » l'émet et l'envoie, « reprendre » repart de la
+     * prestation.
+     */
+    public function saveDraft(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $invoice = $this->invoices->find($id);
+        if ($invoice === null) {
+            throw new NotFoundException('Facture introuvable.');
+        }
+        $back = '/admin/factures/' . $id . '/brouillon';
+        $action = $request->string('action');
+        if ($action === 'reprendre') {
+            $this->invoices->refreshDraft($id);
+            $this->session->flash('inv_ok', 'Lignes, montants et « Facturé à » repris de la prestation.');
+
+            return Response::redirect($back);
+        }
+
+        $in = [];
+        foreach (['bill_kind', 'bill_name', 'bill_contact', 'bill_vat', 'bill_address', 'bill_email', 'bill_full', 'note', 'vat_rate_bp'] as $k) {
+            $in[$k] = $request->string($k);
+        }
+        $lines = [];
+        $desc = $request->array('line_description');
+        $qty = $request->array('line_quantity');
+        $price = $request->array('line_price');
+        foreach ($desc as $i => $d) {
+            $lines[] = ['description' => (string) $d, 'quantity' => (string) ($qty[$i] ?? ''), 'unit_ttc' => (string) ($price[$i] ?? '')];
+        }
+        $in['lines'] = $lines;
+
+        $error = $this->invoices->updateDraft($id, $in);
+        if ($error !== null) {
+            $this->session->flash('inv_error', $error);
+            // Ce qui a été tapé est gardé : rien n'est perdu.
+            $this->session->flash('draft_form', $in);
+
+            return Response::redirect($back);
+        }
+        if ($action !== 'emettre') {
+            $this->session->flash('inv_ok', 'Brouillon enregistré.');
+
+            return Response::redirect($back . ($action === 'apercu' ? '?apercu=1' : ''));
+        }
+
+        try {
+            $issued = $this->invoices->issue($id);
+        } catch (\DomainException $e) {
+            $this->session->flash('inv_error', $e->getMessage());
+
+            return Response::redirect($back);
+        }
+        $this->session->flash('inv_ok', empty($issued['just_created'])
+            ? 'Facture ' . $issued['number'] . ' déjà émise.'
+            : $this->dispatcher->afterIssue($issued, $request->bool('email_client')));
+        $jobId = $issued['booking_id'] !== null ? $this->db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b', ['b' => (int) $issued['booking_id']]) : null;
+        $to = $request->string('back');
+
+        return Response::redirect($to === 'job' && $jobId !== null ? '/admin/job/' . (int) $jobId : '/admin/factures');
+    }
+
+    /**
+     * POST /admin/factures/{id}/brouillon/supprimer — supprime le brouillon ;
+     * la prestation revient dans « À facturer ».
+     */
+    public function deleteDraft(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $this->session->flash('inv_ok', $this->invoices->deleteDraft($id)
+            ? 'Brouillon supprimé : la prestation attend dans « À facturer ».'
+            : 'Cette facture est émise : elle ne se supprime pas.');
 
         return Response::redirect('/admin/factures');
     }
@@ -155,6 +265,9 @@ final class InvoiceController
         if ($invoice === null || $invoice['booking_id'] === null) {
             throw new NotFoundException('Facture introuvable.');
         }
+        if ($invoice['status'] === 'draft') {
+            return Response::redirect('/admin/factures/' . (int) $invoice['id'] . '/brouillon');
+        }
         $isCredit = $invoice['invoice_type'] === 'credit_note';
         if (!$isCredit && in_array($invoice['status'], ['credited', 'cancelled'], true)) {
             $this->session->flash('inv_error', 'La facture ' . $invoice['number'] . ' est annulée : elle ne se renvoie plus.');
@@ -167,7 +280,7 @@ final class InvoiceController
 
             return Response::redirect('/admin/factures');
         }
-        $outcome = $this->send((int) $invoice['booking_id'], $isCredit ? NotificationService::CREDIT_NOTE_ISSUED : NotificationService::INVOICE_ISSUED);
+        $outcome = $this->dispatcher->sendToClient((int) $invoice['booking_id'], $isCredit ? NotificationService::CREDIT_NOTE_ISSUED : NotificationService::INVOICE_ISSUED);
         if ($outcome['status'] === 'sent') {
             $this->session->flash('inv_ok', $what . $invoice['number'] . ' envoyée à ' . $outcome['recipient'] . '.');
         } else {
@@ -212,41 +325,6 @@ final class InvoiceController
             ->withHeader('Content-Type', 'application/pdf')
             ->withHeader('Content-Disposition', 'inline; filename="' . $pdf['name'] . '"')
             ->withHeader('Cache-Control', 'private, no-store');
-    }
-
-    /**
-     * Facture qui vient d'être créée : elle part au client.
-     *
-     * @param array<string, mixed> $invoice
-     */
-    private function sendIfNew(array $invoice): bool
-    {
-        if (empty($invoice['just_created']) || $invoice['booking_id'] === null
-            || (int) ($invoice['client_via_accountable'] ?? 0) === 1) {
-            return false;
-        }
-
-        return $this->send((int) $invoice['booking_id'])['status'] === 'sent';
-    }
-
-    /**
-     * @return array{status: string, recipient: string, error: string}
-     */
-    private function send(int $bookingId, string $event = NotificationService::INVOICE_ISSUED): array
-    {
-        $before = (int) ($this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log') ?? 0);
-        $this->notifications->trigger($event, $bookingId);
-        $log = $this->db->selectOne(
-            "SELECT status, recipient, error FROM notifications_log
-              WHERE id > :before AND booking_id = :b AND event_key = :k AND channel = 'email'
-              ORDER BY id DESC LIMIT 1",
-            ['before' => $before, 'b' => $bookingId, 'k' => $event],
-        );
-        if ($log === null) {
-            return ['status' => 'none', 'recipient' => '', 'error' => 'message coupé dans Messages aux clients, ou client sans e-mail'];
-        }
-
-        return ['status' => (string) $log['status'], 'recipient' => (string) $log['recipient'], 'error' => (string) ($log['error'] ?? '')];
     }
 
     /**

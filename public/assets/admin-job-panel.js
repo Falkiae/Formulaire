@@ -167,6 +167,9 @@
   function onPanelSubmit(e) {
     var form = e.target;
     if (!(form instanceof HTMLFormElement)) return;
+    // Formulaire qui mène à une autre page (ex. le brouillon de facture) :
+    // envoi normal, sans rester dans le panneau.
+    if (form.hasAttribute("data-kn-nav")) return;
     // Respecte un éventuel `onsubmit="return confirm(...)"` sur le
     // formulaire (ex. boutons d'annulation) : si l'utilisateur a annulé la
     // confirmation, le navigateur a déjà appelé preventDefault() avant que

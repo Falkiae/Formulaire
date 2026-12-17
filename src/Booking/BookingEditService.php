@@ -8,6 +8,7 @@ use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
 use Keepnew\Core\Exception\NotFoundException;
+use Keepnew\Invoice\InvoiceService;
 use Keepnew\Support\Money;
 
 /**
@@ -37,9 +38,10 @@ use Keepnew\Support\Money;
  * opération, ce qui reste juste quelles que soient les données héritées.
  *
  * Deux verrous, volontairement stricts :
- *  - une commande FACTURÉE n'est plus modifiable (la numérotation est
- *    séquentielle et sans trou ; désynchroniser facture et commande créerait un
- *    écart comptable invisible) ;
+ *  - une commande FACTURÉE (facture émise) n'est plus modifiable (la
+ *    numérotation est séquentielle et sans trou ; désynchroniser facture et
+ *    commande créerait un écart comptable invisible). Un simple brouillon de
+ *    facture ne bloque rien : il suit la commande ;
  *  - une commande ANNULÉE non plus.
  */
 final class BookingEditService
@@ -63,7 +65,7 @@ final class BookingEditService
         }
 
         $invoice = $this->db->scalar(
-            "SELECT number FROM invoices WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') AND invoice_type <> 'credit_note' LIMIT 1",
+            'SELECT number FROM invoices WHERE booking_id = :b AND ' . InvoiceService::ISSUED . ' LIMIT 1',
             ['b' => $bookingId],
         );
         if ($invoice !== null) {
@@ -568,5 +570,7 @@ final class BookingEditService
             'UPDATE bookings SET subtotal_cents = :s, discount_cents = :d, vat_cents = :v, total_cents = :t WHERE id = :id',
             ['s' => $subtotal, 'd' => $discount, 'v' => $vat, 't' => $net + $vat, 'id' => $bookingId],
         );
+        // Brouillon de facture pas encore retouché : il suit la commande.
+        (new InvoiceService($this->db))->syncDraft($bookingId);
     }
 }
