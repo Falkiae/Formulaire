@@ -48,18 +48,23 @@ final class InvoiceController
     {
         // Même piège que la liste clients : un LIMIT muet laissait croire que
         // tout était affiché. On pagine, et on dit combien il y en a.
-        $perPage = 50;
+        $perPage = 25;
         $q = trim($request->string('q'));
         $filter = $request->string('filtre');
+        $filter = FinanceService::FILTER_ALIASES[$filter] ?? $filter;
         if (!array_key_exists($filter, FinanceService::FILTERS)) {
             $filter = 'toutes';
         }
+        $type = $request->string('type');
+        if (!array_key_exists($type, FinanceService::TYPES)) {
+            $type = '';
+        }
         $page = max(1, $request->int('page', 1));
-        $list = $this->finance->invoices($q, $filter, $perPage, ($page - 1) * $perPage);
+        $list = $this->finance->invoices($q, $filter, $perPage, ($page - 1) * $perPage, $type);
         $pages = max(1, (int) ceil($list['total'] / $perPage));
         if ($page > $pages) {
             $page = $pages;
-            $list = $this->finance->invoices($q, $filter, $perPage, ($page - 1) * $perPage);
+            $list = $this->finance->invoices($q, $filter, $perPage, ($page - 1) * $perPage, $type);
         }
 
         $months = [];
@@ -76,7 +81,10 @@ final class InvoiceController
             'drafts' => $this->finance->drafts(),
             'invoices' => $list['rows'],
             'counts' => $list['counts'],
+            'months' => $list['months'],
             'total' => $list['total'],
+            'per_page' => $perPage,
+            'type' => $type,
             'q' => $q,
             'filter' => $filter,
             'page' => $page,
@@ -148,6 +156,7 @@ final class InvoiceController
             'service_date' => $bookingId > 0 ? $this->db->scalar('SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b', ['b' => $bookingId]) : null,
             'payment' => $payment,
             'kind' => $kind,
+            'next_numbers' => ['F' => InvoiceService::peekNumber($this->db, 'F'), 'T' => InvoiceService::peekNumber($this->db, 'T')],
             'threshold' => InvoiceService::threshold($this->db),
             'accountable_on' => $accountableOn,
             'client_email' => $clientEmail,
@@ -201,10 +210,15 @@ final class InvoiceController
 
             return Response::redirect($back);
         }
+        if ($action === 'apercu') {
+            // « Aperçu PDF » s'ouvre dans un nouvel onglet : enregistrer, puis
+            // montrer le PDF du brouillon tel qu'il vient d'être enregistré.
+            return Response::redirect('/admin/factures/' . $id . '?v=' . time());
+        }
         if ($action !== 'emettre') {
             $this->session->flash('inv_ok', 'Brouillon enregistré.');
 
-            return Response::redirect($back . ($action === 'apercu' ? '?apercu=1' : ''));
+            return Response::redirect($back);
         }
 
         try {
@@ -225,13 +239,13 @@ final class InvoiceController
 
     /**
      * POST /admin/factures/{id}/brouillon/supprimer — supprime le brouillon ;
-     * la prestation revient dans « À facturer ».
+     * la prestation revient dans « À émettre ».
      */
     public function deleteDraft(Request $request): Response
     {
         $id = (int) $request->attribute('id');
         $this->session->flash('inv_ok', $this->invoices->deleteDraft($id)
-            ? 'Brouillon supprimé : la prestation attend dans « À facturer ».'
+            ? 'Brouillon supprimé : la prestation attend dans « À émettre ».'
             : 'Cette facture est émise : elle ne se supprime pas.');
 
         return Response::redirect('/admin/factures');

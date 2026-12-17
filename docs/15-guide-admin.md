@@ -4,15 +4,18 @@ Accès : `/admin/connexion`.
 
 ## Réglages
 
-Les réglages sont rangés en trois rubriques, une par onglet :
+Les réglages ont leur propre menu, à gauche du contenu (sur téléphone : une
+liste dépliable sous la barre du haut), rangé par thème : Entreprise,
+Réservation, Facturation, Messages, puis « Diagnostic technique » à part.
+Les pages de réglages proprement dites :
 
-- **Entreprise** (`/admin/reglages`) : raison sociale, TVA, téléphone, e-mail,
+- **Coordonnées et paiement** (`/admin/reglages`) : raison sociale, TVA, téléphone, e-mail,
   IBAN et BIC (QR code de paiement du technicien), liens montrés au client
   (page de réservation, conditions générales, avis), signature des e-mails ;
 - **Réservation en ligne** (`/admin/reglages/reservation`) : horizon, délai
   minimum, pas des créneaux, marge par rendez-vous, durée maximale, délai de
   modification par le client, créneau gardé, effacement des paniers, clé ORS ;
-- **Prix et facturation** (`/admin/reglages/prix`) : remise groupée, TVA,
+- **Prix et TVA** (`/admin/reglages/prix`) : remise groupée, TVA,
   seuil de facture simplifiée.
 
 Chaque rubrique n'enregistre que ses propres champs. Un nombre laissé vide garde
@@ -60,7 +63,7 @@ ses onglets — un admin voit les six, un dispatcher trois, un comptable trois.
 | **Services** | Services · Options et extras |
 | **Équipe et zones** | Techniciens · Zones · Ateliers · Compétences |
 | **Finances** | Factures · Chiffres |
-| **Réglages** | Général · Formulaire · Textes du tunnel · Notifications · Utilisateurs · Diagnostic |
+| **Réglages** | Menu à gauche, par thème : Entreprise · Réservation · Facturation · Messages, puis Diagnostic technique |
 
 Sous Planning, changer d'onglet **conserve la période et les filtres affichés** :
 depuis la semaine du 3 août filtrée sur un technicien, « Mois » ouvre août avec
@@ -190,17 +193,22 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
 
 ## Factures (`/admin/factures`)
 
-- **En haut** : encaissé ce mois-ci, reste à encaisser (virements et
-  « sur facture » notés par le technicien) et nombre de factures à relire.
-- **À facturer** : d'abord les **brouillons** à relire (« Relire et
+- **En haut**, trois chiffres : **À émettre** (en orange : brouillons à
+  relire et prestations à facturer), **À encaisser** (montant, nombre de
+  factures, ancienneté de la plus vieille) et **Encaissé** ce mois-ci.
+- **À émettre** : d'abord les **brouillons** à relire (« Relire et
   émettre »), puis les prestations terminées sans facture (« Préparer la
   facture »). Rien ne part au client sans votre clic. Une prestation non
   terminée ne peut pas être facturée.
-- **Factures émises** : recherche (numéro, client, e-mail) et filtres
-  *En attente*, *Payées*, *Paiement non enregistré*. Chaque facture montre
-  son paiement : « Payée · QR code », « En attente · 4 jours »…
-  **Marquer payée** pointe un virement reçu (ou un paiement en cash / QR code) ;
-  le paiement attendu passe à « payé », sans doublon.
+- **Factures émises** : recherche (numéro, client, e-mail), filtre par
+  **type** (factures complètes, tickets, notes de crédit) et filtres
+  *Toutes*, *À encaisser*, *Payées*, *Annulées*. Les factures sont groupées
+  par mois (nombre et total du mois), 25 par page. Une ligne par facture :
+  numéro, client avec une seule ligne d'état (« Envoyée par e-mail le … »,
+  « Envoyée au client par Accountable »…), date, montant, paiement
+  (« Payée · QR code », « À encaisser · 4 j »…). Le bouton **Payée** pointe
+  un virement reçu (ou un paiement en cash / QR code) ; le paiement attendu
+  passe à « payé », sans doublon. Le reste est dans le menu ⋯.
 - **Envoi au client** : quand vous émettez une facture (case « L'envoyer au
   client », cochée par défaut), elle part par e-mail avec le **PDF en pièce
   jointe**. Le texte de cet e-mail se modifie dans *Messages aux clients →
@@ -211,12 +219,12 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
 - **Deux formats de PDF** :
   - **ticket simplifié** (format ticket de caisse, 80 mm) pour un particulier
     sans numéro de TVA, quand le total est sous 250 € TVAC (seuil dans
-    *Réglages → Prix et facturation*) ;
+    *Réglages → Prix et TVA*) ;
   - **facture complète** (A4) pour une entreprise, un client avec numéro de
     TVA, ou au-delà du seuil.
 - **Voir le PDF** (menu ⋯, ou clic sur le numéro) ouvre la facture telle que
   le client la reçoit. L'adresse du siège et l'IBAN se règlent dans
-  *Réglages → Entreprise* ; un bandeau prévient si l'adresse manque. Pour un
+  *Réglages → Coordonnées et paiement* ; un bandeau prévient si l'adresse manque. Pour un
   client B2B, le menu propose aussi le fichier **Peppol (UBL)**.
 - **Exporter pour le comptable** : le journal des recettes d'un mois (CSV) —
   numéro, date, client, HTVA, TVA, TVAC, avec les totaux.
@@ -238,12 +246,17 @@ Sur l'écran du brouillon, tout ce qui est imprimé se modifie :
   fiche prestation.
 - **Remarque** imprimée sous les montants (bon de commande, période…).
 
-En haut, la page dit si ce sera un **ticket** ou une **facture complète**, et
-en bas qui l'envoie (vous par e-mail, ou Accountable). Boutons :
-*Enregistrer*, *Enregistrer et voir l'aperçu* (PDF marqué BROUILLON à droite
-sur grand écran), **Émettre la facture**. L'émission donne le numéro suivant
-de la série et fige la facture. En bas de page : *Reprendre depuis la
-prestation* (annule vos modifications) et *Supprimer le brouillon*.
+L'en-tête reste visible en haut de l'écran avec trois boutons : **Aperçu
+PDF** (enregistre et ouvre le PDF marqué BROUILLON dans un nouvel onglet),
+*Enregistrer* et **Émettre la facture**. Sur téléphone et tablette,
+*Enregistrer* et *Émettre* sont dans une barre fixée en bas.
+
+La colonne de droite dit ce qui se passera : **Sera émise comme** (ticket ou
+facture complète, et le numéro qu'elle recevra), **Envoi** (vous par e-mail,
+ou Accountable), **Paiement** et **Prestation** (avec l'écart éventuel de
+montant). L'émission donne le numéro suivant de la série et fige la facture.
+En dessous : *Reprendre depuis la prestation* (annule vos modifications) et
+*Supprimer le brouillon*.
 
 Tant que vous ne l'avez pas modifié, le brouillon suit la prestation (lignes,
 remise, « Facturer à »). Une fois modifié, il garde vos changements.
@@ -360,9 +373,9 @@ Facture** → **Corriger la facture** (ou Finances → Factures → ⋯ →
 montants que la facture annulée), l'envoie au client avec son PDF, puis ouvre
 le **brouillon** de la facture corrigée : changez ce qu'il faut (intitulés,
 prix, client), puis émettez-la. Si vous décochez la case, la prestation
-redevient modifiable et attend dans *À facturer* (« Préparer la facture »). Une commande dont la facture a été
+redevient modifiable et attend dans *À émettre* (« Préparer la facture »). Une commande dont la facture a été
 annulée n'est **pas** refacturée automatiquement : elle attend dans
-*À facturer*.
+*À émettre*.
 
 Le paiement déjà reçu reste acquis : la facture corrigée est émise « payée ».
 Le message envoyé avec la note de crédit se modifie dans Messages aux

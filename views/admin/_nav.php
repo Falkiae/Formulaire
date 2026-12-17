@@ -80,17 +80,19 @@ $_knSections = [
             ['label' => 'Factures', 'href' => '/admin/factures', 'match' => '/admin/factures', 'roles' => ['admin', 'accountant']],
             ['label' => 'Chiffres', 'href' => '/admin/rapports', 'match' => '/admin/rapports', 'roles' => ['admin', 'accountant']],
         ]],
-        ['label' => 'Réglages', 'icon' => 'sliders', 'children' => [
-            ['label' => 'Entreprise',       'href' => '/admin/reglages',          'match' => '/admin/reglages',          'roles' => ['admin']],
-            ['label' => 'Réservation en ligne', 'href' => '/admin/reglages/reservation', 'match' => '/admin/reglages/reservation', 'roles' => ['admin']],
-            ['label' => 'Prix et facturation', 'href' => '/admin/reglages/prix',  'match' => '/admin/reglages/prix',     'roles' => ['admin']],
-            ['label' => 'Comptabilité',     'href' => '/admin/reglages/comptabilite', 'match' => '/admin/reglages/comptabilite', 'roles' => ['admin']],
-            ['label' => 'Formulaire',       'href' => '/admin/formulaire',        'match' => '/admin/formulaire',        'roles' => ['admin']],
-            ['label' => 'Textes du formulaire', 'href' => '/admin/formulaire/textes', 'match' => '/admin/formulaire/textes', 'roles' => ['admin']],
-            ['label' => 'Messages aux clients', 'href' => '/admin/notifications', 'match' => '/admin/notifications',     'roles' => ['admin']],
-            ['label' => 'Brevo',            'href' => '/admin/brevo',             'match' => '/admin/brevo',             'roles' => ['admin']],
-            ['label' => 'Comptes et accès', 'href' => '/admin/utilisateurs',      'match' => '/admin/utilisateurs',      'roles' => ['admin']],
-            ['label' => 'Diagnostic',       'href' => '/admin/diagnostic',        'match' => '/admin/diagnostic',        'roles' => ['admin']],
+        // Trop de pages pour des onglets : la rubrique Réglages a son propre
+        // menu, à gauche du contenu, rangé par thème (`group`).
+        ['label' => 'Réglages', 'icon' => 'sliders', 'layout' => 'side', 'children' => [
+            ['group' => 'Entreprise',  'label' => 'Coordonnées et paiement', 'href' => '/admin/reglages',             'match' => '/admin/reglages',             'roles' => ['admin']],
+            ['group' => 'Entreprise',  'label' => 'Comptes et accès',        'href' => '/admin/utilisateurs',         'match' => '/admin/utilisateurs',         'roles' => ['admin']],
+            ['group' => 'Réservation', 'label' => 'Réservation en ligne',    'href' => '/admin/reglages/reservation', 'match' => '/admin/reglages/reservation', 'roles' => ['admin']],
+            ['group' => 'Réservation', 'label' => 'Formulaire',              'href' => '/admin/formulaire',           'match' => '/admin/formulaire',           'roles' => ['admin']],
+            ['group' => 'Réservation', 'label' => 'Textes du formulaire',    'href' => '/admin/formulaire/textes',    'match' => '/admin/formulaire/textes',    'roles' => ['admin']],
+            ['group' => 'Facturation', 'label' => 'Prix et TVA',             'href' => '/admin/reglages/prix',        'match' => '/admin/reglages/prix',        'roles' => ['admin']],
+            ['group' => 'Facturation', 'label' => 'Comptabilité',            'href' => '/admin/reglages/comptabilite', 'match' => '/admin/reglages/comptabilite', 'roles' => ['admin']],
+            ['group' => 'Messages',    'label' => 'Messages aux clients',    'href' => '/admin/notifications',        'match' => '/admin/notifications',        'roles' => ['admin']],
+            ['group' => 'Messages',    'label' => 'Brevo',                   'href' => '/admin/brevo',                'match' => '/admin/brevo',                'roles' => ['admin']],
+            ['group' => '',            'label' => 'Diagnostic technique',    'href' => '/admin/diagnostic',           'match' => '/admin/diagnostic',           'roles' => ['admin']],
         ]],
     ],
 ];
@@ -221,7 +223,44 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
     </div>
 </nav>
 
-<?php if ($_knShowSub): ?>
+<?php if ($_knShowSub && ($_knMenu[$_knActiveGroup]['layout'] ?? '') === 'side'): ?>
+    <?php
+    // Menu propre à la rubrique : colonne à gauche du contenu sur grand écran,
+    // liste dépliable sous la barre du haut ailleurs. Les pages sont rangées
+    // par thème ; une page sans thème (Diagnostic) se place à part, en bas.
+    $_knGrouped = [];
+    foreach ($_knSub as $_c) { $_knGrouped[$_c['group'] ?? ''][] = $_c; }
+    $_knApart = $_knGrouped[''] ?? [];
+    unset($_knGrouped['']);
+    $_knCurLabel = $_knMenu[$_knActiveGroup]['label'];
+    foreach ($_knSub as $_c) { if ($_c['match'] === $_knActiveChild) { $_knCurLabel = $_c['label']; } }
+    $_knSetLinks = static function (array $list) use ($e, $_knActiveChild): string {
+        $out = '';
+        foreach ($list as $_c) {
+            $out .= '<a href="' . $e($_c['href']) . '"' . ($_c['match'] === $_knActiveChild ? ' aria-current="page"' : '') . '>' . $e($_c['label']) . '</a>';
+        }
+        return $out;
+    };
+    $_knSetBody = '';
+    foreach ($_knGrouped as $_t => $_list) {
+        $_knSetBody .= '<div class="kn-setnav-group"><span class="kn-setnav-title">' . $e($_t) . '</span>' . $_knSetLinks($_list) . '</div>';
+    }
+    if ($_knApart !== []) { $_knSetBody .= '<div class="kn-setnav-group kn-setnav-apart">' . $_knSetLinks($_knApart) . '</div>'; }
+    ?>
+    <nav class="kn-setnav" aria-label="<?= $e($_knMenu[$_knActiveGroup]['label']) ?>">
+        <span class="kn-setnav-head"><?= $e($_knMenu[$_knActiveGroup]['label']) ?></span>
+        <?= $_knSetBody ?>
+    </nav>
+    <details class="kn-setnav-m">
+        <summary>
+            <span class="kn-setnav-m-sec"><?= $e($_knMenu[$_knActiveGroup]['label']) ?></span>
+            <span class="kn-setnav-m-cur"><?= $e($_knCurLabel) ?></span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+        </summary>
+        <div class="kn-setnav-m-list"><?= $_knSetBody ?></div>
+    </details>
+    <script>document.body.classList.add('kn-has-setnav');</script>
+<?php elseif ($_knShowSub): ?>
     <nav class="kn-subnav" aria-label="<?= $e($_knMenu[$_knActiveGroup]['label']) ?>">
         <div class="kn-subnav-inner">
             <?php foreach ($_knSub as $_c): ?>

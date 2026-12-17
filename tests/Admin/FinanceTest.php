@@ -151,4 +151,49 @@ final class FinanceTest extends TestCase
         self::assertSame('paid', $finance->recordPayment($other, 'qr', 8000, null));
         self::assertSame('paid', $this->db->scalar('SELECT status FROM invoices WHERE id = :id', ['id' => (int) $invoice['id']]));
     }
+
+    /**
+     * Filtres de la liste : « À encaisser » regroupe paiement attendu et
+     * paiement pas encore enregistré ; « Annulées » regroupe la facture
+     * créditée et sa note de crédit ; les anciens filtres y mènent encore.
+     */
+    public function testListFiltersGroupStatesAndKeepOldLinks(): void
+    {
+        $finance = new FinanceService($this->db);
+        $service = new InvoiceService($this->db);
+        $open = $service->createFromBooking($this->completedBooking(gmdate('Y-m-d H:i:s', time() - 86400)));
+        $wrong = $service->createFromBooking($this->completedBooking(gmdate('Y-m-d H:i:s', time() - 86400)));
+        $credit = $service->creditNote((int) $wrong['id'], 'Erreur');
+        $q = 'Test' . $this->tag;
+
+        $numbers = static fn (array $list): array => array_map(static fn (array $r): string => (string) $r['number'], $list['rows']);
+        $toCollect = $finance->invoices($q, 'a-encaisser', 50, 0);
+        self::assertSame([(string) $open['number']], $numbers($toCollect));
+        self::assertSame($numbers($toCollect), $numbers($finance->invoices($q, 'non-pointees', 50, 0)), 'ancien lien');
+
+        $cancelled = $numbers($finance->invoices($q, 'annulees', 50, 0));
+        sort($cancelled);
+        $expected = [(string) $wrong['number'], (string) $credit['number']];
+        sort($expected);
+        self::assertSame($expected, $cancelled);
+
+        $all = $finance->invoices($q, 'toutes', 50, 0);
+        self::assertSame(['toutes' => 3, 'a-encaisser' => 1, 'payees' => 0, 'annulees' => 2], $all['counts']);
+        // Total du mois : la note de crédit compte en négatif.
+        self::assertSame(['n' => 3, 'total' => 12100], array_values($all['months'])[0]);
+
+        // Filtre par type : seulement les notes de crédit.
+        self::assertSame([(string) $credit['number']], $numbers($finance->invoices($q, 'toutes', 50, 0, 'NC')));
+    }
+
+    /** Le numéro annoncé sur le brouillon est celui que reçoit la facture. */
+    public function testPeekNumberAnnouncesTheNextNumberWithoutTakingIt(): void
+    {
+        $service = new InvoiceService($this->db);
+        $peek = InvoiceService::peekNumber($this->db, 'F');
+        self::assertSame($peek, InvoiceService::peekNumber($this->db, 'F'), 'lire ne réserve rien');
+        $booking = $this->completedBooking(gmdate('Y-m-d H:i:s', time() - 86400), 30000);
+        $invoice = $service->createFromBooking($booking);
+        self::assertSame($peek, (string) $invoice['number']);
+    }
 }

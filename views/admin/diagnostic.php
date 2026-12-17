@@ -223,7 +223,7 @@ $badge = static function (string $state): string {
 
             <?php $shadows = array_filter($data['rewrite']['entries'], static fn (array $x): bool => $x['shadow']); ?>
             <?php if ($shadows !== []): ?>
-                <p class="kn-alert kn-alert-error">
+                <p class="kn-alert kn-alert-error"><span>
                     <strong>Entrées susceptibles d'intercepter une route :</strong>
                     <?= $e(implode(', ', array_map(static fn (array $x): string => $x['type'] . ' « ' . $x['name'] . ' »', $shadows))) ?>.
                     Apache peut les servir au lieu de passer la main au routeur, et l'URL correspondante
@@ -231,7 +231,7 @@ $badge = static function (string $state): string {
                     route est à supprimer par FTP ; un <strong>fichier</strong> du type <code>tech.webmanifest</code>
                     est légitime et doit rester — c'est <code>Options -MultiViews</code> dans le
                     <code>.htaccess</code> ci-dessus qui neutralise son effet.
-                </p>
+                </span></p>
             <?php else: ?>
                 <p class="kn-muted">Aucune entrée de <code>public/</code> ne porte le nom d'une route.</p>
             <?php endif; ?>

@@ -118,9 +118,9 @@ final class SettingsController
 
     /** Rubriques gérées par cette page : slug → titre. */
     public const PAGES = [
-        'entreprise' => 'Entreprise',
+        'entreprise' => 'Coordonnées et paiement',
         'reservation' => 'Réservation en ligne',
-        'prix' => 'Prix et facturation',
+        'prix' => 'Prix et TVA',
         'comptabilite' => 'Comptabilité',
     ];
 

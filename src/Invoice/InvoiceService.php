@@ -546,6 +546,23 @@ final class InvoiceService
     }
 
     /**
+     * Le numéro que recevra la prochaine facture de la série, sans le réserver
+     * (affiché sur le brouillon). Une autre facture émise entre-temps le
+     * prendra : c'est une indication, pas une promesse.
+     */
+    public static function peekNumber(Database $db, string $series): string
+    {
+        $year = (int) Clock::toDisplay(Clock::nowUtc())->format('Y');
+        $current = (int) ($db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => 'finance.invoice_seq_' . $series . '_' . $year]) ?? 0);
+        $format = (string) ($db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => 'finance.number_format_' . $series]) ?? '');
+        if ($format === '' || self::formatError($format) !== null) {
+            $format = self::DEFAULT_FORMATS[$series];
+        }
+
+        return self::applyFormat($format, $year, $current + 1);
+    }
+
+    /**
      * Numéro séquentiel sans trou dans sa série : compteur par série et par
      * année, verrouillé (FOR UPDATE).
      */

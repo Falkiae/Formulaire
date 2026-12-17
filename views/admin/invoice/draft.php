@@ -62,78 +62,71 @@ $threshold = $money((int) $data['threshold']);
     <?php include dirname(__DIR__) . '/_nav.php'; ?>
 
     <main class="kn-wrap kn-dr">
-        <p class="kn-dr-back"><a href="/admin/factures">← Factures</a><?php if ($data['job_id'] !== null): ?> · <a href="/admin/job/<?= (int) $data['job_id'] ?>">Fiche prestation</a><?php endif; ?></p>
+        <header class="kn-dr-top">
+            <p class="kn-dr-back"><a href="/admin/factures">← Factures</a><?php if ($data['job_id'] !== null): ?> · <a href="/admin/job/<?= (int) $data['job_id'] ?>">Prestation <?= $e((string) ($data['booking']['reference'] ?? '')) ?></a><?php endif; ?></p>
+            <div class="kn-dr-top-row">
+                <h1>Facture de <?= $e($customerName !== '' ? $customerName : 'client') ?> <span class="kn-dr-chip">Brouillon<span class="kn-dr-chip-kind">&nbsp;· <span id="kn-dr-kind-m"><?= $isTicket ? 'ticket simplifié' : 'facture complète' ?></span></span></span></h1>
+                <div class="kn-dr-btns">
+                    <button type="submit" form="kn-dr-form" name="action" value="apercu" formtarget="_blank" class="kn-btn kn-btn-ghost" id="kn-dr-preview">Aperçu PDF</button>
+                    <button type="submit" form="kn-dr-form" name="action" value="enregistrer" class="kn-btn kn-btn-ghost kn-dr-hide-m">Enregistrer</button>
+                    <button type="submit" form="kn-dr-form" name="action" value="emettre" class="kn-btn kn-btn-primary kn-dr-hide-m">Émettre la facture</button>
+                </div>
+            </div>
+        </header>
+
         <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
         <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error" role="alert"><?= $e($data['error']) ?></p><?php endif; ?>
-
-        <header class="kn-dr-head">
-            <div>
-                <p class="kn-dr-eyebrow">Brouillon · pas encore émis</p>
-                <h1>Facture de <?= $e($customerName !== '' ? $customerName : 'client') ?></h1>
-                <p class="kn-dr-sub">
-                    <?php if ($data['service_date'] !== null): ?>Prestation du <?= $e(DateFmt::long($data['service_date'], false)) ?> · <?php endif; ?>
-                    Sera émise comme <b id="kn-dr-kind"><?= $isTicket ? 'ticket simplifié' : 'facture complète' ?></b>.
-                    Le numéro est donné à l'émission.
-                </p>
-            </div>
-            <a class="kn-btn kn-btn-ghost kn-dr-pdf-link" href="/admin/factures/<?= $id ?>" target="_blank" rel="noopener">Aperçu PDF</a>
-        </header>
 
         <div class="kn-dr-grid">
             <form method="post" action="/admin/factures/<?= $id ?>/brouillon" class="kn-dr-form" id="kn-dr-form"
                   data-threshold="<?= (int) $data['threshold'] ?>" data-accountable="<?= $data['accountable_on'] ? '1' : '0' ?>"
-                  data-paid="<?= $paid ? '1' : '0' ?>" data-customer-email="<?= $e((string) ($data['customer']['email'] ?? '')) ?>">
+                  data-paid="<?= $paid ? '1' : '0' ?>" data-customer-email="<?= $e((string) ($data['customer']['email'] ?? '')) ?>"
+                  data-next-f="<?= $e((string) $data['next_numbers']['F']) ?>" data-next-t="<?= $e((string) $data['next_numbers']['T']) ?>">
                 <?= $data['csrf'] ?>
 
-                <section class="kn-set-card kn-dr-card" aria-labelledby="h-bill">
-                    <h2 id="h-bill">Facturé à</h2>
-                    <div class="kn-dr-kind" role="radiogroup" aria-label="Type de client">
-                        <label><input type="radio" name="bill_kind" value="particulier"<?= !$company ? ' checked' : '' ?>> Particulier</label>
-                        <label><input type="radio" name="bill_kind" value="entreprise"<?= $company ? ' checked' : '' ?>> Entreprise</label>
+                <section class="kn-dr-card" aria-labelledby="h-bill">
+                    <div class="kn-dr-card-head">
+                        <h2 id="h-bill">Facturé à</h2>
+                        <div class="kn-dr-kind" role="radiogroup" aria-label="Type de client">
+                            <label><input type="radio" name="bill_kind" value="particulier"<?= !$company ? ' checked' : '' ?>> Particulier</label>
+                            <label><input type="radio" name="bill_kind" value="entreprise"<?= $company ? ' checked' : '' ?>> Entreprise</label>
+                        </div>
                     </div>
                     <div class="kn-dr-fields">
-                        <label class="kn-dr-f is-wide">
+                        <label class="kn-dr-f">
                             <span><span class="kn-dr-if-co">Raison sociale</span><span class="kn-dr-if-pa">Nom du client</span></span>
                             <input type="text" name="bill_name" value="<?= $e($val('bill_name', (string) ($inv['bill_name'] ?? ''))) ?>" required maxlength="190">
-                        </label>
-                        <label class="kn-dr-f kn-dr-if-co">
-                            <span>À l'attention de <small>(facultatif)</small></span>
-                            <input type="text" name="bill_contact" value="<?= $e($val('bill_contact', (string) ($inv['bill_contact'] ?? ''))) ?>" maxlength="190">
                         </label>
                         <label class="kn-dr-f kn-dr-if-co">
                             <span>N° de TVA</span>
                             <input type="text" name="bill_vat" value="<?= $e($val('bill_vat', \Keepnew\Customer\BillingProfile::formatVat((string) ($inv['bill_vat'] ?? '')))) ?>" placeholder="BE 0123.456.789" maxlength="30" autocomplete="off">
                         </label>
-                        <label class="kn-dr-f is-wide">
-                            <span>Adresse de facturation</span>
-                            <textarea name="bill_address" rows="3" maxlength="500"><?= $e($val('bill_address', (string) ($inv['bill_address'] ?? ''))) ?></textarea>
+                        <label class="kn-dr-f kn-dr-if-co">
+                            <span>À l'attention de <small>facultatif</small></span>
+                            <input type="text" name="bill_contact" value="<?= $e($val('bill_contact', (string) ($inv['bill_contact'] ?? ''))) ?>" maxlength="190">
+                        </label>
+                        <label class="kn-dr-f">
+                            <span>E-mail pour la facture <small>vide : <?= $e((string) (($data['customer']['email'] ?? '') !== '' ? $data['customer']['email'] : 'aucun')) ?></small></span>
+                            <input type="email" name="bill_email" value="<?= $e($val('bill_email', (string) ($inv['bill_email'] ?? ''))) ?>" maxlength="190" placeholder="<?= $e((string) ($data['customer']['email'] ?? '')) ?>">
                         </label>
                         <label class="kn-dr-f is-wide">
-                            <span>E-mail pour la facture <small>(si différent de <?= $e((string) ($data['customer']['email'] ?? '—')) ?>)</small></span>
-                            <input type="email" name="bill_email" value="<?= $e($val('bill_email', (string) ($inv['bill_email'] ?? ''))) ?>" maxlength="190">
+                            <span>Adresse de facturation</span>
+                            <textarea name="bill_address" rows="2" maxlength="500"><?= $e($val('bill_address', (string) ($inv['bill_address'] ?? ''))) ?></textarea>
                         </label>
                         <label class="kn-dr-check kn-dr-if-pa">
                             <input type="checkbox" name="bill_full" value="1"<?= $full ? ' checked' : '' ?>>
-                            Le client veut une facture complète <small>(sinon ticket simplifié sous <?= $e($threshold) ?> €)</small>
+                            Le client veut une facture complète <small>(sinon ticket sous <?= $e($threshold) ?> €)</small>
                         </label>
                     </div>
                 </section>
 
-                <section class="kn-set-card kn-dr-card" aria-labelledby="h-lines">
+                <section class="kn-dr-card" aria-labelledby="h-lines">
                     <div class="kn-dr-card-head">
                         <h2 id="h-lines">Lignes</h2>
-                        <label class="kn-dr-rate">
-                            <span>TVA</span>
-                            <select name="vat_rate_bp" id="kn-dr-rate">
-                                <?php foreach ($data['vat_rates'] as $bp => $label): ?>
-                                    <option value="<?= (int) $bp ?>"<?= (int) $bp === $rate ? ' selected' : '' ?>><?= $e($label) ?></option>
-                                <?php endforeach; ?>
-                            </select>
-                        </label>
                     </div>
                     <div class="kn-dr-lines" id="kn-dr-lines">
                         <div class="kn-dr-line kn-dr-line-th" aria-hidden="true">
-                            <span>Intitulé</span><span>Qté</span><span>Prix unit. TVAC</span><span>Total TVAC</span><span></span>
+                            <span>Intitulé</span><span>Qté</span><span>Prix unit. TVAC</span><span>Total</span><span></span>
                         </div>
                         <?php foreach ($lines as $n => $l): ?>
                             <div class="kn-dr-line">
@@ -160,70 +153,91 @@ $threshold = $money((int) $data['threshold']);
                             <button type="button" class="kn-dr-del" aria-label="Retirer la ligne" title="Retirer la ligne">×</button>
                         </div>
                     </template>
-                    <div class="kn-dr-add">
-                        <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="kn-dr-add">+ Ajouter une ligne</button>
-                        <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="kn-dr-discount">+ Remise</button>
+                    <div class="kn-dr-foot">
+                        <div class="kn-dr-add">
+                            <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="kn-dr-add">+ Ligne</button>
+                            <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="kn-dr-discount">+ Remise</button>
+                        </div>
+                        <dl class="kn-dr-sum">
+                            <div><dt>Total HTVA</dt><dd id="kn-dr-ht">—</dd></div>
+                            <div><dt><label for="kn-dr-rate">TVA</label>
+                                <select name="vat_rate_bp" id="kn-dr-rate" class="kn-dr-rate">
+                                    <?php foreach ($data['vat_rates'] as $bp => $label): ?>
+                                        <option value="<?= (int) $bp ?>"<?= (int) $bp === $rate ? ' selected' : '' ?>><?= $e($label) ?></option>
+                                    <?php endforeach; ?>
+                                </select></dt><dd id="kn-dr-vat">—</dd></div>
+                            <div class="is-total"><dt>Total TVAC</dt><dd id="kn-dr-ttc">—</dd></div>
+                        </dl>
                     </div>
-                    <dl class="kn-dr-sum">
-                        <div><dt>Total HTVA</dt><dd id="kn-dr-ht">—</dd></div>
-                        <div><dt>TVA <span id="kn-dr-rate-label"></span></dt><dd id="kn-dr-vat">—</dd></div>
-                        <div class="is-total"><dt>Total TVAC</dt><dd id="kn-dr-ttc">—</dd></div>
-                    </dl>
-                    <?php if ($data['booking'] !== null): ?>
-                        <p class="kn-dr-hint" id="kn-dr-diff" data-booking="<?= (int) $data['booking']['total_cents'] ?>" hidden>Le total diffère de la prestation (<?= $e($money((int) $data['booking']['total_cents'])) ?> €). Le paiement attendu, lui, ne change pas : ajustez-le sur la fiche prestation si besoin.</p>
-                    <?php endif; ?>
                 </section>
 
-                <section class="kn-set-card kn-dr-card" aria-labelledby="h-more">
-                    <h2 id="h-more">Remarque sur la facture</h2>
+                <section class="kn-dr-card" aria-labelledby="h-more">
+                    <h2 id="h-more">Remarque</h2>
                     <label class="kn-dr-f is-wide">
-                        <span>Imprimée sous les montants <small>(facultatif : n° de bon de commande, période, référence du client…)</small></span>
+                        <span>Imprimée sous les montants <small>facultatif : bon de commande, période, référence du client…</small></span>
                         <input type="text" name="note" value="<?= $e($val('note', (string) ($inv['note'] ?? ''))) ?>" maxlength="255">
                     </label>
-                    <p class="kn-dr-pay">
-                        <b>Paiement :</b>
-                        <?php if ($pay === null): ?>
-                            aucun paiement noté.
-                        <?php elseif ($paid): ?>
-                            payée (<?= $e($methodLabels[$pay['method']] ?? $pay['method']) ?>) — la facture l'indiquera.
-                        <?php else: ?>
-                            <?= $e($methodLabels[$pay['method']] ?? $pay['method']) ?>, en attente — la facture indiquera comment payer.
-                        <?php endif; ?>
-                        <?php if ($data['job_id'] !== null): ?><a href="/admin/job/<?= (int) $data['job_id'] ?>">Changer sur la fiche prestation</a><?php endif; ?>
-                    </p>
                 </section>
-
-                <div class="kn-set-save kn-dr-save">
-                    <div class="kn-dr-send">
-                        <input type="hidden" name="email_client" value="0">
-                        <span id="kn-dr-send-acc"<?= $viaAccountable ? '' : ' hidden' ?>>Elle partira vers Accountable, qui l'enverra au client.</span>
-                        <label class="kn-dr-check" id="kn-dr-send-mail"<?= !$viaAccountable && $clientEmail !== '' ? '' : ' hidden' ?>><input type="checkbox" name="email_client" value="1" checked<?= $viaAccountable || $clientEmail === '' ? ' disabled' : '' ?>> L'envoyer au client (<span id="kn-dr-send-to"><?= $e($clientEmail) ?></span>)</label>
-                        <span id="kn-dr-send-none"<?= !$viaAccountable && $clientEmail === '' ? '' : ' hidden' ?>>Client sans e-mail : à remettre en main propre.</span>
-                    </div>
-                    <div class="kn-dr-btns">
-                        <button type="submit" name="action" value="enregistrer" class="kn-btn kn-btn-ghost">Enregistrer</button>
-                        <button type="submit" name="action" value="apercu" class="kn-btn kn-btn-ghost kn-dr-only-wide">Enregistrer et voir l'aperçu</button>
-                        <button type="submit" name="action" value="emettre" class="kn-btn kn-btn-primary" id="kn-dr-issue">Émettre la facture</button>
-                    </div>
-                </div>
             </form>
 
-            <aside class="kn-dr-preview" aria-label="Aperçu de la facture">
-                <iframe src="/admin/factures/<?= $id ?>?v=<?= $e(rawurlencode((string) ($inv['updated_at'] ?? ''))) ?>#toolbar=0&amp;view=FitH" title="Aperçu PDF du brouillon"></iframe>
-                <p class="kn-dr-hint">Aperçu du brouillon enregistré. Après une modification : « Enregistrer et voir l'aperçu ».</p>
+            <aside class="kn-dr-side" aria-label="Ce qui se passera à l'émission">
+                <section class="kn-dr-box">
+                    <h2>Sera émise comme</h2>
+                    <p class="kn-dr-big" id="kn-dr-kind"><?= $isTicket ? 'Ticket simplifié' : 'Facture complète' ?></p>
+                    <p>Numéro donné à l'émission : <b class="kn-dr-nowrap" id="kn-dr-next"><?= $e((string) $data['next_numbers'][$isTicket ? 'T' : 'F']) ?></b>. Ensuite elle ne se modifie plus.</p>
+                </section>
+
+                <section class="kn-dr-box kn-dr-send">
+                    <h2>Envoi</h2>
+                    <input type="hidden" name="email_client" value="0" form="kn-dr-form">
+                    <p id="kn-dr-send-acc"<?= $viaAccountable ? '' : ' hidden' ?>>Part vers <b>Accountable</b>, qui l'envoie au client et suit le paiement.</p>
+                    <label class="kn-dr-check" id="kn-dr-send-mail"<?= !$viaAccountable && $clientEmail !== '' ? '' : ' hidden' ?>><input type="checkbox" name="email_client" value="1" form="kn-dr-form" checked<?= $viaAccountable || $clientEmail === '' ? ' disabled' : '' ?>> <span>L'envoyer au client par e-mail<br><small id="kn-dr-send-to"><?= $e($clientEmail) ?></small></span></label>
+                    <p id="kn-dr-send-none"<?= !$viaAccountable && $clientEmail === '' ? '' : ' hidden' ?>>Client sans e-mail : à remettre en main propre.</p>
+                </section>
+
+                <section class="kn-dr-box">
+                    <h2>Paiement</h2>
+                    <p>
+                        <?php if ($pay === null): ?>
+                            <b>Aucun paiement noté</b>
+                        <?php elseif ($paid): ?>
+                            <b>Payée</b> · <?= $e($methodLabels[$pay['method']] ?? $pay['method']) ?>
+                        <?php else: ?>
+                            <b><?= $e(ucfirst($methodLabels[$pay['method']] ?? $pay['method'])) ?></b> · en attente
+                        <?php endif; ?>
+                    </p>
+                    <?php if ($data['job_id'] !== null): ?><p><a href="/admin/job/<?= (int) $data['job_id'] ?>#paiement">Changer sur la fiche prestation ›</a></p><?php endif; ?>
+                </section>
+
+                <?php if ($data['booking'] !== null): ?>
+                    <section class="kn-dr-box">
+                        <h2>Prestation</h2>
+                        <p>
+                            <?php if ($data['job_id'] !== null): ?><a href="/admin/job/<?= (int) $data['job_id'] ?>"><?= $e((string) $data['booking']['reference']) ?></a><?php else: ?><?= $e((string) $data['booking']['reference']) ?><?php endif; ?>
+                            <?php if ($data['service_date'] !== null): ?> · <?= $e(DateFmt::long($data['service_date'], false)) ?><?php endif; ?>
+                        </p>
+                        <p>Montant de la prestation : <b><?= $e($money((int) $data['booking']['total_cents'])) ?> €</b></p>
+                        <p class="kn-dr-warn" id="kn-dr-diff" data-booking="<?= (int) $data['booking']['total_cents'] ?>" hidden>Le total de la facture est différent. Le montant à payer, lui, ne change pas : ajustez-le sur la fiche prestation si besoin.</p>
+                    </section>
+                <?php endif; ?>
+
+                <div class="kn-dr-other">
+                    <form method="post" action="/admin/factures/<?= $id ?>/brouillon" onsubmit="return confirm('Reprendre les lignes, les montants et « Facturé à » de la prestation ? Vos modifications seront perdues.');">
+                        <?= $data['csrf'] ?>
+                        <input type="hidden" name="action" value="reprendre">
+                        <button type="submit" class="kn-dr-link">Reprendre depuis la prestation</button>
+                    </form>
+                    <form method="post" action="/admin/factures/<?= $id ?>/brouillon/supprimer" onsubmit="return confirm('Supprimer ce brouillon ? La prestation reviendra dans « À émettre ».');">
+                        <?= $data['csrf'] ?>
+                        <button type="submit" class="kn-dr-link is-danger">Supprimer le brouillon</button>
+                    </form>
+                </div>
             </aside>
         </div>
 
-        <div class="kn-dr-other">
-            <form method="post" action="/admin/factures/<?= $id ?>/brouillon" onsubmit="return confirm('Reprendre les lignes, les montants et « Facturé à » de la prestation ? Vos modifications seront perdues.');">
-                <?= $data['csrf'] ?>
-                <input type="hidden" name="action" value="reprendre">
-                <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Reprendre depuis la prestation</button>
-            </form>
-            <form method="post" action="/admin/factures/<?= $id ?>/brouillon/supprimer" onsubmit="return confirm('Supprimer ce brouillon ? La prestation reviendra dans « À facturer ».');">
-                <?= $data['csrf'] ?>
-                <button type="submit" class="kn-btn kn-btn-danger kn-btn-sm">Supprimer le brouillon</button>
-            </form>
+        <div class="kn-dr-mbar">
+            <button type="submit" form="kn-dr-form" name="action" value="enregistrer" class="kn-btn kn-btn-ghost">Enregistrer</button>
+            <button type="submit" form="kn-dr-form" name="action" value="emettre" class="kn-btn kn-btn-primary">Émettre la facture</button>
         </div>
     </main>
 
@@ -234,6 +248,11 @@ $threshold = $money((int) $data['threshold']);
         var rateSel = document.getElementById("kn-dr-rate");
         var form = document.getElementById("kn-dr-form");
         var dirty = false;
+        // Les cases d'envoi sont dans la colonne de droite, hors du <form> :
+        // reliées par l'attribut form, elles comptent comme le reste.
+        document.querySelectorAll('[form="kn-dr-form"]').forEach(function (el) {
+            el.addEventListener("change", function () { dirty = true; });
+        });
         var num = function (v) {
             v = String(v || "").replace(/\s|€/g, "").replace(",", ".");
             return v === "" || isNaN(Number(v)) ? null : Number(v);
@@ -263,7 +282,6 @@ $threshold = $money((int) $data['threshold']);
             document.getElementById("kn-dr-vat").textContent = eur(vat);
             document.getElementById("kn-dr-ttc").textContent = eur(ht + vat);
             updateKind(ht + vat);
-            document.getElementById("kn-dr-rate-label").textContent = rateSel.options[rateSel.selectedIndex].text;
             var diff = document.getElementById("kn-dr-diff");
             if (diff) diff.hidden = Math.abs(ht + vat - Number(diff.dataset.booking)) < 2;
         }
@@ -273,7 +291,9 @@ $threshold = $money((int) $data['threshold']);
             var company = (form.querySelector('[name="bill_kind"]:checked') || {}).value === "entreprise";
             var full = form.querySelector('[name="bill_full"]').checked;
             var ticket = !company && !full && ttc < Number(d.threshold);
-            document.getElementById("kn-dr-kind").textContent = ticket ? "ticket simplifié" : "facture complète";
+            document.getElementById("kn-dr-kind").textContent = ticket ? "Ticket simplifié" : "Facture complète";
+            document.getElementById("kn-dr-next").textContent = ticket ? d.nextT : d.nextF;
+            document.getElementById("kn-dr-kind-m").textContent = ticket ? "ticket simplifié" : "facture complète";
             var viaAcc = d.accountable === "1" && !ticket && d.paid !== "1";
             var to = form.querySelector('[name="bill_email"]').value.trim() || d.customerEmail;
             var mail = document.getElementById("kn-dr-send-mail");
@@ -307,8 +327,9 @@ $threshold = $money((int) $data['threshold']);
         form.addEventListener("change", recompute);
         form.addEventListener("submit", function (e) {
             var action = e.submitter ? e.submitter.value : "";
+            if (action === "apercu") { dirty = false; return; }
             if (action === "emettre") {
-                var send = form.querySelector('[name="email_client"][type="checkbox"]:not(:disabled)');
+                var send = document.querySelector('[name="email_client"][type="checkbox"]:not(:disabled)');
                 var msg = "Émettre la facture ? Elle reçoit son numéro et ne pourra plus être modifiée (seulement annulée par une note de crédit).";
                 if (send && send.checked) msg += "\n\nElle part ensuite au client par e-mail.";
                 if (!confirm(msg)) { e.preventDefault(); return; }
