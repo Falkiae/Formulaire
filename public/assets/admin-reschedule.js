@@ -354,7 +354,20 @@
         if (modeInput) modeInput.value = targetMode;
         if (addressInput) addressInput.value = targetMode === "onsite" ? resolvedAddressId() : "0";
         if (bayInput) bayInput.value = pending.tech.bay_id ? String(pending.tech.bay_id) : "0";
-        form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        // Dans le panneau coulissant, admin-job-panel.js intercepte l'envoi
+        // et le fait en fetch. Sur la fiche en pleine page, personne ne
+        // l'intercepte : envoi classique, et la réponse doit être la page
+        // complète (redirection), pas le fragment du panneau.
+        var inPanel = !!form.closest(".kn-job-panel-slot");
+        var ajaxInput = form.querySelector('input[name="ajax"]');
+        if (ajaxInput) ajaxInput.value = inPanel ? "1" : "0";
+        if (typeof form.requestSubmit === "function") {
+          form.requestSubmit();
+        } else if (inPanel) {
+          form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        } else {
+          form.submit();
+        }
       });
     }
   }

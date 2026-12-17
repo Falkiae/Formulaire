@@ -926,9 +926,9 @@ final class JobController
             if ($result['conflict']) {
                 $this->session->flash('job_ok', 'Conflit : ce technicien a déjà un rendez-vous sur ce créneau. Aucune modification.');
             } elseif (!$result['travel_fits']) {
-                $this->session->flash('job_ok', 'Rendez-vous déplacé, mais le trajet ne tient pas dans le planning (à vérifier).');
+                $this->session->flash('job_ok', ($previousStart === null ? 'Rendez-vous planifié' : 'Rendez-vous déplacé') . ', mais le trajet ne tient pas dans le planning (à vérifier).');
             } else {
-                $this->session->flash('job_ok', 'Rendez-vous déplacé et réassigné.');
+                $this->session->flash('job_ok', $previousStart === null ? 'Rendez-vous planifié.' : 'Rendez-vous déplacé.');
             }
 
             return $this->finish($request, $id);
