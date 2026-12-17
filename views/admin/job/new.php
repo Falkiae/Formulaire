@@ -46,6 +46,7 @@ $init = [
         .kn-new .kn-results li:last-child button { border-bottom: 0; }
         .kn-new .kn-results button:hover, .kn-new .kn-results button:focus-visible { background: var(--kn-cream, #F7F4EC); outline: none; }
         .kn-new .kn-results small { display: block; color: var(--kn-muted); }
+        .kn-new [hidden] { display: none !important; }
         .kn-new .kn-chosen { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--kn-navy); border-radius: 8px; background: var(--kn-cream, #F7F4EC); }
         .kn-new .kn-chosen small { display: block; color: var(--kn-muted); }
         .kn-new .kn-choice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--kn-line); border-radius: 8px; margin-bottom: 8px; cursor: pointer; }
@@ -102,13 +103,15 @@ $init = [
                 </div>
                 <div id="kn-new-customer" hidden style="margin-top:12px;">
                     <div class="kn-two">
-                        <div class="kn-field"><label for="c_first">Prénom</label><input id="c_first" name="customer_first_name" value="<?= $e($oc['first_name'] ?? '') ?>" autocomplete="off"></div>
-                        <div class="kn-field"><label for="c_last">Nom</label><input id="c_last" name="customer_last_name" value="<?= $e($oc['last_name'] ?? '') ?>" autocomplete="off">
+                        <div class="kn-field"><label for="c_first">Prénom</label><input type="text" id="c_first" name="customer_first_name" value="<?= $e($oc['first_name'] ?? '') ?>" autocomplete="off"></div>
+                        <div class="kn-field"><label for="c_last">Nom</label><input type="text" id="c_last" name="customer_last_name" value="<?= $e($oc['last_name'] ?? '') ?>" autocomplete="off">
                             <?php if ($m = $err('customer.last_name')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?></div>
                         <div class="kn-field"><label for="c_email">E-mail</label><input id="c_email" type="email" name="customer_email" value="<?= $e($oc['email'] ?? '') ?>" autocomplete="off">
                             <?php if ($m = $err('customer.email')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?></div>
                         <div class="kn-field"><label for="c_phone">Téléphone (pour le SMS)</label><input id="c_phone" type="tel" name="customer_phone" value="<?= $e($oc['phone'] ?? '') ?>" autocomplete="off"></div>
-                        <div class="kn-field"><label for="c_company">Société (facultatif)</label><input id="c_company" name="customer_company" value="<?= $e($oc['company_name'] ?? '') ?>" autocomplete="off"></div>
+                        <div class="kn-field"><label for="c_company">Société (facultatif)</label><input type="text" id="c_company" name="customer_company" value="<?= $e($oc['company_name'] ?? '') ?>" autocomplete="off"></div>
+                        <div class="kn-field"><label for="c_vat">N° de TVA (facultatif)</label><input type="text" id="c_vat" name="customer_vat" value="<?= $e($oc['vat_number'] ?? '') ?>" placeholder="BE 0417.497.106" maxlength="20" autocomplete="off" autocapitalize="characters">
+                            <?php if ($m = $err('customer.vat_number')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?></div>
                     </div>
                 </div>
                 <?php if ($m = $err('customer')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?>
@@ -124,19 +127,19 @@ $init = [
                     <input type="hidden" name="address_id" id="kn-address-id" value="<?= (int) ($old['address_id'] ?? 0) ?>">
                     <div id="kn-new-address">
                         <div class="kn-two kn-street">
-                            <div class="kn-field"><label for="a_street">Rue</label><input id="a_street" name="address_street" value="<?= $e($oa['street'] ?? '') ?>" autocomplete="off">
+                            <div class="kn-field"><label for="a_street">Rue</label><input type="text" id="a_street" name="address_street" value="<?= $e($oa['street'] ?? '') ?>" autocomplete="off">
                                 <?php if ($m = $err('address.street')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?></div>
-                            <div class="kn-field"><label for="a_number">Numéro</label><input id="a_number" name="address_number" value="<?= $e($oa['number'] ?? '') ?>" autocomplete="off"></div>
+                            <div class="kn-field"><label for="a_number">Numéro</label><input type="text" id="a_number" name="address_number" value="<?= $e($oa['number'] ?? '') ?>" autocomplete="off"></div>
                         </div>
                         <div class="kn-two kn-city">
-                            <div class="kn-field"><label for="a_postal">Code postal</label><input id="a_postal" name="address_postal_code" inputmode="numeric" maxlength="4" value="<?= $e($oa['postal_code'] ?? '') ?>" autocomplete="off">
+                            <div class="kn-field"><label for="a_postal">Code postal</label><input type="text" id="a_postal" name="address_postal_code" inputmode="numeric" maxlength="4" value="<?= $e($oa['postal_code'] ?? '') ?>" autocomplete="off">
                                 <?php if ($m = $err('address.postal_code')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?></div>
-                            <div class="kn-field"><label for="a_city">Localité</label><input id="a_city" name="address_city" list="kn-localities" value="<?= $e($oa['city'] ?? '') ?>" autocomplete="off">
+                            <div class="kn-field"><label for="a_city">Localité</label><input type="text" id="a_city" name="address_city" list="kn-localities" value="<?= $e($oa['city'] ?? '') ?>" autocomplete="off">
                                 <datalist id="kn-localities"></datalist>
                                 <?php if ($m = $err('address.city')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?></div>
                         </div>
                         <p class="kn-muted" id="kn-zone-note" hidden style="margin:-6px 0 12px;"></p>
-                        <div class="kn-field"><label for="a_notes">Accès (étage, parking, code…) — facultatif</label><input id="a_notes" name="address_access_notes" value="<?= $e($oa['access_notes'] ?? '') ?>" autocomplete="off"></div>
+                        <div class="kn-field"><label for="a_notes">Accès (étage, parking, code…) — facultatif</label><input type="text" id="a_notes" name="address_access_notes" value="<?= $e($oa['access_notes'] ?? '') ?>" autocomplete="off"></div>
                     </div>
                     <?php if ($m = $err('address')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?>
                 </div>

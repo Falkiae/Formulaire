@@ -11,6 +11,7 @@ use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Brevo\BrevoSync;
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Customer\CustomerDirectory;
 use Keepnew\Customer\CustomerRepository;
 
@@ -251,6 +252,9 @@ final class CustomerController
         if ($request->string('type') === 'b2b' && $request->string('company_name') === '') {
             return 'Le nom de société est requis pour un client B2B.';
         }
+        if (trim($request->string('vat_number')) !== '' && BillingProfile::normalizeVat($request->string('vat_number')) === null) {
+            return 'N° de TVA invalide. Format belge attendu : BE0123.456.789.';
+        }
 
         return null;
     }
@@ -265,7 +269,7 @@ final class CustomerController
             'first_name' => $request->string('first_name'),
             'last_name' => $request->string('last_name'),
             'company_name' => $request->string('company_name'),
-            'vat_number' => $request->string('vat_number'),
+            'vat_number' => BillingProfile::normalizeVat($request->string('vat_number')),
             'email' => $request->string('email'),
             'phone' => $request->string('phone'),
         ];

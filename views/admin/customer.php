@@ -116,7 +116,7 @@ $addressFields = static function (array $a, callable $e): string {
             <span class="kn-cf-avatar" aria-hidden="true"><?= $e($initials !== '' ? $initials : '?') ?></span>
             <div class="kn-cf-id">
                 <h1><?= $e($name ?: (string) $c['email']) ?><?php if ($c['type'] === 'b2b'): ?> <span class="kn-cl-tag">Entreprise</span><?php endif; ?></h1>
-                <p class="kn-cf-contact"><?= $e(implode(' · ', array_filter([(string) $c['phone'], (string) $c['email'], $c['vat_number'] ? 'TVA ' . $c['vat_number'] : '']))) ?></p>
+                <p class="kn-cf-contact"><?= $e(implode(' · ', array_filter([(string) $c['phone'], (string) $c['email'], $c['vat_number'] ? 'TVA ' . \Keepnew\Customer\BillingProfile::formatVat((string) $c['vat_number']) : '']))) ?></p>
                 <p class="kn-cf-since">
                     Client depuis <?= $e($months[(int) $since->format('n')] . ' ' . $since->format('Y')) ?><?php if ($p['origin'] !== null): ?> · venu par <?= $e($p['origin']) ?><?php endif; ?>
                     <?php if ($c['unsubscribed_at'] !== null): ?> · <span class="kn-cf-warn">ne reçoit plus les e-mails promotionnels</span><?php endif; ?>

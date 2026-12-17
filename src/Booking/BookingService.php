@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Booking;
 
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Catalog\CartPricingService;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Core\Database;
@@ -230,7 +231,7 @@ final class BookingService
      * « unscheduled ») : l'équipe la planifie elle-même ou envoie au client
      * le lien qui lui fait choisir son créneau.
      *
-     * @param array<string, mixed> $newCustomer first_name, last_name, email, phone, company_name
+     * @param array<string, mixed> $newCustomer first_name, last_name, email, phone, company_name, vat_number
      * @param array<string, mixed> $newAddress  street, number, postal_code, city, access_notes
      * @param list<array<string, mixed>> $lines service_id, variant_id?, extra_ids?, quantity?
      * @param array<string, string> $extraErrors
@@ -259,6 +260,21 @@ final class BookingService
             }
             if (($newCustomer['email'] ?? '') !== '' && filter_var($newCustomer['email'], FILTER_VALIDATE_EMAIL) === false) {
                 $errors['customer.email'] = 'Cette adresse e-mail semble incorrecte.';
+            }
+            // Entreprise : société et/ou n° de TVA (contrôlé, clé incluse).
+            if (($newCustomer['vat_number'] ?? '') !== '') {
+                $vat = BillingProfile::normalizeVat($newCustomer['vat_number']);
+                if ($vat === null) {
+                    $errors['customer.vat_number'] = 'N° de TVA invalide. Format belge attendu : BE0123.456.789.';
+                } else {
+                    $newCustomer['vat_number'] = $vat;
+                }
+            }
+            $newCustomer['type'] = ($newCustomer['company_name'] ?? '') !== '' || ($newCustomer['vat_number'] ?? '') !== '' ? 'b2b' : 'b2c';
+            foreach (['company_name', 'vat_number'] as $k) {
+                if (($newCustomer[$k] ?? '') === '') {
+                    $newCustomer[$k] = null;
+                }
             }
         }
 
@@ -330,6 +346,17 @@ final class BookingService
                 $email = (string) ($newCustomer['email'] ?? '');
                 $reused = $email !== '' && $db->scalar('SELECT id FROM customers WHERE email = :e', ['e' => $email]) !== null;
                 $cid = $this->findOrCreateCustomer($db, $newCustomer + ['email' => '']);
+                if ($reused && ($newCustomer['type'] ?? 'b2c') === 'b2b') {
+                    // Client retrouvé par son e-mail : la société et le n° de
+                    // TVA saisis complètent sa fiche, sans écraser l'existant.
+                    $db->run(
+                        "UPDATE customers SET type = 'b2b',
+                                company_name = COALESCE(NULLIF(company_name, ''), :co),
+                                vat_number = COALESCE(NULLIF(vat_number, ''), :vat)
+                          WHERE id = :id",
+                        ['co' => $newCustomer['company_name'], 'vat' => $newCustomer['vat_number'], 'id' => $cid],
+                    );
+                }
             }
 
             $addrId = null;

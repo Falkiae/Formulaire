@@ -92,6 +92,7 @@ final class JobCreateController
                 'first_name' => $request->string('customer_first_name'),
                 'last_name' => $request->string('customer_last_name'),
                 'company_name' => $request->string('customer_company'),
+                'vat_number' => $request->string('customer_vat'),
                 'email' => $request->string('customer_email'),
                 'phone' => $request->string('customer_phone'),
             ],
