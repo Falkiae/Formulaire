@@ -332,6 +332,12 @@ return static function (Router $router, Container $container): void {
         $c->get(ImageUpload::class),
         $c->get(BookingService::class),
         $c->get(BillingProfile::class),
+        $c->get(\Keepnew\Tech\FieldEditService::class),
+    ));
+    $container->singleton(\Keepnew\Tech\FieldEditService::class, static fn (Container $c): \Keepnew\Tech\FieldEditService => new \Keepnew\Tech\FieldEditService(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Booking\BookingEditService::class),
+        $c->get(\Keepnew\Catalog\CatalogRepository::class),
     ));
     $container->singleton(BookingApiController::class, static fn (Container $c): BookingApiController => new BookingApiController(
         $c->get(BookingService::class),
@@ -757,6 +763,7 @@ return static function (Router $router, Container $container): void {
             // Retouche d'une commande déjà passée (prix, prestations, remise).
             $r->post('/job/{id}/ligne', [JobController::class, 'addLine'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}', [JobController::class, 'updateLine'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/ligne/{itemId}/taille', [JobController::class, 'changeSize'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}/supprimer', [JobController::class, 'removeLine'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}/extra', [JobController::class, 'addExtra'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}/extra/{extraRowId}/supprimer', [JobController::class, 'removeExtra'], [CsrfMiddleware::class]);
@@ -852,6 +859,8 @@ return static function (Router $router, Container $container): void {
         $r->post('/job/{id}/signature', [TechController::class, 'signature'], [CsrfMiddleware::class]);
         $r->post('/job/{id}/encaisser', [TechController::class, 'collect'], [CsrfMiddleware::class]);
         $r->get('/job/{id}/fin', [TechController::class, 'finish']);
+        $r->get('/job/{id}/modifier', [TechController::class, 'editForm']);
+        $r->post('/job/{id}/modifier', [TechController::class, 'applyEdit'], [CsrfMiddleware::class]);
         $r->post('/job/{id}/terminer', [TechController::class, 'complete'], [CsrfMiddleware::class]);
     });
 

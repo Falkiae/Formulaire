@@ -30,7 +30,32 @@ final class SchemaStatus
         '015_accountable.sql' => ['invoices', 'to_accountable'],
         '016_brouillon_facture.sql' => ['invoices', 'bill_company'],
         '017_horaires_route_atelier.sql' => ['technician_availability', 'mode'],
+        '018_modification_sur_place.sql' => ['jobs', 'field_edit_before'],
     ];
+
+    /** @var array<string, bool> */
+    private static array $columns = [];
+
+    /**
+     * La colonne existe-t-elle ? Sert aux écrans qui doivent rester ouverts
+     * tant qu'une migration n'est pas importée (accueil de l'admin…).
+     */
+    public static function hasColumn(Database $db, string $table, string $column): bool
+    {
+        $key = $table . '.' . $column;
+        if (!isset(self::$columns[$key])) {
+            try {
+                self::$columns[$key] = $db->scalar(
+                    'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c',
+                    ['t' => $table, 'c' => $column],
+                ) !== null;
+            } catch (\Throwable) {
+                self::$columns[$key] = false;
+            }
+        }
+
+        return self::$columns[$key];
+    }
 
     /**
      * @return list<string> fichiers de database/migrations/ à importer, dans l'ordre

@@ -753,6 +753,11 @@ CREATE TABLE jobs (
     status             ENUM('unscheduled','scheduled','en_route','in_progress','completed','cancelled','no_show')
                        NOT NULL DEFAULT 'unscheduled',
     sequence_no        SMALLINT        NOT NULL DEFAULT 1,   -- ordre au sein de la commande
+    -- Modification sur place par le technicien : ce qui était prévu (JSON des
+    -- lignes et du total, pris à la première modification), quand et par qui.
+    field_edit_before  TEXT            NULL,
+    field_edited_at    DATETIME        NULL,
+    field_edited_by    BIGINT UNSIGNED NULL,
     created_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),

@@ -111,12 +111,62 @@ final class BookingEditService
      * Ajoute une prestation du catalogue, au tarif et à la durée du mode du
      * rendez-vous auquel elle est rattachée.
      */
-    public function addCatalogLine(int $bookingId, int $jobId, int $serviceId, ?int $variantId, int $quantity): void
+    public function addCatalogLine(int $bookingId, int $jobId, int $serviceId, ?int $variantId, int $quantity): int
     {
         $this->assertEditable($bookingId);
         $job = $this->job($bookingId, $jobId);
         $mode = (string) $job['mode'];
 
+        [$unitPrice, $unitDuration, $label, $variantId] = $this->catalogUnit($serviceId, $variantId, $mode);
+
+        $id = $this->insertLine($bookingId, $jobId, $mode, $serviceId, $variantId, $label, $unitPrice, $unitDuration, max(1, $quantity));
+        $this->shiftDuration($bookingId, $jobId, $unitDuration * max(1, $quantity));
+        $this->recomputeTotals($bookingId);
+
+        return $id;
+    }
+
+    /**
+     * Change la taille (variante) d'une ligne du catalogue : canapé 3 places
+     * au lieu de 2, matelas 2 personnes au lieu de 1… Prix et durée repartent
+     * du catalogue pour la nouvelle taille ; les extras de la ligne restent.
+     */
+    public function changeVariant(int $bookingId, int $itemId, int $variantId): void
+    {
+        $this->assertEditable($bookingId);
+        $item = $this->line($bookingId, $itemId);
+        if ($item['service_id'] === null) {
+            throw new HttpException(422, 'Une prestation sur mesure n\'a pas de taille.');
+        }
+        if ((int) ($item['variant_id'] ?? 0) === $variantId) {
+            return;
+        }
+        $variant = $this->catalog->findVariant($variantId);
+        if ($variant === null || (int) $variant['service_id'] !== (int) $item['service_id']) {
+            throw new HttpException(422, 'Cette taille n\'existe pas pour cette prestation.');
+        }
+
+        $oldOwn = $this->ownUnitDuration($item);
+        [$price, $duration, $label] = $this->catalogUnit((int) $item['service_id'], $variantId, (string) $item['mode']);
+
+        $this->db->run(
+            'UPDATE booking_items SET variant_id = :v, unit_price_cents = :p, unit_duration_min = :d, label_snapshot = :l WHERE id = :id',
+            ['v' => $variantId, 'p' => $price, 'd' => $duration, 'l' => $label, 'id' => $itemId],
+        );
+        $this->refreshLineTotal($itemId);
+        $this->shiftDuration($bookingId, (int) $item['job_id'], ($duration - $oldOwn) * (int) $item['quantity']);
+        $this->recomputeTotals($bookingId);
+    }
+
+    /**
+     * Prix, durée et libellé d'une unité du catalogue, pour un mode donné.
+     * Même règle que PriceCalculator : un prix ou une durée forcés par la
+     * variante REMPLACENT la base, un écart s'y ajoute.
+     *
+     * @return array{0:int, 1:int, 2:string, 3:?int} prix HTVA, durée, libellé, variante retenue
+     */
+    public function catalogUnit(int $serviceId, ?int $variantId, string $mode): array
+    {
         $service = $this->catalog->findService($serviceId);
         if ($service === null) {
             throw new NotFoundException('Prestation inconnue.');
@@ -139,8 +189,6 @@ final class BookingEditService
         if ($variantId !== null) {
             $variant = $this->catalog->findVariant($variantId);
             if ($variant !== null && (int) $variant['service_id'] === $serviceId) {
-                // Même règle que PriceCalculator : un prix ou une durée forcés
-                // REMPLACENT la base, un écart s'y ajoute.
                 $unitPrice = $variant['price_override_cents'] !== null
                     ? (int) $variant['price_override_cents']
                     : $unitPrice + (int) $variant['price_delta_cents'];
@@ -153,9 +201,7 @@ final class BookingEditService
             }
         }
 
-        $this->insertLine($bookingId, $jobId, $mode, $serviceId, $variantId, $label, $unitPrice, $unitDuration, max(1, $quantity));
-        $this->shiftDuration($bookingId, $jobId, $unitDuration * max(1, $quantity));
-        $this->recomputeTotals($bookingId);
+        return [max(0, $unitPrice), max(0, $unitDuration), $label, $variantId];
     }
 
     /**
@@ -168,7 +214,7 @@ final class BookingEditService
         int $unitPriceCents,
         int $quantity,
         int $durationMin,
-    ): void {
+    ): int {
         $this->assertEditable($bookingId);
         $job = $this->job($bookingId, $jobId);
 
@@ -180,9 +226,11 @@ final class BookingEditService
         $quantity = max(1, $quantity);
         $durationMin = max(0, $durationMin);
 
-        $this->insertLine($bookingId, $jobId, (string) $job['mode'], null, null, $label, max(0, $unitPriceCents), $durationMin, $quantity);
+        $id = $this->insertLine($bookingId, $jobId, (string) $job['mode'], null, null, $label, max(0, $unitPriceCents), $durationMin, $quantity);
         $this->shiftDuration($bookingId, $jobId, $durationMin * $quantity);
         $this->recomputeTotals($bookingId);
+
+        return $id;
     }
 
     /**
@@ -447,8 +495,8 @@ final class BookingEditService
         int $unitPriceCents,
         int $unitDurationMin,
         int $quantity,
-    ): void {
-        $this->db->insert('booking_items', [
+    ): int {
+        return $this->db->insert('booking_items', [
             'booking_id' => $bookingId,
             'job_id' => $jobId,
             'service_id' => $serviceId,
@@ -471,13 +519,35 @@ final class BookingEditService
      */
     private function unitDurationOf(int $itemId): int
     {
-        $own = (int) $this->db->scalar('SELECT unit_duration_min FROM booking_items WHERE id = :id', ['id' => $itemId]);
+        $item = $this->db->selectOne('SELECT * FROM booking_items WHERE id = :id', ['id' => $itemId]);
+        $own = $item !== null ? $this->ownUnitDuration($item) : 0;
         $extras = (int) $this->db->scalar(
             'SELECT COALESCE(SUM(unit_duration_min), 0) FROM booking_item_extras WHERE booking_item_id = :i',
             ['i' => $itemId],
         );
 
         return $own + $extras;
+    }
+
+    /**
+     * Durée propre d'une unité de la ligne (sans ses extras). Les lignes du
+     * formulaire public sont enregistrées à 0 (la durée est portée par le
+     * rendez-vous) : on prend alors celle du catalogue, sans quoi changer la
+     * quantité ou la taille d'un canapé ne bougerait pas le planning.
+     *
+     * @param array<string, mixed> $item
+     */
+    private function ownUnitDuration(array $item): int
+    {
+        $own = (int) $item['unit_duration_min'];
+        if ($own > 0 || $item['service_id'] === null) {
+            return $own;
+        }
+        try {
+            return $this->catalogUnit((int) $item['service_id'], $item['variant_id'] !== null ? (int) $item['variant_id'] : null, (string) $item['mode'])[1];
+        } catch (\Throwable) {
+            return 0;
+        }
     }
 
     /**

@@ -48,6 +48,14 @@ doublon rendrait le planning affiché imprévisible.
   **sécurisé** (`ImageUpload` : MIME réel via finfo, taille, **ré-encodage GD**,
   stockage **hors webroot**, nom aléatoire) ; servies par un endpoint contrôlé.
 - **Signature client** — capture au doigt sur `<canvas>`, enregistrée en PNG.
+- **Modifier la prestation** (`FieldEditService`, `/tech/job/{id}/modifier`) —
+  taille, nombre, options, prestation ajoutée (catalogue du mode du rendez-vous,
+  hors « sur devis ») ou à prix libre, retrait. Appliqué en une transaction via
+  `BookingEditService` (lignes, total, durée, brouillon de facture). La première
+  modification fige ce qui était prévu dans `jobs.field_edit_before`
+  (migration 018) ; historique + note client à chaque modification ; ligne
+  « Modifiée sur place » 48 h dans l'accueil admin. Le montant encaissé à la
+  clôture est toujours le total de la commande.
 - **Encaissement sur place** — espèces / Bancontact : crée un paiement `paid`
   (via `NullGateway`, `collected_by`) et passe la commande à `payment_status=paid`.
 

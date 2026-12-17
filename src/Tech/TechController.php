@@ -34,6 +34,7 @@ final class TechController
         private readonly ImageUpload $uploads,
         private readonly BookingService $bookings,
         private readonly BillingProfile $billing,
+        private readonly FieldEditService $fieldEdits,
     ) {
     }
 
@@ -175,6 +176,10 @@ final class TechController
             'csrf' => $this->csrf->field(),
             'job' => $job,
             'items' => $this->items((int) $job['id']),
+            'changes' => $this->fieldEdits->changes($job),
+            'locked' => $this->fieldEdits->lockReason((int) $job['booking_id']),
+            'vat_bp' => (int) $this->db->scalar('SELECT vat_rate_bp FROM bookings WHERE id = :id', ['id' => (int) $job['booking_id']]),
+            'ok' => $this->session->pullFlash('tech_ok'),
             'minutes_on_site' => $startedAt !== null ? max(0, (int) floor((Clock::nowUtc()->getTimestamp() - $startedAt->getTimestamp()) / 60)) : null,
             'paid' => $this->db->selectOne("SELECT method, amount_cents FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => (int) $job['booking_id']]),
             'company' => [
@@ -211,13 +216,9 @@ final class TechController
             return Response::redirect('/tech/job/' . $jobId . '/fin');
         }
 
-        $due = (int) $job['total_cents'];
-        $raw = str_replace([' ', '€', ','], ['', '', '.'], $request->string('amount'));
-        $amount = $raw !== '' && is_numeric($raw) ? (int) round((float) $raw * 100) : $due;
-        if ($amount < 0 || $amount > 10_000_000) {
-            $amount = $due;
-        }
-        $reason = trim($request->string('reason'));
+        // Le montant suit la commande : une option ajoutée ou une autre taille
+        // passent par « Modifier la prestation », qui met tout à jour.
+        $amount = (int) $job['total_cents'];
 
         // « Facturer à » : enregistré avant tout le reste ; une erreur (n° de
         // TVA mal tapé…) renvoie sur l'écran de fin sans rien clôturer.
@@ -236,7 +237,7 @@ final class TechController
 
         $signature = $this->storeSignature($request->string('signature'));
 
-        $this->db->transaction(function (Database $db) use ($tech, $job, $jobId, $bookingId, $alreadyPaid, $method, $amount, $due, $reason, $signature): void {
+        $this->db->transaction(function (Database $db) use ($tech, $job, $jobId, $bookingId, $alreadyPaid, $method, $amount, $signature): void {
             if ($signature !== null) {
                 $db->insert('booking_photos', [
                     'booking_id' => $bookingId, 'job_id' => $jobId, 'kind' => 'intake',
@@ -258,15 +259,6 @@ final class TechController
                     'collected_by' => $this->session->userId(),
                 ]);
                 $db->run('UPDATE bookings SET payment_status = :p WHERE id = :id', ['p' => $paidNow ? 'paid' : 'pending', 'id' => $bookingId]);
-            }
-
-            if ($amount !== $due) {
-                $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ') . ' €';
-                $db->insert('customer_notes', [
-                    'customer_id' => (int) $job['customer_id'],
-                    'author_id' => $this->session->userId(),
-                    'body' => sprintf('%s : montant modifié sur place, %s au lieu de %s.%s', $job['reference'], $eur($amount), $eur($due), $reason !== '' ? ' Motif : ' . $reason : ''),
-                ]);
             }
 
             if ($this->time->lastType($jobId) === 'start') {
@@ -292,6 +284,66 @@ final class TechController
         $this->session->flash('tech_ok', 'Prestation de ' . trim($job['first_name'] . ' ' . $job['last_name']) . ' terminée.');
 
         return Response::redirect('/tech');
+    }
+
+    /**
+     * GET /tech/job/{id}/modifier — « Modifier la prestation » : taille,
+     * nombre, options, prestation ajoutée ou retirée.
+     */
+    public function editForm(Request $request): Response
+    {
+        $tech = $this->technician();
+        $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
+        if (in_array($job['status'], ['completed', 'cancelled', 'no_show'], true)) {
+            return Response::redirect('/tech/job/' . (int) $job['id']);
+        }
+
+        return $this->view->render('tech/edit', [
+            'csrf' => $this->csrf->field(),
+            'job' => $job,
+            'screen' => $this->fieldEdits->screen($job),
+            'back' => $request->string('depuis') === 'fin' ? 'fin' : 'job',
+            'error' => $this->session->pullFlash('tech_error'),
+        ]);
+    }
+
+    /**
+     * POST /tech/job/{id}/modifier — applique les changements en une fois.
+     */
+    public function applyEdit(Request $request): Response
+    {
+        $tech = $this->technician();
+        $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
+        $jobId = (int) $job['id'];
+        $back = $request->string('depuis') === 'fin' ? 'fin' : 'job';
+        $backUrl = '/tech/job/' . $jobId . ($back === 'fin' ? '/fin' : '');
+        if (in_array($job['status'], ['completed', 'cancelled', 'no_show'], true)) {
+            return Response::redirect('/tech/job/' . $jobId);
+        }
+
+        try {
+            $result = $this->fieldEdits->apply(
+                $job,
+                ['items' => $request->array('items'), 'add' => $request->array('add'), 'custom' => $request->array('custom')],
+                (int) $this->session->userId(),
+                trim((string) ($tech['first_name'] ?? '') . ' ' . mb_substr((string) ($tech['last_name'] ?? ''), 0, 1) . (($tech['last_name'] ?? '') !== '' ? '.' : '')),
+            );
+        } catch (HttpException | NotFoundException $e) {
+            $this->session->flash('tech_error', $e->getMessage());
+
+            return Response::redirect('/tech/job/' . $jobId . '/modifier' . ($back === 'fin' ? '?depuis=fin' : ''));
+        }
+
+        if (!$result['changed']) {
+            $this->session->flash('tech_ok', 'Rien n\'a changé.');
+        } else {
+            $eur = static fn (int $c): string => str_replace(',00', '', number_format($c / 100, 2, ',', ' ')) . ' €';
+            $this->session->flash('tech_ok', 'Prestation modifiée' . ($result['before'] !== $result['after']
+                ? ' : ' . $eur($result['before']) . ' → ' . $eur($result['after']) . '.'
+                : '.'));
+        }
+
+        return Response::redirect($backUrl);
     }
 
     /**
@@ -470,7 +522,7 @@ final class TechController
     private function items(int $jobId): array
     {
         return $this->db->select(
-            'SELECT label_snapshot, quantity, line_total_cents FROM booking_items WHERE job_id = :j ORDER BY id',
+            'SELECT id, label_snapshot, quantity, line_total_cents FROM booking_items WHERE job_id = :j ORDER BY id',
             ['j' => $jobId],
         );
     }

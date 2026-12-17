@@ -80,6 +80,9 @@ include __DIR__ . '/_head.php';
                     <?php endforeach; ?>
                 </ul>
             <?php endif; ?>
+            <?php if (!in_array($s, ['completed', 'cancelled', 'no_show'], true)): ?>
+                <a class="tk-link" href="/tech/job/<?= $id ?>/modifier" style="text-decoration:none;">Modifier la prestation (autre taille, ajout…)</a>
+            <?php endif; ?>
         </section>
 
         <?php if ($hasNote): ?>

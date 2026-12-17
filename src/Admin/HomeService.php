@@ -25,7 +25,7 @@ final class HomeService
      * Lignes affichées par sorte dans « À traiter » : une seule sorte ne doit
      * pas noyer les autres (une semaine sans clôture remplirait la liste).
      */
-    private const TODO_CAPS = ['schedule' => 6, 'close' => 4, 'awaiting' => 3, 'cancelled' => 3];
+    private const TODO_CAPS = ['schedule' => 6, 'close' => 4, 'edited' => 3, 'awaiting' => 3, 'cancelled' => 3];
 
     public function __construct(private readonly Database $db)
     {
@@ -114,16 +114,21 @@ final class HomeService
      * 1. les prestations à planifier (la plus ancienne d'abord) ;
      * 2. les prestations passées pas encore clôturées ;
      * 3. les clients qui n'ont pas choisi de date malgré le lien ;
-     * 4. les annulations récentes d'un rendez-vous à venir (information).
+     * 4. les annulations récentes d'un rendez-vous à venir (information) ;
+     * 5. les prestations modifiées sur place par un technicien depuis 48 h
+     *    (information : le total et le planning ont changé).
      *
      * @return array{0:list<array<string,mixed>>, 1:int, 2:array<string,int>}
      */
     private function todo(string $now, \DateTimeImmutable $nowUtc): array
     {
+        $tracked = \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'jobs', 'field_edit_before');
+        $edited = $tracked ? 'j.field_edit_before, j.field_edited_at,' : 'NULL AS field_edit_before, NULL AS field_edited_at,';
         $base = "SELECT j.id, j.status, j.mode, j.scheduled_start, j.created_at, j.updated_at,
                         b.reference, b.total_cents, b.link_sent_at, b.link_reminded_at,
                         c.first_name, c.last_name, c.company_name, c.phone,
                         a.street, a.number, a.city, l.name AS location_name,
+                        {$edited}
                         t.first_name AS tech_first_name, t.last_name AS tech_last_name,
                         (SELECT GROUP_CONCAT(COALESCE(bi.label_snapshot, s.name) ORDER BY bi.id SEPARATOR ' · ')
                            FROM booking_items bi LEFT JOIN services s ON s.id = bi.service_id
@@ -161,6 +166,13 @@ final class HomeService
                 ['now' => $now, 'since' => $nowUtc->modify('-48 hours')->format('Y-m-d H:i:s')],
             ],
         ];
+        if ($tracked) {
+            $groups = array_slice($groups, 0, 2, true) + ['edited' => [
+                "j.field_edited_at >= :since AND j.status <> 'cancelled'",
+                'j.field_edited_at DESC',
+                ['since' => $nowUtc->modify('-48 hours')->format('Y-m-d H:i:s')],
+            ]] + array_slice($groups, 2, null, true);
+        }
 
         $items = [];
         $total = 0;
@@ -221,6 +233,12 @@ final class HomeService
                 'detail' => 'Demandé le ' . $date($r['created_at'], 'd/m') . ($place !== '' ? ' · ' . $place : '') . ($isQuote ? ' · prix à fixer avant de planifier' : ''),
                 'action' => $isQuote ? 'Chiffrer' : 'Planifier',
             ],
+            'edited' => [
+                'label' => 'Modifiée sur place',
+                'variant' => 'info',
+                'detail' => $this->editedDetail($r, $tech, $date),
+                'action' => 'Voir',
+            ],
             'awaiting' => [
                 'label' => 'En attente du client',
                 'variant' => 'info',
@@ -235,6 +253,22 @@ final class HomeService
                 'action' => 'Voir',
             ],
         };
+    }
+
+    /**
+     * « par Sofia M. le 17/12 à 13:58 · 110 € → 240 € ».
+     *
+     * @param array<string,mixed> $r
+     */
+    private function editedDetail(array $r, string $tech, callable $date): string
+    {
+        $eur = static fn (int $c): string => str_replace(',00', '', number_format($c / 100, 2, ',', ' ')) . ' €';
+        $before = json_decode((string) ($r['field_edit_before'] ?? ''), true);
+        $was = is_array($before) && isset($before['total']) ? (int) $before['total'] : null;
+        $now = (int) $r['total_cents'];
+
+        return 'Par ' . ($tech !== '' ? $tech : 'le technicien') . ' le ' . $date($r['field_edited_at'], 'd/m à H:i')
+            . ($was !== null && $was !== $now ? ' · ' . $eur($was) . ' → ' . $eur($now) : ' · total inchangé');
     }
 
     /**

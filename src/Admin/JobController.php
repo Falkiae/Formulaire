@@ -194,9 +194,10 @@ final class JobController
                 fn (array $it): array => $it + [
                     'extras' => $this->edits->extrasOf((int) $it['id']),
                     'attachable_extras' => $this->edits->attachableExtras($it),
+                    'sizes' => $this->sizesOf($it),
                 ],
                 $this->db->select(
-                    'SELECT id, service_id, label_snapshot, quantity, unit_price_cents, unit_duration_min, line_total_cents
+                    'SELECT id, service_id, variant_id, mode, label_snapshot, quantity, unit_price_cents, unit_duration_min, line_total_cents
                        FROM booking_items WHERE job_id = :j ORDER BY id',
                     ['j' => $id],
                 ),
@@ -679,6 +680,48 @@ final class JobController
         }
 
         return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/ligne/{itemId}/taille — autre taille du catalogue
+     * (canapé 4 à 5 places au lieu de 1 à 3…) : prix et durée suivent.
+     */
+    public function changeSize(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+
+        try {
+            $this->edits->changeVariant($this->bookingIdOf($id), (int) $request->attribute('itemId'), $request->int('variant_id'));
+            $this->session->flash('job_ok', 'Taille changée.' . $this->overlapWarning($id));
+        } catch (HttpException | NotFoundException $e) {
+            $this->session->flash('job_ok', $e->getMessage());
+        }
+
+        return $this->finish($request, $id);
+    }
+
+    /**
+     * Tailles proposées pour une ligne du catalogue, avec leur prix HTVA dans
+     * le mode de la ligne. Vide pour une ligne sur mesure ou sans taille.
+     *
+     * @param array<string, mixed> $it
+     * @return list<array{id:int, label:string, price:int}>
+     */
+    private function sizesOf(array $it): array
+    {
+        if ($it['service_id'] === null) {
+            return [];
+        }
+        $out = [];
+        foreach ($this->db->select('SELECT id, label FROM service_variants WHERE service_id = :s AND is_active = 1 ORDER BY sort_order, label', ['s' => (int) $it['service_id']]) as $v) {
+            try {
+                $out[] = ['id' => (int) $v['id'], 'label' => (string) $v['label'], 'price' => $this->edits->catalogUnit((int) $it['service_id'], (int) $v['id'], (string) $it['mode'])[0]];
+            } catch (\Throwable) {
+                return [];
+            }
+        }
+
+        return $out;
     }
 
     /**

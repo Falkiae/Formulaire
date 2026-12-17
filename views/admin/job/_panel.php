@@ -389,6 +389,18 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                 <?php if ($it['service_id'] === null): ?>
                                     <span class="kn-badge">sur mesure</span>
                                 <?php endif; ?>
+                                <?php if (count($it['sizes']) > 1 || ($it['sizes'] !== [] && $it['variant_id'] === null)): ?>
+                                    <form method="post" action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>/taille" class="kn-jf-ed kn-jf-size">
+                                        <?= $data['csrf'] ?>
+                                        <select name="variant_id" aria-label="Taille de « <?= $e($it['label_snapshot']) ?> »">
+                                            <?php if ($it['variant_id'] === null): ?><option value="" selected disabled>Choisir la taille…</option><?php endif; ?>
+                                            <?php foreach ($it['sizes'] as $sz): ?>
+                                                <option value="<?= (int) $sz['id'] ?>"<?= (int) $sz['id'] === (int) $it['variant_id'] ? ' selected' : '' ?>><?= $e($sz['label']) ?> — <?= $e($eur($tvac((int) $sz['price']))) ?> €</option>
+                                            <?php endforeach; ?>
+                                        </select>
+                                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Changer la taille</button>
+                                    </form>
+                                <?php endif; ?>
                             </td>
                             <td>
                                 <span class="kn-jf-ro"><?= (int) $it['quantity'] ?></span>

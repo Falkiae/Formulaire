@@ -422,6 +422,24 @@ Ajouter une prestation **allonge le rendez-vous**. Si la nouvelle durée
 chevauche l'intervention suivante du technicien, un message vous le signale :
 replanifiez depuis le même écran.
 
+Pour une prestation qui a plusieurs tailles (canapé, matelas, véhicule…),
+**Modifier** fait apparaître sous son nom un choix **« Changer la taille »** :
+prix et durée repartent du catalogue pour la nouvelle taille, les extras
+restent.
+
+### Modifiée sur place par le technicien
+
+Le technicien peut, lui aussi, corriger la commande chez le client (voir
+*App technicien*). Vous le voyez à trois endroits :
+
+- **Accueil → À traiter** : une ligne « Modifiée sur place » pendant 48 h, avec
+  qui, quand, et l'ancien et le nouveau total ;
+- **historique de la prestation** : le détail (« Canapé 1 à 3 places → 4 à 5
+  places ; ajouté : 2 × matelas… ») ;
+- **fiche client** : la même phrase en note.
+
+Le total, la durée dans le planning et le brouillon de facture sont déjà à jour.
+
 ## App technicien (`/tech`)
 
 Les comptes « technicien » sont redirigés vers leur app terrain : planning,
@@ -439,6 +457,15 @@ des utilisateurs, et sa connexion est refusée avec un message explicite.
 Pensez ensuite à compléter, sur la fiche (*Techniciens*), ses **compétences**,
 ses **zones** et ses **disponibilités** : sans elles, le moteur ne lui attribue
 aucun rendez-vous et son planning reste vide.
+
+**Modifier la prestation sur place.** Sur l'écran du rendez-vous et sur « Fin
+d'intervention », le bouton **Modifier la prestation** permet au technicien de
+changer la taille, le nombre et les options de chaque prestation, d'en ajouter
+une du catalogue (aux prix du site) ou une « Autre » à prix libre (TVAC), ou
+d'en retirer une. Le total à payer suit ; l'écran de fin affiche « Modifiée sur
+place », ce qui a changé et l'ancien total barré. Le technicien ne peut plus
+saisir un montant libre : une remise passe par le bureau. Impossible une fois la
+facture émise ou la commande annulée.
 
 ## Réglages
 

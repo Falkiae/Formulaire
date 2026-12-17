@@ -1,7 +1,7 @@
 <?php
 /**
  * Vue : app technicien, écran 3 « Fin d'intervention ».
- * Montant (modifiable), mode de paiement (QR code, virement, cash, sur
+ * Détail à payer (modifiable via « Modifier la prestation »), mode de paiement (QR code, virement, cash, sur
  * facture), signature du client, puis un seul bouton qui clôture tout.
  *
  * @var array<string,mixed> $data
@@ -12,6 +12,9 @@ $id = (int) $j['id'];
 $due = (int) $j['total_cents'];
 $eur = static fn (int $c): string => str_replace(',00', '', number_format($c / 100, 2, ',', ' ')) . ' €';
 $paid = $data['paid'];
+$changes = $data['changes'];
+$bp = (int) $data['vat_bp'];
+$tvac = static fn (int $ht): int => $ht + \Keepnew\Support\Money::vat($ht, $bp);
 $company = $data['company'];
 $min = $data['minutes_on_site'];
 $onSite = $min === null ? null : ($min >= 60 ? intdiv($min, 60) . ' h ' . str_pad((string) ($min % 60), 2, '0', STR_PAD_LEFT) : $min . ' min') . ' sur place';
@@ -41,29 +44,41 @@ include __DIR__ . '/_head.php';
         <main class="tk-main has-foot">
             <?php if (!empty($data['error'])): ?>
                 <p class="tk-flash is-error" role="alert"><?= $e($data['error']) ?></p>
+            <?php elseif (!empty($data['ok'])): ?>
+                <p class="tk-flash" role="status"><?= $e($data['ok']) ?></p>
             <?php endif; ?>
 
             <section class="tk-card" aria-labelledby="h-total">
-                <h2 id="h-total"><?= $paid !== null ? 'Montant' : 'À payer' ?></h2>
+                <div class="tk-ed-head">
+                    <h2 id="h-total"><?= $paid !== null ? 'Montant' : 'À payer' ?></h2>
+                    <?php if ($changes !== null): ?><span class="tk-ed-badge">Modifiée sur place</span><?php endif; ?>
+                </div>
                 <?php foreach ($data['items'] as $it): ?>
+                    <?php $tags = $changes['tags'][(int) $it['id']] ?? []; ?>
                     <div class="tk-line">
-                        <span><?= (int) $it['quantity'] > 1 ? (int) $it['quantity'] . ' × ' : '' ?><?= $e($it['label_snapshot'] ?: 'Prestation') ?></span>
+                        <span><?= (int) $it['quantity'] > 1 ? (int) $it['quantity'] . ' × ' : '' ?><?= $e($it['label_snapshot'] ?: 'Prestation') ?><?php foreach ($tags as $t): ?> <span class="tk-ed-tag<?= $t === 'ajouté' ? ' is-new' : '' ?>"><?= $e($t) ?></span><?php endforeach; ?></span>
+                        <span class="tk-line-price"><?= $e($eur($tvac((int) $it['line_total_cents']))) ?></span>
                     </div>
                 <?php endforeach; ?>
-                <div class="tk-total"><b>Total TVAC</b><b id="tk-total-show"><?= $e($eur($due)) ?></b></div>
-                <?php if ($paid !== null): ?>
-                    <p class="tk-flash" style="margin:0;">Déjà payé : <?= $e($eur((int) $paid['amount_cents'])) ?>. Rien à encaisser.</p>
-                <?php else: ?>
-                    <button type="button" class="tk-link" id="tk-amount-toggle" aria-expanded="false" aria-controls="tk-amount">Modifier le montant (option ajoutée sur place…)</button>
-                    <div class="tk-amount" id="tk-amount">
-                        <label class="tk-field">Montant payé par le client (€)
-                            <input type="text" name="amount" id="tk-amount-input" inputmode="decimal" autocomplete="off"
-                                   value="<?= $e(str_replace('.', ',', rtrim(rtrim(number_format($due / 100, 2, '.', ''), '0'), '.'))) ?>">
-                        </label>
-                        <label class="tk-field">Pourquoi ? (pour le bureau)
-                            <input type="text" name="reason" maxlength="200" placeholder="Ex. détachage ajouté, 1 coussin en plus">
-                        </label>
+                <?php foreach ($changes['removed'] ?? [] as $r): ?>
+                    <div class="tk-line is-removed">
+                        <span><s><?= (int) $r['qty'] > 1 ? (int) $r['qty'] . ' × ' : '' ?><?= $e($r['label']) ?></s> <span class="tk-ed-tag">retiré</span></span>
+                        <span class="tk-line-price"><s><?= $e($eur($tvac((int) $r['line_total']))) ?></s></span>
                     </div>
+                <?php endforeach; ?>
+                <div class="tk-total">
+                    <b>Total TVAC</b>
+                    <span class="tk-total-amt">
+                        <?php if ($changes !== null && (int) $changes['total'] !== $due): ?><span class="tk-muted">prévu : <s><?= $e($eur((int) $changes['total'])) ?></s></span><?php endif; ?>
+                        <b id="tk-total-show"><?= $e($eur($due)) ?></b>
+                    </span>
+                </div>
+                <?php if ($paid !== null): ?>
+                    <p class="tk-flash" style="margin:0;">Déjà payé : <?= $e($eur((int) $paid['amount_cents'])) ?>.<?= (int) $paid['amount_cents'] < $due ? ' Reste à encaisser : ' . $e($eur($due - (int) $paid['amount_cents'])) . ', le bureau s\'en occupe.' : ' Rien à encaisser.' ?></p>
+                <?php endif; ?>
+                <?php if ($data['locked'] === null): ?>
+                    <a class="tk-btn" href="/tech/job/<?= $id ?>/modifier?depuis=fin">Modifier la prestation</a>
+                    <?php if ($changes !== null): ?><p class="tk-muted" style="margin:0;font-size:13px;">Le client, le bureau, la facture et le planning voient le nouveau détail.</p><?php endif; ?>
                 <?php endif; ?>
             </section>
 
@@ -129,15 +144,9 @@ include __DIR__ . '/_head.php';
         var LABEL = { qr: "par QR code", cash: "en cash", transfer: "par virement", invoice: "sur facture" };
         var form = document.getElementById("tk-finish");
         var submit = document.getElementById("tk-submit");
-        var amountInput = document.getElementById("tk-amount-input");
         var billOpened = false;
 
-        function cents() {
-            if (!amountInput) return DUE;
-            var v = amountInput.value.replace(/[\s€]/g, "").replace(",", ".");
-            if (v === "" || isNaN(Number(v))) return DUE;
-            return Math.max(0, Math.round(Number(v) * 100));
-        }
+        function cents() { return DUE; }
         function fmt(c) {
             var s = (c / 100).toFixed(2).replace(".", ",").replace(",00", "");
             return s.replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " €";
@@ -186,15 +195,6 @@ include __DIR__ . '/_head.php';
         }
 
         form.addEventListener("change", refresh);
-        if (amountInput) amountInput.addEventListener("input", refresh);
-        var toggle = document.getElementById("tk-amount-toggle");
-        if (toggle) toggle.addEventListener("click", function () {
-            var box = document.getElementById("tk-amount");
-            var open = !box.classList.contains("is-open");
-            box.classList.toggle("is-open", open);
-            toggle.setAttribute("aria-expanded", open ? "true" : "false");
-            if (open) amountInput.focus();
-        });
 
         // Signature au doigt.
         var canvas = document.getElementById("tk-sig");
