@@ -900,10 +900,12 @@ final class JobController
             return $this->finish($request, $id);
         }
 
-        $this->notifications->trigger('review_request', (int) $job['booking_id']);
+        // Tout de suite, en avançant la demande programmée (le lendemain de la
+        // prestation) s'il y en a une : jamais deux demandes.
+        $this->notifications->sendReviewRequestNow((int) $job['booking_id']);
 
-        // trigger() reste silencieux si l'événement est désactivé ou dépourvu
-        // de modèle : on le dit plutôt que d'annoncer un envoi imaginaire.
+        // Rien ne part si l'événement est désactivé ou sans modèle : on le
+        // dit plutôt que d'annoncer un envoi imaginaire.
         $this->session->flash(
             'job_ok',
             $this->reviewRequestSentAt((int) $job['booking_id']) !== null
@@ -920,8 +922,8 @@ final class JobController
     private function reviewRequestSentAt(int $bookingId): ?string
     {
         $value = $this->db->scalar(
-            "SELECT COALESCE(sent_at, scheduled_at) FROM notifications_log
-              WHERE booking_id = :b AND event_key = 'review_request' AND status <> 'failed'
+            "SELECT sent_at FROM notifications_log
+              WHERE booking_id = :b AND event_key = 'review_request' AND status = 'sent'
               ORDER BY id DESC LIMIT 1",
             ['b' => $bookingId],
         );

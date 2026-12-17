@@ -176,6 +176,7 @@ final class CatalogController
             'short_description' => $request->string('short_description'),
             'badge_label' => $request->string('badge_label'),
             'description' => trim((string) $request->string('description')),
+            'prep_tips' => (string) $request->string('prep_tips'),
             'booking_mode' => $request->string('booking_mode', (string) $service['booking_mode']),
         ]);
 

@@ -14,6 +14,7 @@ $groups = [
     'Avant le rendez-vous' => ['booking_created', 'booking_confirmed', 'appointment_reminder', 'booking_rescheduled', 'booking_cancelled', 'booking_link', 'booking_link_reminder'],
     'Le jour même et après' => ['technician_en_route', 'job_completed', 'invoice_issued', 'credit_note_issued', 'review_request'],
     'Relance de panier' => ['cart_abandoned'],
+    'Faire revenir les clients' => ['maintenance_reminder', 'winback'],
 ];
 $byKey = [];
 foreach ($data['events'] as $ev) {
@@ -55,7 +56,9 @@ $when = static function (array $ev) use ($delay): string {
         case 'booking_link_reminder': return $delay((int) $first) . ' après le lien, si aucune date n\'est choisie';
         case 'technician_en_route': return 'Quand le technicien touche « Je pars »';
         case 'job_completed': return 'À la fin de l\'intervention' . ((int) $first > 0 ? ', ' . $delay((int) $first) . ' après' : '');
-        case 'review_request': return 'Quand vous la demandez sur une prestation terminée';
+        case 'review_request': return $delay((int) $first) . ' après la fin de la prestation, une seule fois';
+        case 'maintenance_reminder': return 'Selon la catégorie : 12 mois après un canapé, 4 mois après une voiture…';
+        case 'winback': return $delay((int) $first) . ' après la dernière prestation, une seule fois';
         case 'cart_abandoned': return $delay((int) $first) . ' après la saisie des coordonnées. Une seule relance, données effacées ensuite.';
         default: return '';
     }
@@ -133,7 +136,9 @@ $when = static function (array $ev) use ($delay): string {
                                         <input type="checkbox" name="<?= $prefix ?>active" value="1" <?= (int) $tpl['is_active'] === 1 ? 'checked' : '' ?>>
                                         Envoyer par <?= $tpl['channel'] === 'sms' ? 'SMS' : 'e-mail' ?>
                                     </label>
-                                    <?php if ($event['timing'] !== 'immediate'): ?>
+                                    <?php if ($event['timing'] === 'category'): ?>
+                                        <p class="kn-muted" style="margin:0;font-size:14px;">Délai réglé par catégorie de service dans <a href="/admin/brevo">Brevo → Catégories</a> (« relance après N jours »).</p>
+                                    <?php elseif ($event['timing'] !== 'immediate'): ?>
                                         <?php [$delayValue, $delayUnit] = NotificationController::offsetForForm((int) $tpl['offset_minutes']); ?>
                                         <div class="kn-msg-delay">
                                             <label for="<?= $prefix ?>delay">Envoyer</label>
@@ -143,7 +148,13 @@ $when = static function (array $ev) use ($delay): string {
                                                     <option value="<?= $u ?>" <?= $u === $delayUnit ? 'selected' : '' ?>><?= $uLabel ?></option>
                                                 <?php endforeach; ?>
                                             </select>
-                                            <span><?= $event['timing'] === 'before' ? 'avant le rendez-vous' : ($event['event_key'] === 'cart_abandoned' ? 'après la saisie des coordonnées' : ($event['event_key'] === 'booking_link_reminder' ? 'après l\'envoi du lien' : 'après l\'événement')) ?></span>
+                                            <span><?= $e($event['timing'] === 'before' ? 'avant le rendez-vous' : match ($event['event_key']) {
+                                                'cart_abandoned' => 'après la saisie des coordonnées',
+                                                'booking_link_reminder' => 'après l\'envoi du lien',
+                                                'review_request' => 'après la fin de la prestation',
+                                                'winback' => 'après la dernière prestation',
+                                                default => 'après l\'événement',
+                                            }) ?></span>
                                         </div>
                                     <?php endif; ?>
                                     <?php if ($tpl['channel'] === 'email'): ?>
@@ -151,11 +162,28 @@ $when = static function (array $ev) use ($delay): string {
                                             <label for="<?= $prefix ?>subject">Objet</label>
                                             <input type="text" id="<?= $prefix ?>subject" name="<?= $prefix ?>subject" value="<?= $e($tpl['subject'] ?? '') ?>">
                                         </div>
+                                        <?php if ($data['has_headline']): ?>
+                                            <div class="kn-field">
+                                                <label for="<?= $prefix ?>preheader">Aperçu dans la boîte de réception</label>
+                                                <input type="text" id="<?= $prefix ?>preheader" name="<?= $prefix ?>preheader" value="<?= $e($tpl['preheader'] ?? '') ?>">
+                                                <p class="kn-muted" style="font-size:13px;margin:4px 0 0;">Le texte gris affiché après l'objet, avant d'ouvrir l'e-mail.</p>
+                                            </div>
+                                            <div class="kn-field">
+                                                <label for="<?= $prefix ?>headline">Titre</label>
+                                                <input type="text" id="<?= $prefix ?>headline" name="<?= $prefix ?>headline" value="<?= $e($tpl['headline'] ?? '') ?>">
+                                            </div>
+                                        <?php endif; ?>
                                     <?php endif; ?>
                                     <div class="kn-field">
-                                        <label for="<?= $prefix ?>body">Texte<?= $tpl['channel'] === 'sms' ? ' du SMS' : ' de l\'e-mail (HTML accepté)' ?></label>
-                                        <textarea id="<?= $prefix ?>body" name="<?= $prefix ?>body" rows="<?= $tpl['channel'] === 'sms' ? 3 : 6 ?>"><?= $e($tpl['body']) ?></textarea>
+                                        <label for="<?= $prefix ?>body">Texte<?= $tpl['channel'] === 'sms' ? ' du SMS' : ' de l\'e-mail' ?></label>
+                                        <textarea id="<?= $prefix ?>body" name="<?= $prefix ?>body" rows="<?= $tpl['channel'] === 'sms' ? 3 : 6 ?>"<?= $tpl['channel'] === 'sms' ? ' data-sms-count' : '' ?>><?= $e($tpl['body']) ?></textarea>
+                                        <?php if ($tpl['channel'] === 'sms'): ?>
+                                            <p class="kn-sms-count" aria-live="polite"></p>
+                                        <?php else: ?>
+                                            <p class="kn-muted" style="font-size:13px;margin:4px 0 0;">Sans HTML : une ligne vide commence un nouveau paragraphe, « - » en début de ligne fait une puce, **mot** le met en gras. Le récapitulatif (date, adresse, prestation, total), le bouton et la signature « L'équipe Keepnew » sont ajoutés automatiquement.</p>
+                                        <?php endif; ?>
                                     </div>
+                                    <p style="margin:0;font-size:14px;"><a href="/admin/notifications/apercu/<?= (int) $tpl['id'] ?>" target="_blank" rel="noopener">Voir l'aperçu<?= $tpl['channel'] === 'sms' ? ' du SMS' : ' de l\'e-mail' ?> ↗</a> <span class="kn-muted">(enregistrez d'abord vos changements)</span></p>
                                     <?php if ($tpl['channel'] === 'email' && in_array($event['event_key'], ['invoice_issued', 'credit_note_issued'], true)): ?>
                                         <p class="kn-muted" style="font-size:13px;margin:0;">Le PDF <?= $event['event_key'] === 'invoice_issued' ? 'de la facture' : 'de la note de crédit' ?> est joint automatiquement.</p>
                                     <?php elseif ($tpl['channel'] === 'email'): ?>
@@ -171,6 +199,27 @@ $when = static function (array $ev) use ($delay): string {
                                 </fieldset>
                             <?php endforeach; ?>
 
+                            <?php if ($event['event_key'] === 'winback'): ?>
+                                <fieldset class="kn-msg-chan">
+                                    <legend>Offre proposée</legend>
+                                    <div class="kn-field">
+                                        <label for="offer_text">Offre (en gros dans l'e-mail)</label>
+                                        <input type="text" id="offer_text" name="offer_text" value="<?= $e($data['offer']['text']) ?>" placeholder="-15 % sur votre prochaine prestation">
+                                    </div>
+                                    <div class="kn-field">
+                                        <label for="offer_code">Code promo appliqué dans le lien</label>
+                                        <input type="text" id="offer_code" name="offer_code" value="<?= $e($data['offer']['code']) ?>" list="kn-coupons" style="max-width:16em;">
+                                        <datalist id="kn-coupons"><?php foreach ($data['coupons'] as $c): ?><option value="<?= $e($c['code']) ?>"><?= $e((string) ($c['label'] ?? '')) ?></option><?php endforeach; ?></datalist>
+                                        <p class="kn-muted" style="font-size:13px;margin:4px 0 0;">Un code créé dans Services → Codes promo. Vide : pas de code.</p>
+                                    </div>
+                                    <div class="kn-msg-delay">
+                                        <label for="offer_days">Valable</label>
+                                        <input type="number" min="1" id="offer_days" name="offer_days" value="<?= $e($data['offer']['days']) ?>">
+                                        <span>jours après l'envoi (date affichée dans l'e-mail)</span>
+                                    </div>
+                                </fieldset>
+                            <?php endif; ?>
+
                             <div><button type="submit" class="kn-btn kn-btn-primary">Enregistrer ce message</button></div>
                         </form>
                     </details>
@@ -184,16 +233,50 @@ $when = static function (array $ev) use ($delay): string {
             <p><?php foreach ($data['variables'] as $v): ?><code>{{<?= $e($v) ?>}}</code> <?php endforeach; ?></p>
             <p class="kn-muted" style="margin-bottom:4px;">Relance de panier :</p>
             <p><?php foreach ($data['cart_variables'] as $v): ?><code>{{<?= $e($v) ?>}}</code> <?php endforeach; ?></p>
+            <p class="kn-muted" style="margin-bottom:4px;">Relances entretien et longue durée :</p>
+            <p><?php foreach ($data['followup_variables'] as $v): ?><code>{{<?= $e($v) ?>}}</code> <?php endforeach; ?></p>
             <p class="kn-muted">
-                <code>{{job.day}}</code> donne « le mardi 15 décembre à 09:00 ».
-                <code>{{job.where_sentence}}</code> donne « Le technicien arrivera entre 09:00 et 11:00, à l'adresse Rue … »
-                ou « Rendez-vous à l'atelier : … ». <code>{{job.slot_label}}</code>, plus court pour les SMS, donne
-                « arrivée entre 09:00 et 11:00 » ou « dépôt à l'atelier de Visé ».
-                La signature des e-mails se règle dans <a href="/admin/reglages">Réglages → Entreprise</a>.
+                <code>{{job.when_label}}</code> donne « mardi 12 janvier, entre 9 h et 11 h ».
+                Pour les SMS, plus courts : <code>{{job.day_short}}</code> « mardi 12/01 », <code>{{job.sms_slot}}</code>
+                « arrivée entre 9h et 11h », <code>{{job.sms_when}}</code> « aujourd'hui, arrivée entre 9h et 11h »,
+                <code>{{booking.short_link}}</code> le lien court (gérer ou choisir la date).
+                <code>{{technician.who}}</code> donne le prénom du technicien, ou « notre technicien ».
             </p>
         </details>
     </main>
     <script>
+        // Compteur des SMS : un SMS = 160 caractères, ou 70 seulement dès
+        // qu'un caractère hors alphabet SMS (ê, ç, î, ô, guillemets courbes…)
+        // s'y glisse. Les variables comptent pour une longueur typique.
+        (function () {
+            var GSM = "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
+            var EXT = "^{}\\[~]|€";
+            var TYPICAL = { "booking.short_link": 22, "followup.short_link": 22, "customer.stop_link": 22, "job.day_short": 11,
+                "job.sms_slot": 23, "job.sms_when": 36, "technician.who": 6, "technician.first_name": 6, "customer.first_name": 7,
+                "job.day": 32, "job.slot_label": 30, "review.url": 28, "followup.elapsed": 4, "booking.reference": 12 };
+            function check(area) {
+                var out = area.parentNode.querySelector(".kn-sms-count");
+                var raw = area.value;
+                var text = raw.replace(/\{\{\s*([a-zA-Z0-9_.]+)\s*\}\}/g, function (m, k) { return new Array((TYPICAL[k] || 14) + 1).join("x"); });
+                var bad = [], n = 0;
+                for (var i = 0; i < text.length; i++) {
+                    var c = text.charAt(i);
+                    if (GSM.indexOf(c) >= 0) n += 1;
+                    else if (EXT.indexOf(c) >= 0) n += 2;
+                    else { n += 1; if (bad.indexOf(c) < 0) bad.push(c); }
+                }
+                var unicode = bad.length > 0;
+                var per = unicode ? (n > 70 ? 67 : 70) : (n > 160 ? 153 : 160);
+                var count = Math.max(1, Math.ceil(n / per));
+                out.textContent = "≈ " + n + " caractères · " + count + " SMS" + (count > 1 ? " (coût x" + count + ")" : "")
+                    + (unicode ? " · Attention : « " + bad.join(" ") + " » fait passer la limite de 160 à 70 caractères." : "");
+                out.className = "kn-sms-count" + (unicode || count > 1 ? " is-warn" : "");
+            }
+            document.querySelectorAll("textarea[data-sms-count]").forEach(function (a) {
+                a.addEventListener("input", function () { check(a); });
+                check(a);
+            });
+        })();
         // Ouvre le message ciblé par l'ancre (#ev-12) et le montre.
         (function () {
             var m = /^#ev-(\d+)$/.exec(location.hash);

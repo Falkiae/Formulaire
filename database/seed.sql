@@ -28,6 +28,10 @@ INSERT INTO settings (`key`, `value`, value_type, `group`, label, is_secret) VAL
 ('company.email',                'hello@keepnew.be',      'string',  'company',      'Email public', 0),
 ('company.review_url',           '',                      'string',  'general',      'Lien public de dépôt d''avis ({{review.url}})', 0),
 ('company.booking_page_url',     '',                      'string',  'general',      'Adresse de la page de réservation (lien de reprise du panier)', 0),
+('company.short_link_base',      '',                      'string',  'general',      'Domaine des liens courts des SMS (ex. rdv.keepnew.be)', 0),
+('winback.offer',                '',                      'string',  'general',      'Relance longue durée : offre proposée', 0),
+('winback.coupon_code',          '',                      'string',  'general',      'Relance longue durée : code promo appliqué dans le lien', 0),
+('winback.valid_days',           '30',                    'int',     'general',      'Relance longue durée : validité de l''offre (jours)', 0),
 ('brevo.sync_enabled',           '0',                     'bool',    'integrations', 'Brevo : synchroniser les clients et les événements', 0),
 ('brevo.send_email',             '0',                     'bool',    'integrations', 'Brevo : envoyer les e-mails aux clients', 0),
 ('brevo.list_id',                '',                      'int',     'integrations', 'Brevo : liste des clients Keepnew', 0),
@@ -378,25 +382,32 @@ INSERT INTO notification_events (id, event_key, label, is_active) VALUES
 (11, 'booking_link',        'Lien pour choisir son rendez-vous', 1),
 (12, 'booking_link_reminder', 'Relance du lien de rendez-vous', 1),
 (13, 'invoice_issued',      'Facture envoyée au client', 1),
-(14, 'credit_note_issued',  'Note de crédit envoyée au client', 1);
+(14, 'credit_note_issued',  'Note de crédit envoyée au client', 1),
+(15, 'maintenance_reminder', 'Entretien conseillé', 1),
+(16, 'winback',             'Client sans rendez-vous depuis longtemps', 1);
 
-INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, body, is_active) VALUES
-(1, 'email', 0, 'Votre demande Keepnew {{booking.reference}}', 'Bonjour {{customer.first_name}}, nous avons bien reçu votre demande. Nous revenons vers vous très vite.', 1),
-(2, 'email', 0, 'C''est confirmé — {{booking.reference}}', 'Bonjour {{customer.first_name}}, votre rendez-vous est confirmé {{job.day}} : {{job.services}}. {{job.where_sentence}} Vous payez après l''intervention. Pour consulter, modifier ou annuler votre réservation : {{booking.manage_url}}', 1),
-(3, 'email', -2880, 'Rappel — votre rendez-vous Keepnew {{job.day}}', 'Bonjour {{customer.first_name}}, petit rappel de votre rendez-vous {{job.day}} : {{job.services}}. {{job.where_sentence}} Pour consulter, modifier ou annuler : {{booking.manage_url}}', 1),
-(3, 'sms',   -120, NULL, 'Keepnew : rappel de votre rendez-vous {{job.day}} ({{job.slot_label}}). Infos : {{booking.manage_url}}', 1),
-(5, 'sms',   0, NULL, 'Keepnew : {{technician.first_name}} vient de partir vers chez vous.', 1),
-(8, 'email', 60, 'Votre réservation Keepnew n''est pas terminée', 'Bonjour {{customer.first_name}}, vous avez commencé une réservation sans la terminer : {{cart.services}} ({{cart.total}}). Vos choix sont gardés, il ne reste qu''à choisir votre créneau : {{cart.resume_url}}', 1),
-(9, 'email', 0, 'Votre rendez-vous Keepnew {{booking.reference}} est annulé', 'Bonjour {{customer.first_name}}, votre rendez-vous du {{job.date}} ({{booking.reference}}) est bien annulé. Rien ne vous sera facturé. Au plaisir de vous revoir : réservez quand vous le souhaitez sur keepnew.be.', 1),
-(6, 'email', 0, 'C''est terminé — merci {{customer.first_name}} !', 'Bonjour {{customer.first_name}}, votre intervention est terminée. Nous espérons que le résultat vous plaît ! Votre facture de {{booking.total}} vous parviendra séparément par e-mail. La moindre question, écrivez-nous : on répond vite.', 1),
-(7, 'email', 0, 'Votre avis compte pour nous, {{customer.first_name}}', 'Bonjour {{customer.first_name}}, merci de nous avoir fait confiance. Si le résultat vous a plu, un mot de votre part aide énormément une petite équipe comme la nôtre : {{review.url}} — deux minutes suffisent. Et si quelque chose n''allait pas, répondez à cet e-mail : on préfère le savoir et le rattraper.', 1),
-(10, 'email', 10, 'Votre rendez-vous Keepnew est déplacé au {{job.day}}', 'Bonjour {{customer.first_name}}, votre rendez-vous {{booking.reference}} a été déplacé. Nouvelle date : {{job.day}}. {{job.where_sentence}} Si cette date ne vous convient pas, répondez à cet e-mail ou gérez votre réservation ici : {{booking.manage_url}}', 1),
-(10, 'sms',  10, NULL, 'Keepnew : votre rendez-vous est déplacé au {{job.day}}. Détails : {{booking.manage_url}}', 0),
-(11, 'email', 0, 'Choisissez la date de votre rendez-vous Keepnew', 'Bonjour {{customer.first_name}}, comme convenu, votre prestation est prête : {{job.services}} ({{booking.total}}). Il ne vous reste qu''à choisir le jour et l''heure qui vous conviennent : {{booking.schedule_url}}', 1),
-(11, 'sms',   0, NULL, 'Keepnew : choisissez la date de votre rendez-vous ici : {{booking.schedule_url}}', 1),
-(12, 'email', 4320, 'Votre rendez-vous Keepnew attend sa date', 'Bonjour {{customer.first_name}}, votre prestation ({{job.services}}) n''a pas encore de date. Choisissez le moment qui vous arrange, cela prend une minute : {{booking.schedule_url}} Une question ? Répondez simplement à cet e-mail.', 1),
-(13, 'email', 0, 'Votre facture Keepnew {{invoice.number}}', 'Bonjour {{customer.first_name}}, merci pour votre confiance. Vous trouverez en pièce jointe votre facture {{invoice.number}} de {{invoice.total}} pour {{job.services}}. {{invoice.payment}} Une question ? Répondez simplement à cet e-mail.', 1),
-(14, 'email', 0, 'Note de crédit Keepnew {{credit_note.number}}', 'Bonjour {{customer.first_name}}, vous trouverez en pièce jointe la note de crédit {{credit_note.number}} de {{credit_note.total}}, qui annule la facture {{credit_note.invoice_number}}. {{credit_note.reason}} Une question ? Répondez simplement à cet e-mail.', 1);
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active) VALUES
+(1, 'email', 0, 'Demande reçue : nous revenons vers vous très vite', 'Merci {{customer.first_name}}, c''est bien reçu.', 'Nous revenons vers vous avec un prix et une date.', 'Nous regardons votre demande et revenons vers vous très vite avec un prix précis et une date.\n\nPour un devis plus juste, répondez à cet e-mail avec une ou deux photos.', 1),
+(2, 'email', 0, 'C''est confirmé : {{job.when_label}}', 'Merci {{customer.first_name}}, c''est confirmé.', 'Tout ce qu''il faut savoir avant notre passage.', 'Voici le récapitulatif de votre rendez-vous. Vous pouvez le déplacer ou l''annuler en ligne.', 1),
+(2, 'sms', 0, NULL, NULL, NULL, 'RDV Keepnew confirmé {{job.day_short}}, {{job.sms_slot}}. Détails ou modification : {{booking.short_link}}', 1),
+(3, 'email', -2880, 'Rappel : votre rendez-vous Keepnew {{job.when_label}}', 'À {{job.weekday}}, {{customer.first_name}}.', 'Quelques petites choses à préparer pour gagner du temps.', 'Petit rappel de votre rendez-vous, avec ce qu''il faut préparer.', 1),
+(3, 'sms', -120, NULL, NULL, NULL, 'Rappel Keepnew : RDV {{job.sms_when}}. Un imprévu ? {{booking.short_link}}', 1),
+(5, 'sms', 0, NULL, NULL, NULL, 'Keepnew : {{technician.who}} vient de partir et arrive chez vous d''ici peu. A tout de suite !', 1),
+(10, 'email', 10, 'Votre rendez-vous Keepnew est déplacé au {{job.when_label}}', 'Votre rendez-vous est déplacé.', 'Votre nouvelle date, et comment la changer si besoin.', 'Voici votre nouvelle date. Si elle ne vous convient pas, choisissez-en une autre en ligne ou répondez à cet e-mail.\n\nVous recevrez un rappel avant le rendez-vous.', 1),
+(10, 'sms', 10, NULL, NULL, NULL, 'Votre RDV Keepnew est déplacé au {{job.day_short}}, {{job.sms_slot}}. Détails : {{booking.short_link}}', 0),
+(9, 'email', 0, 'Votre rendez-vous Keepnew est annulé', 'C''est annulé, {{customer.first_name}}.', 'Rien ne vous sera facturé.', 'Votre rendez-vous est bien annulé. Rien ne vous sera facturé.\n\nVos choix sont gardés : reprenez rendez-vous en deux clics quand vous le souhaitez.\n\nVous n''êtes pas à l''origine de cette annulation ? Répondez à cet e-mail.', 1),
+(11, 'email', 0, 'Choisissez la date de votre rendez-vous Keepnew', 'Il ne reste qu''à choisir la date.', 'Votre prestation est prête, il ne manque que la date.', 'Bonjour {{customer.first_name}}, comme convenu, votre prestation est prête. Choisissez le jour et l''heure qui vous arrangent : cela prend une minute.\n\nCe lien reste valable : vous pouvez le garder pour plus tard.', 1),
+(11, 'sms', 0, NULL, NULL, NULL, 'Keepnew : votre prestation vous attend, il ne reste qu''à choisir la date : {{booking.short_link}}', 1),
+(12, 'email', 4320, 'Votre rendez-vous Keepnew attend toujours sa date', 'Votre prestation attend sa date.', 'Une minute suffit pour choisir le moment qui vous arrange.', 'Bonjour {{customer.first_name}}, votre prestation n''a pas encore de date. Choisissez le moment qui vous arrange en une minute.\n\nVous n''en avez plus besoin ? Répondez « non merci » et nous ne vous relancerons plus.', 1),
+(8, 'email', 60, 'Votre réservation Keepnew n''est pas terminée', 'Vos choix sont gardés, {{customer.first_name}}.', 'Vos choix sont gardés, il ne reste qu''à choisir le créneau.', 'Vous avez commencé une réservation sans la terminer. Tout est prêt : il ne reste qu''à choisir votre créneau.\n\nCet e-mail n''est envoyé qu''une fois. Sans réservation, vos coordonnées sont effacées après 7 jours.', 1),
+(6, 'email', 0, 'C''est terminé, merci {{customer.first_name}} !', 'Merci {{customer.first_name}} !', 'Votre facture suit par e-mail.', 'Votre intervention est terminée. Nous espérons que le résultat vous plaît.\n\nVotre facture vous parviendra séparément par e-mail.', 0),
+(13, 'email', 0, 'Votre {{invoice.kind}} Keepnew {{invoice.number}}', 'Votre {{invoice.kind}} {{invoice.number}}', '{{invoice.kind_cap}} de {{invoice.total}} en pièce jointe.', 'Merci pour votre confiance, {{customer.first_name}}. Vous trouverez votre {{invoice.kind}} en pièce jointe (PDF).', 1),
+(14, 'email', 0, 'Note de crédit Keepnew {{credit_note.number}}', 'Note de crédit {{credit_note.number}}', 'Elle annule la facture {{credit_note.invoice_number}}.', 'Bonjour {{customer.first_name}}, vous trouverez en pièce jointe la note de crédit {{credit_note.number}}, qui annule la facture {{credit_note.invoice_number}}.\n\nSi vous aviez déjà payé, le paiement est reporté sur la nouvelle facture.', 1),
+(7, 'email', 1440, 'Comment s''est passée notre visite, {{customer.first_name}} ?', 'Comment s''est passé le passage de {{technician.who}} ?', 'Deux minutes, et une petite équipe vous dit merci.', 'Merci de nous avoir fait confiance. Si le résultat vous a plu, un avis Google aide énormément une petite équipe comme la nôtre. Deux minutes suffisent.\n\nQuelque chose n''allait pas ? Répondez à cet e-mail, nous le lisons personnellement.', 1),
+(7, 'sms', 1440, NULL, NULL, NULL, 'Merci pour votre confiance ! Un avis Google aide beaucoup notre petite équipe : {{review.url}}', 0),
+(15, 'email', 0, '{{followup.elapsed_cap}} déjà depuis votre dernier nettoyage', '{{followup.elapsed_cap}} déjà depuis le dernier nettoyage.', 'Reprenez le même rendez-vous en deux clics.', 'Bonjour {{customer.first_name}}, avec le temps, la poussière et les taches reviennent. Un entretien régulier garde le résultat plus longtemps.\n\nVotre dernière prestation est déjà dans le panier : il ne reste qu''à choisir la date.', 1),
+(15, 'sms', 0, NULL, NULL, NULL, 'Keepnew : {{followup.elapsed}} depuis votre dernier nettoyage. Reprenez RDV en 2 clics : {{followup.short_link}} Stop SMS : {{customer.stop_link}}', 0),
+(16, 'email', 787680, '{{customer.first_name}}, cela fait un moment', '{{customer.first_name}}, cela fait un moment.', '{{offer.text}}', 'Nous ne nous sommes pas vus depuis un moment. Pour vous donner envie de revenir, voici une petite attention.', 0);
 
 SET FOREIGN_KEY_CHECKS = 1;
 

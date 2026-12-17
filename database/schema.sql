@@ -174,6 +174,8 @@ CREATE TABLE services (
     short_description   VARCHAR(255)    NULL,
     badge_label         VARCHAR(40)     NULL,   -- mise en avant ("Plus demandée"…), affiché tel quel
     description         TEXT            NULL,
+    -- conseils de préparation (un par ligne), repris dans la confirmation et le rappel
+    prep_tips           TEXT            NULL,
     -- 'variantless' | 'gabarit' | 'places' | 'dimension' : nature des variantes
     variant_type        ENUM('none','gabarit','places','dimension') NOT NULL DEFAULT 'none',
     base_price_cents    INT             NOT NULL DEFAULT 0,   -- prix de base (centimes)
@@ -1110,6 +1112,8 @@ CREATE TABLE notification_templates (
     -- délai relatif à l'événement en minutes (ex. -2880 = 48h avant le RDV).
     offset_minutes INT             NOT NULL DEFAULT 0,
     subject        VARCHAR(255)    NULL,       -- email uniquement
+    headline       VARCHAR(190)    NULL,       -- titre de l'e-mail (gabarit commun)
+    preheader      VARCHAR(190)    NULL,       -- aperçu affiché après l'objet
     body           TEXT            NOT NULL,   -- variables {{...}}
     brevo_template_id INT UNSIGNED NULL,       -- modèle conçu dans Brevo (facultatif)
     is_active      TINYINT(1)      NOT NULL DEFAULT 1,
@@ -1122,6 +1126,7 @@ CREATE TABLE notifications_log (
     id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     booking_id     BIGINT UNSIGNED NULL,
     cart_id        BIGINT UNSIGNED NULL,       -- relance de panier (sans réservation)
+    followup_id    BIGINT UNSIGNED NULL,       -- relance (customer_followups)
     event_key      VARCHAR(80)     NOT NULL,
     template_id    BIGINT UNSIGNED NULL,       -- modèle qui a produit l'envoi
     channel        ENUM('email','sms') NOT NULL,
@@ -1260,3 +1265,34 @@ CREATE TABLE geo_streets (
 -- =============================================================================
 --  FIN DU SCHÉMA
 -- =============================================================================
+
+-- Liens courts (SMS) et relances clients (migration 020).
+CREATE TABLE short_links (
+    id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    code         VARCHAR(12)     NOT NULL,
+    -- manage : gérer / choisir la date ; rebook : reprendre le même rendez-vous ;
+    -- unsubscribe : ne plus recevoir les relances.
+    kind         VARCHAR(20)     NOT NULL,
+    booking_id   BIGINT UNSIGNED NULL,
+    customer_id  BIGINT UNSIGNED NULL,
+    coupon_code  VARCHAR(60)     NULL,
+    hits         INT UNSIGNED    NOT NULL DEFAULT 0,
+    created_at   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_shortlinks_code (code),
+    KEY idx_shortlinks_booking (booking_id, kind),
+    KEY idx_shortlinks_customer (customer_id, kind)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Relances déjà faites (une seule par client, catégorie et dernière prestation).
+CREATE TABLE customer_followups (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id     BIGINT UNSIGNED NOT NULL,
+    kind            VARCHAR(20)     NOT NULL,          -- maintenance | winback
+    category_id     BIGINT UNSIGNED NOT NULL DEFAULT 0, -- 0 pour winback
+    last_service_on DATE            NOT NULL,
+    booking_id      BIGINT UNSIGNED NULL,               -- dernière commande
+    created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_followups (customer_id, kind, category_id, last_service_on)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

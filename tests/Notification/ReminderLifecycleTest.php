@@ -298,8 +298,10 @@ final class ReminderLifecycleTest extends TestCase
         $this->bookings->afterScheduleChange($bookingId, $previous);
 
         self::assertSame('confirmed', $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]));
-        $confirmed = $this->logs($bookingId, 'booking_confirmed');
+        // Un e-mail et un SMS de confirmation.
+        $confirmed = array_values(array_filter($this->logs($bookingId, 'booking_confirmed'), static fn ($l) => $l['channel'] === 'email'));
         self::assertCount(1, $confirmed);
+        self::assertCount(2, $this->logs($bookingId, 'booking_confirmed'));
         self::assertSame('sent', $confirmed[0]['status']);
         self::assertNotEmpty(array_filter($this->logs($bookingId, 'appointment_reminder'), static fn ($l) => $l['status'] === 'queued'));
         // Pas de « déplacé » pour une première planification.
@@ -445,5 +447,89 @@ final class ReminderLifecycleTest extends TestCase
         $this->sent = [];
         $this->notifications->remindBookingLinks(new \DateTimeImmutable('+4 days', new \DateTimeZone('UTC')));
         self::assertSame([], array_filter($this->sent, static fn ($m) => str_contains($m['body'], $created['manage_token'])));
+    }
+
+    public function testConfirmationUsesTheCommonLayoutAndAShortSmsLink(): void
+    {
+        $start = $this->randomStart(4);
+        $bookingId = $this->book($start);
+        $this->sent = [];
+        $this->notifications->trigger('booking_confirmed', $bookingId);
+
+        $mails = array_values(array_filter($this->sent, static fn ($m) => $m['channel'] === 'email'));
+        $sms = array_values(array_filter($this->sent, static fn ($m) => $m['channel'] === 'sms'));
+        self::assertNotEmpty($mails);
+        self::assertStringContainsString('L&#039;équipe Keepnew', $mails[0]['body']);
+        self::assertStringContainsString('Gérer ma réservation', $mails[0]['body']);
+        self::assertStringContainsString('/agenda', $mails[0]['body']);
+        self::assertStringStartsWith('C\'est confirmé : ', $mails[0]['subject']);
+
+        self::assertCount(1, $sms);
+        self::assertLessThanOrEqual(160, mb_strlen($sms[0]['body']), $sms[0]['body']);
+        self::assertSame(1, preg_match('#booking\.test/r/([A-Z0-9]{5})#', $sms[0]['body'], $m), $sms[0]['body']);
+        $link = $this->notifications->links()->find($m[1]);
+        self::assertNotNull($link);
+        self::assertSame($bookingId, (int) $link['booking_id']);
+        self::assertSame('manage', $link['kind']);
+        // Même lien d'un message à l'autre.
+        self::assertSame($m[1], $this->notifications->links()->code('manage', $bookingId));
+    }
+
+    public function testCompletedJobSchedulesOneReviewRequestTheNextDay(): void
+    {
+        $start = $this->randomStart(2);
+        $bookingId = $this->book($start);
+        $this->db->run("UPDATE jobs SET status = 'completed' WHERE booking_id = :b", ['b' => $bookingId]);
+
+        $this->notifications->trigger('job_completed', $bookingId);
+        $this->notifications->trigger('job_completed', $bookingId);
+        $reviews = array_values(array_filter($this->logs($bookingId, 'review_request'), static fn ($l) => $l['channel'] === 'email'));
+        self::assertCount(1, $reviews, 'une seule demande d\'avis par commande');
+        self::assertSame('queued', $reviews[0]['status']);
+        $delay = (strtotime((string) $reviews[0]['scheduled_at']) - time()) / 3600;
+        self::assertGreaterThan(20, $delay);
+        // « C'est terminé » est désactivé : rien ne part à la fin.
+        self::assertSame([], array_filter($this->logs($bookingId, 'job_completed'), static fn ($l) => $l['status'] === 'sent'));
+
+        // Le bouton de la fiche avance la demande programmée.
+        $this->sent = [];
+        self::assertTrue($this->notifications->sendReviewRequestNow($bookingId));
+        self::assertSame('sent', $this->db->scalar('SELECT status FROM notifications_log WHERE id = :id', ['id' => (int) $reviews[0]['id']]));
+        self::assertCount(1, array_filter($this->sent, static fn ($m) => $m['channel'] === 'email'));
+    }
+
+    public function testMaintenanceReminderIsSentOnceWhenTheCategoryDelayIsReached(): void
+    {
+        $start = $this->randomStart(5);
+        $bookingId = $this->book($start);
+        $days = (int) $this->db->scalar(
+            'SELECT sc.rebook_after_days FROM services s JOIN service_categories sc ON sc.id = s.category_id WHERE s.id = 4',
+        );
+        self::assertGreaterThan(0, $days);
+        $this->db->run(
+            "UPDATE jobs SET status = 'completed', scheduled_start = UTC_TIMESTAMP() - INTERVAL :d DAY - INTERVAL 2 DAY WHERE booking_id = :b",
+            ['d' => $days, 'b' => $bookingId],
+        );
+        $this->db->run("UPDATE bookings SET status = 'completed' WHERE id = :b", ['b' => $bookingId]);
+
+        $this->sent = [];
+        $this->notifications->remindMaintenance();
+        $logs = array_values(array_filter($this->logs($bookingId, 'maintenance_reminder'), static fn ($l) => $l['channel'] === 'email'));
+        self::assertCount(1, $logs);
+        self::assertSame('sent', $logs[0]['status'], (string) $logs[0]['error']);
+        $mail = array_values(array_filter($this->sent, static fn ($m) => $m['channel'] === 'email' && str_contains($m['body'], 'Reprendre le même rendez-vous')));
+        self::assertNotEmpty($mail);
+        self::assertStringContainsString('Ne plus recevoir ces e-mails', $mail[0]['body']);
+
+        // Deuxième passage du cron : rien de plus.
+        $this->notifications->remindMaintenance();
+        self::assertCount(1, array_filter($this->logs($bookingId, 'maintenance_reminder'), static fn ($l) => $l['channel'] === 'email'));
+    }
+
+    public function testEmptyVariablesDoNotLeaveStrayPunctuation(): void
+    {
+        self::assertSame('Merci, c\'est confirmé.', \Keepnew\Notification\EmailComposer::tidy('Merci , c\'est confirmé.'));
+        self::assertSame('À mardi.', \Keepnew\Notification\EmailComposer::tidy('À mardi, .'));
+        self::assertSame('Cela fait un moment', \Keepnew\Notification\EmailComposer::tidy(', cela fait un moment'));
     }
 }

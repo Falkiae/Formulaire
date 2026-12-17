@@ -253,6 +253,14 @@ final class CatalogRepository
                 'id' => $serviceId,
             ],
         );
+        // Conseils de préparation (migration 020) : repris dans la
+        // confirmation et le rappel envoyés au client.
+        if (array_key_exists('prep_tips', $data) && \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'services', 'prep_tips')) {
+            $this->db->run('UPDATE services SET prep_tips = :t WHERE id = :id', [
+                't' => trim((string) $data['prep_tips']) !== '' ? trim((string) $data['prep_tips']) : null,
+                'id' => $serviceId,
+            ]);
+        }
     }
 
     /**

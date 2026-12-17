@@ -9,6 +9,7 @@ use Keepnew\Core\Database;
 use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
+use Keepnew\Support\SchemaStatus;
 
 /**
  * Moteur d'événements de notification.
@@ -42,6 +43,13 @@ final class NotificationService
     /** Facture créée : l'e-mail part avec le PDF en pièce jointe. */
     public const INVOICE_ISSUED = 'invoice_issued';
     public const CREDIT_NOTE_ISSUED = 'credit_note_issued';
+    public const REVIEW_REQUEST = 'review_request';
+    /** Entretien conseillé : N jours après la dernière prestation d'une catégorie. */
+    public const MAINTENANCE = 'maintenance_reminder';
+    /** Client sans rendez-vous depuis longtemps (offre de retour). */
+    public const WINBACK = 'winback';
+    /** Une relance n'est envoyée que si son échéance date de moins de 30 jours. */
+    private const FOLLOWUP_WINDOW_DAYS = 30;
 
     /**
      * Événements « anti-rafale » : un nouveau déclenchement remplace celui qui
@@ -61,6 +69,10 @@ final class NotificationService
 
     private ?InvoicePdf $invoicePdf = null;
 
+    private readonly ShortLinks $links;
+
+    private readonly EmailComposer $composer;
+
     public function __construct(
         private readonly Database $db,
         private readonly TemplateRenderer $renderer,
@@ -68,6 +80,13 @@ final class NotificationService
         private readonly SmsProviderInterface $sms,
         private readonly Config $config,
     ) {
+        $this->links = new ShortLinks($db, $config);
+        $this->composer = new EmailComposer($renderer);
+    }
+
+    public function links(): ShortLinks
+    {
+        return $this->links;
     }
 
     /** Compose le PDF joint à l'e-mail de facture (et la phrase de paiement). */
@@ -104,6 +123,9 @@ final class NotificationService
             return;
         }
         $this->notifyListeners(static fn (NotificationListener $l) => $l->onBookingEvent($eventKey, $bookingId));
+        if ($eventKey === 'job_completed') {
+            $this->scheduleReviewRequest($bookingId);
+        }
 
         $templates = $this->activeTemplates($eventKey);
         if ($templates === []) {
@@ -142,6 +164,53 @@ final class NotificationService
                 $this->deliver($logId);
             }
         }
+    }
+
+    /**
+     * Intervention terminée : la demande d'avis part toute seule, au délai de
+     * son modèle (le lendemain par défaut). Une seule par commande.
+     */
+    private function scheduleReviewRequest(int $bookingId): void
+    {
+        $already = $this->db->scalar(
+            "SELECT COUNT(*) FROM notifications_log WHERE booking_id = :b AND event_key = :k AND status IN ('queued', 'sent')",
+            ['b' => $bookingId, 'k' => self::REVIEW_REQUEST],
+        );
+        if ((int) $already === 0) {
+            $this->trigger(self::REVIEW_REQUEST, $bookingId);
+        }
+    }
+
+    /**
+     * Bouton « Envoyer une demande d'avis » : tout de suite, en avançant la
+     * demande programmée s'il y en a une (jamais deux demandes).
+     *
+     * @return bool au moins un message parti
+     */
+    public function sendReviewRequestNow(int $bookingId): bool
+    {
+        $queued = $this->db->select(
+            "SELECT id FROM notifications_log WHERE booking_id = :b AND event_key = :k AND status = 'queued'",
+            ['b' => $bookingId, 'k' => self::REVIEW_REQUEST],
+        );
+        $sent = false;
+        if ($queued !== []) {
+            foreach ($queued as $row) {
+                $this->db->run('UPDATE notifications_log SET scheduled_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => (int) $row['id']]);
+                $sent = $this->deliver((int) $row['id']) || $sent;
+            }
+
+            return $sent;
+        }
+        $context = $this->context($bookingId);
+        if ($context === null) {
+            return false;
+        }
+        foreach ($this->activeTemplates(self::REVIEW_REQUEST) as $tpl) {
+            $sent = $this->queueAndDeliver($bookingId, self::REVIEW_REQUEST, $tpl, $context) || $sent;
+        }
+
+        return $sent;
     }
 
     /**
@@ -562,6 +631,13 @@ final class NotificationService
                 ? $this->context((int) $log['booking_id'], $log['anchor_at'] ?? null)
                 : null;
             $reason = $context === null ? 'Réservation introuvable' : $this->bookingStaleReason($log, $context);
+            if ($context !== null && $reason === null && !empty($log['followup_id'])) {
+                $context = $this->followupContext($context, (int) $log['followup_id']);
+                $reason = $context === null ? 'Relance introuvable' : null;
+            }
+            if ($context !== null && $reason === null && in_array($log['event_key'], EmailComposer::MARKETING, true) && $context['_unsubscribed']) {
+                $reason = 'Client désinscrit des relances';
+            }
         }
         if ($tpl === null) {
             $reason = 'Modèle désactivé';
@@ -581,6 +657,16 @@ final class NotificationService
             ? $this->recipientFor((string) $log['channel'], $context['customer'])
             : $this->recipientForEvent((string) $log['event_key'], (string) $log['channel'], $context)) ?: (string) $log['recipient'];
 
+        // SMS d'avis sans lien d'avis : il n'aurait aucun sens.
+        if ($log['channel'] === 'sms' && $log['event_key'] === self::REVIEW_REQUEST && trim((string) ($context['review']['url'] ?? '')) === '') {
+            $this->db->run(
+                "UPDATE notifications_log SET status = 'skipped', error = :e WHERE id = :id",
+                ['e' => 'Lien d\'avis non renseigné (Réglages → Entreprise)', 'id' => $logId],
+            );
+
+            return false;
+        }
+
         // Sans fournisseur SMS, rien ne part : le dire, au lieu de noter
         // « envoyé » un SMS que personne ne recevra.
         if ($log['channel'] === 'sms' && $this->sms->name() === 'null') {
@@ -594,10 +680,10 @@ final class NotificationService
 
         try {
             if ($log['channel'] === 'sms') {
-                $body = $this->renderer->render((string) $tpl['body'], $context, false);
+                $body = EmailComposer::tidy($this->renderer->render((string) $tpl['body'], $context, false));
                 $ref = $this->sms->send($recipient, $body);
             } else {
-                $subject = $this->renderer->render((string) ($tpl['subject'] ?? ''), $context, false);
+                $subject = EmailComposer::tidy($this->renderer->render((string) ($tpl['subject'] ?? ''), $context, false));
                 $brevoTemplate = (int) ($tpl['brevo_template_id'] ?? 0);
                 $ref = null;
                 $attachments = [];
@@ -620,7 +706,10 @@ final class NotificationService
                     }
                 }
                 if ($ref === null) {
-                    $body = $this->renderer->render((string) $tpl['body'], $context, true) . $this->emailSignature($context);
+                    // Gabarit commun : titre, texte, récapitulatif, bouton.
+                    $mail = $this->composer->compose((string) $log['event_key'], $tpl, $context);
+                    $subject = $mail['subject'];
+                    $body = $mail['html'];
                     $ref = $attachments !== [] && $this->mailer instanceof AttachmentMailerInterface
                         ? $this->mailer->sendWithAttachments($recipient, $subject, $body, $attachments)
                         : $this->mailer->send($recipient, $subject, $body);
@@ -829,7 +918,7 @@ final class NotificationService
     public function context(int $bookingId, ?string $anchor = null): ?array
     {
         $booking = $this->db->selectOne(
-            'SELECT b.*, c.first_name, c.last_name, c.email, c.phone, c.company_name
+            'SELECT b.*, c.first_name, c.last_name, c.email, c.phone, c.company_name, c.unsubscribed_at
                FROM bookings b JOIN customers c ON c.id = b.customer_id WHERE b.id = :id',
             ['id' => $bookingId],
         );
@@ -858,7 +947,7 @@ final class NotificationService
         $job ??= $this->db->selectOne($jobSql . ' ORDER BY j.scheduled_start DESC LIMIT 1', ['b' => $bookingId]);
 
         $items = $this->db->select(
-            "SELECT bi.label_snapshot, bi.quantity, s.name AS service_name, v.label AS variant_name
+            "SELECT bi.label_snapshot, bi.quantity, bi.service_id, s.name AS service_name, v.label AS variant_name
                FROM booking_items bi
                LEFT JOIN services s ON s.id = bi.service_id
                LEFT JOIN service_variants v ON v.id = bi.variant_id
@@ -901,7 +990,26 @@ final class NotificationService
                     . ($address !== '' ? ', à l\'adresse ' . $address : '') . '.';
         }
 
-        $manageUrl = rtrim((string) $this->config->get('app.url', ''), '/') . '/rdv/' . $booking['manage_token'];
+        $appUrl = rtrim((string) $this->config->get('app.url', ''), '/');
+        $manageUrl = $appUrl . '/rdv/' . $booking['manage_token'];
+
+        // Textes de date des nouveaux messages : « mardi 12 janvier, entre
+        // 9 h et 11 h » (e-mail), « mardi 12/01 », « arrivée entre 9h et 11h » (SMS).
+        $when = $this->whenTexts($start, $arrivalFrom, $arrivalTo ?? $arrivalFrom?->modify('+120 minutes'), $isWorkshop);
+
+        // Liens courts (SMS) et reprise de rendez-vous. Sans la migration 020,
+        // les messages partent avec les liens longs.
+        $shortManage = '';
+        $rebookUrl = '';
+        try {
+            $shortManage = $this->links->display($this->links->code(ShortLinks::MANAGE, $bookingId));
+            $hasCatalogItems = array_filter($items, static fn (array $it): bool => $it['service_id'] !== null) !== [];
+            if ($hasCatalogItems) {
+                $rebookUrl = $this->links->url($this->links->code(ShortLinks::REBOOK, $bookingId));
+            }
+        } catch (\Throwable) {
+            $shortManage = $manageUrl;
+        }
 
         // Dernière facture valable de la commande ({{invoice.*}}).
         $invoice = $this->db->selectOne(
@@ -935,6 +1043,9 @@ final class NotificationService
             '_invoice_via_accountable' => (int) ($invoice['client_via_accountable'] ?? 0) === 1,
             '_credit_via_accountable' => (int) ($credit['client_via_accountable'] ?? 0) === 1,
             // Le client a-t-il encore une date à choisir ? (lien de prise de rendez-vous)
+            '_customer_id' => (int) $booking['customer_id'],
+            '_unsubscribed' => $booking['unsubscribed_at'] !== null,
+            '_prep_tips' => $this->prepTips($items),
             '_awaiting_choice' => $booking['status'] === 'pending'
                 && (int) $this->db->scalar(
                     "SELECT COUNT(*) FROM jobs WHERE booking_id = :b AND status = 'unscheduled'",
@@ -945,6 +1056,11 @@ final class NotificationService
                 'total' => $this->money((int) $booking['total_cents']),
                 'manage_url' => $manageUrl,
                 'schedule_url' => $this->scheduleUrl((string) $booking['manage_token']),
+                // « rdv.keepnew.be/7KQ2M » : gérer ou choisir la date, pour les SMS.
+                'short_link' => $shortManage,
+                'calendar_url' => $start !== null ? $manageUrl . '/agenda' : '',
+                // Panier déjà rempli avec les mêmes prestations.
+                'rebook_url' => $rebookUrl,
             ],
             'customer' => [
                 'first_name' => $booking['first_name'],
@@ -952,6 +1068,8 @@ final class NotificationService
                 'email' => $booking['email'],
                 'phone' => $booking['phone'],
                 'company' => $booking['company_name'] ?? '',
+                'unsubscribe_url' => '',
+                'stop_link' => '',
             ],
             'job' => [
                 'date' => $start !== null ? Clock::format($start, 'd/m/Y à H:i') : '',
@@ -966,9 +1084,12 @@ final class NotificationService
                 'slot_label' => $start === null ? '' : ($isWorkshop
                     ? 'dépôt à l\'atelier' . (!empty($job['loc_city']) ? ' de ' . $job['loc_city'] : '')
                     : 'arrivée entre ' . $hour($arrivalFrom) . ' et ' . $hour($arrivalTo ?? $arrivalFrom?->modify('+120 minutes'))),
-            ],
+                'is_workshop' => $isWorkshop,
+            ] + $when,
             'technician' => [
                 'first_name' => $job['tech_first'] ?? '',
+                // « Karim », ou « notre technicien » s'il n'est pas encore choisi.
+                'who' => trim((string) ($job['tech_first'] ?? '')) !== '' ? trim((string) $job['tech_first']) : 'notre technicien',
             ],
             'invoice' => [
                 'number' => $invoice['number'] ?? '',
@@ -976,6 +1097,9 @@ final class NotificationService
                 'date' => $invoice !== null && $invoice['issued_at'] !== null ? DateFmt::eu($invoice['issued_at']) : '',
                 // « Payée le 12/12/2026 par QR code. » ou « À régler par virement… »
                 'payment' => $invoicePayment,
+                // « ticket » (facture simplifiée) ou « facture ».
+                'kind' => ($invoice['invoice_type'] ?? '') === 'simplified' ? 'ticket' : 'facture',
+                'kind_cap' => ($invoice['invoice_type'] ?? '') === 'simplified' ? 'Ticket' : 'Facture',
             ],
             'credit_note' => [
                 'number' => $credit['number'] ?? '',
@@ -984,6 +1108,7 @@ final class NotificationService
                 'invoice_number' => (string) ($credit['invoice_number'] ?? ''),
                 // « Motif : … » si un motif a été saisi, sinon rien.
                 'reason' => $credit !== null && trim((string) ($credit['note'] ?? '')) !== '' ? 'Motif : ' . rtrim(trim((string) $credit['note']), '.') . '.' : '',
+                'reason_text' => trim((string) ($credit['note'] ?? '')),
             ],
             'company' => $this->companyContext(),
             // Lien public où déposer un avis (Google, Trustpilot…), réglé une
@@ -1044,6 +1169,378 @@ final class NotificationService
     }
 
     /**
+     * Textes de date des messages. Les heures « 9 h » / « 9 h 30 » (e-mail)
+     * et « 9h » / « 9h30 » (SMS, plus court).
+     *
+     * @return array<string, mixed>
+     */
+    private function whenTexts(?\DateTimeImmutable $start, ?\DateTimeImmutable $from, ?\DateTimeImmutable $to, bool $workshop): array
+    {
+        $empty = ['when_label' => '', 'weekday' => '', 'day_short' => '', 'sms_slot' => '', 'sms_when' => '', 'days_until' => null];
+        if ($start === null) {
+            return $empty;
+        }
+        $hour = static function (?\DateTimeImmutable $d, string $sep): string {
+            if ($d === null) {
+                return '';
+            }
+            $l = Clock::toDisplay($d);
+            $m = (int) $l->format('i');
+
+            return (int) $l->format('G') . $sep . ($m > 0 ? sprintf('%02d', $m) : '');
+        };
+        $local = Clock::toDisplay($start);
+        $today = Clock::toDisplay(Clock::nowUtc());
+        $sameYear = $local->format('Y') === $today->format('Y');
+        $long = DateFmt::long($local, !$sameYear);
+        $weekday = (string) strtok($long, ' ');
+        $dayShort = $weekday . ' ' . $local->format('d/m');
+        $daysUntil = (int) $today->setTime(0, 0)->diff($local->setTime(0, 0))->format('%r%a');
+
+        if ($workshop) {
+            $label = $long . ' à ' . trim($hour($start, ' h ')) . ', à l\'atelier';
+            $slot = 'à ' . $hour($start, 'h') . ' à l\'atelier';
+        } else {
+            $label = $long . ', entre ' . trim($hour($from, ' h ')) . ' et ' . trim($hour($to, ' h '));
+            $slot = 'arrivée entre ' . $hour($from, 'h') . ' et ' . $hour($to, 'h');
+        }
+        $rel = match ($daysUntil) {
+            0 => 'aujourd\'hui',
+            1 => 'demain',
+            default => 'le ' . $dayShort,
+        };
+
+        return [
+            'when_label' => $label,
+            'weekday' => $weekday,
+            'day_short' => $dayShort,
+            'sms_slot' => $slot,
+            'sms_when' => $rel . ($workshop ? ' ' : ', ') . $slot,
+            'days_until' => $daysUntil,
+        ];
+    }
+
+    /**
+     * Conseils de préparation des services de la commande (un par ligne
+     * dans la fiche du service), sans doublon.
+     *
+     * @param list<array<string, mixed>> $items
+     * @return list<string>
+     */
+    private function prepTips(array $items): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(static fn (array $it): int => (int) ($it['service_id'] ?? 0), $items))));
+        if ($ids === [] || !SchemaStatus::hasColumn($this->db, 'services', 'prep_tips')) {
+            return [];
+        }
+        $tips = [];
+        foreach ($this->db->select('SELECT prep_tips FROM services WHERE id IN (' . implode(',', $ids) . ')') as $row) {
+            foreach (preg_split('/\R/', (string) ($row['prep_tips'] ?? '')) ?: [] as $line) {
+                $line = trim(ltrim(trim($line), '-•✦* '));
+                if ($line !== '' && !in_array($line, $tips, true)) {
+                    $tips[] = $line;
+                }
+            }
+        }
+
+        return array_slice($tips, 0, 6);
+    }
+
+    /**
+     * Relances « Entretien conseillé » (cron) : un client dont la dernière
+     * prestation d'une catégorie date du délai de cette catégorie
+     * (Brevo → catégories, ex. 365 jours pour un canapé) reçoit une seule
+     * relance, sauf s'il a déjà un rendez-vous prévu dans cette catégorie.
+     *
+     * Seules les échéances des 30 derniers jours comptent : activer la
+     * relance ne réveille pas d'un coup tous les anciens clients.
+     */
+    public function remindMaintenance(?\DateTimeImmutable $now = null): int
+    {
+        $templates = $this->activeTemplates(self::MAINTENANCE);
+        if ($templates === [] || !SchemaStatus::hasColumn($this->db, 'notifications_log', 'followup_id')) {
+            return 0;
+        }
+        $now ??= Clock::nowUtc();
+        $rows = $this->db->select(
+            "SELECT b.customer_id, s.category_id, MAX(j.scheduled_start) AS last_start, sc.rebook_after_days
+               FROM jobs j
+               JOIN bookings b ON b.id = j.booking_id
+               JOIN customers c ON c.id = b.customer_id
+               JOIN booking_items bi ON bi.job_id = j.id
+               JOIN services s ON s.id = bi.service_id
+               JOIN service_categories sc ON sc.id = s.category_id
+              WHERE j.status = 'completed' AND sc.rebook_after_days > 0
+                AND c.anonymized_at IS NULL AND c.unsubscribed_at IS NULL AND b.reference NOT LIKE 'KN-DEMO-%'
+              GROUP BY b.customer_id, s.category_id, sc.rebook_after_days
+             HAVING DATE_ADD(MAX(j.scheduled_start), INTERVAL sc.rebook_after_days DAY) <= :now
+                AND DATE_ADD(MAX(j.scheduled_start), INTERVAL sc.rebook_after_days + :win DAY) > :now2
+              LIMIT 200",
+            ['now' => $now->format('Y-m-d H:i:s'), 'now2' => $now->format('Y-m-d H:i:s'), 'win' => self::FOLLOWUP_WINDOW_DAYS],
+        );
+        $sent = 0;
+        foreach ($rows as $row) {
+            $customerId = (int) $row['customer_id'];
+            $categoryId = (int) $row['category_id'];
+            $lastDay = substr((string) $row['last_start'], 0, 10);
+            $upcoming = $this->db->scalar(
+                "SELECT COUNT(*) FROM bookings b
+                   JOIN booking_items bi ON bi.booking_id = b.id
+                   JOIN services s ON s.id = bi.service_id
+                  WHERE b.customer_id = :c AND s.category_id = :k AND b.status IN ('pending', 'confirmed', 'in_progress')",
+                ['c' => $customerId, 'k' => $categoryId],
+            );
+            $bookingId = (int) $this->db->scalar(
+                "SELECT j.booking_id FROM jobs j
+                   JOIN bookings b ON b.id = j.booking_id
+                   JOIN booking_items bi ON bi.job_id = j.id
+                   JOIN services s ON s.id = bi.service_id
+                  WHERE b.customer_id = :c AND s.category_id = :k AND j.status = 'completed'
+                  ORDER BY j.scheduled_start DESC LIMIT 1",
+                ['c' => $customerId, 'k' => $categoryId],
+            );
+            $followupId = $this->recordFollowup($customerId, 'maintenance', $categoryId, $lastDay, $bookingId);
+            if ($followupId === null || (int) $upcoming > 0 || $bookingId === 0) {
+                continue;
+            }
+            $sent += $this->sendFollowup(self::MAINTENANCE, $templates, $bookingId, $followupId);
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Relance « On ne s'est pas vus depuis longtemps » (cron) : une seule fois
+     * par client, quand sa dernière prestation date du délai du modèle
+     * (18 mois par défaut) et qu'aucun rendez-vous n'est prévu.
+     */
+    public function remindWinback(?\DateTimeImmutable $now = null): int
+    {
+        $templates = $this->activeTemplates(self::WINBACK);
+        if ($templates === [] || !SchemaStatus::hasColumn($this->db, 'notifications_log', 'followup_id')) {
+            return 0;
+        }
+        $days = max(30, intdiv(max(array_map(static fn (array $t): int => (int) $t['offset_minutes'], $templates)), 1440));
+        $now ??= Clock::nowUtc();
+        $rows = $this->db->select(
+            "SELECT b.customer_id, MAX(j.scheduled_start) AS last_start
+               FROM jobs j
+               JOIN bookings b ON b.id = j.booking_id
+               JOIN customers c ON c.id = b.customer_id
+              WHERE j.status = 'completed'
+                AND c.anonymized_at IS NULL AND c.unsubscribed_at IS NULL AND b.reference NOT LIKE 'KN-DEMO-%'
+              GROUP BY b.customer_id
+             HAVING MAX(j.scheduled_start) <= :due AND MAX(j.scheduled_start) > :oldest
+              LIMIT 200",
+            [
+                'due' => $now->modify("-{$days} days")->format('Y-m-d H:i:s'),
+                'oldest' => $now->modify('-' . ($days + self::FOLLOWUP_WINDOW_DAYS) . ' days')->format('Y-m-d H:i:s'),
+            ],
+        );
+        $sent = 0;
+        foreach ($rows as $row) {
+            $customerId = (int) $row['customer_id'];
+            $upcoming = $this->db->scalar(
+                "SELECT COUNT(*) FROM bookings WHERE customer_id = :c AND status IN ('pending', 'confirmed', 'in_progress')",
+                ['c' => $customerId],
+            );
+            $bookingId = (int) $this->db->scalar(
+                "SELECT j.booking_id FROM jobs j JOIN bookings b ON b.id = j.booking_id
+                  WHERE b.customer_id = :c AND j.status = 'completed' ORDER BY j.scheduled_start DESC LIMIT 1",
+                ['c' => $customerId],
+            );
+            $followupId = $this->recordFollowup($customerId, 'winback', 0, substr((string) $row['last_start'], 0, 10), $bookingId);
+            if ($followupId === null || (int) $upcoming > 0 || $bookingId === 0) {
+                continue;
+            }
+            $sent += $this->sendFollowup(self::WINBACK, $templates, $bookingId, $followupId);
+        }
+
+        return $sent;
+    }
+
+    /** Note la relance ; null si elle a déjà été faite. */
+    private function recordFollowup(int $customerId, string $kind, int $categoryId, string $lastDay, int $bookingId): ?int
+    {
+        try {
+            return $this->db->insert('customer_followups', [
+                'customer_id' => $customerId,
+                'kind' => $kind,
+                'category_id' => $categoryId,
+                'last_service_on' => $lastDay,
+                'booking_id' => $bookingId > 0 ? $bookingId : null,
+            ]);
+        } catch (\PDOException $e) {
+            if (($e->errorInfo[1] ?? null) === 1062) {
+                return null; // déjà relancé pour cette prestation
+            }
+            throw $e;
+        }
+    }
+
+    /**
+     * @param list<array<string, mixed>> $templates
+     */
+    private function sendFollowup(string $event, array $templates, int $bookingId, int $followupId): int
+    {
+        $context = $this->context($bookingId);
+        if ($context === null) {
+            return 0;
+        }
+        $sent = 0;
+        foreach ($templates as $tpl) {
+            $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
+            if ($recipient === '') {
+                continue;
+            }
+            $logId = $this->db->insert('notifications_log', [
+                'booking_id' => $bookingId,
+                'followup_id' => $followupId,
+                'event_key' => $event,
+                'template_id' => (int) $tpl['id'],
+                'channel' => $tpl['channel'],
+                'recipient' => $recipient,
+                'status' => 'queued',
+                'scheduled_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
+            ]);
+            if ($this->deliver($logId)) {
+                $sent++;
+            }
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Ajoute au contexte ce qui est propre à une relance : depuis quand,
+     * lien de reprise (avec le code promo de l'offre), désinscription.
+     *
+     * @param array<string, mixed> $context
+     * @return array<string, mixed>|null
+     */
+    private function followupContext(array $context, int $followupId): ?array
+    {
+        $f = $this->db->selectOne(
+            'SELECT f.*, sc.name AS category_name FROM customer_followups f
+               LEFT JOIN service_categories sc ON sc.id = f.category_id WHERE f.id = :id',
+            ['id' => $followupId],
+        );
+        if ($f === null) {
+            return null;
+        }
+
+        return $this->withFollowup($context, (string) $f['kind'], (string) $f['last_service_on'], (string) ($f['category_name'] ?? ''), (int) ($f['booking_id'] ?? 0));
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     * @return array<string, mixed>
+     */
+    private function withFollowup(array $context, string $kind, string $lastDay, string $category, int $bookingId): array
+    {
+        $now = Clock::toDisplay(Clock::nowUtc());
+        $last = new \DateTimeImmutable($lastDay);
+        $diff = $last->diff($now);
+        $months = $diff->y * 12 + $diff->m + ($diff->d >= 15 ? 1 : 0);
+        if ($months >= 12) {
+            $years = max(1, (int) round($months / 12));
+            $elapsed = $years === 1 ? '1 an' : $years . ' ans';
+            $elapsedCap = $years === 1 ? 'Un an' : $years . ' ans';
+        } else {
+            $elapsed = max(1, $months) . ' mois';
+            $elapsedCap = $elapsed;
+        }
+        $coupon = $kind === 'winback' ? trim($this->setting('winback.coupon_code')) : '';
+        $customerId = (int) $context['_customer_id'];
+        try {
+            $rebookCode = $this->links->code(ShortLinks::REBOOK, $bookingId > 0 ? $bookingId : null, null, $coupon !== '' ? $coupon : null);
+            $stopCode = $this->links->code(ShortLinks::UNSUBSCRIBE, null, $customerId);
+            $rebookUrl = $this->links->url($rebookCode);
+            $rebookShort = $this->links->display($rebookCode);
+            $unsubscribe = $this->links->url($stopCode);
+            $stop = $this->links->display($stopCode);
+        } catch (\Throwable) {
+            $rebookUrl = $rebookShort = $unsubscribe = $stop = '';
+        }
+        $validDays = max(1, (int) ($this->setting('winback.valid_days') ?: 30));
+
+        $context['followup'] = [
+            'category' => $category,
+            'last_date' => DateFmt::long($lastDay),
+            'elapsed' => $elapsed,
+            'elapsed_cap' => $elapsedCap,
+            'services' => $context['job']['services'] ?? '',
+            'rebook_url' => $rebookUrl,
+            'short_link' => $rebookShort,
+        ];
+        $context['booking']['rebook_url'] = $rebookUrl;
+        $context['customer']['unsubscribe_url'] = $unsubscribe;
+        $context['customer']['stop_link'] = $stop;
+        $context['offer'] = [
+            'text' => trim($this->setting('winback.offer')),
+            'code' => $coupon,
+            'until' => DateFmt::long($now->modify("+{$validDays} days")->format('Y-m-d')),
+        ];
+
+        return $context;
+    }
+
+    /**
+     * Aperçu d'un modèle (Messages aux clients) avec la commande la plus
+     * récente qui s'y prête, sans rien envoyer.
+     *
+     * @return array{subject:string, html:string, text:string, booking:string}|null
+     */
+    public function preview(int $templateId): ?array
+    {
+        $tpl = $this->db->selectOne(
+            'SELECT t.*, e.event_key FROM notification_templates t JOIN notification_events e ON e.id = t.event_id WHERE t.id = :id',
+            ['id' => $templateId],
+        );
+        if ($tpl === null) {
+            return null;
+        }
+        $event = (string) $tpl['event_key'];
+        if ($event === self::CART_ABANDONED) {
+            $cartId = (int) $this->db->scalar("SELECT id FROM carts WHERE email IS NOT NULL AND EXISTS (SELECT 1 FROM cart_items ci WHERE ci.cart_id = carts.id) ORDER BY id DESC LIMIT 1");
+            $context = $cartId > 0 ? $this->cartContext($cartId) : null;
+            $context ??= [
+                'customer' => ['first_name' => 'Julie', 'email' => '', 'phone' => ''],
+                'cart' => ['services' => 'Canapé 3 places', 'total' => '150,00 €', 'resume_url' => '#'],
+                'company' => $this->companyContext(),
+            ];
+            $label = $cartId > 0 ? 'Panier n° ' . $cartId : 'Exemple';
+        } else {
+            $where = match ($event) {
+                self::INVOICE_ISSUED => "EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id AND i.status NOT IN ('draft','cancelled','credited') AND i.invoice_type <> 'credit_note')",
+                self::CREDIT_NOTE_ISSUED => "EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id AND i.invoice_type = 'credit_note')",
+                self::BOOKING_LINK, self::BOOKING_LINK_REMINDER => "b.status = 'pending'",
+                'review_request', 'job_completed', self::MAINTENANCE, self::WINBACK => "b.status = 'completed'",
+                'booking_cancelled' => "b.status = 'cancelled'",
+                default => "EXISTS (SELECT 1 FROM jobs j WHERE j.booking_id = b.id AND j.scheduled_start IS NOT NULL)",
+            };
+            $bookingId = (int) $this->db->scalar("SELECT b.id FROM bookings b WHERE {$where} ORDER BY b.id DESC LIMIT 1");
+            $bookingId = $bookingId > 0 ? $bookingId : (int) $this->db->scalar('SELECT id FROM bookings ORDER BY id DESC LIMIT 1');
+            $context = $bookingId > 0 ? $this->context($bookingId) : null;
+            if ($context === null) {
+                return null;
+            }
+            if (in_array($event, EmailComposer::MARKETING, true)) {
+                $context = $this->withFollowup($context, $event === self::WINBACK ? 'winback' : 'maintenance', Clock::toDisplay(Clock::nowUtc())->modify('-12 months')->format('Y-m-d'), '', $bookingId);
+            }
+            $label = 'Réservation ' . $context['booking']['reference'];
+        }
+        if ($tpl['channel'] === 'sms') {
+            $text = EmailComposer::tidy($this->renderer->render((string) $tpl['body'], $context, false));
+
+            return ['subject' => '', 'html' => '', 'text' => $text, 'booking' => $label];
+        }
+        $mail = $this->composer->compose($event, $tpl, $context);
+
+        return $mail + ['text' => '', 'booking' => $label];
+    }
+
+    /**
      * « Nettoyage de canapé (3 places), Nettoyage de matelas ».
      *
      * @param list<array<string, mixed>> $items
@@ -1095,10 +1592,19 @@ final class NotificationService
      */
     private function companyContext(): array
     {
+        // « Rue de la Station 12\n4600 Visé » → « Visé ».
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\R|\\\\n/', $this->setting('company.address')) ?: [])));
+        $city = $lines !== [] ? trim((string) preg_replace('/^\d{4,5}\s+/', '', (string) end($lines))) : '';
+        // Site public : le domaine de la page de réservation.
+        $host = strtolower((string) parse_url($this->setting('company.booking_page_url'), PHP_URL_HOST));
+        $website = preg_match('/^(localhost|[\d.]+)$/', $host) === 1 ? '' : (string) preg_replace('/^www\./', '', $host);
+
         return [
             'name' => $this->setting('company.name') ?: 'Keepnew',
             'phone' => $this->setting('company.phone'),
             'email' => $this->setting('company.email'),
+            'city' => $city,
+            'website' => $website,
         ];
     }
 
@@ -1110,19 +1616,5 @@ final class NotificationService
     private function setting(string $key): string
     {
         return (string) ($this->db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => $key]) ?? '');
-    }
-
-    /**
-     * Signature HTML commune ajoutée en fin de chaque email (réglage
-     * `company.email_signature_html`, éditée une seule fois dans
-     * /admin/reglages plutôt que dupliquée dans chacun des modèles).
-     * Rendue avec le même contexte que le corps du message ; vide si non
-     * configurée.
-     */
-    private function emailSignature(array $context): string
-    {
-        $html = $this->setting('company.email_signature_html');
-
-        return $html === '' ? '' : "\n" . $this->renderer->render($html, $context, true);
     }
 }

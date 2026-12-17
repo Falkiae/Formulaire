@@ -510,6 +510,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Session::class),
         $c->get(Csrf::class),
         $c->get(Database::class),
+        $c->get(NotificationService::class),
     ));
     $container->singleton(DemoDataService::class, static fn (Container $c): DemoDataService => new DemoDataService(
         $c->get(Database::class),
@@ -580,6 +581,12 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         $c->get(BookingService::class),
         $c->get(RescheduleAvailabilityService::class),
+    ));
+    $container->singleton(\Keepnew\Public\ShortLinkController::class, static fn (Container $c): \Keepnew\Public\ShortLinkController => new \Keepnew\Public\ShortLinkController(
+        $c->get(Database::class),
+        $c->get(Config::class),
+        $c->get(NotificationService::class),
+        $c->get(CartService::class),
     ));
     $container->singleton(ZoneRepository::class, static fn (Container $c): ZoneRepository => new ZoneRepository($c->get(Database::class)));
     $container->singleton(ZoneController::class, static fn (Container $c): ZoneController => new ZoneController(
@@ -702,6 +709,7 @@ return static function (Router $router, Container $container): void {
 
             // Notifications email/SMS (textes, délais, canaux)
             $r->get('/notifications', [NotificationController::class, 'index']);
+            $r->get('/notifications/apercu/{id}', [NotificationController::class, 'preview']);
             $r->post('/notifications/{id}', [NotificationController::class, 'update'], [CsrfMiddleware::class]);
 
             // Diagnostic (support) : état du serveur, routes, comptes tech.
@@ -930,7 +938,15 @@ return static function (Router $router, Container $container): void {
         $r->get('/{token}/creneaux', [ManageBookingController::class, 'slotsForDate'], [$manageBookingLimit]);
         $r->post('/{token}/replanifier', [ManageBookingController::class, 'reschedule'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->post('/{token}/annuler', [ManageBookingController::class, 'cancel'], [$manageBookingLimit, CsrfMiddleware::class]);
+        $r->get('/{token}/agenda', [\Keepnew\Public\ShortLinkController::class, 'calendar'], [$manageBookingLimit]);
     });
+
+    // --- Liens courts des SMS et relances (rdv.keepnew.be/7KQ2M) -----------
+    // « /r/CODE » sur l'adresse de l'application ; « /CODE » quand un
+    // sous-domaine dédié pointe ici (réglage company.short_link_base). Déclaré
+    // en dernier : aucune autre page n'est masquée.
+    $router->get('/r/{code}', [\Keepnew\Public\ShortLinkController::class, 'open'], [$manageBookingLimit]);
+    $router->get('/{code}', [\Keepnew\Public\ShortLinkController::class, 'open'], [$manageBookingLimit]);
 
     // --- Emplacement réservé à la Phase 6 ----------------------------------
     // $router->group('/widget', [], function (Router $r) { ... });               // Widget public

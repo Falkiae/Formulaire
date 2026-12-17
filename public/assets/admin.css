@@ -2515,3 +2515,7 @@ select.kn-dr-rate { width: auto; min-width: 84px; min-height: 34px; font-size: 1
 .kn-jf-note { margin: 4px 0 10px; font-size: 13px; color: var(--kn-muted); }
 .kn-jf-size { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
 .kn-jf-size select { max-width: 100%; min-width: 0; }
+
+/* Compteur des SMS (Messages aux clients) */
+.kn-sms-count { margin: 4px 0 0; font-size: 13px; color: var(--kn-muted, #5C6479); }
+.kn-sms-count.is-warn { color: #8A6417; font-weight: 600; }

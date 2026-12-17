@@ -67,8 +67,8 @@ final class SettingsController
             'help' => 'Ouvertes depuis la case à cocher du formulaire.'],
         ['page' => 'entreprise', 'section' => 'Liens montrés au client', 'key' => 'company.review_url', 'name' => 'company_review_url', 'label' => 'Page pour laisser un avis', 'type' => 'url',
             'help' => 'Envoyée dans le message « demande d\'avis » après la prestation.'],
-        ['page' => 'entreprise', 'section' => 'Signature des e-mails', 'key' => 'company.email_signature_html', 'name' => 'company_email_signature_html', 'label' => 'Signature (HTML)', 'type' => 'textarea',
-            'help' => 'Ajoutée à la fin de chaque e-mail envoyé au client.'],
+        ['page' => 'entreprise', 'section' => 'Liens montrés au client', 'key' => 'company.short_link_base', 'name' => 'company_short_link_base', 'label' => 'Domaine des liens courts (SMS)', 'type' => 'text',
+            'help' => 'Ex. rdv.keepnew.be, un sous-domaine qui pointe vers cette application. Vide : l\'adresse de l\'application suivie de /r. Les e-mails sont signés « L\'équipe Keepnew ».'],
 
         // ===== Réservation en ligne =====
         ['page' => 'reservation', 'section' => 'Quand peut-on réserver ?', 'key' => 'availability.horizon_days', 'name' => 'availability_horizon_days', 'label' => 'Réservation possible jusqu\'à', 'type' => 'int', 'min' => 7, 'max' => 365, 'suffix' => 'jours à l\'avance',

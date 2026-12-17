@@ -1,0 +1,343 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Notification;
+
+/**
+ * Compose l'e-mail d'un événement dans le gabarit commun (EmailLayout).
+ *
+ * Ce que le bureau modifie dans Messages aux clients : l'objet, la phrase
+ * d'aperçu, le titre et le texte. Le reste vient des données de la commande
+ * et dépend de l'événement : récapitulatif (quand, où, prestation, total),
+ * conseils de préparation, bouton, pied de page.
+ *
+ * Le texte se tape sans HTML : une ligne vide sépare deux paragraphes, une
+ * ligne qui commence par « - » devient une puce, **gras** met en gras. Un
+ * ancien texte en HTML est repris tel quel.
+ */
+final class EmailComposer
+{
+    /** Relances commerciales : lien de désinscription obligatoire. */
+    public const MARKETING = ['maintenance_reminder', 'winback'];
+
+    public function __construct(private readonly TemplateRenderer $renderer)
+    {
+    }
+
+    /**
+     * @param array<string, mixed> $tpl modèle (subject, preheader, headline, body)
+     * @param array<string, mixed> $ctx contexte de NotificationService
+     * @return array{subject:string, html:string}
+     */
+    public function compose(string $event, array $tpl, array $ctx): array
+    {
+        $subject = self::tidy($this->text((string) ($tpl['subject'] ?? ''), $ctx));
+        $headline = self::tidy($this->text((string) ($tpl['headline'] ?? ''), $ctx));
+        $pre = self::tidy($this->text((string) ($tpl['preheader'] ?? ''), $ctx));
+        $body = (string) ($tpl['body'] ?? '');
+
+        $parts = [
+            'brand' => self::e(mb_strtoupper($this->brand($ctx))),
+            'preheader' => self::e($pre),
+            'overline' => self::e($this->overline($event, $ctx)),
+            'headline' => self::e($headline),
+            'intro' => $this->bodyHtml($body, $ctx),
+            'signature' => self::e('L\'équipe ' . $this->brand($ctx)),
+            'footer' => $this->footer($ctx),
+        ];
+        $parts = array_merge($parts, $this->eventParts($event, $ctx));
+        if (in_array($event, self::MARKETING, true)) {
+            $parts['unsubscribe'] = (string) ($ctx['customer']['unsubscribe_url'] ?? '');
+        }
+
+        return ['subject' => $subject, 'html' => EmailLayout::render($parts)];
+    }
+
+    /**
+     * Blocs propres à chaque événement.
+     *
+     * @param array<string, mixed> $ctx
+     * @return array<string, mixed>
+     */
+    private function eventParts(string $event, array $ctx): array
+    {
+        $job = $ctx['job'] ?? [];
+        $booking = $ctx['booking'] ?? [];
+        $who = (string) ($ctx['technician']['who'] ?? 'notre technicien');
+        $tips = array_map([self::class, 'e'], $ctx['_prep_tips'] ?? []);
+        $where = self::e((string) ($job['address'] ?? ''));
+        $services = self::e((string) ($job['services'] ?? ''));
+        $when = self::e(self::ucfirst((string) ($job['when_label'] ?? '')));
+        $pay = self::e((string) ($booking['total'] ?? '')) . '<br><span style="font-weight:400;">À régler après l\'intervention : cash, QR code ou virement</span>';
+        $manage = ['label' => 'Gérer ma réservation', 'url' => (string) ($booking['manage_url'] ?? '')];
+        $calendar = ($booking['calendar_url'] ?? '') !== '' ? ['label' => 'Ajouter à mon agenda', 'url' => (string) $booking['calendar_url']] : null;
+        $rebook = (string) ($booking['rebook_url'] ?? '');
+
+        switch ($event) {
+            case 'booking_created':
+                return ['blocks' => [EmailLayout::recap([['Demande', $services], ['Où', $where]])]];
+
+            case 'booking_confirmed':
+                return [
+                    'blocks' => [
+                        EmailLayout::recap([['Quand', $when], ['Où', $where], ['Prestation', $services], ['Total', $pay]]),
+                        EmailLayout::tips('Pour que tout se passe bien', $tips, false),
+                    ],
+                    'button' => $manage,
+                    'secondary' => $calendar,
+                ];
+
+            case 'appointment_reminder':
+                $card = ($job['is_workshop'] ?? false)
+                    ? EmailLayout::personCard('&#10022;', 'Rendez-vous à l\'atelier', $when . '.')
+                    : EmailLayout::personCard(
+                        self::e(mb_strtoupper(mb_substr($who, 0, 1))),
+                        self::e(self::ucfirst($who) . ' viendra chez vous'),
+                        $when . '.',
+                    );
+
+                return [
+                    'blocks' => [
+                        $card,
+                        EmailLayout::recap([['Où', $where], ['Prestation', $services], ['À régler', $pay]]),
+                        EmailLayout::tips(
+                            ($job['is_workshop'] ?? false) ? 'À préparer avant le rendez-vous' : self::e('À préparer avant l\'arrivée de ' . $who),
+                            $tips,
+                            true,
+                        ),
+                    ],
+                    'button' => $manage,
+                    'note' => 'Un imprévu ? Déplacez-le en ligne.',
+                ];
+
+            case 'booking_rescheduled':
+                return [
+                    'blocks' => [EmailLayout::recap([['Nouvelle date', $when], ['Où', $where], ['Prestation', $services]])],
+                    'button' => ['label' => 'Voir ou changer la date', 'url' => (string) ($booking['manage_url'] ?? '')],
+                    'secondary' => $calendar !== null ? ['label' => 'Mettre à jour mon agenda', 'url' => $calendar['url']] : null,
+                ];
+
+            case 'booking_cancelled':
+                return [
+                    'blocks' => [EmailLayout::recap([['Quand', $when], ['Prestation', $services]], true)],
+                    'button' => $rebook !== '' ? ['label' => 'Reprendre rendez-vous', 'url' => $rebook] : null,
+                ];
+
+            case 'booking_link':
+            case 'booking_link_reminder':
+                return [
+                    'blocks' => [EmailLayout::recap([['Prestation', $services], ['Où', $where], ['Total', self::e((string) ($booking['total'] ?? ''))]])],
+                    'button' => ['label' => 'Choisir ma date', 'url' => (string) ($booking['schedule_url'] ?? '')],
+                ];
+
+            case 'cart_abandoned':
+                return [
+                    'blocks' => [EmailLayout::recap([
+                        ['Prestation', self::e((string) ($ctx['cart']['services'] ?? ''))],
+                        ['Total', self::e((string) ($ctx['cart']['total'] ?? ''))],
+                    ])],
+                    'button' => ['label' => 'Choisir mon créneau', 'url' => (string) ($ctx['cart']['resume_url'] ?? '')],
+                ];
+
+            case 'invoice_issued':
+                $inv = $ctx['invoice'] ?? [];
+                $blocks = [EmailLayout::recap([
+                    ['Numéro', self::e((string) ($inv['number'] ?? ''))],
+                    ['Montant', self::e((string) ($inv['total'] ?? ''))],
+                    ['Paiement', self::e((string) ($inv['payment'] ?? ''))],
+                    ['Document', 'PDF joint à cet e-mail'],
+                ])];
+                if (($inv['kind'] ?? '') === 'ticket') {
+                    $blocks[] = EmailLayout::tipBox('Besoin d\'une facture au nom d\'une société ? Répondez à cet e-mail avec le nom, l\'adresse et le numéro de TVA.');
+                }
+
+                return ['blocks' => $blocks];
+
+            case 'credit_note_issued':
+                $cn = $ctx['credit_note'] ?? [];
+
+                return ['blocks' => [EmailLayout::recap([
+                    ['Numéro', self::e((string) ($cn['number'] ?? ''))],
+                    ['Montant', self::e((string) ($cn['total'] ?? ''))],
+                    ['Annule', self::e((string) ($cn['invoice_number'] ?? ''))],
+                    ['Motif', self::e((string) ($cn['reason_text'] ?? ''))],
+                    ['Document', 'PDF joint à cet e-mail'],
+                ])]];
+
+            case 'review_request':
+                $url = (string) ($ctx['review']['url'] ?? '');
+
+                return $url === '' ? [] : [
+                    'blocks' => [EmailLayout::stars($url)],
+                    'button' => ['label' => 'Laisser un avis sur Google', 'url' => $url],
+                ];
+
+            case 'maintenance_reminder':
+                $f = $ctx['followup'] ?? [];
+
+                return [
+                    'blocks' => [EmailLayout::recap([
+                        ['Dernier passage', self::e((string) ($f['last_date'] ?? ''))],
+                        ['Prestation', self::e((string) ($f['services'] ?? $job['services'] ?? ''))],
+                        ['Où', $where],
+                    ])],
+                    'button' => $rebook !== '' ? ['label' => 'Reprendre le même rendez-vous', 'url' => (string) ($f['rebook_url'] ?? $rebook)] : null,
+                    'note' => 'La prestation est déjà dans le panier, il ne reste qu\'à choisir la date.',
+                ];
+
+            case 'winback':
+                $o = $ctx['offer'] ?? [];
+
+                return [
+                    'blocks' => ($o['text'] ?? '') !== '' ? [EmailLayout::offer(self::e((string) $o['text']), self::e((string) ($o['code'] ?? '')), self::e((string) ($o['until'] ?? '')))] : [],
+                    'button' => ['label' => ($o['code'] ?? '') !== '' ? 'Réserver avec l\'offre' : 'Réserver', 'url' => (string) ($ctx['followup']['rebook_url'] ?? $rebook)],
+                    'note' => ($o['code'] ?? '') !== '' ? 'Le code est déjà appliqué dans le lien.' : '',
+                ];
+        }
+
+        return [];
+    }
+
+    /** @param array<string, mixed> $ctx */
+    private function overline(string $event, array $ctx): string
+    {
+        return match ($event) {
+            'booking_created' => 'Demande reçue',
+            'booking_confirmed' => 'Rendez-vous confirmé',
+            'appointment_reminder' => match ($ctx['job']['days_until'] ?? null) {
+                0 => 'C\'est aujourd\'hui',
+                1 => 'C\'est demain',
+                2 => 'C\'est après-demain',
+                default => 'Votre rendez-vous approche',
+            },
+            'booking_rescheduled' => 'Nouvelle date',
+            'booking_cancelled' => 'Rendez-vous annulé',
+            'booking_link' => 'Votre prestation est prête',
+            'booking_link_reminder' => 'Petit rappel',
+            'cart_abandoned' => 'Votre réservation vous attend',
+            'job_completed' => 'Prestation terminée',
+            'invoice_issued' => ($ctx['invoice']['kind'] ?? '') === 'ticket' ? 'Ticket TVA' : 'Facture',
+            'credit_note_issued' => 'Note de crédit',
+            'review_request' => 'Merci pour votre confiance',
+            'maintenance_reminder' => 'Entretien conseillé',
+            'winback' => 'Une attention pour vous',
+            default => '',
+        };
+    }
+
+    /**
+     * @param array<string, mixed> $ctx
+     * @return list<string>
+     */
+    private function footer(array $ctx): array
+    {
+        $company = $ctx['company'] ?? [];
+        $phone = trim((string) ($company['phone'] ?? ''));
+        $lines = ['Une question ? Répondez simplement à cet e-mail' . ($phone !== '' ? ' ou appelez le ' . self::e($phone) : '') . '.'];
+        $bits = [self::e((string) ($company['name'] ?? 'Keepnew'))];
+        if (($company['city'] ?? '') !== '') {
+            $bits[] = self::e((string) $company['city']);
+        }
+        if (($company['website'] ?? '') !== '') {
+            $bits[] = '<a href="https://' . EmailLayout::attr((string) $company['website']) . '" style="color:' . EmailLayout::MUTED . ';">' . self::e((string) $company['website']) . '</a>';
+        }
+        if (($ctx['booking']['reference'] ?? '') !== '') {
+            $bits[] = 'Réservation ' . self::e((string) $ctx['booking']['reference']);
+        }
+        $lines[] = implode(' · ', $bits);
+
+        return $lines;
+    }
+
+    /**
+     * Texte du modèle → HTML du gabarit.
+     *
+     * @param array<string, mixed> $ctx
+     */
+    private function bodyHtml(string $body, array $ctx): string
+    {
+        if (preg_match('/<(p|br|div|a|strong|b|ul|table)\b/i', $body) === 1) {
+            // Ancien texte en HTML : repris tel quel (valeurs échappées).
+            return '<div style="font-size:16px;line-height:1.55;">' . $this->renderer->render($body, $ctx, true) . '</div>';
+        }
+        $text = str_replace("\r\n", "\n", $this->text($body, $ctx));
+        $html = '';
+        foreach (preg_split('/\n\s*\n/', trim($text)) ?: [] as $para) {
+            $lines = array_values(array_filter(array_map('trim', explode("\n", $para)), static fn (string $l): bool => $l !== ''));
+            if ($lines === []) {
+                continue;
+            }
+            $bullets = array_filter($lines, static fn (string $l): bool => str_starts_with($l, '- '));
+            if (count($bullets) === count($lines)) {
+                $html .= EmailLayout::bullets(array_map(static fn (string $l): string => self::inline(substr($l, 2)), $lines));
+                continue;
+            }
+            $tidy = self::tidy(implode("\n", $lines));
+            if ($tidy === '') {
+                continue;
+            }
+            $html .= EmailLayout::paragraph(nl2br(self::inline($tidy), false));
+        }
+
+        return $html;
+    }
+
+    /** @param array<string, mixed> $ctx */
+    private function text(string $template, array $ctx): string
+    {
+        return $this->renderer->render($template, $ctx, false);
+    }
+
+    /** @param array<string, mixed> $ctx */
+    private function brand(array $ctx): string
+    {
+        $name = trim((string) ($ctx['company']['name'] ?? ''));
+        $short = trim((string) preg_replace('/\s+(SRL|SPRL|SA|SC|SCRL|BV|BVBA|NV|ASBL)\.?$/iu', '', $name));
+
+        return $short !== '' ? $short : 'Keepnew';
+    }
+
+    /**
+     * Gras (**…**) et liens nus, sur du texte brut (échappé ici).
+     */
+    private static function inline(string $text): string
+    {
+        $html = self::e($text);
+        $html = (string) preg_replace('/\*\*(.+?)\*\*/u', '<b>$1</b>', $html);
+
+        return (string) preg_replace_callback(
+            '#\bhttps?://[^\s<]+[^\s<.,;:!?)»]#i',
+            static fn (array $m): string => '<a href="' . $m[0] . '" style="color:' . EmailLayout::ROYAL . ';">' . $m[0] . '</a>',
+            $html,
+        );
+    }
+
+    /**
+     * Nettoie un texte dont une variable était vide : « Merci , c'est » →
+     * « Merci, c'est », « À mardi, . » → « À mardi. », « , cela fait » →
+     * « Cela fait ».
+     */
+    public static function tidy(string $text): string
+    {
+        $text = (string) preg_replace('/[ \t]+,/u', ',', $text);
+        $text = (string) preg_replace('/,\s*([.!?])/u', '$1', $text);
+        $text = (string) preg_replace('/[ \t]{2,}/u', ' ', $text);
+        $text = trim($text);
+        if (str_starts_with($text, ',')) {
+            $text = self::ucfirst(ltrim($text, ", \t"));
+        }
+
+        return $text;
+    }
+
+    public static function ucfirst(string $text): string
+    {
+        return $text === '' ? '' : mb_strtoupper(mb_substr($text, 0, 1)) . mb_substr($text, 1);
+    }
+
+    private static function e(string $text): string
+    {
+        return htmlspecialchars($text, ENT_QUOTES, 'UTF-8');
+    }
+}

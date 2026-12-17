@@ -54,6 +54,11 @@ final class CronTasks
             $log("Paniers relancés : {$carts}");
             $links = $notifications->remindBookingLinks();
             $log("Liens de rendez-vous relancés : {$links}");
+            // Relances clients : entretien conseillé (délai par catégorie) et
+            // client sans rendez-vous depuis longtemps. Une seule fois chacune.
+            $care = $notifications->remindMaintenance();
+            $back = $notifications->remindWinback();
+            $log("Relances entretien : {$care} · relances longue durée : {$back}");
             $sent = $notifications->dispatchDue();
             $log("Notifications expédiées : {$sent}");
 

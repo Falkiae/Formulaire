@@ -31,6 +31,7 @@ final class SchemaStatus
         '016_brouillon_facture.sql' => ['invoices', 'bill_company'],
         '017_horaires_route_atelier.sql' => ['technician_availability', 'mode'],
         '018_modification_sur_place.sql' => ['jobs', 'field_edit_before'],
+        '020_nouveaux_messages.sql' => ['notification_templates', 'headline'],
     ];
 
     /** @var array<string, bool> */
