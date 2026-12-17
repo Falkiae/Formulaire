@@ -1,0 +1,75 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Support;
+
+use Keepnew\Core\Database;
+
+/**
+ * Migrations SQL pas encore importées dans la base.
+ *
+ * Le code part par FTP et la base se met à jour à la main (phpMyAdmin) : si
+ * une migration est oubliée, une page plante sur « Unknown column ». Ce
+ * contrôle dit laquelle importer, au lieu d'une erreur 500 muette.
+ */
+final class SchemaStatus
+{
+    /**
+     * Migration → ce qu'elle ajoute : [table, colonne] (colonne null = la
+     * table elle-même) ou ['event', clé d'événement de notification].
+     */
+    private const MARKERS = [
+        '008_rappels_panier_origine.sql' => ['notifications_log', 'template_id'],
+        '009_brevo.sql' => ['brevo_sync_queue', null],
+        '010_adresses_best.sql' => ['geo_streets', null],
+        '011_prestation_admin_lien.sql' => ['bookings', 'link_sent_at'],
+        '012_facture_email.sql' => ['event', 'invoice_issued'],
+        '013_facturation_series.sql' => ['invoices', 'series'],
+        '014_note_de_credit.sql' => ['invoices', 'credits_invoice_id'],
+    ];
+
+    /**
+     * @return list<string> fichiers de database/migrations/ à importer, dans l'ordre
+     */
+    public static function missing(Database $db): array
+    {
+        $missing = [];
+        foreach (self::MARKERS as $file => [$table, $what]) {
+            try {
+                if ($table === 'event') {
+                    $ok = $db->scalar('SELECT 1 FROM notification_events WHERE event_key = :k', ['k' => $what]) !== null;
+                } elseif ($what === null) {
+                    $ok = $db->scalar(
+                        'SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t',
+                        ['t' => $table],
+                    ) !== null;
+                } else {
+                    $ok = $db->scalar(
+                        'SELECT 1 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t AND COLUMN_NAME = :c',
+                        ['t' => $table, 'c' => $what],
+                    ) !== null;
+                }
+            } catch (\Throwable) {
+                $ok = true; // Contrôle impossible : ne rien affirmer.
+            }
+            if (!$ok) {
+                $missing[] = $file;
+            }
+        }
+
+        return $missing;
+    }
+
+    /** L'erreur vient-elle d'une colonne ou d'une table absente ? */
+    public static function isSchemaError(\Throwable $e): bool
+    {
+        for (; $e !== null; $e = $e->getPrevious()) {
+            if ($e instanceof \PDOException && in_array((string) $e->getCode(), ['42S22', '42S02'], true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

@@ -6,6 +6,7 @@ namespace Keepnew\Core;
 
 use Keepnew\Core\Exception\HttpException;
 use Keepnew\Core\Exception\ValidationException;
+use Keepnew\Support\SchemaStatus;
 
 /**
  * Cœur applicatif : reçoit une Request, produit une Response.
@@ -114,6 +115,31 @@ final class Kernel
             $e->getFile(),
             $e->getLine(),
         ));
+
+        // Base pas à jour (migration oubliée) : dans l'admin, on dit laquelle
+        // importer plutôt qu'une erreur muette.
+        $path = $request->path();
+        if (!$request->isJson() && (str_starts_with($path, '/admin') || str_starts_with($path, '/tech'))
+            && SchemaStatus::isSchemaError($e) && $this->container->has(Database::class)) {
+            $missing = SchemaStatus::missing($this->container->get(Database::class));
+            if ($missing !== []) {
+                $items = implode('', array_map(
+                    static fn (string $f): string => '<li><code>database/migrations/' . htmlspecialchars($f, ENT_QUOTES, 'UTF-8') . '</code></li>',
+                    $missing,
+                ));
+
+                return Response::html(
+                    '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                    . '<title>Base de données à mettre à jour</title>'
+                    . '<body style="font-family:system-ui,sans-serif;max-width:640px;margin:48px auto;padding:0 16px;color:#1B2A4A;line-height:1.5">'
+                    . '<h1 style="font-size:22px">Base de données à mettre à jour</h1>'
+                    . '<p>Le code a été mis à jour, mais la base pas encore. Importez dans phpMyAdmin, dans cet ordre :</p>'
+                    . '<ol>' . $items . '</ol>'
+                    . '<p>Chaque fichier peut être relancé sans risque. Rechargez ensuite cette page.</p></body>',
+                    500,
+                );
+            }
+        }
 
         return $this->errorResponse(500, 'Une erreur inattendue est survenue.', $request);
     }
