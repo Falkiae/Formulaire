@@ -61,6 +61,14 @@ final class CronTasks
             $log("Relances entretien : {$care} · relances longue durée : {$back}");
             $sent = $notifications->dispatchDue();
             $log("Notifications expédiées : {$sent}");
+            // Dernier passage, affiché dans Messages aux clients : sans cron,
+            // rappels, déplacements et demandes d'avis ne partent jamais.
+            $container->get(Database::class)->run(
+                "INSERT INTO settings (`key`, `value`, value_type, `group`, label)
+                 VALUES ('cron.last_run_at', :v, 'string', 'system', 'Dernier passage de la tâche planifiée')
+                 ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+                ['v' => Clock::nowUtc()->format('Y-m-d H:i:s')],
+            );
 
             // 1 bis. Brevo : fiches modifiées, relances arrivées à échéance,
             //        puis envoi de la file (contacts et événements).

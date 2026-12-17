@@ -138,7 +138,12 @@ final class NotificationService
      * Déclenche un événement pour une commande : programme (ou envoie) toutes
      * les notifications configurées.
      */
-    public function trigger(string $eventKey, int $bookingId): void
+    /**
+     * $immediate : le client vient de faire le changement lui-même (page
+     * « Mon rendez-vous », lien « choisissez votre date ») ; le message part
+     * tout de suite, sans le délai de regroupement prévu pour le planning admin.
+     */
+    public function trigger(string $eventKey, int $bookingId, bool $immediate = false): void
     {
         if ($eventKey === self::REMINDER) {
             $this->reconcileReminders($bookingId);
@@ -173,7 +178,11 @@ final class NotificationService
             if ($recipient === '') {
                 continue;
             }
-            $scheduledAt = $now->modify(sprintf('%+d minutes', (int) $tpl['offset_minutes']));
+            $offset = (int) $tpl['offset_minutes'];
+            if ($immediate && in_array($eventKey, self::DEBOUNCED, true)) {
+                $offset = 0;
+            }
+            $scheduledAt = $now->modify(sprintf('%+d minutes', $offset));
             $logId = $this->db->insert('notifications_log', [
                 'booking_id' => $bookingId,
                 'event_key' => $eventKey,

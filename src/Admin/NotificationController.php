@@ -59,7 +59,7 @@ final class NotificationController
         'booking_created' => ['timing' => 'immediate', 'help' => 'Demande reçue sans créneau (devis, « être rappelé »).'],
         'booking_confirmed' => ['timing' => 'immediate', 'help' => 'Réservation avec créneau, ou demande que vous venez de planifier.'],
         'appointment_reminder' => ['timing' => 'before', 'help' => 'Recalculé automatiquement si le rendez-vous est déplacé ; jamais envoyé pour un rendez-vous annulé. Délai propre à chaque canal.'],
-        'booking_rescheduled' => ['timing' => 'after', 'help' => 'Quand l\'horaire d\'un rendez-vous confirmé change (planning, fiche du rendez-vous, client). Plusieurs déplacements rapprochés ne donnent qu\'un message.'],
+        'booking_rescheduled' => ['timing' => 'after', 'help' => 'Quand l\'horaire d\'un rendez-vous confirmé change (planning, fiche du rendez-vous, client). Depuis le planning admin, plusieurs déplacements rapprochés ne donnent qu\'un message (envoyé après le délai) ; quand le client change lui-même sa date, il part tout de suite.'],
         'technician_en_route' => ['timing' => 'immediate', 'help' => 'Quand le technicien appuie sur « En route » dans l\'app terrain.'],
         'job_completed' => ['timing' => 'after', 'help' => 'Quand le technicien marque l\'intervention terminée. Désactivé conseillé : la facture et la demande d\'avis suivent déjà.'],
         'invoice_issued' => ['timing' => 'immediate', 'help' => 'Dès que la facture est créée (automatiquement après la prestation, ou depuis Finances → Factures). Le PDF est joint : ticket simplifié pour un particulier sans n° de TVA sous 250 €, facture complète sinon. {{invoice.payment}} dit « payée le… » ou donne l\'IBAN et la communication.'],
@@ -126,10 +126,41 @@ final class NotificationController
                 'days' => $this->setting('winback.valid_days') ?: '30',
             ],
             'coupons' => $this->db->select("SELECT code, label FROM coupons WHERE is_active = 1 ORDER BY code"),
+            'cron' => $this->cronState(),
             'flash' => $this->session->pullFlash('notif_ok'),
             'open' => $request->int('ouvert'),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    /**
+     * Tâche planifiée : dernier passage et messages en retard. Sans elle,
+     * tout message différé (rappels, déplacement, demande d'avis, relances)
+     * reste « en attente ».
+     *
+     * @return array{last:?string, minutes:?int, late:int}
+     */
+    private function cronState(): array
+    {
+        $last = $this->setting('cron.last_run_at');
+        $late = (int) ($this->db->scalar(
+            "SELECT COUNT(*) FROM notifications_log WHERE status = 'queued' AND scheduled_at < :t",
+            ['t' => \Keepnew\Support\Clock::nowUtc()->modify('-15 minutes')->format('Y-m-d H:i:s')],
+        ) ?? 0);
+        $minutes = null;
+        if ($last !== '') {
+            try {
+                $minutes = (int) floor((\Keepnew\Support\Clock::nowUtc()->getTimestamp() - (new \DateTimeImmutable($last, new \DateTimeZone('UTC')))->getTimestamp()) / 60);
+            } catch (\Exception) {
+                $minutes = null;
+            }
+        }
+
+        return [
+            'last' => $last !== '' ? \Keepnew\Support\Clock::format(new \DateTimeImmutable($last, new \DateTimeZone('UTC')), 'd/m/Y H:i') : null,
+            'minutes' => $minutes,
+            'late' => $late,
+        ];
     }
 
     /**

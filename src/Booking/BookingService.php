@@ -501,7 +501,8 @@ final class BookingService
             ]);
         });
 
-        $this->notifyScheduleChange((int) $booking['id'], (string) $booking['status'], $previousStart);
+        // Changement fait par le client lui-même : le message part tout de suite.
+        $this->notifyScheduleChange((int) $booking['id'], (string) $booking['status'], $previousStart, true);
     }
 
     /**
@@ -594,7 +595,7 @@ final class BookingService
         return $start !== null ? (string) $start : null;
     }
 
-    private function notifyScheduleChange(int $bookingId, string $statusBefore, ?string $previousStart): void
+    private function notifyScheduleChange(int $bookingId, string $statusBefore, ?string $previousStart, bool $byCustomer = false): void
     {
         $statusAfter = (string) ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) ?? '');
         $newStart = $this->nextAppointmentStart($bookingId);
@@ -602,7 +603,7 @@ final class BookingService
         if ($statusBefore === 'pending' && $statusAfter === 'confirmed') {
             $this->notifications->trigger('booking_confirmed', $bookingId);
         } elseif ($statusAfter === 'confirmed' && $previousStart !== null && $newStart !== null && $newStart !== $previousStart) {
-            $this->notifications->trigger(NotificationService::RESCHEDULED, $bookingId);
+            $this->notifications->trigger(NotificationService::RESCHEDULED, $bookingId, $byCustomer);
         }
         $this->notifications->reconcileReminders($bookingId);
     }

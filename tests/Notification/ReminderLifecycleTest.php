@@ -280,6 +280,34 @@ final class ReminderLifecycleTest extends TestCase
         self::assertNotSame('', $this->notifications->context($bookingId)['job']['services']);
     }
 
+    public function testDateChangedByTheCustomerIsAnnouncedRightAway(): void
+    {
+        $start = $this->randomStart(10);
+        $bookingId = $this->book($start);
+        $token = (string) $this->db->scalar('SELECT manage_token FROM bookings WHERE id = :id', ['id' => $bookingId]);
+        $this->sent = [];
+
+        // Page « Mon rendez-vous » : le client choisit une autre date.
+        $moved = $start->modify('+1 day');
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                $this->bookings->schedule($token, ['onsite' => ['start_utc' => $moved->format('Y-m-d H:i:s'), 'technician_id' => random_int(1, 5)]]);
+                break;
+            } catch (\Keepnew\Core\Exception\HttpException $e) {
+                if ($attempt >= 20) {
+                    throw $e;
+                }
+                $moved = $moved->modify('+' . random_int(150, 400) . ' minutes');
+            }
+        }
+
+        // Pas de délai de regroupement : l'e-mail part tout de suite.
+        $logs = array_values(array_filter($this->logs($bookingId, 'booking_rescheduled'), static fn ($l) => $l['channel'] === 'email'));
+        self::assertCount(1, $logs);
+        self::assertSame('sent', $logs[0]['status']);
+        self::assertCount(1, array_filter($this->sent, static fn ($m) => str_contains($m['subject'], 'déplacé')));
+    }
+
     public function testRequestPlannedByTheTeamIsConfirmedAndReminded(): void
     {
         $unused = $this->randomStart(3);

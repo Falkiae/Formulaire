@@ -50,7 +50,7 @@ $when = static function (array $ev) use ($delay): string {
             return $parts !== [] ? implode(' · ', $parts) . '. Délais indépendants.' : 'Avant le rendez-vous';
         case 'booking_created': return 'Tout de suite après une demande sans date (devis, rappel)';
         case 'booking_confirmed': return 'Tout de suite après la réservation';
-        case 'booking_rescheduled': return 'Dès le changement d\'horaire' . ((int) $first > 0 ? ' (regroupé sur ' . $delay((int) $first) . ')' : '');
+        case 'booking_rescheduled': return 'Tout de suite si le client change sa date' . ((int) $first > 0 ? ' ; ' . $delay((int) $first) . ' après un déplacement dans le planning' : '');
         case 'booking_cancelled': return 'Dès l\'annulation';
         case 'booking_link': return 'Quand vous l\'envoyez depuis une prestation';
         case 'booking_link_reminder': return $delay((int) $first) . ' après le lien, si aucune date n\'est choisie';
@@ -79,6 +79,16 @@ $when = static function (array $ev) use ($delay): string {
     <main class="kn-wrap kn-set">
         <h1>Messages aux clients</h1>
         <p class="kn-muted" style="margin-top:-8px;">Ce que reçoit le client, et quand. Cliquez sur un message pour modifier son texte, son délai ou ses canaux.</p>
+        <?php $cron = $data['cron'] ?? null; ?>
+        <?php if ($cron !== null && ($cron['last'] === null || $cron['minutes'] > 15 || $cron['late'] > 0)): ?>
+            <div class="kn-alert kn-alert-error" role="alert">
+                <strong>La tâche planifiée ne tourne pas<?= $cron['last'] !== null ? ' depuis le ' . $e($cron['last']) : '' ?>.</strong>
+                Les messages différés (rappels, rendez-vous déplacé depuis le planning, demande d'avis, relances) ne partent pas<?= $cron['late'] > 0 ? ' : ' . (int) $cron['late'] . ' message' . ($cron['late'] > 1 ? 's' : '') . ' en retard' : '' ?>.
+                Vérifiez le cron chez OVH (toutes les minutes) ou le service qui appelle l'adresse /cron/….
+            </div>
+        <?php elseif ($cron !== null): ?>
+            <p class="kn-muted" style="margin:0 0 12px;">Tâche planifiée : dernier passage le <?= $e($cron['last']) ?>.</p>
+        <?php endif; ?>
         <?php if (!empty($data['flash']) && (int) $data['open'] === 0): ?><p class="kn-alert kn-alert-ok" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
 
         <?php foreach ($groups as $title => $keys): ?>
