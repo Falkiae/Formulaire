@@ -81,7 +81,28 @@ $to = min($total, $from + count($data['invoices']) - 1);
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
                 </summary>
                 <div class="kn-fi-export-pop">
-                <form method="get" action="/admin/factures/journal" class="kn-fi-export-form">
+                <form method="get" action="/admin/factures/pdf-du-mois" class="kn-fi-export-form">
+                    <label>
+                        <span>PDF des factures du mois de</span>
+                        <select name="mois">
+                            <?php foreach ($data['export_months'] as $i => $ym): ?>
+                                <option value="<?= $e($ym) ?>"<?= $i === 1 ? ' selected' : '' ?>><?= $e($monthName($ym)) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <label>
+                        <span>Lesquelles</span>
+                        <select name="serie">
+                            <option value="">Toutes</option>
+                            <option value="F">Factures complètes</option>
+                            <option value="T">Tickets TVA</option>
+                            <option value="NC">Notes de crédit</option>
+                        </select>
+                    </label>
+                    <small>Un fichier ZIP avec chaque PDF tel que le client l'a reçu, rangés par type. Peut prendre quelques secondes.</small>
+                    <button type="submit" class="kn-btn kn-btn-primary">Télécharger les PDF</button>
+                </form>
+                <form method="get" action="/admin/factures/journal" class="kn-fi-export-form kn-fi-recap">
                     <label>
                         <span>Journal des recettes du mois de</span>
                         <select name="mois">
@@ -93,14 +114,14 @@ $to = min($total, $from + count($data['invoices']) - 1);
                     <label>
                         <span>Série</span>
                         <select name="serie">
-                            <option value="">Toutes (factures, tickets, notes de crédit)</option>
+                            <option value="">Toutes</option>
                             <option value="F">Factures complètes</option>
                             <option value="T">Tickets simplifiés</option>
                             <option value="NC">Notes de crédit</option>
                         </select>
                     </label>
                     <small>Fichier Excel (CSV) : chaque facture avec HTVA, TVA et TVAC. Les notes de crédit en négatif.</small>
-                    <button type="submit" class="kn-btn kn-btn-primary">Télécharger le journal</button>
+                    <button type="submit" class="kn-btn kn-btn-ghost">Télécharger le journal</button>
                 </form>
                 <form method="get" action="/admin/factures/recap-tickets" class="kn-fi-export-form kn-fi-recap" target="_blank">
                     <label>

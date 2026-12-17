@@ -196,4 +196,32 @@ final class FinanceTest extends TestCase
         $invoice = $service->createFromBooking($booking);
         self::assertSame($peek, (string) $invoice['number']);
     }
+
+    /** Le ZIP du mois contient le PDF de chaque facture émise, rangé par série. */
+    public function testMonthlyPdfArchiveHoldsEachIssuedInvoice(): void
+    {
+        $service = new InvoiceService($this->db);
+        $invoice = $service->createFromBooking($this->completedBooking(gmdate('Y-m-d H:i:s', time() - 86400), 30000));
+        $month = \Keepnew\Support\Clock::toDisplay(new \DateTimeImmutable((string) $invoice['issued_at'] . ' UTC'))->format('Y-m');
+        $archive = new \Keepnew\Invoice\MonthlyPdfArchive($this->db, new \Keepnew\Invoice\InvoicePdf($this->db));
+
+        $ids = array_column($archive->invoices($month, 'F'), 'id');
+        self::assertContains((int) $invoice['id'], $ids);
+        self::assertNotContains((int) $invoice['id'], array_column($archive->invoices($month, 'T'), 'id'));
+
+        $zip = $archive->build($month, 'F');
+        self::assertNotNull($zip);
+        $z = new \ZipArchive();
+        self::assertTrue($z->open($zip['path']));
+        $names = [];
+        for ($k = 0; $k < $z->numFiles; $k++) {
+            $names[] = (string) $z->getNameIndex($k);
+        }
+        $z->close();
+        @unlink($zip['path']);
+        self::assertSame(count($ids), count($names));
+        self::assertContains(\Keepnew\Invoice\InvoiceService::fileSafe((string) $invoice['number']), array_map(static fn (string $n): string => preg_replace('/^.*?-?(' . preg_quote(\Keepnew\Invoice\InvoiceService::fileSafe((string) $invoice['number']), '/') . ')\.pdf$/', '$1', $n), $names));
+
+        self::assertNull($archive->build('2001-01'));
+    }
 }

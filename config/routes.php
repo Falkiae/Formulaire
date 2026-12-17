@@ -812,6 +812,7 @@ return static function (Router $router, Container $container): void {
             $r->get('/factures', [InvoiceController::class, 'index']);
             $r->get('/factures/journal', [InvoiceController::class, 'journal']);
             $r->get('/factures/recap-tickets', [InvoiceController::class, 'ticketRecap']);
+            $r->get('/factures/pdf-du-mois', [InvoiceController::class, 'monthlyPdfs']);
             $r->post('/factures/commande/{bookingId}', [InvoiceController::class, 'generate'], [CsrfMiddleware::class]);
             $r->get('/factures/{id}/brouillon', [InvoiceController::class, 'draft']);
             $r->post('/factures/{id}/brouillon', [InvoiceController::class, 'saveDraft'], [CsrfMiddleware::class]);

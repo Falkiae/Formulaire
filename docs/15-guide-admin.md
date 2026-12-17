@@ -226,8 +226,13 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
   le client la reçoit. L'adresse du siège et l'IBAN se règlent dans
   *Réglages → Coordonnées et paiement* ; un bandeau prévient si l'adresse manque. Pour un
   client B2B, le menu propose aussi le fichier **Peppol (UBL)**.
-- **Exporter pour le comptable** : le journal des recettes d'un mois (CSV) —
-  numéro, date, client, HTVA, TVA, TVAC, avec les totaux.
+- **Exporter pour le comptable** :
+  - **PDF des factures du mois** : un fichier ZIP avec le PDF de chaque
+    facture émise dans le mois, tel que le client l'a reçu, rangé en dossiers
+    *Factures*, *Tickets* et *Notes de crédit* (ou une seule série au choix) ;
+  - le **journal des recettes** d'un mois (CSV) — numéro, date, client, HTVA,
+    TVA, TVAC, avec les totaux ;
+  - le **récap des tickets** du mois (PDF ou CSV).
 
 ### Brouillon de facture : relire et modifier avant d'émettre
 

@@ -16,6 +16,7 @@ use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Invoice\JournalExporter;
+use Keepnew\Invoice\MonthlyPdfArchive;
 use Keepnew\Invoice\TicketRecap;
 use Keepnew\Invoice\UblGenerator;
 use Keepnew\Notification\NotificationService;
@@ -399,6 +400,40 @@ final class InvoiceController
         return Response::html($recap->pdf($month))
             ->withHeader('Content-Type', 'application/pdf')
             ->withHeader('Content-Disposition', 'inline; filename="recap-tickets-' . $month . '.pdf"')
+            ->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    /**
+     * GET /admin/factures/pdf-du-mois?mois=AAAA-MM&serie=F|T|NC — les PDF des
+     * factures émises dans le mois, dans un ZIP (un dossier par série).
+     */
+    public function monthlyPdfs(Request $request): Response
+    {
+        $month = $request->string('mois');
+        if (preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month) !== 1) {
+            throw new NotFoundException('Mois invalide.');
+        }
+        $series = $request->string('serie');
+        $series = array_key_exists($series, MonthlyPdfArchive::SERIES) ? $series : '';
+        $archive = new MonthlyPdfArchive($this->db, $this->pdf);
+        try {
+            $zip = $archive->build($month, $series);
+        } catch (\RuntimeException $e) {
+            $this->session->flash('inv_error', 'Téléchargement impossible : ' . $e->getMessage());
+
+            return Response::redirect('/admin/factures');
+        }
+        if ($zip === null) {
+            $this->session->flash('inv_error', 'Aucune facture émise en ' . TicketRecap::monthLabel($month) . ($series !== '' ? ' dans « ' . MonthlyPdfArchive::SERIES[$series][1] . ' »' : '') . '.');
+
+            return Response::redirect('/admin/factures');
+        }
+        $content = (string) file_get_contents($zip['path']);
+        @unlink($zip['path']);
+
+        return Response::html($content)
+            ->withHeader('Content-Type', 'application/zip')
+            ->withHeader('Content-Disposition', 'attachment; filename="' . $zip['name'] . '"')
             ->withHeader('Cache-Control', 'private, no-store');
     }
 

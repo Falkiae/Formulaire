@@ -2208,7 +2208,9 @@ a.kn-fi-kpi.is-todo:hover { border-color: #E8B07A; }
 .kn-fi-mark > summary, .kn-fi-export > summary { list-style: none; cursor: pointer; }
 .kn-fi-mark > summary::-webkit-details-marker, .kn-fi-export > summary::-webkit-details-marker { display: none; }
 .kn-fi-mark-pop, .kn-fi-export-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; gap: 10px; width: 260px; padding: 14px; background: var(--kn-surface); border: 1px solid var(--kn-line); border-radius: 12px; box-shadow: var(--kn-shadow-raised); }
-.kn-fi-export-pop { width: 300px; }
+.kn-fi-export-pop { width: 340px; max-height: calc(100vh - 150px); overflow-y: auto; gap: 12px; }
+.kn-fi-export-pop select { min-height: 40px; }
+.kn-fi-export-form { gap: 8px; }
 .kn-fi-export-form { display: flex; flex-direction: column; gap: 10px; }
 .kn-fi-recap { border-top: 1px solid var(--kn-line); padding-top: 12px; }
 .kn-fi-recap-btns { display: flex; gap: 8px; }
