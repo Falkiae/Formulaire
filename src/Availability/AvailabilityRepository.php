@@ -7,6 +7,7 @@ namespace Keepnew\Availability;
 use Keepnew\Core\Database;
 use Keepnew\Geo\GeoPoint;
 use Keepnew\Support\Clock;
+use Keepnew\Technician\WorkMode;
 
 /**
  * Construit, depuis la base, les contextes que consomme AvailabilityEngine :
@@ -31,8 +32,9 @@ final class AvailabilityRepository
      *                           bloquer lui-même sur son propre créneau actuel).
      * @return list<TechnicianContext>
      */
-    public function technicianContexts(\DateTimeImmutable $from, \DateTimeImmutable $to, string $scope, int $excludeJobId = 0): array
+    public function technicianContexts(\DateTimeImmutable $from, \DateTimeImmutable $to, string $scope, int $excludeJobId = 0, int $locationId = 0): array
     {
+        $scope = $scope === 'workshop' ? WorkMode::WORKSHOP : WorkMode::ONSITE;
         $dates = $this->localDates($from, $to);
         $technicians = $this->db->select('SELECT * FROM technicians WHERE is_active = 1');
         $contexts = [];
@@ -44,12 +46,22 @@ final class AvailabilityRepository
                 $this->db->select('SELECT skill_id FROM technician_skills WHERE technician_id = :id', ['id' => $techId]),
             );
 
-            $rules = $this->db->select(
-                $scope === 'workshop'
-                    ? 'SELECT * FROM technician_availability WHERE technician_id = :id AND location_id IS NOT NULL'
-                    : 'SELECT * FROM technician_availability WHERE technician_id = :id AND location_id IS NULL',
-                ['id' => $techId],
-            );
+            // Plages qui acceptent ce type de rendez-vous : « Route » ou
+            // « Atelier », et « Route ou atelier » pour les deux. En atelier,
+            // seulement les plages de l'atelier demandé.
+            $rules = array_values(array_filter(
+                $this->db->select('SELECT * FROM technician_availability WHERE technician_id = :id', ['id' => $techId]),
+                static function (array $rule) use ($scope, $locationId): bool {
+                    if (!WorkMode::serves(WorkMode::of($rule), $scope)) {
+                        return false;
+                    }
+                    if ($scope === WorkMode::WORKSHOP && $locationId > 0 && $rule['location_id'] !== null) {
+                        return (int) $rule['location_id'] === $locationId;
+                    }
+
+                    return true;
+                },
+            ));
             $timeOff = $this->db->select(
                 'SELECT starts_at, ends_at FROM technician_time_off WHERE technician_id = :id',
                 ['id' => $techId],
@@ -61,7 +73,8 @@ final class AvailabilityRepository
                 $weekday = (int) (new \DateTimeImmutable($date, new \DateTimeZone(Clock::DISPLAY_TZ)))->format('w');
                 $windows = [];
                 foreach ($rules as $rule) {
-                    if ((int) $rule['weekday'] !== $weekday) {
+                    // Horaires temporaires : seulement entre leurs dates.
+                    if ((int) $rule['weekday'] !== $weekday || !WorkMode::validOn($rule, $date)) {
                         continue;
                     }
                     $window = ScheduleBuilder::windowForDate(
@@ -129,10 +142,15 @@ final class AvailabilityRepository
             $excludeSql = ' AND j.id <> :excludeJobId';
             $params['excludeJobId'] = $excludeJobId;
         }
+        // Un job à l'atelier se situe à l'atelier : le trajet entre l'atelier
+        // et un client compte dans une journée qui mélange les deux.
         $jobs = $this->db->select(
-            "SELECT j.scheduled_start, j.scheduled_end, a.lat, a.lng, a.postal_code
+            "SELECT j.scheduled_start, j.scheduled_end,
+                    COALESCE(a.lat, l.lat) AS lat, COALESCE(a.lng, l.lng) AS lng,
+                    COALESCE(a.postal_code, l.postal_code) AS postal_code
              FROM jobs j
-             LEFT JOIN addresses a ON a.id = j.address_id
+             LEFT JOIN addresses a ON a.id = j.address_id AND j.mode = 'onsite'
+             LEFT JOIN locations l ON l.id = j.location_id AND j.mode = 'workshop'
              WHERE j.technician_id = :id
                AND j.status IN ('scheduled','en_route','in_progress')
                AND j.scheduled_start IS NOT NULL
@@ -180,6 +198,23 @@ final class AvailabilityRepository
         }
 
         return $blocks;
+    }
+
+    /**
+     * Position d'un atelier (pour le trajet entre l'atelier et un client).
+     */
+    public function locationPoint(int $locationId): ?GeoPoint
+    {
+        $loc = $this->db->selectOne('SELECT lat, lng, postal_code FROM locations WHERE id = :id', ['id' => $locationId]);
+        if ($loc === null) {
+            return null;
+        }
+
+        return new GeoPoint(
+            $loc['lat'] !== null ? (float) $loc['lat'] : null,
+            $loc['lng'] !== null ? (float) $loc['lng'] : null,
+            $loc['postal_code'],
+        );
     }
 
     /**

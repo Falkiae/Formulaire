@@ -157,6 +157,29 @@ final class AvailabilityEngineTest extends TestCase
         self::assertSame([], $slotsNoBay);
     }
 
+    public function testWorkshopSlotLeavesTimeToComeBackFromAClient(): void
+    {
+        // Journée « Route ou atelier » : un client loin jusqu'à 10:00, puis
+        // 40 min de route jusqu'à l'atelier.
+        $workshop = $this->home;
+        $engine = new AvailabilityEngine($this->cfg, $this->stubGeo([
+            "{$this->far->lat},{$this->far->lng}>{$workshop->lat},{$workshop->lng}" => 40,
+        ]));
+        $job = new JobDraft('workshop', 60, 60, [3], null);
+        $client = new BusyBlock($this->win('08:00', '10:00'), $this->far);
+        $tech = new TechnicianContext(4, [3], $this->home, [self::DATE => [$this->win('08:00', '18:00')]], [self::DATE => [$client]]);
+        $bays = [new BayContext(1, [self::DATE => []])];
+        [$from, $to] = $this->range();
+
+        $slots = $engine->workshopSlots($job, [$tech], $bays, $from, $to, $this->now, $workshop);
+        self::assertNotEmpty($slots);
+        self::assertEquals($this->win('11:00', '12:00')->start, $slots[0]->start, '10:00 + 40 min de route, puis la grille de 30 min');
+
+        // Sans position d'atelier connue : comme avant, dès la fin du client.
+        $slots = $engine->workshopSlots($job, [$tech], $bays, $from, $to, $this->now);
+        self::assertEquals($this->win('10:00', '11:00')->start, $slots[0]->start);
+    }
+
     /**
      * Techniciens disponibles 08:00–17:00 tous les jours ouvrés d'août 2026.
      *

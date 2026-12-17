@@ -277,10 +277,10 @@ final class RescheduleAvailabilityService
 
             // NB: on exclut le job lui-même (dernier paramètre) — sinon il se
             // bloquerait sur son propre créneau actuel.
-            $contexts = $this->repo->technicianContexts($from, $to, 'workshop', $job['id']);
+            $contexts = $this->repo->technicianContexts($from, $to, 'workshop', $job['id'], $job['locationId']);
             $bays = $this->repo->bayContexts($job['locationId'], $from, $to, $job['id']);
 
-            return $engine->workshopSlots($job['draft'], $contexts, $bays, $from, $to, Clock::nowUtc());
+            return $engine->workshopSlots($job['draft'], $contexts, $bays, $from, $to, Clock::nowUtc(), $this->repo->locationPoint($job['locationId']));
         }
 
         $contexts = $this->repo->technicianContexts($from, $to, 'onsite', $job['id']);

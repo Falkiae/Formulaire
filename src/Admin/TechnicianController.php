@@ -14,6 +14,7 @@ use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Technician\TechnicianRepository;
+use Keepnew\Technician\WorkMode;
 
 /**
  * Administration des techniciens : fiche, compétences, disponibilités
@@ -153,23 +154,31 @@ final class TechnicianController
         $start = $request->string('start_time');
         $end = $request->string('end_time');
 
+        $validFrom = $request->string('valid_from');
+        $validUntil = $request->string('valid_until');
         if ($weekday < 0 || $weekday > 6 || $start === '' || $end === '' || $start >= $end) {
-            $this->session->flash('tech_ok', 'Plage invalide : vérifiez le jour et l\'ordre des heures.');
+            $this->session->flash('tech_error', 'Plage invalide : vérifiez le jour et l\'ordre des heures.');
 
-            return Response::redirect('/admin/techniciens/' . (int) $tech['id']);
+            return Response::redirect('/admin/techniciens/' . (int) $tech['id'] . '#conges');
+        }
+        if ($validFrom !== '' && $validUntil !== '' && $validUntil < $validFrom) {
+            $this->session->flash('tech_error', 'Horaire temporaire : la date de fin doit suivre la date de début.');
+
+            return Response::redirect('/admin/techniciens/' . (int) $tech['id'] . '#conges');
         }
 
         $this->techs->addAvailability((int) $tech['id'], [
             'weekday' => $weekday,
             'start_time' => $start,
             'end_time' => $end,
-            'location_id' => $request->int('location_id'),
-            'valid_from' => $request->string('valid_from'),
-            'valid_until' => $request->string('valid_until'),
+            'mode' => WorkMode::normalize($request->string('mode')),
+            'location_id' => $request->int('location_id') ?: ($this->workshopFor($request) ?? 0),
+            'valid_from' => $validFrom,
+            'valid_until' => $validUntil,
         ]);
-        $this->session->flash('tech_ok', 'Disponibilité ajoutée.');
+        $this->session->flash('tech_ok', 'Horaire temporaire ajouté.');
 
-        return Response::redirect('/admin/techniciens/' . (int) $tech['id']);
+        return Response::redirect('/admin/techniciens/' . (int) $tech['id'] . '#conges');
     }
 
     /**
@@ -359,9 +368,10 @@ final class TechnicianController
     }
 
     /**
-     * Semaine type saisie : jours cochés, une ou deux plages par jour.
+     * Semaine type saisie : jours cochés, une à trois plages par jour, chacune
+     * « Route », « Atelier » ou « Route ou atelier ».
      *
-     * @return array<int, list<array{0:string,1:string}>>|string message d'erreur
+     * @return array<int, list<array{0:string,1:string,2:string}>>|string message d'erreur
      */
     private function scheduleFromRequest(Request $request): array|string
     {
@@ -375,6 +385,7 @@ final class TechnicianController
             }
             $starts = array_values((array) ($day['start'] ?? []));
             $ends = array_values((array) ($day['end'] ?? []));
+            $modes = array_values((array) ($day['mode'] ?? []));
             $ranges = [];
             foreach ($starts as $i => $start) {
                 $start = trim((string) $start);
@@ -385,15 +396,18 @@ final class TechnicianController
                 if (preg_match('/^\d{2}:\d{2}$/', $start) !== 1 || preg_match('/^\d{2}:\d{2}$/', $end) !== 1 || $start >= $end) {
                     return "Horaires du {$name} : l'heure de fin doit suivre l'heure de début.";
                 }
-                $ranges[] = [$start, $end];
+                $ranges[] = [$start, $end, WorkMode::normalize((string) ($modes[$i] ?? WorkMode::ONSITE))];
             }
             if ($ranges === []) {
                 return "Horaires du {$name} : indiquez ses heures, ou décochez le jour.";
             }
+            if (count($ranges) > 3) {
+                return "Horaires du {$name} : 3 plages au plus.";
+            }
             usort($ranges, static fn (array $a, array $b): int => strcmp($a[0], $b[0]));
             for ($i = 1, $n = count($ranges); $i < $n; $i++) {
                 if ($ranges[$i][0] < $ranges[$i - 1][1]) {
-                    return "Horaires du {$name} : les deux plages se chevauchent.";
+                    return "Horaires du {$name} : deux plages se chevauchent.";
                 }
             }
             $out[$weekday] = $ranges;
@@ -403,13 +417,28 @@ final class TechnicianController
     }
 
     /**
+     * Atelier des plages « Atelier » et « Route ou atelier » : celui choisi,
+     * ou le seul atelier actif.
+     */
+    private function workshopFor(Request $request): ?int
+    {
+        $ids = array_map(static fn (array $l): int => (int) $l['id'], $this->techs->activeLocations());
+        $chosen = $request->int('work_location');
+        if (in_array($chosen, $ids, true)) {
+            return $chosen;
+        }
+
+        return $ids[0] ?? null;
+    }
+
+    /**
      * Horaires, compétences et zones (la fiche elle-même est déjà écrite).
      */
     private function saveRelations(int $id, Request $request): void
     {
         $schedule = $this->scheduleFromRequest($request);
         if (is_array($schedule)) {
-            $this->techs->replaceWeeklySchedule($id, $schedule, $request->int('work_location') ?: null);
+            $this->techs->replaceWeeklySchedule($id, $schedule, $this->workshopFor($request));
         }
         $this->techs->syncSkills($id, array_map('intval', $request->array('skills')));
         $this->techs->syncZones($id, array_map('intval', $request->array('zones')));
@@ -469,13 +498,15 @@ final class TechnicianController
                 $temporary[] = $a;
                 continue;
             }
-            $weekly[(int) $a['weekday']][] = [substr((string) $a['start_time'], 0, 5), substr((string) $a['end_time'], 0, 5)];
+            $weekly[(int) $a['weekday']][] = [substr((string) $a['start_time'], 0, 5), substr((string) $a['end_time'], 0, 5), WorkMode::of($a)];
             $loc = (int) ($a['location_id'] ?? 0);
-            $locationVotes[$loc] = ($locationVotes[$loc] ?? 0) + 1;
+            if ($loc > 0) {
+                $locationVotes[$loc] = ($locationVotes[$loc] ?? 0) + 1;
+            }
         }
         if ($tech === null) {
             foreach ([1, 2, 3, 4, 5] as $d) {
-                $weekly[$d] = [['08:00', '17:00']];
+                $weekly[$d] = [['08:00', '17:00', WorkMode::ONSITE]];
             }
         }
         arsort($locationVotes);
@@ -494,7 +525,6 @@ final class TechnicianController
             'weekly' => $weekly,
             'temporary' => $temporary,
             'work_location' => $workLocation,
-            'mixed_locations' => count($locationVotes) > 1,
             'time_off' => array_values(array_filter($offs, static fn (array $o): bool => (string) $o['ends_at'] > $now)),
             'past_time_off' => array_values(array_reverse(array_filter($offs, static fn (array $o): bool => (string) $o['ends_at'] <= $now))),
             'locations' => $this->techs->activeLocations(),

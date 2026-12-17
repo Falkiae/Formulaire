@@ -147,11 +147,11 @@ final class AvailabilityService
         }
 
         $config = $this->loadConfig();
-        $contexts = $this->repo->technicianContexts($from, $to, 'workshop');
+        $contexts = $this->repo->technicianContexts($from, $to, 'workshop', 0, $locationId);
         $bays = $this->repo->bayContexts($locationId, $from, $to);
 
         $engine = new AvailabilityEngine($config, $this->geo);
-        $slots = $engine->workshopSlots($job, $contexts, $bays, $from, $to, Clock::nowUtc());
+        $slots = $engine->workshopSlots($job, $contexts, $bays, $from, $to, Clock::nowUtc(), $this->repo->locationPoint($locationId));
 
         return [
             'status' => 'ok',

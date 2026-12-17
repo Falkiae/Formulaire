@@ -10,6 +10,7 @@
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
+use Keepnew\Technician\WorkMode;
 
 $tech = $data['tech'];
 $isNew = $tech === null;
@@ -18,6 +19,28 @@ $skillIds = $data['tech_skill_ids'];
 $zoneIds = $data['tech_zone_ids'];
 $weekly = $data['weekly'];
 $weekdays = [1 => 'Lundi', 2 => 'Mardi', 3 => 'Mercredi', 4 => 'Jeudi', 5 => 'Vendredi', 6 => 'Samedi', 0 => 'Dimanche'];
+$hasWorkshop = $data['locations'] !== [];
+// Une plage : début, fin, et où (Route / Atelier / Route ou atelier).
+$rangeHtml = static function (int|string $w, string $label, array $r, bool $removable) use ($e, $hasWorkshop): string {
+    $day = mb_strtolower($label);
+    $mode = $hasWorkshop ? (string) ($r[2] ?? WorkMode::ONSITE) : WorkMode::ONSITE;
+    $html = '<span class="kn-tf-range" data-tf-range>'
+        . '<input type="time" name="days[' . $w . '][start][]" value="' . $e($r[0]) . '" step="900" aria-label="' . $e($label) . ' : début">'
+        . '<span>à</span>'
+        . '<input type="time" name="days[' . $w . '][end][]" value="' . $e($r[1]) . '" step="900" aria-label="' . $e($label) . ' : fin">';
+    if ($hasWorkshop) {
+        $html .= '<select name="days[' . $w . '][mode][]" class="kn-tf-kind is-' . $e($mode) . '" aria-label="' . $e($label) . ' : où" data-tf-kind>';
+        foreach (WorkMode::LABELS as $value => $text) {
+            $html .= '<option value="' . $value . '"' . ($value === $mode ? ' selected' : '') . '>' . $e($text) . '</option>';
+        }
+        $html .= '</select>';
+    } else {
+        $html .= '<input type="hidden" name="days[' . $w . '][mode][]" value="onsite">';
+    }
+    $html .= '<button type="button" class="kn-tf-x" data-tf-remove aria-label="Retirer cette plage du ' . $e($day) . '"' . ($removable ? '' : ' hidden') . '>✕</button>';
+
+    return $html . '</span>';
+};
 $name = $isNew ? 'Nouveau technicien' : trim($tech['first_name'] . ' ' . $tech['last_name']);
 $color = TechColor::of($isNew ? null : $techId);
 $hasAccount = !$isNew && $tech['user_id'] !== null;
@@ -94,12 +117,20 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
                         <h2 id="t-hours">Horaires habituels</h2>
                         <button type="button" class="kn-sv-mini" id="tf-copy">Copier lundi sur les autres jours travaillés</button>
                     </div>
+                    <?php if ($hasWorkshop): ?>
+                        <div class="kn-tf-legend" aria-hidden="true">
+                            <span><i class="is-onsite"></i>Route : chez les clients</span>
+                            <span><i class="is-workshop"></i>Atelier<?= count($data['locations']) === 1 ? ' : ' . $e($data['locations'][0]['name']) : '' ?></span>
+                            <span><i class="is-both"></i>Route ou atelier : selon les réservations</span>
+                        </div>
+                    <?php endif; ?>
                     <ul class="kn-tf-days">
                         <?php foreach ($weekdays as $w => $label):
                             $ranges = $weekly[$w] ?? [];
                             $on = $ranges !== [];
-                            $r1 = $ranges[0] ?? ['08:00', '17:00'];
-                            $r2 = $ranges[1] ?? null;
+                            if (!$on) {
+                                $ranges = [['08:00', '17:00', WorkMode::ONSITE]];
+                            }
                             ?>
                             <li class="kn-tf-day<?= $on ? ' is-on' : '' ?>" data-day="<?= $w ?>">
                                 <label class="kn-tf-dayname">
@@ -108,39 +139,28 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
                                 </label>
                                 <span class="kn-tf-rest">Repos</span>
                                 <span class="kn-tf-ranges">
-                                    <span class="kn-tf-range">
-                                        <input type="time" name="days[<?= $w ?>][start][]" value="<?= $e($r1[0]) ?>" step="900" aria-label="<?= $e($label) ?> : début">
-                                        <span>à</span>
-                                        <input type="time" name="days[<?= $w ?>][end][]" value="<?= $e($r1[1]) ?>" step="900" aria-label="<?= $e($label) ?> : fin">
-                                    </span>
-                                    <span class="kn-tf-range is-second"<?= $r2 === null ? ' hidden' : '' ?>>
-                                        <span>puis</span>
-                                        <input type="time" name="days[<?= $w ?>][start][]" value="<?= $e($r2[0] ?? '') ?>" step="900" aria-label="<?= $e($label) ?> : reprise"<?= $r2 === null ? ' disabled' : '' ?>>
-                                        <span>à</span>
-                                        <input type="time" name="days[<?= $w ?>][end][]" value="<?= $e($r2[1] ?? '') ?>" step="900" aria-label="<?= $e($label) ?> : fin de journée"<?= $r2 === null ? ' disabled' : '' ?>>
-                                        <button type="button" class="kn-sv-mini is-danger" data-tf-unsplit aria-label="Retirer la pause du <?= $e(mb_strtolower($label)) ?>">✕</button>
-                                    </span>
-                                    <button type="button" class="kn-sv-mini" data-tf-split<?= $r2 !== null ? ' hidden' : '' ?>>+ pause</button>
+                                    <?php foreach ($ranges as $i => $r): ?>
+                                        <?= $rangeHtml($w, $label, $r, $i > 0) ?>
+                                    <?php endforeach; ?>
+                                    <button type="button" class="kn-sv-mini" data-tf-add<?= count($ranges) >= 3 ? ' hidden' : '' ?>>+ plage</button>
                                 </span>
+                                <span class="kn-tf-bar" aria-hidden="true"></span>
                             </li>
                         <?php endforeach; ?>
                     </ul>
+                    <template id="tf-range-tpl"><?= $rangeHtml('__W__', '__L__', ['13:00', '17:00', WorkMode::ONSITE], true) ?></template>
 
-                    <?php if ($data['locations'] !== []): ?>
+                    <?php if (count($data['locations']) > 1): ?>
                         <div class="kn-field kn-tf-where">
-                            <label for="work_location">Où il travaille ces jours-là</label>
+                            <label for="work_location">Atelier des plages « Atelier » et « Route ou atelier »</label>
                             <select id="work_location" name="work_location">
-                                <option value="0">Sur la route, chez les clients</option>
                                 <?php foreach ($data['locations'] as $loc): ?>
-                                    <option value="<?= (int) $loc['id'] ?>"<?= (int) $data['work_location'] === (int) $loc['id'] ? ' selected' : '' ?>>À l'atelier : <?= $e($loc['name']) ?></option>
+                                    <option value="<?= (int) $loc['id'] ?>"<?= (int) $data['work_location'] === (int) $loc['id'] ? ' selected' : '' ?>><?= $e($loc['name']) ?></option>
                                 <?php endforeach; ?>
                             </select>
-                            <?php if ($data['mixed_locations']): ?>
-                                <span class="kn-cf-hint kn-cf-warn">Ses horaires mélangeaient route et atelier : à l'enregistrement, tous suivront ce choix.</span>
-                            <?php endif; ?>
                         </div>
                     <?php endif; ?>
-                    <p class="kn-cf-hint">Les clients ne voient des créneaux que pendant ces heures, en heure belge.</p>
+                    <p class="kn-cf-hint">Jusqu'à 3 plages par jour, en heure belge. Les clients ne voient des créneaux que pendant ces heures.<?= $hasWorkshop ? ' En « Route ou atelier », le premier rendez-vous réservé prend la place, et le trajet entre l\'atelier et le client est compté.' : '' ?></p>
                 </section>
 
                 <aside class="kn-tf-side">
@@ -267,13 +287,42 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
                         </details>
                     <?php endif; ?>
 
-                    <?php if ($data['temporary'] !== []): ?>
+                    <div class="kn-cf-card-head kn-tf-tmp-head">
                         <h3 class="kn-tf-h3">Horaires temporaires</h3>
-                        <ul class="kn-tf-off-list">
-                            <?php foreach ($data['temporary'] as $a): ?>
+                        <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-kn-toggle="tf-tmp-new" aria-expanded="false">+ Ajouter</button>
+                    </div>
+                    <form method="post" action="/admin/techniciens/<?= $techId ?>/disponibilite" class="kn-tf-off-new kn-tf-tmp-new" id="tf-tmp-new" hidden>
+                        <?= $data['csrf'] ?>
+                        <div class="kn-field"><label for="tmp_day">Jour</label>
+                            <select id="tmp_day" name="weekday">
+                                <?php foreach ($weekdays as $w => $label): ?>
+                                    <option value="<?= $w ?>"><?= $e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <?php if ($hasWorkshop): ?>
+                            <div class="kn-field"><label for="tmp_mode">Où</label>
+                                <select id="tmp_mode" name="mode">
+                                    <?php foreach (WorkMode::LABELS as $value => $text): ?>
+                                        <option value="<?= $value ?>"><?= $e($text) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </div>
+                        <?php endif; ?>
+                        <div class="kn-field"><label for="tmp_start">De</label><input type="time" id="tmp_start" name="start_time" value="09:00" step="900" required></div>
+                        <div class="kn-field"><label for="tmp_end">À</label><input type="time" id="tmp_end" name="end_time" value="13:00" step="900" required></div>
+                        <div class="kn-field"><label for="tmp_from">Du</label><input type="date" id="tmp_from" name="valid_from" required min="<?= $e(Clock::toDisplay(Clock::nowUtc())->format('Y-m-d')) ?>"></div>
+                        <div class="kn-field"><label for="tmp_until">Au (facultatif)</label><input type="date" id="tmp_until" name="valid_until"></div>
+                        <button type="submit" class="kn-btn kn-btn-primary">Ajouter la plage</button>
+                    </form>
+                    <?php if ($data['temporary'] === []): ?>
+                        <p class="kn-muted kn-tf-off-empty">Aucun horaire temporaire.</p>
+                    <?php else: ?>
+                        <ul class="kn-tf-off-list is-tmp">
+                            <?php foreach ($data['temporary'] as $a): $mode = WorkMode::of($a); ?>
                                 <li>
-                                    <span><b><?= $e($weekdays[(int) $a['weekday']] ?? '') ?> <?= $e(substr((string) $a['start_time'], 0, 5)) ?>–<?= $e(substr((string) $a['end_time'], 0, 5)) ?></b>
-                                        · <?= $a['valid_from'] !== null ? 'à partir du ' . $e(DateFmt::eu($a['valid_from'])) : '' ?><?= $a['valid_until'] !== null ? ' jusqu\'au ' . $e(DateFmt::eu($a['valid_until'])) : '' ?></span>
+                                    <span><?php if ($hasWorkshop): ?><span class="kn-tf-tag is-<?= $e($mode) ?>"><?= $e(WorkMode::LABELS[$mode]) ?></span> <?php endif; ?><b><?= $e($weekdays[(int) $a['weekday']] ?? '') ?> <?= $e(substr((string) $a['start_time'], 0, 5)) ?>–<?= $e(substr((string) $a['end_time'], 0, 5)) ?></b>
+                                        · <?= $a['valid_from'] !== null ? ($a['valid_until'] !== null ? 'du ' : 'à partir du ') . $e(DateFmt::eu($a['valid_from'])) : '' ?><?= $a['valid_until'] !== null ? ($a['valid_from'] !== null ? ' au ' : 'jusqu\'au ') . $e(DateFmt::eu($a['valid_until'])) : '' ?></span>
                                     <form method="post" action="/admin/techniciens/<?= $techId ?>/disponibilite/<?= (int) $a['id'] ?>/supprimer" onsubmit="return confirm('Retirer cette plage temporaire ?');">
                                         <?= $data['csrf'] ?>
                                         <button type="submit" class="kn-sv-mini is-danger">Retirer</button>
@@ -282,6 +331,7 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
                             <?php endforeach; ?>
                         </ul>
                     <?php endif; ?>
+                    <p class="kn-cf-hint">En plus des horaires habituels, pour une période : renfort à l'atelier, saison chargée…</p>
                 </section>
 
                 <form method="post" action="/admin/techniciens/<?= $techId ?>/supprimer" id="tf-delete" hidden
@@ -312,41 +362,99 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
             if (dirty) { ev.preventDefault(); ev.returnValue = ""; }
         });
 
-        function setSecond(li, show) {
-            var second = li.querySelector(".is-second");
-            second.hidden = !show;
-            second.querySelectorAll("input").forEach(function (i) { i.disabled = !show; });
-            li.querySelector("[data-tf-split]").hidden = show;
-            if (show && !second.querySelector("input").value) {
-                var ins = second.querySelectorAll("input");
-                var firstEnd = li.querySelector(".kn-tf-range input[name$='[end][]']");
-                ins[0].value = "13:00";
-                ins[1].value = firstEnd.value || "17:00";
-                firstEnd.value = "12:00";
+        // Plages d'un jour : + plage (3 au plus), ✕, choix Route / Atelier,
+        // et la petite barre de la journée (7 h – 19 h).
+        var tpl = document.getElementById("tf-range-tpl");
+        var MIN = 7 * 60, MAX = 19 * 60;
+        function mins(v) { var p = (v || "").split(":"); return p.length < 2 ? null : (+p[0]) * 60 + (+p[1]); }
+        function hhmm(m) { m = Math.max(0, Math.min(23 * 60 + 45, m)); return String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0"); }
+        function ranges(li) { return Array.prototype.slice.call(li.querySelectorAll("[data-tf-range]")); }
+        function refresh(li) {
+            var rs = ranges(li);
+            rs.forEach(function (r, k) { r.querySelector("[data-tf-remove]").hidden = rs.length < 2 || k === 0; });
+            li.querySelector("[data-tf-add]").hidden = rs.length >= 3;
+            var bar = li.querySelector(".kn-tf-bar");
+            bar.innerHTML = "";
+            rs.forEach(function (r) {
+                var a = mins(r.querySelector("input[name$='[start][]']").value);
+                var b = mins(r.querySelector("input[name$='[end][]']").value);
+                if (a === null || b === null || b <= a) return;
+                var kind = r.querySelector("[data-tf-kind]");
+                var seg = document.createElement("span");
+                seg.className = "is-" + (kind ? kind.value : "onsite");
+                var l = Math.max(a, MIN), h = Math.min(b, MAX);
+                if (h <= l) return;
+                seg.style.left = ((l - MIN) / (MAX - MIN) * 100) + "%";
+                seg.style.width = ((h - l) / (MAX - MIN) * 100) + "%";
+                bar.appendChild(seg);
+            });
+        }
+        function addRange(li, values) {
+            var label = li.querySelector(".kn-tf-dayname").textContent.trim();
+            var html = tpl.innerHTML.split("__W__").join(li.getAttribute("data-day")).split("__L__").join(label);
+            var box = document.createElement("span");
+            box.innerHTML = html;
+            var r = box.firstElementChild;
+            li.querySelector("[data-tf-add]").before(r);
+            var rs = ranges(li);
+            var prev = rs[rs.length - 2];
+            var ins = r.querySelectorAll("input[type=time]");
+            if (values) {
+                ins[0].value = values[0]; ins[1].value = values[1];
+            } else if (prev) {
+                // Une journée entière se coupe en deux (matin / après-midi) ;
+                // sinon la nouvelle plage suit la précédente.
+                var pIn = prev.querySelectorAll("input[type=time]");
+                var ps = mins(pIn[0].value), pe = mins(pIn[1].value) || 12 * 60;
+                if (rs.length === 2 && ps !== null && ps <= 11 * 60 && pe >= 15 * 60) {
+                    ins[0].value = "13:00"; ins[1].value = hhmm(pe);
+                    pIn[1].value = "12:00";
+                } else {
+                    ins[0].value = hhmm(pe + 60);
+                    ins[1].value = hhmm(Math.min(pe + 240, 21 * 60));
+                }
             }
+            var kind = r.querySelector("[data-tf-kind]");
+            if (kind && values && values[2]) { kind.value = values[2]; kind.className = "kn-tf-kind is-" + values[2]; }
+            refresh(li);
+            return r;
         }
         form.querySelectorAll(".kn-tf-day").forEach(function (li) {
             li.querySelector("[data-tf-on]").addEventListener("change", function () {
                 li.classList.toggle("is-on", this.checked);
             });
-            li.querySelector("[data-tf-split]").addEventListener("click", function () { setSecond(li, true); markDirty(); });
-            li.querySelector("[data-tf-unsplit]").addEventListener("click", function () {
-                var second = li.querySelectorAll(".is-second input");
-                li.querySelector(".kn-tf-range input[name$='[end][]']").value = second[1].value || "17:00";
-                second.forEach(function (i) { i.value = ""; });
-                setSecond(li, false);
+            li.querySelector("[data-tf-add]").addEventListener("click", function () { addRange(li, null); markDirty(); });
+            li.addEventListener("click", function (ev) {
+                var x = ev.target.closest("[data-tf-remove]");
+                if (!x) return;
+                x.closest("[data-tf-range]").remove();
+                refresh(li);
                 markDirty();
             });
+            li.addEventListener("change", function (ev) {
+                if (ev.target.matches("[data-tf-kind]")) ev.target.className = "kn-tf-kind is-" + ev.target.value;
+                refresh(li);
+            });
+            li.addEventListener("input", function () { refresh(li); });
+            refresh(li);
         });
 
         document.getElementById("tf-copy").addEventListener("click", function () {
             var monday = form.querySelector('.kn-tf-day[data-day="1"]');
-            var src = Array.prototype.map.call(monday.querySelectorAll("input[type=time]"), function (i) { return i.value; });
-            var split = !monday.querySelector(".is-second").hidden;
+            var src = ranges(monday).map(function (r) {
+                var kind = r.querySelector("[data-tf-kind]");
+                return [r.querySelector("input[name$='[start][]']").value, r.querySelector("input[name$='[end][]']").value, kind ? kind.value : "onsite"];
+            });
             form.querySelectorAll(".kn-tf-day").forEach(function (li) {
                 if (li === monday || !li.querySelector("[data-tf-on]").checked) return;
-                setSecond(li, split);
-                li.querySelectorAll("input[type=time]").forEach(function (inp, k) { inp.value = src[k] || ""; });
+                ranges(li).forEach(function (r, k) { if (k > 0) r.remove(); });
+                var first = ranges(li)[0];
+                var ins = first.querySelectorAll("input[type=time]");
+                ins[0].value = src[0][0]; ins[1].value = src[0][1];
+                var kind = first.querySelector("[data-tf-kind]");
+                if (kind) { kind.value = src[0][2]; kind.className = "kn-tf-kind is-" + src[0][2]; }
+                src.slice(1).forEach(function (v) { addRange(li, v); });
+                refresh(li);
             });
             markDirty();
         });

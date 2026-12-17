@@ -536,7 +536,10 @@ CREATE TABLE technician_availability (
     weekday       TINYINT         NOT NULL,   -- 0=dimanche … 6=samedi
     start_time    TIME            NOT NULL,   -- heure locale Europe/Brussels
     end_time      TIME            NOT NULL,
-    -- rattachement optionnel à un atelier (dispo terrain vs dispo atelier).
+    -- où il travaille pendant cette plage : sur la route, à l'atelier, ou
+    -- l'un ou l'autre selon les réservations (migration 017).
+    mode          ENUM('onsite','workshop','both') NOT NULL DEFAULT 'onsite',
+    -- atelier de la plage (modes workshop et both).
     location_id   BIGINT UNSIGNED NULL,
     valid_from    DATE            NULL,
     valid_until   DATE            NULL,

@@ -109,9 +109,10 @@ $offLabel = static function (array $o): string {
                                     </th>
                                     <?php foreach ($days as $d): $cell = $t['week'][$d]; ?>
                                         <?php if ($cell['state'] === 'work'): ?>
-                                            <td class="kn-team-cell is-work<?= $d === $today ? ' is-today' : '' ?>" style="--tint:<?= $c['bg'] ?>;--ink:<?= $c['fg'] ?>" title="<?= $e($cell['hours']) ?><?= $cell['workshop'] ? ' · atelier' : '' ?>">
+                                            <td class="kn-team-cell is-work<?= $d === $today ? ' is-today' : '' ?>" style="--tint:<?= $c['bg'] ?>;--ink:<?= $c['fg'] ?>" title="<?= $e($cell['hours']) ?><?= $cell['where'] !== '' ? ' · ' . $e($cell['where']) : '' ?>">
                                                 <span><?= $e($compact($cell['hours'])) ?></span>
-                                                <?php if ($cell['jobs'] > 0): ?><small><?= (int) $cell['jobs'] ?> RDV</small><?php endif; ?>
+                                                <?php $sub = array_filter([$cell['where'], $cell['jobs'] > 0 ? (int) $cell['jobs'] . ' RDV' : '']); ?>
+                                                <?php if ($sub !== []): ?><small><?= $e(implode(' · ', $sub)) ?></small><?php endif; ?>
                                             </td>
                                         <?php elseif ($cell['state'] === 'off'): ?>
                                             <td class="kn-team-cell is-off<?= $d === $today ? ' is-today' : '' ?>"><span><?= $e(mb_strimwidth((string) $cell['reason'], 0, 14, '…')) ?></span></td>

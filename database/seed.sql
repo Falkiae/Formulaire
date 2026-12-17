@@ -297,13 +297,13 @@ INSERT INTO technician_zones (technician_id, zone_id) VALUES
 (5,2),(5,3);
 
 -- Disponibilités récurrentes (heures locales Europe/Brussels). 1=lun … 5=ven, 6=sam
-INSERT INTO technician_availability (technician_id, weekday, start_time, end_time, location_id) VALUES
-(1,1,'08:00','17:00',NULL),(1,2,'08:00','17:00',NULL),(1,3,'08:00','17:00',NULL),(1,4,'08:00','17:00',NULL),(1,5,'08:00','16:00',NULL),
-(2,1,'08:30','17:30',NULL),(2,2,'08:30','17:30',NULL),(2,3,'08:30','17:30',NULL),(2,4,'08:30','17:30',NULL),(2,5,'08:30','16:00',NULL),
+INSERT INTO technician_availability (technician_id, weekday, start_time, end_time, mode, location_id) VALUES
+(1,1,'08:00','17:00','onsite',NULL),(1,2,'08:00','17:00','onsite',NULL),(1,3,'08:00','17:00','onsite',NULL),(1,4,'08:00','17:00','onsite',NULL),(1,5,'08:00','16:00','onsite',NULL),
+(2,1,'08:30','17:30','onsite',NULL),(2,2,'08:30','17:30','onsite',NULL),(2,3,'08:30','17:30','onsite',NULL),(2,4,'08:30','17:30','onsite',NULL),(2,5,'08:30','16:00','onsite',NULL),
 -- Sofia travaille surtout à l'atelier (location_id=1)
-(3,1,'08:00','18:00',1),(3,2,'08:00','18:00',1),(3,3,'08:00','18:00',1),(3,4,'08:00','18:00',1),(3,5,'08:00','17:00',1),(3,6,'09:00','13:00',1),
-(4,1,'08:00','17:00',NULL),(4,2,'08:00','17:00',NULL),(4,3,'08:00','17:00',NULL),(4,4,'08:00','17:00',NULL),(4,5,'08:00','16:00',NULL),
-(5,1,'08:00','17:00',NULL),(5,2,'08:00','17:00',NULL),(5,3,'08:00','17:00',NULL),(5,4,'08:00','17:00',NULL),(5,5,'08:00','16:00',NULL);
+(3,1,'08:00','18:00','workshop',1),(3,2,'08:00','18:00','workshop',1),(3,3,'08:00','18:00','workshop',1),(3,4,'08:00','18:00','workshop',1),(3,5,'08:00','17:00','workshop',1),(3,6,'09:00','13:00','workshop',1),
+(4,1,'08:00','17:00','onsite',NULL),(4,2,'08:00','17:00','onsite',NULL),(4,3,'08:00','17:00','onsite',NULL),(4,4,'08:00','17:00','onsite',NULL),(4,5,'08:00','16:00','onsite',NULL),
+(5,1,'08:00','17:00','onsite',NULL),(5,2,'08:00','17:00','onsite',NULL),(5,3,'08:00','17:00','onsite',NULL),(5,4,'08:00','17:00','onsite',NULL),(5,5,'08:00','16:00','onsite',NULL);
 
 -- Un congé d'exemple (Lucas absent une journée)
 INSERT INTO technician_time_off (technician_id, starts_at, ends_at, reason) VALUES

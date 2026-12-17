@@ -136,6 +136,7 @@ final class AvailabilityEngine
         \DateTimeImmutable $fromDate,
         \DateTimeImmutable $toDate,
         \DateTimeImmutable $nowUtc,
+        ?GeoPoint $workshopPoint = null,
     ): array {
         $minBookable = $nowUtc->modify("+{$this->config->minLeadHours} hours");
         $horizon = $nowUtc->modify("+{$this->config->horizonDays} days");
@@ -163,6 +164,21 @@ final class AvailabilityEngine
                         // Le technicien doit être libre pendant le travail actif.
                         if ($this->overlapsAny($techBlock, $techBusy)) {
                             continue;
+                        }
+
+                        // Journée mixte route + atelier : il doit avoir le
+                        // temps de revenir d'un client, puis de repartir chez
+                        // le suivant (0 entre deux jobs à l'atelier).
+                        [$prev, $next] = $this->neighbours($techBlock, $techBusy);
+                        if ($workshopPoint !== null) {
+                            if ($prev !== null && $prev->point !== null
+                                && $prev->interval->end->modify('+' . $this->travelMinutes($prev->point, $workshopPoint) . ' minutes') > $start) {
+                                continue;
+                            }
+                            if ($next !== null && $next->point !== null
+                                && $techBlock->end->modify('+' . $this->travelMinutes($workshopPoint, $next->point) . ' minutes') > $next->interval->start) {
+                                continue;
+                            }
                         }
 
                         // Il faut un poste libre pendant toute l'immobilisation.

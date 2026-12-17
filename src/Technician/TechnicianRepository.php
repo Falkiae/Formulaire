@@ -337,16 +337,22 @@ final class TechnicianRepository
     }
 
     /**
-     * @param array{weekday:int,start_time:string,end_time:string,location_id?:?int,valid_from?:?string,valid_until?:?string} $data
+     * @param array{weekday:int,start_time:string,end_time:string,mode?:string,location_id?:?int,valid_from?:?string,valid_until?:?string} $data
      */
     public function addAvailability(int $technicianId, array $data): void
     {
+        $mode = WorkMode::normalize((string) ($data['mode'] ?? WorkMode::ONSITE));
+        $locationId = WorkMode::needsLocation($mode) && ($data['location_id'] ?? 0) > 0 ? (int) $data['location_id'] : null;
+        if ($locationId === null) {
+            $mode = WorkMode::ONSITE;
+        }
         $this->db->insert('technician_availability', [
             'technician_id' => $technicianId,
             'weekday' => $data['weekday'],
             'start_time' => $data['start_time'],
             'end_time' => $data['end_time'],
-            'location_id' => ($data['location_id'] ?? 0) > 0 ? (int) $data['location_id'] : null,
+            'mode' => $mode,
+            'location_id' => $locationId,
             'valid_from' => ($data['valid_from'] ?? '') !== '' ? $data['valid_from'] : null,
             'valid_until' => ($data['valid_until'] ?? '') !== '' ? $data['valid_until'] : null,
         ]);
@@ -356,7 +362,11 @@ final class TechnicianRepository
      * Remplace les horaires habituels (plages sans date de validité) par la
      * semaine type saisie. Les plages temporaires (avec dates) sont gardées.
      *
-     * @param array<int, list<array{0:string,1:string}>> $days weekday (0 = dimanche) => plages [début, fin]
+     * Une plage « Atelier » ou « Route ou atelier » sans atelier connu devient
+     * « Route ».
+     *
+     * @param array<int, list<array{0:string,1:string,2?:string}>> $days weekday (0 = dimanche) => plages [début, fin, mode]
+     * @param int|null $locationId atelier des plages « Atelier » et « Route ou atelier »
      */
     public function replaceWeeklySchedule(int $technicianId, array $days, ?int $locationId): void
     {
@@ -367,13 +377,19 @@ final class TechnicianRepository
                 ['t' => $technicianId],
             );
             foreach ($days as $weekday => $ranges) {
-                foreach ($ranges as [$start, $end]) {
+                foreach ($ranges as $range) {
+                    $mode = WorkMode::normalize((string) ($range[2] ?? WorkMode::ONSITE));
+                    $hasLocation = $locationId !== null && $locationId > 0;
+                    if (!$hasLocation) {
+                        $mode = WorkMode::ONSITE;
+                    }
                     $db->insert('technician_availability', [
                         'technician_id' => $technicianId,
                         'weekday' => (int) $weekday,
-                        'start_time' => $start,
-                        'end_time' => $end,
-                        'location_id' => $locationId !== null && $locationId > 0 ? $locationId : null,
+                        'start_time' => $range[0],
+                        'end_time' => $range[1],
+                        'mode' => $mode,
+                        'location_id' => WorkMode::needsLocation($mode) ? $locationId : null,
                     ]);
                 }
             }

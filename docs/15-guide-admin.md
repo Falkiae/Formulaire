@@ -147,15 +147,30 @@ Cliquer une carte ouvre la **fiche job** (statut, note, photos, historique).
 
 Un seul bouton **Enregistrer** pour tout :
 
-- **Horaires habituels** : un jour coché = un jour travaillé, avec ses heures ;
-  « + pause » coupe la journée en deux plages ; « Copier lundi » recopie les
-  horaires du lundi sur les autres jours travaillés. Un choix indique s'il
-  travaille sur la route ou à l'atelier.
+- **Horaires habituels** : un jour coché = un jour travaillé, avec jusqu'à 3
+  plages (« + plage » ; la deuxième coupe une journée entière en matin et
+  après-midi). Chaque plage dit **où** il travaille :
+  - **Route** : seulement des rendez-vous chez les clients ;
+  - **Atelier** : seulement des dépôts à l'atelier (il faut aussi un poste
+    libre) ;
+  - **Route ou atelier** : les deux restent possibles, le premier rendez-vous
+    réservé prend la place.
+  Une même journée peut mélanger les trois. Le trajet entre l'atelier et un
+  client est compté : un dépôt à l'atelier n'est proposé que s'il a le temps de
+  revenir du client précédent, et inversement. Une barre sous le nom du jour
+  montre la journée (7 h – 19 h). « Copier lundi » recopie les plages du lundi
+  sur les autres jours travaillés. Sans atelier actif, toutes les plages sont
+  « Route » et le choix n'apparaît pas.
 - **Coordonnées**, **point de départ** (code postal : les coordonnées GPS sont
   cherchées automatiquement pour le calcul des trajets), RDV maximum par jour.
 - **Ce qu'il sait faire** (compétences) et **où il intervient** (zones).
 - **Application terrain** : compte de connexion, et la case *Actif* pour le
   retirer du planning sans perdre son historique.
+
+**Horaires temporaires** (sous les congés) : une plage en plus des horaires
+habituels pour une période, par exemple un samedi matin à l'atelier en
+janvier. Elle ne compte qu'entre ses dates, dans le formulaire de réservation
+comme dans le planning.
 
 **Congés et absences** s'ajoutent à part, en jours entiers (du … au …
 inclus). Si des rendez-vous sont déjà planifiés pendant le congé, un message

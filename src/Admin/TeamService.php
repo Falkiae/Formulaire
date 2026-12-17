@@ -6,6 +6,7 @@ namespace Keepnew\Admin;
 
 use Keepnew\Core\Database;
 use Keepnew\Support\Clock;
+use Keepnew\Technician\WorkMode;
 
 /**
  * Vue d'ensemble de l'équipe : qui travaille quels jours de la semaine, qui
@@ -95,7 +96,7 @@ final class TeamService
             foreach ($days as $date) {
                 $weekday = (int) (new \DateTimeImmutable($date))->format('w');
                 $ranges = [];
-                $atWorkshop = false;
+                $modes = [];
                 foreach ($mySlots as $s) {
                     if ((int) $s['weekday'] !== $weekday
                         || ($s['valid_from'] !== null && $s['valid_from'] > $date)
@@ -103,7 +104,7 @@ final class TeamService
                         continue;
                     }
                     $ranges[] = substr((string) $s['start_time'], 0, 5) . '–' . substr((string) $s['end_time'], 0, 5);
-                    $atWorkshop = $atWorkshop || $s['location_id'] !== null;
+                    $modes[WorkMode::of($s)] = true;
                     $a = Clock::fromDisplay($date . ' ' . $s['start_time'])->getTimestamp();
                     $b = Clock::fromDisplay($date . ' ' . $s['end_time'])->getTimestamp();
                     $minutes = max(0, ($b - $a) / 60);
@@ -141,7 +142,7 @@ final class TeamService
                 $week[$date] = [
                     'state' => $off !== null ? 'off' : ($ranges === [] ? 'rest' : 'work'),
                     'hours' => implode(', ', $ranges),
-                    'workshop' => $atWorkshop,
+                    'where' => $this->whereLabel(array_keys($modes)),
                     'reason' => $off,
                     'jobs' => $count,
                 ];
@@ -185,7 +186,7 @@ final class TeamService
                         $status = ['label' => 'Commence à ' . str_replace(':00', 'h', $firstStart), 'tone' => 'muted'];
                     } elseif ($nowHm >= $lastEnd) {
                         $status = ['label' => 'Journée terminée', 'tone' => 'muted'];
-                    } elseif ($day['workshop']) {
+                    } elseif ($day['where'] === WorkMode::LABELS[WorkMode::WORKSHOP]) {
                         $status = ['label' => "À l'atelier", 'tone' => 'info'];
                     } else {
                         $status = $left > 0 ? ['label' => 'Au travail', 'tone' => 'ok'] : ['label' => 'Disponible', 'tone' => 'ok'];
@@ -247,6 +248,23 @@ final class TeamService
             'locations' => (int) $this->db->scalar('SELECT COUNT(*) FROM locations WHERE is_active = 1'),
             'skills' => (int) $this->db->scalar('SELECT COUNT(*) FROM skills'),
         ];
+    }
+
+    /**
+     * Où il travaille ce jour-là, en un mot ('' = seulement sur la route).
+     *
+     * @param list<string> $modes
+     */
+    private function whereLabel(array $modes): string
+    {
+        if ($modes === [] || $modes === [WorkMode::ONSITE]) {
+            return '';
+        }
+        if (count($modes) === 1) {
+            return WorkMode::LABELS[$modes[0]];
+        }
+
+        return 'Route + atelier';
     }
 
     private function ts(mixed $utc): int
