@@ -139,7 +139,43 @@
         });
     }
 
+    var confirmBox = form.querySelector(".kn-manage-confirm");
+    var confirmText = form.querySelector(".kn-manage-confirm-text");
+    var DAYS = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+
+    function hideConfirm() {
+      dateInput.value = "";
+      timeInput.value = "";
+      if (confirmBox) confirmBox.setAttribute("hidden", "");
+    }
+
+    function showConfirm(dateStr, time) {
+      if (!confirmBox) {
+        form.submit();
+        return;
+      }
+      var p = dateStr.split("-");
+      var d = new Date(+p[0], +p[1] - 1, +p[2]);
+      confirmText.textContent = "Nouveau rendez-vous : " + DAYS[d.getDay()] + " " + d.getDate() + " " +
+        MONTHS[d.getMonth()].toLowerCase() + " à " + parseInt(time, 10) + " h" + (time.slice(3) === "00" ? "" : " " + time.slice(3));
+      confirmBox.removeAttribute("hidden");
+      confirmBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+
+    form.addEventListener("submit", function (ev) {
+      if (!dateInput.value || !timeInput.value) {
+        ev.preventDefault();
+        return;
+      }
+      var btn = form.querySelector('button[type="submit"]');
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "Enregistrement…";
+      }
+    });
+
     function renderSlots(dateStr, slots) {
+      hideConfirm();
       slotList.innerHTML = "";
       var times = Object.keys(slots).sort();
       var buckets = { "Matin": [], "Après-midi": [], "Soir": [] };
@@ -166,7 +202,11 @@
           row.addEventListener("click", function () {
             dateInput.value = dateStr;
             timeInput.value = time;
-            form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+            slotList.querySelectorAll(".kn-resched-slot").forEach(function (b) {
+              b.classList.remove("is-selected");
+            });
+            row.classList.add("is-selected");
+            showConfirm(dateStr, time);
           });
           slotList.appendChild(row);
         });

@@ -126,9 +126,19 @@ final class EmailComposer
 
             case 'booking_link':
             case 'booking_link_reminder':
+                // Les 3 prochains créneaux libres, un clic pour confirmer ;
+                // le bouton ouvre le calendrier complet.
+                $slots = $ctx['_slots'] ?? [];
+
                 return [
-                    'blocks' => [EmailLayout::recap([['Prestation', $services], ['Où', $where], ['Total', self::e((string) ($booking['total'] ?? ''))]])],
-                    'button' => ['label' => 'Choisir ma date', 'url' => (string) ($booking['schedule_url'] ?? '')],
+                    'blocks' => [
+                        EmailLayout::recap([['Prestation', $services], ['Où', $where], ['Total', self::e((string) ($booking['total'] ?? ''))]]),
+                        EmailLayout::slotChoices(
+                            ($job['is_workshop'] ?? false) ? 'Les prochains moments libres à l\'atelier :' : 'Les prochains moments libres près de chez vous :',
+                            $slots,
+                        ),
+                    ],
+                    'button' => ['label' => $slots !== [] ? 'Choisir une autre date' : 'Choisir ma date', 'url' => (string) ($booking['schedule_url'] ?? '')],
                 ];
 
             case 'cart_abandoned':

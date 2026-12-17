@@ -272,6 +272,8 @@ return static function (Router $router, Container $container): void {
         $service->addListener($c->get(\Keepnew\Brevo\BrevoSync::class));
         // L'e-mail « Facture envoyée au client » joint le PDF.
         $service->setInvoicePdf($c->get(InvoicePdf::class));
+        // L'e-mail « choisissez votre date » propose les 3 prochains créneaux libres.
+        $service->setSlotSuggestions($c->get(\Keepnew\Notification\SlotSuggestions::class));
 
         return $service;
     });
@@ -574,6 +576,19 @@ return static function (Router $router, Container $container): void {
         $c->get(Session::class),
         $c->get(Csrf::class),
         $c->get(Database::class),
+    ));
+    $container->singleton(\Keepnew\Notification\SlotSuggestions::class, static fn (Container $c): \Keepnew\Notification\SlotSuggestions => new \Keepnew\Notification\SlotSuggestions(
+        $c->get(Database::class),
+        $c->get(RescheduleAvailabilityService::class),
+        $c->get(\Keepnew\Availability\AvailabilityService::class),
+        $c->get(Config::class),
+    ));
+    $container->singleton(\Keepnew\Public\SlotChoiceController::class, static fn (Container $c): \Keepnew\Public\SlotChoiceController => new \Keepnew\Public\SlotChoiceController(
+        $c->get(View::class),
+        $c->get(Csrf::class),
+        $c->get(BookingService::class),
+        $c->get(\Keepnew\Notification\SlotSuggestions::class),
+        $c->get(NotificationService::class),
     ));
     $container->singleton(ManageBookingController::class, static fn (Container $c): ManageBookingController => new ManageBookingController(
         $c->get(View::class),
@@ -939,6 +954,8 @@ return static function (Router $router, Container $container): void {
         $r->post('/{token}/replanifier', [ManageBookingController::class, 'reschedule'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->post('/{token}/annuler', [ManageBookingController::class, 'cancel'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->get('/{token}/agenda', [\Keepnew\Public\ShortLinkController::class, 'calendar'], [$manageBookingLimit]);
+        $r->get('/{token}/choisir', [\Keepnew\Public\SlotChoiceController::class, 'show'], [$manageBookingLimit]);
+        $r->post('/{token}/choisir', [\Keepnew\Public\SlotChoiceController::class, 'choose'], [$manageBookingLimit, CsrfMiddleware::class]);
     });
 
     // --- Liens courts des SMS et relances (rdv.keepnew.be/7KQ2M) -----------

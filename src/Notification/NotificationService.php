@@ -69,6 +69,8 @@ final class NotificationService
 
     private ?InvoicePdf $invoicePdf = null;
 
+    private ?SlotSuggestions $slotSuggestions = null;
+
     private readonly ShortLinks $links;
 
     private readonly EmailComposer $composer;
@@ -93,6 +95,27 @@ final class NotificationService
     public function setInvoicePdf(InvoicePdf $pdf): void
     {
         $this->invoicePdf = $pdf;
+    }
+
+    /** Créneaux libres proposés dans l'e-mail « choisissez votre date ». */
+    public function setSlotSuggestions(SlotSuggestions $suggestions): void
+    {
+        $this->slotSuggestions = $suggestions;
+    }
+
+    /**
+     * @param array<string, mixed> $context
+     * @return array<string, mixed>
+     */
+    private function withSlots(string $event, ?int $bookingId, array $context): array
+    {
+        if ($this->slotSuggestions === null || $bookingId === null || $bookingId <= 0
+            || !in_array($event, [self::BOOKING_LINK, self::BOOKING_LINK_REMINDER], true)) {
+            return $context;
+        }
+        $context['_slots'] = $this->slotSuggestions->forBooking($bookingId);
+
+        return $context;
     }
 
     public function addListener(NotificationListener $listener): void
@@ -707,6 +730,7 @@ final class NotificationService
                 }
                 if ($ref === null) {
                     // Gabarit commun : titre, texte, récapitulatif, bouton.
+                    $context = $this->withSlots((string) $log['event_key'], $log['booking_id'] !== null ? (int) $log['booking_id'] : null, $context);
                     $mail = $this->composer->compose((string) $log['event_key'], $tpl, $context);
                     $subject = $mail['subject'];
                     $body = $mail['html'];
@@ -1535,6 +1559,7 @@ final class NotificationService
 
             return ['subject' => '', 'html' => '', 'text' => $text, 'booking' => $label];
         }
+        $context = $this->withSlots($event, $bookingId ?? null, $context);
         $mail = $this->composer->compose($event, $tpl, $context);
 
         return $mail + ['text' => '', 'booking' => $label];

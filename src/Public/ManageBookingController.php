@@ -131,7 +131,7 @@ final class ManageBookingController
         }
         $chosen ??= $techs[0];
 
-        $startUtc = Clock::fromDisplay($date . ' ' . $time)->format('c');
+        $startUtc = Clock::fromDisplay($date . ' ' . $time)->format('Y-m-d H:i:s');
 
         try {
             $this->bookings->schedule($token, [

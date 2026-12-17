@@ -198,6 +198,30 @@ final class EmailLayout
         return $html . '</td></tr></table>';
     }
 
+    /**
+     * Créneaux cliquables (« Mardi 22 décembre · entre 9 h et 11 h      Choisir »).
+     *
+     * @param list<array{label:string, url:string}> $slots libellés non échappés
+     */
+    public static function slotChoices(string $intro, array $slots): string
+    {
+        if ($slots === []) {
+            return '';
+        }
+        $html = '<p style="margin:22px 0 10px;font-family:' . self::SANS . ';font-size:16px;line-height:1.55;color:' . self::NAVY . ';">' . $intro . '</p>';
+        foreach ($slots as $slot) {
+            [$day, $time] = array_pad(explode(' · ', $slot['label'], 2), 2, '');
+            $html .= '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 8px;border:1px solid ' . self::LINE . ';border-radius:8px;">'
+                . '<tr><td style="padding:14px 18px;font-family:' . self::SANS . ';font-size:15px;color:' . self::NAVY . ';">'
+                . '<a href="' . self::attr($slot['url']) . '" style="color:' . self::NAVY . ';text-decoration:none;"><b>' . htmlspecialchars($day, ENT_QUOTES, 'UTF-8') . '</b>'
+                . ($time !== '' ? ' · ' . htmlspecialchars($time, ENT_QUOTES, 'UTF-8') : '') . '</a></td>'
+                . '<td align="right" style="padding:14px 18px;font-family:' . self::SANS . ';font-size:15px;font-weight:600;white-space:nowrap;">'
+                . '<a href="' . self::attr($slot['url']) . '" style="color:' . self::ROYAL . ';text-decoration:none;">Choisir</a></td></tr></table>';
+        }
+
+        return $html;
+    }
+
     /** Paragraphe de texte courant. */
     public static function paragraph(string $html, bool $small = false): string
     {

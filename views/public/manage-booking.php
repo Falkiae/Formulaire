@@ -26,6 +26,9 @@ $statusLabels = [
         body { background: var(--kn-paper); }
         .kn-manage-wrap { max-width: 640px; margin: 0 auto; padding: 24px 16px 60px; }
         .kn-manage-logo { font-family: var(--kn-font-display); font-weight: 600; font-size: 1rem; text-transform: uppercase; letter-spacing: 0.22em; margin-bottom: 20px; display: block; }
+        .kn-manage-confirm { margin-top: 14px; padding: 14px 16px; border-radius: 12px; background: var(--kn-blush, #f6eeee); display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+        .kn-manage-confirm[hidden] { display: none; }
+        .kn-manage-confirm-text { margin: 0; font-weight: 600; }
     </style>
 </head>
 <body>
@@ -91,6 +94,10 @@ $statusLabels = [
                                 <input type="hidden" name="job_id" value="<?= (int) $job['id'] ?>">
                                 <input type="hidden" name="date" class="kn-manage-date-input">
                                 <input type="hidden" name="time" class="kn-manage-time-input">
+                                <div class="kn-manage-confirm" hidden>
+                                    <p class="kn-manage-confirm-text"></p>
+                                    <button type="submit" class="kn-btn kn-btn-primary">Confirmer ce nouveau créneau</button>
+                                </div>
                             </form>
                         </div>
                     <?php endif; ?>
