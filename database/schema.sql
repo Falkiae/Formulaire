@@ -971,9 +971,11 @@ CREATE TABLE invoices (
     booking_id      BIGINT UNSIGNED NULL,
     customer_id     BIGINT UNSIGNED NOT NULL,
     -- Numérotation séquentielle SANS TROU (obligation TVA belge).
-    number          VARCHAR(30)     NOT NULL,   -- ex. 'T2026-00042' (ticket) ou 'F2026-00042'
-    series          VARCHAR(4)      NOT NULL DEFAULT '',  -- T = ticket simplifié, F = facture complète
-    invoice_type    ENUM('simplified','full') NOT NULL DEFAULT 'full',  -- particulier sans TVA < 250 € TVAC = simplifiée
+    number          VARCHAR(30)     NOT NULL,   -- ex. 'T2026-00042' (ticket), 'F2026-00042', 'NC2026-00001' (note de crédit)
+    series          VARCHAR(4)      NOT NULL DEFAULT '',  -- T = ticket simplifié, F = facture complète, NC = note de crédit
+    invoice_type    ENUM('simplified','full','credit_note') NOT NULL DEFAULT 'full',  -- particulier sans TVA < 250 € TVAC = simplifiée
+    credits_invoice_id BIGINT UNSIGNED NULL,       -- note de crédit : la facture qu'elle annule
+    note            VARCHAR(255)    NULL,          -- note de crédit : motif
     -- « Facturé à », figé à l'émission.
     bill_name       VARCHAR(190)    NULL,
     bill_contact    VARCHAR(190)    NULL,
@@ -998,6 +1000,8 @@ CREATE TABLE invoices (
     UNIQUE KEY uq_invoices_number (number),
     KEY idx_invoices_customer (customer_id),
     KEY idx_invoices_booking (booking_id),
+    KEY idx_invoices_credits (credits_invoice_id),
+    CONSTRAINT fk_invoices_credits  FOREIGN KEY (credits_invoice_id) REFERENCES invoices(id) ON DELETE SET NULL,
     CONSTRAINT fk_invoices_booking  FOREIGN KEY (booking_id)  REFERENCES bookings(id)  ON DELETE SET NULL,
     CONSTRAINT fk_invoices_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

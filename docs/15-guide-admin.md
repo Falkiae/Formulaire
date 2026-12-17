@@ -276,9 +276,36 @@ Deux séries distinctes, sans trou, remises à 1 chaque année :
 - **F** — factures complètes (toute entreprise ou n° de TVA, et tout montant
   de 250 € ou plus) : `F2026-00001`…
 
+- **NC** — notes de crédit : `NC2026-00001`…
+
 La facture garde une copie du nom, de l'adresse et du n° de TVA au jour de
 son émission : modifier la fiche client ensuite ne la change pas. L'export
-comptable (Finances → Factures) se filtre par série.
+comptable (Finances → Factures) se filtre par série ; les notes de crédit y
+figurent en négatif.
+
+### Corriger une facture déjà émise (note de crédit)
+
+Une facture émise ne se modifie pas. Fiche prestation → **Paiement ·
+Facture** → **Corriger la facture** (ou Finances → Factures → ⋯ →
+*Corriger (note de crédit)…*) :
+
+1. un **motif** (facultatif, imprimé sur la note de crédit) ;
+2. **Facturer à** : corrigez le nom, la TVA, l'adresse ou l'e-mail si c'est
+   l'erreur ;
+3. **Émettre tout de suite la facture corrigée** (coché par défaut).
+
+« Annuler par une note de crédit » crée la note `NC…` (mêmes lignes et
+montants que la facture annulée), l'envoie au client avec son PDF, puis émet
+et envoie la facture corrigée. Pour changer un **prix ou une prestation**,
+décochez la case : les prestations redeviennent modifiables, corrigez-les,
+puis « Créer et envoyer au client ». Une commande dont la facture a été
+annulée n'est **pas** refacturée automatiquement : elle attend dans
+*À facturer*.
+
+Le paiement déjà reçu reste acquis : la facture corrigée naît « payée ».
+Le message envoyé avec la note de crédit se modifie dans Messages aux
+clients (« Note de crédit envoyée au client »). Pour une entreprise, le
+fichier Peppol (UBL) de la note de crédit est au format *CreditNote*.
 
 ## Modifier une commande déjà planifiée
 

@@ -16,6 +16,7 @@ final class UblGenerator
     private const CBC = 'urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2';
     private const CAC = 'urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2';
     private const INV = 'urn:oasis:names:specification:ubl:schema:xsd:Invoice-2';
+    private const CN = 'urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2';
 
     /**
      * @param array<string, mixed> $invoice  number, issued_at, subtotal_cents, vat_cents, total_cents, vat_rate_bp
@@ -27,6 +28,10 @@ final class UblGenerator
     {
         $doc = new \DOMDocument('1.0', 'UTF-8');
         $doc->formatOutput = true;
+        // Note de crédit : document « CreditNote » (type 381), montants
+        // positifs, et référence à la facture annulée ($invoice['credits_number']).
+        $isCredit = ($invoice['invoice_type'] ?? '') === 'credit_note';
+        $rootName = $isCredit ? 'CreditNote' : 'Invoice';
 
         // Racine chargée depuis une chaîne, et NON construite par
         // createElementNS + setAttributeNS : cette seconde forme n'inscrit pas
@@ -36,8 +41,9 @@ final class UblGenerator
         // justes, mais illisible — et toute assertion textuelle dessus devenait
         // fausse. Déclarés ici, les trois préfixes sont réutilisés tels quels.
         $doc->loadXML(sprintf(
-            '<?xml version="1.0" encoding="UTF-8"?><Invoice xmlns="%s" xmlns:cbc="%s" xmlns:cac="%s"/>',
-            self::INV,
+            '<?xml version="1.0" encoding="UTF-8"?><%s xmlns="%s" xmlns:cbc="%s" xmlns:cac="%s"/>',
+            $rootName,
+            $isCredit ? self::CN : self::INV,
             self::CBC,
             self::CAC,
         ));
@@ -51,8 +57,15 @@ final class UblGenerator
         $root->appendChild($cbc('ProfileID', 'urn:fdc:peppol.eu:2017:poacc:billing:01:1.0'));
         $root->appendChild($cbc('ID', (string) $invoice['number']));
         $root->appendChild($cbc('IssueDate', substr((string) ($invoice['issued_at'] ?? gmdate('Y-m-d')), 0, 10)));
-        $root->appendChild($cbc('InvoiceTypeCode', '380')); // facture commerciale
+        $root->appendChild($isCredit ? $cbc('CreditNoteTypeCode', '381') : $cbc('InvoiceTypeCode', '380'));
         $root->appendChild($cbc('DocumentCurrencyCode', 'EUR'));
+        if ($isCredit && !empty($invoice['credits_number'])) {
+            $ref = $doc->createElement('cac:BillingReference');
+            $docRef = $doc->createElement('cac:InvoiceDocumentReference');
+            $docRef->appendChild($cbc('ID', (string) $invoice['credits_number']));
+            $ref->appendChild($docRef);
+            $root->appendChild($ref);
+        }
 
         $root->appendChild($this->party($doc, 'AccountingSupplierParty', $supplier));
         $root->appendChild($this->party($doc, 'AccountingCustomerParty', $customer));
@@ -96,9 +109,9 @@ final class UblGenerator
         // Lignes.
         $i = 1;
         foreach ($lines as $line) {
-            $il = $doc->createElement('cac:InvoiceLine');
+            $il = $doc->createElement($isCredit ? 'cac:CreditNoteLine' : 'cac:InvoiceLine');
             $il->appendChild($cbc('ID', (string) $i++));
-            $qty = $cbc('InvoicedQuantity', (string) ((int) ($line['quantity'] ?? 1)));
+            $qty = $cbc($isCredit ? 'CreditedQuantity' : 'InvoicedQuantity', (string) ((int) ($line['quantity'] ?? 1)));
             $qty->setAttribute('unitCode', 'C62');
             $il->appendChild($qty);
             $lea = $cbc('LineExtensionAmount', $this->money((int) $line['line_total_cents']));

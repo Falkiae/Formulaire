@@ -76,12 +76,13 @@ $nToInvoice = (int) $k['to_invoice'];
                     <label>
                         <span>Série</span>
                         <select name="serie">
-                            <option value="">Toutes (T et F)</option>
+                            <option value="">Toutes (T, F et NC)</option>
                             <option value="F">F · factures complètes</option>
                             <option value="T">T · tickets simplifiés</option>
+                            <option value="NC">NC · notes de crédit</option>
                         </select>
                     </label>
-                    <small>Un fichier CSV (Excel) : série, numéro, date, client, n° de TVA, HTVA, TVA et TVAC de chaque facture, avec les totaux.</small>
+                    <small>Un fichier CSV (Excel) : série, numéro, date, client, n° de TVA, HTVA, TVA et TVAC de chaque facture, avec les totaux. Les notes de crédit y figurent en négatif.</small>
                     <button type="submit" class="kn-btn kn-btn-primary">Télécharger</button>
                 </form>
             </details>
@@ -126,7 +127,9 @@ $nToInvoice = (int) $k['to_invoice'];
                     <?php foreach ($toInvoice as $b): ?>
                         <?php $services = (string) ($b['services'] ?? ''); ?>
                         <div class="kn-fi-todo" role="row">
-                            <span role="cell"><b><?= $e((string) $b['customer']) ?></b></span>
+                            <span role="cell" class="kn-fi-who"><b><?= $e((string) $b['customer']) ?></b>
+                                <?php if ($b['credit_number'] !== null): ?><small class="is-warn">Annulée par <?= $e((string) $b['credit_number']) ?> : à refacturer à la main</small><?php endif; ?>
+                            </span>
                             <span role="cell">
                                 <?php if ($b['job_id'] !== null): ?>
                                     <a href="/admin/job/<?= (int) $b['job_id'] ?>"><?= $e($services !== '' ? $services : (string) $b['reference']) ?></a>
@@ -216,7 +219,11 @@ $nToInvoice = (int) $k['to_invoice'];
                         <div class="kn-fi-row" role="row">
                             <span role="cell" class="kn-fi-num">
                                 <a href="/admin/factures/<?= (int) $i['id'] ?>" target="_blank" rel="noopener"><?= $e((string) $i['number']) ?></a>
-                                <small><?= $i['invoice_type'] === 'simplified' ? 'ticket simplifié' : 'facture complète' ?></small>
+                                <small><?= match ($i['invoice_type']) {
+                                    'simplified' => 'ticket simplifié',
+                                    'credit_note' => 'note de crédit',
+                                    default => 'facture complète',
+                                } ?></small>
                             </span>
                             <span role="cell" class="kn-fi-who">
                                 <a href="/admin/client/<?= (int) $i['customer_id'] ?>"><?= $e((string) $i['customer']) ?></a>
@@ -229,9 +236,14 @@ $nToInvoice = (int) $k['to_invoice'];
                                 <?php endif; ?>
                             </span>
                             <span role="cell" class="kn-fi-date"><?= $i['issued_at'] !== null ? $e(DateFmt::eu($i['issued_at'])) : '—' ?></span>
-                            <span role="cell" class="kn-jl-num"><?= $e($eur((int) $i['total_cents'])) ?></span>
+                            <span role="cell" class="kn-jl-num<?= $state === 'credited' ? ' is-struck' : '' ?>"><?= $e(($state === 'credit' ? '− ' : '') . $eur((int) $i['total_cents'])) ?></span>
                             <span role="cell" class="kn-fi-pay-cell">
-                                <?php if ($state === 'paid'): ?>
+                                <?php if ($state === 'credit'): ?>
+                                    <span class="kn-fi-pay is-none">Annule <?= $e((string) $i['credits_number']) ?></span>
+                                    <?php if (trim((string) $i['note']) !== ''): ?><small><?= $e((string) $i['note']) ?></small><?php endif; ?>
+                                <?php elseif ($state === 'credited'): ?>
+                                    <span class="kn-fi-pay is-none">Annulée · <?= $e((string) $i['credited_by']) ?></span>
+                                <?php elseif ($state === 'paid'): ?>
                                     <span class="kn-fi-pay is-paid">Payée<?= $paidLabel !== null ? ' · ' . $e($paidLabel) : '' ?></span>
                                 <?php elseif ($state === 'pending'): ?>
                                     <span class="kn-fi-pay is-wait">En attente · <?= $days <= 0 ? 'aujourd\'hui' : $days . ' jour' . ($days > 1 ? 's' : '') ?></span>
@@ -241,7 +253,7 @@ $nToInvoice = (int) $k['to_invoice'];
                                 <?php endif; ?>
                             </span>
                             <span role="cell" class="kn-fi-act">
-                                <?php if ($state !== 'paid'): ?>
+                                <?php if (!in_array($state, ['paid', 'credit', 'credited'], true)): ?>
                                     <details class="kn-fi-mark">
                                         <summary class="kn-btn kn-btn-ghost kn-btn-sm">Marquer payée</summary>
                                         <form method="post" action="/admin/factures/<?= (int) $i['id'] ?>/payee" class="kn-fi-mark-pop">
@@ -261,7 +273,7 @@ $nToInvoice = (int) $k['to_invoice'];
                                     <summary aria-label="Plus d'actions pour la facture <?= $e((string) $i['number']) ?>">⋯</summary>
                                     <div class="kn-svc-menu-pop">
                                         <a href="/admin/factures/<?= (int) $i['id'] ?>" target="_blank" rel="noopener">Voir le PDF</a>
-                                        <?php if (trim((string) $i['customer_email']) !== '' && $i['booking_id'] !== null): ?>
+                                        <?php if (trim((string) $i['customer_email']) !== '' && $i['booking_id'] !== null && $state !== 'credited'): ?>
                                             <form method="post" action="/admin/factures/<?= (int) $i['id'] ?>/envoyer">
                                                 <?= $data['csrf'] ?>
                                                 <input type="hidden" name="back" value="<?= $e($back) ?>">
@@ -270,6 +282,9 @@ $nToInvoice = (int) $k['to_invoice'];
                                         <?php endif; ?>
                                         <?php if ($i['peppol_status'] !== 'not_applicable'): ?>
                                             <a href="/admin/factures/<?= (int) $i['id'] ?>/ubl">Fichier Peppol (UBL)</a>
+                                        <?php endif; ?>
+                                        <?php if (!in_array($state, ['credit', 'credited'], true) && $i['job_id'] !== null): ?>
+                                            <a href="/admin/job/<?= (int) $i['job_id'] ?>#paiement">Corriger (note de crédit)…</a>
                                         <?php endif; ?>
                                         <a href="/admin/client/<?= (int) $i['customer_id'] ?>">Fiche client</a>
                                     </div>

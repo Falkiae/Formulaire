@@ -228,8 +228,15 @@ final class JobController
             'invoice' => $this->db->selectOne(
                 "SELECT i.id, i.number, i.invoice_type, i.status, i.bill_name, i.bill_vat, i.bill_address, i.bill_email,
                         (SELECT MAX(n.sent_at) FROM notifications_log n
-                          WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent') AS emailed_at
-                   FROM invoices i WHERE i.booking_id = :b AND i.status NOT IN ('cancelled', 'credited') ORDER BY i.id DESC LIMIT 1",
+                          WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent' AND n.sent_at >= i.issued_at) AS emailed_at
+                   FROM invoices i WHERE i.booking_id = :b AND i.status NOT IN ('cancelled', 'credited') AND i.invoice_type <> 'credit_note' ORDER BY i.id DESC LIMIT 1",
+                ['b' => $bookingId],
+            ),
+            // Factures annulées et leurs notes de crédit, la plus récente d'abord.
+            'credit_notes' => $this->db->select(
+                "SELECT nc.id, nc.number, nc.issued_at, nc.total_cents, nc.note, o.id AS invoice_id, o.number AS invoice_number
+                   FROM invoices nc JOIN invoices o ON o.id = nc.credits_invoice_id
+                  WHERE nc.booking_id = :b AND nc.invoice_type = 'credit_note' ORDER BY nc.id DESC",
                 ['b' => $bookingId],
             ),
         ];
@@ -412,6 +419,74 @@ final class JobController
         $this->session->flash($error !== null ? 'job_error' : 'job_ok', $error ?? 'Informations de facturation enregistrées. Elles figureront sur la facture.');
 
         return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/note-de-credit — « Corriger la facture » : la
+     * facture en vigueur est annulée par une note de crédit (envoyée au
+     * client), « Facturer à » est enregistré, et la facture corrigée est
+     * émise tout de suite si `reissue` (sinon : corriger les prestations
+     * d'abord, puis « Créer et envoyer »).
+     */
+    public function creditNote(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]) ?? 0);
+        if ($bookingId === 0) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        $invoiceId = (int) ($this->db->scalar(
+            'SELECT id FROM invoices WHERE booking_id = :b AND ' . InvoiceService::ACTIVE . ' ORDER BY id DESC LIMIT 1',
+            ['b' => $bookingId],
+        ) ?? 0);
+        if ($invoiceId === 0) {
+            $this->session->flash('job_error', 'Aucune facture en vigueur à corriger.');
+
+            return $this->finish($request, $id);
+        }
+        // « Facturer à » d'abord : une erreur n'annule rien.
+        $billError = $this->saveBilling($request, $bookingId);
+        if ($billError !== null) {
+            $this->session->flash('job_error', $billError . ' La facture n\'est pas annulée.');
+
+            return $this->finish($request, $id);
+        }
+        try {
+            $credit = $this->invoices->creditNote($invoiceId, $request->string('reason'));
+        } catch (\DomainException $e) {
+            $this->session->flash('job_error', $e->getMessage());
+
+            return $this->finish($request, $id);
+        }
+
+        $messages = ['Note de crédit ' . $credit['number'] . ' créée : la facture est annulée'
+            . $this->sendOutcome($bookingId, NotificationService::CREDIT_NOTE_ISSUED, 'la note de crédit')];
+        if ($request->bool('reissue')) {
+            $messages[] = $this->issueInvoice($bookingId);
+        } else {
+            $messages[] = 'Corrigez les prestations si besoin, puis « Créer et envoyer au client ».';
+        }
+        $this->session->flash('job_ok', implode(' ', $messages));
+
+        return $this->finish($request, $id);
+    }
+
+    /** Déclenche un e-mail et dit, en fin de phrase, s'il est parti. */
+    private function sendOutcome(int $bookingId, string $event, string $what): string
+    {
+        $before = (int) ($this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log') ?? 0);
+        $this->notifications->trigger($event, $bookingId);
+        $log = $this->db->selectOne(
+            "SELECT status, recipient, error FROM notifications_log
+              WHERE id > :before AND booking_id = :b AND event_key = :k AND channel = 'email' ORDER BY id DESC LIMIT 1",
+            ['before' => $before, 'b' => $bookingId, 'k' => $event],
+        );
+        if ($log !== null && $log['status'] === 'sent') {
+            return ', et ' . $what . ' est envoyée à ' . $log['recipient'] . '.';
+        }
+        $why = $log === null ? 'client sans e-mail, ou message coupé dans Messages aux clients' : (string) ($log['error'] ?? '');
+
+        return ' ; ' . $what . ' n\'est pas envoyée' . ($why !== '' ? ' (' . $why . ')' : '') . '.';
     }
 
     private function saveBilling(Request $request, int $bookingId): ?string

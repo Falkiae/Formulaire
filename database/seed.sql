@@ -377,7 +377,8 @@ INSERT INTO notification_events (id, event_key, label, is_active) VALUES
 (10, 'booking_rescheduled', 'Rendez-vous déplacé', 1),
 (11, 'booking_link',        'Lien pour choisir son rendez-vous', 1),
 (12, 'booking_link_reminder', 'Relance du lien de rendez-vous', 1),
-(13, 'invoice_issued',      'Facture envoyée au client', 1);
+(13, 'invoice_issued',      'Facture envoyée au client', 1),
+(14, 'credit_note_issued',  'Note de crédit envoyée au client', 1);
 
 INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, body, is_active) VALUES
 (1, 'email', 0, 'Votre demande Keepnew {{booking.reference}}', 'Bonjour {{customer.first_name}}, nous avons bien reçu votre demande. Nous revenons vers vous très vite.', 1),
@@ -394,7 +395,8 @@ INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, 
 (11, 'email', 0, 'Choisissez la date de votre rendez-vous Keepnew', 'Bonjour {{customer.first_name}}, comme convenu, votre prestation est prête : {{job.services}} ({{booking.total}}). Il ne vous reste qu''à choisir le jour et l''heure qui vous conviennent : {{booking.schedule_url}}', 1),
 (11, 'sms',   0, NULL, 'Keepnew : choisissez la date de votre rendez-vous ici : {{booking.schedule_url}}', 1),
 (12, 'email', 4320, 'Votre rendez-vous Keepnew attend sa date', 'Bonjour {{customer.first_name}}, votre prestation ({{job.services}}) n''a pas encore de date. Choisissez le moment qui vous arrange, cela prend une minute : {{booking.schedule_url}} Une question ? Répondez simplement à cet e-mail.', 1),
-(13, 'email', 0, 'Votre facture Keepnew {{invoice.number}}', 'Bonjour {{customer.first_name}}, merci pour votre confiance. Vous trouverez en pièce jointe votre facture {{invoice.number}} de {{invoice.total}} pour {{job.services}}. {{invoice.payment}} Une question ? Répondez simplement à cet e-mail.', 1);
+(13, 'email', 0, 'Votre facture Keepnew {{invoice.number}}', 'Bonjour {{customer.first_name}}, merci pour votre confiance. Vous trouverez en pièce jointe votre facture {{invoice.number}} de {{invoice.total}} pour {{job.services}}. {{invoice.payment}} Une question ? Répondez simplement à cet e-mail.', 1),
+(14, 'email', 0, 'Note de crédit Keepnew {{credit_note.number}}', 'Bonjour {{customer.first_name}}, vous trouverez en pièce jointe la note de crédit {{credit_note.number}} de {{credit_note.total}}, qui annule la facture {{credit_note.invoice_number}}. {{credit_note.reason}} Une question ? Répondez simplement à cet e-mail.', 1);
 
 SET FOREIGN_KEY_CHECKS = 1;
 

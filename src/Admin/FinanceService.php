@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Admin;
 
 use Keepnew\Core\Database;
+use Keepnew\Invoice\InvoiceService;
 use Keepnew\Support\Clock;
 
 /**
@@ -42,6 +43,10 @@ final class FinanceService
         'payees' => 'Payées',
         'non-pointees' => 'Paiement non enregistré',
     ];
+
+    /** Commande sans facture en vigueur (une facture créditée ne compte plus). */
+    private const NO_ACTIVE_INVOICE = "NOT EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id
+                     AND i.status NOT IN ('cancelled', 'credited') AND i.invoice_type <> 'credit_note')";
 
     public const PERIODS = ['mois' => 'Mois', 'trimestre' => 'Trimestre', 'annee' => 'Année'];
 
@@ -84,8 +89,8 @@ final class FinanceService
             'pending' => (int) $pending['s'],
             'pending_count' => (int) $pending['n'],
             'to_invoice' => (int) $this->db->scalar(
-                "SELECT COUNT(*) FROM bookings b LEFT JOIN invoices i ON i.booking_id = b.id
-                  WHERE i.id IS NULL AND b.status = 'completed'",
+                "SELECT COUNT(*) FROM bookings b
+                  WHERE b.status = 'completed' AND " . self::NO_ACTIVE_INVOICE,
             ),
         ];
     }
@@ -103,14 +108,14 @@ final class FinanceService
                     COALESCE(NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
                     (SELECT GROUP_CONCAT(bi.label_snapshot ORDER BY bi.id SEPARATOR ' + ') FROM booking_items bi WHERE bi.booking_id = b.id) AS services,
                     (SELECT MIN(j.id) FROM jobs j WHERE j.booking_id = b.id) AS job_id,
+                    (SELECT MAX(x.number) FROM invoices x WHERE x.booking_id = b.id AND x.invoice_type = 'credit_note') AS credit_number,
                     COALESCE(
                         (SELECT MAX(h.created_at) FROM booking_status_history h WHERE h.booking_id = b.id AND h.new_status = 'completed'),
                         (SELECT MAX(j.scheduled_end) FROM jobs j WHERE j.booking_id = b.id)
                     ) AS done_at
                FROM bookings b
                JOIN customers c ON c.id = b.customer_id
-               LEFT JOIN invoices i ON i.booking_id = b.id
-              WHERE i.id IS NULL AND b.status = 'completed'
+              WHERE b.status = 'completed' AND " . self::NO_ACTIVE_INVOICE . "
               ORDER BY done_at ASC, b.id ASC
               LIMIT " . max(1, $limit),
         );
@@ -134,7 +139,9 @@ final class FinanceService
                             MAX(paid_at) AS paid_at
                        FROM payments WHERE booking_id IS NOT NULL GROUP BY booking_id
                  ) p ON p.booking_id = i.booking_id";
-        $state = "CASE WHEN i.status = 'paid' OR p.has_paid = 1 THEN 'paid'
+        $state = "CASE WHEN i.invoice_type = 'credit_note' THEN 'credit'
+                       WHEN i.status = 'credited' THEN 'credited'
+                       WHEN i.status = 'paid' OR p.has_paid = 1 THEN 'paid'
                        WHEN p.has_pending = 1 THEN 'pending'
                        ELSE 'none' END";
 
@@ -142,7 +149,7 @@ final class FinanceService
         $params = [];
         $q = trim($q);
         if ($q !== '') {
-            $where[] = "(i.number LIKE :q OR c.company_name LIKE :q OR c.email LIKE :q
+            $where[] = "(i.number LIKE :q OR i.bill_name LIKE :q OR c.company_name LIKE :q OR c.email LIKE :q
                          OR CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')) LIKE :q
                          OR CONCAT(COALESCE(c.last_name,''), ' ', COALESCE(c.first_name,'')) LIKE :q)";
             $params['q'] = '%' . $q . '%';
@@ -153,7 +160,9 @@ final class FinanceService
         $counts = ['toutes' => 0, 'en-attente' => 0, 'payees' => 0, 'non-pointees' => 0];
         $map = ['paid' => 'payees', 'pending' => 'en-attente', 'none' => 'non-pointees'];
         foreach ($countRows as $r) {
-            $counts[$map[$r['st']]] = (int) $r['n'];
+            if (isset($map[$r['st']])) {
+                $counts[$map[$r['st']]] = (int) $r['n'];
+            }
             $counts['toutes'] += (int) $r['n'];
         }
 
@@ -165,12 +174,16 @@ final class FinanceService
         };
 
         $rows = $this->db->select(
-            "SELECT i.id, i.number, i.issued_at, i.total_cents, i.invoice_type, i.peppol_status, i.booking_id,
-                    COALESCE(NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
+            "SELECT i.id, i.number, i.issued_at, i.total_cents, i.invoice_type, i.peppol_status, i.booking_id, i.status, i.note,
+                    (SELECT o.number FROM invoices o WHERE o.id = i.credits_invoice_id) AS credits_number,
+                    (SELECT nc.number FROM invoices nc WHERE nc.credits_invoice_id = i.id ORDER BY nc.id DESC LIMIT 1) AS credited_by,
+                    (SELECT MIN(j.id) FROM jobs j WHERE j.booking_id = i.booking_id) AS job_id,
+                    COALESCE(NULLIF(i.bill_name, ''), NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
                     c.id AS customer_id, {$state} AS pay_state,
                     p.paid_method, p.pending_method, p.paid_at, c.email AS customer_email,
                     (SELECT MAX(n.sent_at) FROM notifications_log n
-                      WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent') AS emailed_at
+                      WHERE n.booking_id = i.booking_id AND n.status = 'sent' AND n.sent_at >= i.issued_at
+                        AND n.event_key = IF(i.invoice_type = 'credit_note', 'credit_note_issued', 'invoice_issued')) AS emailed_at
                {$base}
               WHERE {$whereSql}{$filterSql}
               ORDER BY i.issued_at DESC, i.id DESC
@@ -195,8 +208,8 @@ final class FinanceService
         if (!array_key_exists($method, self::MARK_METHODS)) {
             $method = 'transfer';
         }
-        $invoice = $this->db->selectOne('SELECT id, booking_id, total_cents, status FROM invoices WHERE id = :id', ['id' => $invoiceId]);
-        if ($invoice === null || $invoice['status'] === 'cancelled') {
+        $invoice = $this->db->selectOne('SELECT id, booking_id, total_cents, status, invoice_type FROM invoices WHERE id = :id', ['id' => $invoiceId]);
+        if ($invoice === null || in_array($invoice['status'], ['cancelled', 'credited'], true) || $invoice['invoice_type'] === 'credit_note') {
             return false;
         }
         $bookingId = $invoice['booking_id'] !== null ? (int) $invoice['booking_id'] : null;
@@ -259,7 +272,7 @@ final class FinanceService
             }
             $now = Clock::nowUtc()->format('Y-m-d H:i:s');
             $invoice = $db->selectOne(
-                "SELECT id FROM invoices WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') ORDER BY id DESC LIMIT 1",
+                'SELECT id FROM invoices WHERE booking_id = :b AND ' . InvoiceService::ACTIVE . ' ORDER BY id DESC LIMIT 1',
                 ['b' => $bookingId],
             );
             $fields = [

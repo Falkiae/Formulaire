@@ -570,6 +570,34 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         <span class="kn-muted">Créée quand la prestation est terminée</span>
                     <?php endif; ?>
                 </div>
+                <?php if ($inv !== null): ?>
+                    <details class="kn-jf-money-more kn-jf-credit">
+                        <summary>Corriger la facture</summary>
+                        <form method="post" action="/admin/job/<?= $jobId ?>/note-de-credit" class="kn-jf-money-form is-stack"
+                              onsubmit="return confirm('Annuler la facture <?= $e((string) $inv['number']) ?> par une note de crédit ? Elle sera envoyée au client.');">
+                            <?= $data['csrf'] ?>
+                            <p class="kn-jf-credit-help">Une facture émise ne se modifie pas : elle est annulée par une <b>note de crédit</b> (série NC, envoyée au client), puis une facture corrigée est émise.</p>
+                            <label class="kn-jf-credit-reason">
+                                <span>Motif <span class="kn-muted">(imprimé sur la note de crédit)</span></span>
+                                <input type="text" name="reason" maxlength="250" placeholder="Ex. Erreur de n° de TVA">
+                            </label>
+                            <?= $billBlock('kn-credit-bill') ?>
+                            <label class="kn-jf-check">
+                                <input type="checkbox" name="reissue" value="1" checked>
+                                <span>Émettre tout de suite la facture corrigée<?= $hasEmail ? ' et l\'envoyer' : '' ?></span>
+                            </label>
+                            <p class="kn-jf-credit-help kn-muted">Un prix ou une prestation à changer ? Décochez : les prestations redeviennent modifiables, puis « Créer et envoyer au client ».</p>
+                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Annuler par une note de crédit</button>
+                        </form>
+                    </details>
+                <?php endif; ?>
+                <?php foreach ($data['credit_notes'] ?? [] as $nc): ?>
+                    <div class="kn-jf-money-row kn-jf-credit-row">
+                        <strong>Note de crédit</strong>
+                        <a href="/admin/factures/<?= (int) $nc['id'] ?>" target="_blank" rel="noopener"><?= $e((string) $nc['number']) ?></a>
+                        <span class="kn-muted">annule <a href="/admin/factures/<?= (int) $nc['invoice_id'] ?>" target="_blank" rel="noopener"><?= $e((string) $nc['invoice_number']) ?></a> · <?= $e(DateFmt::eu((string) $nc['issued_at'])) ?><?= trim((string) $nc['note']) !== '' ? ' · ' . $e((string) $nc['note']) : '' ?></span>
+                    </div>
+                <?php endforeach; ?>
             </div>
         <?php endif; ?>
 

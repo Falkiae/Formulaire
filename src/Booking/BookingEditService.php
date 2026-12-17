@@ -62,10 +62,13 @@ final class BookingEditService
             throw new NotFoundException('Commande introuvable.');
         }
 
-        $invoice = $this->db->scalar('SELECT number FROM invoices WHERE booking_id = :b LIMIT 1', ['b' => $bookingId]);
+        $invoice = $this->db->scalar(
+            "SELECT number FROM invoices WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') AND invoice_type <> 'credit_note' LIMIT 1",
+            ['b' => $bookingId],
+        );
         if ($invoice !== null) {
             throw new HttpException(409, sprintf(
-                'Cette commande est facturée (%s) : elle n\'est plus modifiable. Passez par un avoir ou une facture complémentaire.',
+                'Cette commande est facturée (%s) : elle n\'est plus modifiable. Pour la corriger, annulez d\'abord la facture par une note de crédit (bloc Paiement · Facture → « Corriger la facture »).',
                 (string) $invoice,
             ));
         }

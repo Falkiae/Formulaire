@@ -2097,6 +2097,7 @@ a.kn-fi-kpi:hover { border-color: var(--kn-line-strong); color: var(--kn-ink); }
 .kn-fi-pay.is-paid { background: var(--kn-success-bg); color: var(--kn-success); }
 .kn-fi-pay.is-wait { background: #FEF3E2; color: #9A4A0B; }
 .kn-fi-pay.is-none { background: var(--kn-paper); color: var(--kn-muted); }
+.kn-jl-num.is-struck { text-decoration: line-through; color: var(--kn-muted); }
 .kn-fi-mark, .kn-fi-export { position: relative; }
 .kn-fi-mark > summary, .kn-fi-export > summary { list-style: none; cursor: pointer; }
 .kn-fi-mark > summary::-webkit-details-marker, .kn-fi-export > summary::-webkit-details-marker { display: none; }
@@ -2224,5 +2225,13 @@ a.kn-fi-kpi:hover { border-color: var(--kn-line-strong); color: var(--kn-ink); }
 .kn-jf-money-bill { display: grid; gap: 8px; margin: 0; }
 .kn-jf-money-bill .kn-jf-bill-save { display: none; justify-self: start; }
 .kn-jf-money-bill:has(.kn-jf-bill-toggle input:checked) .kn-jf-bill-save { display: inline-flex; }
+/* Corriger la facture (note de crédit) */
+.kn-jf-credit-help { margin: 0; font-size: var(--kn-fs-small); line-height: 1.45; }
+.kn-jf-money-form > .kn-jf-credit-reason { display: grid; align-items: stretch; gap: 4px; font-size: var(--kn-fs-small); font-weight: 600; }
+.kn-jf-credit-reason input { font-weight: 400; }
+.kn-jf-credit-row a { font-weight: 600; }
+.kn-jf-credit-row .kn-muted a { font-weight: 400; }
 .kn-jf-finish-pop { max-height: calc(100vh - 140px); overflow-y: auto; }
 
+.kn-jf-credit .kn-jf-money-form.is-stack { justify-items: stretch; max-width: 560px; }
+.kn-jf-credit .kn-jf-money-form.is-stack > button { justify-self: start; }

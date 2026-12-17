@@ -146,11 +146,18 @@ final class InvoiceController
         if ($invoice === null || $invoice['booking_id'] === null) {
             throw new NotFoundException('Facture introuvable.');
         }
-        $outcome = $this->send((int) $invoice['booking_id']);
+        $isCredit = $invoice['invoice_type'] === 'credit_note';
+        if (!$isCredit && in_array($invoice['status'], ['credited', 'cancelled'], true)) {
+            $this->session->flash('inv_error', 'La facture ' . $invoice['number'] . ' est annulée : elle ne se renvoie plus.');
+
+            return Response::redirect('/admin/factures');
+        }
+        $what = $isCredit ? 'Note de crédit ' : 'Facture ';
+        $outcome = $this->send((int) $invoice['booking_id'], $isCredit ? NotificationService::CREDIT_NOTE_ISSUED : NotificationService::INVOICE_ISSUED);
         if ($outcome['status'] === 'sent') {
-            $this->session->flash('inv_ok', 'Facture ' . $invoice['number'] . ' envoyée à ' . $outcome['recipient'] . '.');
+            $this->session->flash('inv_ok', $what . $invoice['number'] . ' envoyée à ' . $outcome['recipient'] . '.');
         } else {
-            $this->session->flash('inv_error', 'Facture ' . $invoice['number'] . ' non envoyée'
+            $this->session->flash('inv_error', $what . $invoice['number'] . ' non envoyée'
                 . ($outcome['error'] !== '' ? ' : ' . $outcome['error'] : '.'));
         }
         $back = $request->string('back');
@@ -191,18 +198,18 @@ final class InvoiceController
     /**
      * @return array{status: string, recipient: string, error: string}
      */
-    private function send(int $bookingId): array
+    private function send(int $bookingId, string $event = NotificationService::INVOICE_ISSUED): array
     {
         $before = (int) ($this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log') ?? 0);
-        $this->notifications->trigger(NotificationService::INVOICE_ISSUED, $bookingId);
+        $this->notifications->trigger($event, $bookingId);
         $log = $this->db->selectOne(
             "SELECT status, recipient, error FROM notifications_log
               WHERE id > :before AND booking_id = :b AND event_key = :k AND channel = 'email'
               ORDER BY id DESC LIMIT 1",
-            ['before' => $before, 'b' => $bookingId, 'k' => NotificationService::INVOICE_ISSUED],
+            ['before' => $before, 'b' => $bookingId, 'k' => $event],
         );
         if ($log === null) {
-            return ['status' => 'none', 'recipient' => '', 'error' => 'message « Facture envoyée au client » coupé, ou client sans e-mail'];
+            return ['status' => 'none', 'recipient' => '', 'error' => 'message coupé dans Messages aux clients, ou client sans e-mail'];
         }
 
         return ['status' => (string) $log['status'], 'recipient' => (string) $log['recipient'], 'error' => (string) ($log['error'] ?? '')];
@@ -233,6 +240,9 @@ final class InvoiceController
                 'vat' => $customer['vat_number'] ?? '',
             ];
 
+        if ($invoice['invoice_type'] === 'credit_note' && $invoice['credits_invoice_id'] !== null) {
+            $invoice['credits_number'] = $this->db->scalar('SELECT number FROM invoices WHERE id = :id', ['id' => (int) $invoice['credits_invoice_id']]);
+        }
         $xml = $this->ubl->generate($invoice, $supplier, $customerParty, $this->invoices->lines($id));
 
         // Marque l'export Peppol comme envoyé (le hook d'access point serait ici).
@@ -240,7 +250,7 @@ final class InvoiceController
 
         return Response::html($xml)
             ->withHeader('Content-Type', 'application/xml; charset=utf-8')
-            ->withHeader('Content-Disposition', 'attachment; filename="facture-' . $invoice['number'] . '.xml"');
+            ->withHeader('Content-Disposition', 'attachment; filename="' . ($invoice['invoice_type'] === 'credit_note' ? 'note-de-credit-' : 'facture-') . $invoice['number'] . '.xml"');
     }
 
     /**

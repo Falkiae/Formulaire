@@ -19,7 +19,9 @@ use Keepnew\Support\Clock;
  *  - facture simplifiée (ticket) pour un particulier sans numéro de TVA
  *    dont le total TVAC est sous le seuil (250 € par défaut) ; sinon facture
  *    complète (entreprise, numéro de TVA, ou montant au-delà du seuil) ;
- *  - lignes issues des lignes de commande, TVA 21 %.
+ *  - lignes issues des lignes de commande, TVA 21 % ;
+ *  - correction par note de crédit (série NC, « NC2026-00001 ») : elle
+ *    annule la facture, qui peut alors être réémise corrigée.
  *
  * Idempotent : une commande déjà facturée renvoie sa facture existante.
  */
@@ -39,7 +41,12 @@ final class InvoiceService
      */
     public function createFromBooking(int $bookingId): array
     {
-        $existing = $this->db->selectOne('SELECT * FROM invoices WHERE booking_id = :b', ['b' => $bookingId]);
+        // Une facture annulée par une note de crédit ne compte plus : la
+        // commande peut recevoir sa facture corrigée.
+        $existing = $this->db->selectOne(
+            'SELECT * FROM invoices WHERE booking_id = :b AND ' . self::ACTIVE . ' ORDER BY id DESC LIMIT 1',
+            ['b' => $bookingId],
+        );
         if ($existing !== null) {
             return $existing;
         }
@@ -97,12 +104,85 @@ final class InvoiceService
                 ]);
             }
 
+            // Facture corrigée d'une commande déjà payée : elle naît payée, et
+            // le paiement pointe vers elle.
+            $paidId = $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
+            if ($paidId !== null) {
+                $db->run("UPDATE invoices SET status = 'paid' WHERE id = :id", ['id' => $invoiceId]);
+            }
+            $db->run('UPDATE payments SET invoice_id = :i WHERE booking_id = :b', ['i' => $invoiceId, 'b' => $bookingId]);
+
             return ($db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]) ?? []) + ['just_created' => true];
         });
     }
 
-    /** Séries de numérotation : T = tickets simplifiés, F = factures complètes. */
-    public const SERIES = ['T' => 'Tickets simplifiés', 'F' => 'Factures complètes'];
+    /**
+     * Annule une facture émise par une note de crédit (série NC) : mêmes
+     * lignes, mêmes montants, même « Facturé à ». La facture passe
+     * « créditée » ; la commande peut alors être corrigée et refacturée.
+     *
+     * @return array<string, mixed> la note de crédit
+     * @throws \DomainException facture introuvable, déjà annulée, ou elle-même une note de crédit
+     */
+    public function creditNote(int $invoiceId, string $reason = ''): array
+    {
+        $reason = mb_substr(trim(preg_replace('/\s+/u', ' ', $reason) ?? ''), 0, 250);
+
+        return $this->db->transaction(function (Database $db) use ($invoiceId, $reason): array {
+            $invoice = $db->selectOne('SELECT * FROM invoices WHERE id = :id FOR UPDATE', ['id' => $invoiceId]);
+            if ($invoice === null) {
+                throw new \DomainException('Facture introuvable.');
+            }
+            if ($invoice['invoice_type'] === 'credit_note') {
+                throw new \DomainException('Une note de crédit ne s\'annule pas.');
+            }
+            if (in_array($invoice['status'], ['credited', 'cancelled'], true)) {
+                throw new \DomainException('La facture ' . $invoice['number'] . ' est déjà annulée.');
+            }
+            $year = (int) Clock::toDisplay(Clock::nowUtc())->format('Y');
+            $number = $this->nextNumber($db, 'NC', $year);
+
+            $creditId = $db->insert('invoices', [
+                'booking_id' => $invoice['booking_id'],
+                'customer_id' => (int) $invoice['customer_id'],
+                'number' => $number,
+                'series' => 'NC',
+                'invoice_type' => 'credit_note',
+                'credits_invoice_id' => $invoiceId,
+                'note' => $reason !== '' ? $reason : null,
+                'bill_name' => $invoice['bill_name'],
+                'bill_contact' => $invoice['bill_contact'],
+                'bill_vat' => $invoice['bill_vat'],
+                'bill_address' => $invoice['bill_address'],
+                'bill_email' => $invoice['bill_email'],
+                'status' => 'issued',
+                'issued_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
+                'subtotal_cents' => (int) $invoice['subtotal_cents'],
+                'vat_cents' => (int) $invoice['vat_cents'],
+                'total_cents' => (int) $invoice['total_cents'],
+                'vat_rate_bp' => (int) $invoice['vat_rate_bp'],
+                'peppol_status' => $invoice['peppol_status'] === 'not_applicable' ? 'not_applicable' : 'pending',
+            ]);
+            $db->run(
+                'INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price_cents, vat_rate_bp, line_total_cents, sort_order)
+                 SELECT :c, description, quantity, unit_price_cents, vat_rate_bp, line_total_cents, sort_order
+                   FROM invoice_lines WHERE invoice_id = :i',
+                ['c' => $creditId, 'i' => $invoiceId],
+            );
+            $db->run("UPDATE invoices SET status = 'credited' WHERE id = :id", ['id' => $invoiceId]);
+
+            return $db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $creditId]) ?? [];
+        });
+    }
+
+    /**
+     * Condition SQL « facture en vigueur » (alias de table : aucun) : ni
+     * annulée, ni créditée, ni elle-même une note de crédit.
+     */
+    public const ACTIVE = "status NOT IN ('cancelled', 'credited') AND invoice_type <> 'credit_note'";
+
+    /** Séries de numérotation : T = tickets simplifiés, F = factures complètes, NC = notes de crédit. */
+    public const SERIES = ['T' => 'Tickets simplifiés', 'F' => 'Factures complètes', 'NC' => 'Notes de crédit'];
 
     /**
      * Numéro séquentiel sans trou dans sa série : compteur par série et par

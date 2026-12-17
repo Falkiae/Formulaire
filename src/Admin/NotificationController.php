@@ -29,6 +29,7 @@ final class NotificationController
         'company.name', 'company.phone', 'company.email',
         'review.url',
         'invoice.number', 'invoice.total', 'invoice.date', 'invoice.payment',
+        'credit_note.number', 'credit_note.total', 'credit_note.date', 'credit_note.invoice_number', 'credit_note.reason',
     ];
 
     /** Variables propres à la relance de panier (NotificationService::cartContext()). */
@@ -53,6 +54,7 @@ final class NotificationController
         'technician_en_route' => ['timing' => 'immediate', 'help' => 'Quand le technicien appuie sur « En route » dans l\'app terrain.'],
         'job_completed' => ['timing' => 'after', 'help' => 'Quand le technicien marque l\'intervention terminée.'],
         'invoice_issued' => ['timing' => 'immediate', 'help' => 'Dès que la facture est créée (automatiquement après la prestation, ou depuis Finances → Factures). Le PDF est joint : ticket simplifié pour un particulier sans n° de TVA sous 250 €, facture complète sinon. {{invoice.payment}} dit « payée le… » ou donne l\'IBAN et la communication.'],
+        'credit_note_issued' => ['timing' => 'immediate', 'help' => 'Quand une facture est corrigée (fiche prestation → Paiement · Facture → « Corriger la facture »). Le PDF de la note de crédit est joint. {{credit_note.invoice_number}} est la facture annulée, {{credit_note.reason}} le motif saisi (« Motif : … »), vide sinon.'],
         'review_request' => ['timing' => 'after', 'help' => 'Bouton « Envoyer une demande d\'avis » sur un rendez-vous terminé.'],
         'cart_abandoned' => ['timing' => 'after', 'help' => 'Une seule relance, si la personne a saisi ses coordonnées sans terminer sa réservation. Délai compté depuis la saisie.'],
         'booking_cancelled' => ['timing' => 'immediate', 'help' => 'Annulation par le client ou depuis l\'admin.'],
@@ -64,7 +66,7 @@ final class NotificationController
     private const ORDER = [
         'cart_abandoned', 'booking_created', 'booking_confirmed', 'appointment_reminder', 'booking_rescheduled',
         'booking_link', 'booking_link_reminder',
-        'technician_en_route', 'job_completed', 'invoice_issued', 'review_request', 'booking_cancelled',
+        'technician_en_route', 'job_completed', 'invoice_issued', 'credit_note_issued', 'review_request', 'booking_cancelled',
     ];
 
     public function __construct(

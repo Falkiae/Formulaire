@@ -41,6 +41,7 @@ final class NotificationService
     public const BOOKING_LINK_REMINDER = 'booking_link_reminder';
     /** Facture créée : l'e-mail part avec le PDF en pièce jointe. */
     public const INVOICE_ISSUED = 'invoice_issued';
+    public const CREDIT_NOTE_ISSUED = 'credit_note_issued';
 
     /**
      * Événements « anti-rafale » : un nouveau déclenchement remplace celui qui
@@ -600,10 +601,11 @@ final class NotificationService
                 $brevoTemplate = (int) ($tpl['brevo_template_id'] ?? 0);
                 $ref = null;
                 $attachments = [];
-                if ($log['event_key'] === self::INVOICE_ISSUED) {
-                    // La facture voyage en pièce jointe : le texte de
-                    // l'application part toujours (pas de modèle Brevo ici).
-                    $attachments = $this->invoiceAttachments($context);
+                if (in_array($log['event_key'], [self::INVOICE_ISSUED, self::CREDIT_NOTE_ISSUED], true)) {
+                    // La facture (ou la note de crédit) voyage en pièce
+                    // jointe : le texte de l'application part toujours (pas
+                    // de modèle Brevo ici).
+                    $attachments = $this->invoiceAttachments($context, $log['event_key'] === self::CREDIT_NOTE_ISSUED ? '_credit_id' : '_invoice_id');
                     $brevoTemplate = 0;
                 }
                 if ($brevoTemplate > 0 && $this->mailer instanceof TemplateMailerInterface && $this->mailer->supportsTemplates()) {
@@ -670,6 +672,9 @@ final class NotificationService
         }
         if ($log['event_key'] === self::INVOICE_ISSUED && $context['_invoice_id'] === null) {
             return 'Pas de facture';
+        }
+        if ($log['event_key'] === self::CREDIT_NOTE_ISSUED && $context['_credit_id'] === null) {
+            return 'Pas de note de crédit';
         }
         if (in_array($log['event_key'], [self::BOOKING_LINK, self::BOOKING_LINK_REMINDER], true) && !$context['_awaiting_choice']) {
             return 'Date déjà choisie';
@@ -796,6 +801,9 @@ final class NotificationService
         if ($eventKey === self::INVOICE_ISSUED && $channel === 'email' && ($context['_invoice_email'] ?? '') !== '') {
             return (string) $context['_invoice_email'];
         }
+        if ($eventKey === self::CREDIT_NOTE_ISSUED && $channel === 'email' && ($context['_credit_email'] ?? '') !== '') {
+            return (string) $context['_credit_email'];
+        }
 
         return $this->recipientFor($channel, $context['customer']);
     }
@@ -894,7 +902,14 @@ final class NotificationService
         // Dernière facture valable de la commande ({{invoice.*}}).
         $invoice = $this->db->selectOne(
             "SELECT id, number, total_cents, issued_at, bill_email FROM invoices
-              WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') ORDER BY id DESC LIMIT 1",
+              WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') AND invoice_type <> 'credit_note' ORDER BY id DESC LIMIT 1",
+            ['b' => $bookingId],
+        );
+        // Dernière note de crédit ({{credit_note.*}}).
+        $credit = $this->db->selectOne(
+            "SELECT nc.id, nc.number, nc.total_cents, nc.issued_at, nc.note, nc.bill_email, o.number AS invoice_number
+               FROM invoices nc LEFT JOIN invoices o ON o.id = nc.credits_invoice_id
+              WHERE nc.booking_id = :b AND nc.invoice_type = 'credit_note' ORDER BY nc.id DESC LIMIT 1",
             ['b' => $bookingId],
         );
         $invoicePayment = '';
@@ -909,6 +924,8 @@ final class NotificationService
             '_invoice_id' => $invoice !== null ? (int) $invoice['id'] : null,
             // E-mail de facturation (comptabilité de l'entreprise…), s'il y en a un.
             '_invoice_email' => trim((string) ($invoice['bill_email'] ?? '')),
+            '_credit_id' => $credit !== null ? (int) $credit['id'] : null,
+            '_credit_email' => trim((string) ($credit['bill_email'] ?? '')),
             // Le client a-t-il encore une date à choisir ? (lien de prise de rendez-vous)
             '_awaiting_choice' => $booking['status'] === 'pending'
                 && (int) $this->db->scalar(
@@ -951,6 +968,14 @@ final class NotificationService
                 'date' => $invoice !== null && $invoice['issued_at'] !== null ? DateFmt::eu($invoice['issued_at']) : '',
                 // « Payée le 12/12/2026 par QR code. » ou « À régler par virement… »
                 'payment' => $invoicePayment,
+            ],
+            'credit_note' => [
+                'number' => $credit['number'] ?? '',
+                'total' => $credit !== null ? $this->money((int) $credit['total_cents']) : '',
+                'date' => $credit !== null && $credit['issued_at'] !== null ? DateFmt::eu($credit['issued_at']) : '',
+                'invoice_number' => (string) ($credit['invoice_number'] ?? ''),
+                // « Motif : … » si un motif a été saisi, sinon rien.
+                'reason' => $credit !== null && trim((string) ($credit['note'] ?? '')) !== '' ? 'Motif : ' . rtrim(trim((string) $credit['note']), '.') . '.' : '',
             ],
             'company' => $this->companyContext(),
             // Lien public où déposer un avis (Google, Trustpilot…), réglé une
@@ -1044,12 +1069,12 @@ final class NotificationService
      * @param array<string, mixed> $context
      * @return list<array{name: string, content: string}>
      */
-    private function invoiceAttachments(array $context): array
+    private function invoiceAttachments(array $context, string $idKey = '_invoice_id'): array
     {
         if (!$this->mailer instanceof AttachmentMailerInterface) {
             throw new \RuntimeException('L\'envoi de pièces jointes n\'est pas disponible avec ce mode d\'envoi.');
         }
-        $pdf = $this->invoicePdf?->render((int) $context['_invoice_id']);
+        $pdf = $this->invoicePdf?->render((int) $context[$idKey]);
         if ($pdf === null) {
             throw new \RuntimeException('PDF de la facture impossible à composer.');
         }

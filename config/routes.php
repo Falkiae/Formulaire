@@ -729,6 +729,7 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/paiement', [JobController::class, 'recordPayment'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/facture', [JobController::class, 'invoice'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/facturation', [JobController::class, 'billing'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/note-de-credit', [JobController::class, 'creditNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/note', [JobController::class, 'addNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/planifier', [JobController::class, 'updateSchedule'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/annuler-commande', [JobController::class, 'cancelBooking'], [CsrfMiddleware::class]);

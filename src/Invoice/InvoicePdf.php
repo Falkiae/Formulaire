@@ -51,9 +51,11 @@ final class InvoicePdf
         if ($d === null) {
             return null;
         }
-        $content = $d['invoice']['invoice_type'] === 'simplified' ? $this->ticket($d) : $this->full($d);
+        $type = $d['invoice']['invoice_type'];
+        $content = $type === 'simplified' ? $this->ticket($d) : $this->full($d);
+        $prefix = $type === 'credit_note' ? 'Note-de-credit-' : 'Facture-';
 
-        return ['name' => 'Facture-' . $d['invoice']['number'] . '.pdf', 'content' => $content];
+        return ['name' => $prefix . $d['invoice']['number'] . '.pdf', 'content' => $content];
     }
 
     /**
@@ -100,8 +102,14 @@ final class InvoicePdf
             $addressLines = array_values(array_filter(preg_split('/\R/u', (string) ($invoice['bill_address'] ?? '')) ?: [], static fn (string $l): bool => trim($l) !== ''));
         }
 
+        // Note de crédit : la facture qu'elle annule.
+        $credited = $invoice['invoice_type'] === 'credit_note' && $invoice['credits_invoice_id'] !== null
+            ? $this->db->selectOne('SELECT id, number, issued_at FROM invoices WHERE id = :id', ['id' => (int) $invoice['credits_invoice_id']])
+            : null;
+
         return [
             'invoice' => $invoice,
+            'credited' => $credited,
             'lines' => $lines,
             'lines_ht' => $linesHt,
             'customer' => $customer,
@@ -142,8 +150,13 @@ final class InvoicePdf
         }
 
         // Titre et références
-        $pdf->text($R, 72, 'FACTURE', 'helv-b', 20, self::INK, 'R');
+        $isCredit = $inv['invoice_type'] === 'credit_note';
+        $pdf->text($R, 72, $isCredit ? 'NOTE DE CRÉDIT' : 'FACTURE', 'helv-b', 20, self::INK, 'R');
         $meta = [['Numéro', (string) $inv['number']], ['Date', DateFmt::eu($inv['issued_at'])]];
+        if ($isCredit && $d['credited'] !== null) {
+            $meta[] = ['Facture annulée', (string) $d['credited']['number']];
+            $meta[] = ['Émise le', DateFmt::eu($d['credited']['issued_at'])];
+        }
         if ($d['service_date'] !== null) {
             $meta[] = ['Prestation du', DateFmt::eu($d['service_date'])];
         }
@@ -224,14 +237,14 @@ final class InvoicePdf
         $y += 10;
         $pdf->line($tx, $y, $R, $y, 1.5, self::INK);
         $y += 20;
-        $pdf->text($tx, $y, 'Total TVAC', 'helv-b', 13, self::INK);
+        $pdf->text($tx, $y, $isCredit ? 'Total crédité TVAC' : 'Total TVAC', 'helv-b', 13, self::INK);
         $pdf->text($R, $y, $this->eur((int) $inv['total_cents']), 'helv-b', 13, self::INK, 'R');
 
-        // Paiement
+        // Paiement (note de crédit : ce qu'elle annule, et pourquoi)
         $y += 30;
-        $pay = $this->paymentSentence($d);
+        $pay = $isCredit ? $this->creditSentence($d) : $this->paymentSentence($d);
         if ($pay !== '') {
-            $paid = $d['paid'] !== null;
+            $paid = !$isCredit && $d['paid'] !== null;
             $wrapped = $pdf->wrap($pay, $R - $L - 28, 'helv', 10);
             $h = 22 + 14 * count($wrapped);
             $pdf->rect($L, $y, $R - $L, $h, $paid ? self::GREEN_BG : self::PAPER, null, 8);
@@ -245,7 +258,27 @@ final class InvoicePdf
         $pdf->line($L, 790, $R, 790, 0.5, self::LINE);
         $pdf->text(($L + $R) / 2, 805, $foot, 'helv', 8, self::MUTED, 'C');
 
-        return $pdf->output('Facture ' . $inv['number']);
+        return $pdf->output(($isCredit ? 'Note de crédit ' : 'Facture ') . $inv['number']);
+    }
+
+    /**
+     * Note de crédit : « Cette note de crédit annule intégralement la facture
+     * F2026-00003 du 12/12/2026. Motif : … »
+     *
+     * @param array<string, mixed> $d
+     */
+    private function creditSentence(array $d): string
+    {
+        $inv = $d['invoice'];
+        $text = $d['credited'] !== null
+            ? 'Cette note de crédit annule intégralement la facture ' . $d['credited']['number'] . ' du ' . DateFmt::eu($d['credited']['issued_at']) . '.'
+            : 'Note de crédit.';
+        $note = trim((string) ($inv['note'] ?? ''));
+        if ($note !== '') {
+            $text .= ' Motif : ' . rtrim($note, '.') . '.';
+        }
+
+        return $text . ' Aucun paiement n\'est demandé.';
     }
 
     // =====================================================================

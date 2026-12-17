@@ -12,7 +12,7 @@ use Keepnew\Admin\NotificationController;
 $channelLabels = ['email' => 'E-mail', 'sms' => 'SMS'];
 $groups = [
     'Avant le rendez-vous' => ['booking_created', 'booking_confirmed', 'appointment_reminder', 'booking_rescheduled', 'booking_cancelled', 'booking_link', 'booking_link_reminder'],
-    'Le jour même et après' => ['technician_en_route', 'job_completed', 'invoice_issued', 'review_request'],
+    'Le jour même et après' => ['technician_en_route', 'job_completed', 'invoice_issued', 'credit_note_issued', 'review_request'],
     'Relance de panier' => ['cart_abandoned'],
 ];
 $byKey = [];
@@ -156,8 +156,8 @@ $when = static function (array $ev) use ($delay): string {
                                         <label for="<?= $prefix ?>body">Texte<?= $tpl['channel'] === 'sms' ? ' du SMS' : ' de l\'e-mail (HTML accepté)' ?></label>
                                         <textarea id="<?= $prefix ?>body" name="<?= $prefix ?>body" rows="<?= $tpl['channel'] === 'sms' ? 3 : 6 ?>"><?= $e($tpl['body']) ?></textarea>
                                     </div>
-                                    <?php if ($tpl['channel'] === 'email' && $event['event_key'] === 'invoice_issued'): ?>
-                                        <p class="kn-muted" style="font-size:13px;margin:0;">Le PDF de la facture est joint automatiquement.</p>
+                                    <?php if ($tpl['channel'] === 'email' && in_array($event['event_key'], ['invoice_issued', 'credit_note_issued'], true)): ?>
+                                        <p class="kn-muted" style="font-size:13px;margin:0;">Le PDF <?= $event['event_key'] === 'invoice_issued' ? 'de la facture' : 'de la note de crédit' ?> est joint automatiquement.</p>
                                     <?php elseif ($tpl['channel'] === 'email'): ?>
                                         <details class="kn-msg-adv">
                                             <summary>Modèle Brevo (facultatif)</summary>

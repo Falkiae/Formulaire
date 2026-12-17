@@ -110,6 +110,9 @@ final class CronTasks
                LEFT JOIN invoices i ON i.booking_id = b.id
               WHERE i.id IS NULL
                 AND b.status = 'completed'
+                -- Facture annulée par une note de crédit : le bureau corrige
+                -- puis refacture à la main (LEFT JOIN ci-dessus : toute
+                -- facture, même créditée, exclut la commande).
                 AND (
                     SELECT MAX(h.created_at) FROM booking_status_history h
                      WHERE h.booking_id = b.id AND h.new_status = 'completed'

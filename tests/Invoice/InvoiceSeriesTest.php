@@ -6,7 +6,10 @@ namespace Keepnew\Tests\Invoice;
 
 use Keepnew\Core\Database;
 use Keepnew\Customer\BillingProfile;
+use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Invoice\InvoiceService;
+use Keepnew\Invoice\JournalExporter;
+use Keepnew\Invoice\UblGenerator;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -138,5 +141,65 @@ final class InvoiceSeriesTest extends TestCase
         self::assertNull(BillingProfile::normalizeVat('BE2417497106'));
         self::assertSame('FR12345678901', BillingProfile::normalizeVat('FR 12345678901'));
         self::assertSame('BE 0417.497.106', BillingProfile::formatVat('BE0417497106'));
+    }
+
+    public function testCreditNoteCancelsTheInvoiceAndLetsTheBookingBeInvoicedAgain(): void
+    {
+        $service = new InvoiceService($this->db);
+        $booking = $this->completedBooking(12100, ['type' => 'b2b', 'company_name' => 'Old ' . $this->tag]);
+        $this->db->insert('payments', [
+            'booking_id' => $booking, 'gateway' => 'null', 'method' => 'cash', 'amount_cents' => 12100,
+            'status' => 'paid', 'paid_at' => gmdate('Y-m-d H:i:s'),
+        ]);
+        $first = $service->createFromBooking($booking);
+        self::assertSame('paid', $first['status'], 'Commande déjà payée : la facture naît payée.');
+
+        $credit = $service->creditNote((int) $first['id'], '  Erreur   de raison sociale ');
+        self::assertSame('NC', $credit['series']);
+        self::assertMatchesRegularExpression('/^NC\d{4}-\d{5}$/', (string) $credit['number']);
+        self::assertSame('credit_note', $credit['invoice_type']);
+        self::assertSame((int) $first['id'], (int) $credit['credits_invoice_id']);
+        self::assertSame('Erreur de raison sociale', $credit['note']);
+        self::assertSame(12100, (int) $credit['total_cents']);
+        self::assertSame('Old ' . $this->tag, $credit['bill_name'], 'La note reprend le « Facturé à » de la facture annulée.');
+        self::assertCount(1, $service->lines((int) $credit['id']));
+        self::assertSame('credited', $this->db->scalar('SELECT status FROM invoices WHERE id = :id', ['id' => (int) $first['id']]));
+
+        // Deux fois la même facture, ou une note de crédit : refusé.
+        foreach ([(int) $first['id'], (int) $credit['id']] as $id) {
+            try {
+                $service->creditNote($id);
+                self::fail('Une facture déjà annulée ou une note de crédit ne s\'annule pas.');
+            } catch (\DomainException) {
+            }
+        }
+
+        // La commande se refacture : nouvelle facture F, payée, et le paiement la suit.
+        $customerId = (int) $this->db->scalar('SELECT customer_id FROM bookings WHERE id = :b', ['b' => $booking]);
+        $this->db->run('UPDATE customers SET company_name = :n WHERE id = :id', ['n' => 'New ' . $this->tag, 'id' => $customerId]);
+        $second = $service->createFromBooking($booking);
+        self::assertTrue($second['just_created']);
+        self::assertNotSame($first['id'], $second['id']);
+        self::assertSame('F', $second['series']);
+        self::assertSame('New ' . $this->tag, $second['bill_name']);
+        self::assertSame('paid', $second['status']);
+        self::assertSame((int) $second['id'], (int) $this->db->scalar('SELECT invoice_id FROM payments WHERE booking_id = :b', ['b' => $booking]));
+
+        // PDF et UBL de la note de crédit.
+        $pdf = (new InvoicePdf($this->db))->render((int) $credit['id']);
+        self::assertNotNull($pdf);
+        self::assertSame('Note-de-credit-' . $credit['number'] . '.pdf', $pdf['name']);
+        $xml = (new UblGenerator())->generate($credit + ['credits_number' => $first['number']], ['name' => 'K', 'vat' => 'BE1009875116'], ['name' => 'C', 'vat' => ''], $service->lines((int) $credit['id']));
+        self::assertStringContainsString('<CreditNote ', $xml);
+        self::assertStringContainsString('<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>', $xml);
+        self::assertStringContainsString('<cbc:ID>' . $first['number'] . '</cbc:ID>', $xml);
+        self::assertStringContainsString('<cac:CreditNoteLine>', $xml);
+
+        // Journal : la note de crédit en négatif, la facture annulée reste.
+        $day = substr((string) $credit['issued_at'], 0, 10);
+        $csv = (new JournalExporter($this->db))->csv($day, $day, 'NC');
+        self::assertStringContainsString((string) $credit['number'], $csv);
+        self::assertStringContainsString('Note de crédit (annule ' . $first['number'] . ')', $csv);
+        self::assertStringContainsString(';-121,00', $csv);
     }
 }
