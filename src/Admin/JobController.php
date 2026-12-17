@@ -16,6 +16,7 @@ use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Geo\NominatimGeocoder;
+use Keepnew\Invoice\InvoiceService;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\Money;
@@ -41,6 +42,8 @@ final class JobController
         private readonly NotificationService $notifications,
         private readonly BookingEditService $edits,
         private readonly CatalogRepository $catalog,
+        private readonly FinanceService $finance,
+        private readonly InvoiceService $invoices,
     ) {
     }
 
@@ -73,7 +76,7 @@ final class JobController
     {
         $job = $this->db->selectOne(
             'SELECT j.*, b.reference, b.id AS booking_id, b.created_at AS booking_created_at, b.notes AS booking_notes,
-                    b.payment_status, c.id AS customer_id, c.first_name, c.last_name, c.phone, c.email, c.email_status,
+                    b.payment_status, b.status AS booking_status, b.total_cents AS booking_total_cents, c.id AS customer_id, c.first_name, c.last_name, c.phone, c.email, c.email_status,
                     a.street, a.number, a.postal_code, a.city, a.access_notes, a.lat, a.lng,
                     t.first_name AS tech_first, t.last_name AS tech_last
              FROM jobs j
@@ -216,6 +219,14 @@ final class JobController
             'notes' => $this->db->select('SELECT n.body, n.created_at, u.first_name FROM customer_notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.customer_id = :c ORDER BY n.id DESC', ['c' => (int) $job['customer_id']]),
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('job_ok'),
+            // Facture de la commande, et date de son envoi au client.
+            'invoice' => $this->db->selectOne(
+                "SELECT i.id, i.number, i.invoice_type, i.status,
+                        (SELECT MAX(n.sent_at) FROM notifications_log n
+                          WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent') AS emailed_at
+                   FROM invoices i WHERE i.booking_id = :b AND i.status NOT IN ('cancelled', 'credited') ORDER BY i.id DESC LIMIT 1",
+                ['b' => $bookingId],
+            ),
         ];
     }
 
@@ -300,7 +311,83 @@ final class JobController
 
             return $this->finish($request, $id);
         }
+        $this->session->flash('job_ok', $this->applyStatus($id, $status));
 
+        return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/terminer — « Marquer terminée » depuis l'admin, avec
+     * le paiement (QR code, virement, cash, sur facture, ou rien encore) et,
+     * au choix, la facture créée et envoyée au client dans la foulée.
+     */
+    public function complete(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $job = $this->db->selectOne(
+            'SELECT j.status, j.booking_id, b.total_cents FROM jobs j JOIN bookings b ON b.id = j.booking_id WHERE j.id = :id',
+            ['id' => $id],
+        );
+        if ($job === null) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        $bookingId = (int) $job['booking_id'];
+        $messages = [str_replace('Statut mis à jour.', 'Prestation terminée.', $this->applyStatus($id, 'completed'))];
+
+        $method = $request->string('method');
+        if ($method !== '' && $method !== 'none') {
+            $outcome = $this->finance->recordPayment($bookingId, $method, $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId());
+            $messages[] = $this->paymentMessage($outcome, $method);
+        }
+        if ($request->bool('invoice')) {
+            $messages[] = $this->issueInvoice($bookingId);
+        }
+        $this->session->flash('job_ok', implode(' ', array_filter($messages)));
+
+        return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/paiement — note (ou corrige) le paiement ; avec
+     * `received=1`, le paiement attendu est reçu.
+     */
+    public function recordPayment(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $job = $this->db->selectOne(
+            'SELECT j.booking_id, b.total_cents FROM jobs j JOIN bookings b ON b.id = j.booking_id WHERE j.id = :id',
+            ['id' => $id],
+        );
+        if ($job === null) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        $method = $request->string('method');
+        $received = $request->bool('received') ? true : null;
+        $outcome = $this->finance->recordPayment((int) $job['booking_id'], $method, $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId(), $received);
+        $this->session->flash('job_ok', $this->paymentMessage($outcome, $method));
+
+        return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/facture — crée la facture (prestation terminée) et
+     * l'envoie au client ; si elle existe déjà, la renvoie.
+     */
+    public function invoice(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]) ?? 0);
+        if ($bookingId === 0) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        $this->session->flash('job_ok', $this->issueInvoice($bookingId, $request->bool('resend')));
+
+        return $this->finish($request, $id);
+    }
+
+    /** Met à jour le statut du rendez-vous et renvoie le message à afficher. */
+    private function applyStatus(int $id, string $status): string
+    {
         $job = $this->db->selectOne('SELECT status, booking_id FROM jobs WHERE id = :id', ['id' => $id]);
         if ($job === null) {
             throw new NotFoundException('Job introuvable.');
@@ -338,9 +425,60 @@ final class JobController
             }
         }
 
-        $this->session->flash('job_ok', $message);
+        return $message;
+    }
 
-        return $this->finish($request, $id);
+    /** Montant saisi (« 125,50 »), ou le total de la commande. */
+    private function amountFrom(Request $request, int $default): int
+    {
+        $raw = str_replace([' ', '€', ','], ['', '', '.'], $request->string('amount'));
+        $amount = $raw !== '' && is_numeric($raw) ? (int) round((float) $raw * 100) : $default;
+
+        return $amount > 0 && $amount <= 10_000_000 ? $amount : $default;
+    }
+
+    private function paymentMessage(string $outcome, string $method): string
+    {
+        $label = FinanceService::RECORD_METHODS[$method] ?? '';
+
+        return match ($outcome) {
+            'paid' => 'Paiement reçu (' . ($method === 'qr' ? $label : mb_strtolower($label)) . ').',
+            'pending' => $method === 'invoice' ? 'Paiement noté : sur facture.' : 'Paiement noté : virement attendu.',
+            'already' => 'Cette prestation est déjà payée.',
+            default => 'Choisissez un mode de paiement.',
+        };
+    }
+
+    /**
+     * Crée la facture si la commande est terminée, et l'envoie au client.
+     * Facture déjà là : renvoyée seulement si $resend.
+     */
+    private function issueInvoice(int $bookingId, bool $resend = false): string
+    {
+        $status = $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]);
+        if ($status !== 'completed') {
+            return 'La facture se crée quand la prestation est terminée.';
+        }
+        $invoice = $this->invoices->createFromBooking($bookingId);
+        $created = !empty($invoice['just_created']);
+        if (!$created && !$resend) {
+            return 'Facture ' . $invoice['number'] . ' déjà créée.';
+        }
+
+        $before = (int) ($this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log') ?? 0);
+        $this->notifications->trigger(NotificationService::INVOICE_ISSUED, $bookingId);
+        $log = $this->db->selectOne(
+            "SELECT status, recipient, error FROM notifications_log
+              WHERE id > :before AND booking_id = :b AND event_key = :k AND channel = 'email' ORDER BY id DESC LIMIT 1",
+            ['before' => $before, 'b' => $bookingId, 'k' => NotificationService::INVOICE_ISSUED],
+        );
+        $head = 'Facture ' . $invoice['number'] . ($created ? ' créée' : '');
+        if ($log !== null && $log['status'] === 'sent') {
+            return $head . ($created ? ' et envoyée' : ' envoyée') . ' à ' . $log['recipient'] . '.';
+        }
+        $why = $log === null ? 'client sans e-mail, ou message « Facture envoyée au client » coupé' : (string) ($log['error'] ?? '');
+
+        return $head . ($created ? ', mais' : '') . ' non envoyée' . ($why !== '' ? ' : ' . $why : '') . '.';
     }
 
     /**

@@ -33,6 +33,9 @@ final class FinanceService
     /** Modes proposés quand le bureau pointe un paiement reçu. */
     public const MARK_METHODS = ['transfer' => 'Virement', 'qr' => 'QR code', 'cash' => 'Cash'];
 
+    /** Modes proposés à la clôture d'une prestation (app technicien et fiche admin). */
+    public const RECORD_METHODS = ['qr' => 'QR code', 'transfer' => 'Virement', 'cash' => 'Cash', 'invoice' => 'Sur facture'];
+
     public const FILTERS = [
         'toutes' => 'Toutes',
         'en-attente' => 'En attente',
@@ -232,6 +235,55 @@ final class FinanceService
             }
 
             return true;
+        });
+    }
+
+    /**
+     * Note le paiement d'une commande, comme l'app technicien : QR code et
+     * cash sont reçus tout de suite ; virement et « sur facture » restent en
+     * attente, sauf si $received (le bureau a vu l'argent arriver). Un
+     * paiement en attente est mis à jour plutôt que doublé.
+     *
+     * @return 'paid'|'pending'|'already'|'invalid'
+     */
+    public function recordPayment(int $bookingId, string $method, int $amountCents, ?int $userId, ?bool $received = null): string
+    {
+        if (!array_key_exists($method, self::RECORD_METHODS) || $amountCents <= 0) {
+            return 'invalid';
+        }
+        $paidNow = $received ?? in_array($method, ['qr', 'cash'], true);
+
+        return (string) $this->db->transaction(function (Database $db) use ($bookingId, $method, $amountCents, $userId, $paidNow): string {
+            if ($db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' LIMIT 1", ['b' => $bookingId]) !== null) {
+                return 'already';
+            }
+            $now = Clock::nowUtc()->format('Y-m-d H:i:s');
+            $invoice = $db->selectOne(
+                "SELECT id FROM invoices WHERE booking_id = :b AND status NOT IN ('cancelled', 'credited') ORDER BY id DESC LIMIT 1",
+                ['b' => $bookingId],
+            );
+            $fields = [
+                'method' => $method,
+                'amount_cents' => $amountCents,
+                'status' => $paidNow ? 'paid' : 'pending',
+                'paid_at' => $paidNow ? $now : null,
+                'invoice_id' => $invoice !== null ? (int) $invoice['id'] : null,
+            ];
+            $pendingId = $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'pending' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
+            if ($pendingId !== null) {
+                $db->run(
+                    'UPDATE payments SET method = :method, amount_cents = :amount_cents, status = :status, paid_at = :paid_at, invoice_id = :invoice_id WHERE id = :id',
+                    $fields + ['id' => (int) $pendingId],
+                );
+            } else {
+                $db->insert('payments', $fields + ['booking_id' => $bookingId, 'gateway' => 'null', 'collected_by' => $userId]);
+            }
+            $db->run('UPDATE bookings SET payment_status = :p WHERE id = :id', ['p' => $paidNow ? 'paid' : 'pending', 'id' => $bookingId]);
+            if ($paidNow && $invoice !== null) {
+                $db->run("UPDATE invoices SET status = 'paid' WHERE id = :id", ['id' => (int) $invoice['id']]);
+            }
+
+            return $paidNow ? 'paid' : 'pending';
         });
     }
 

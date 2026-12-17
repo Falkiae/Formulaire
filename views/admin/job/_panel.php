@@ -10,6 +10,7 @@
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Admin\FinanceService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
@@ -57,6 +58,23 @@ $statusForm = static function (string $status, string $label, string $class = 'k
         . '<button type="submit" class="' . $class . '">' . $e($label) . '</button></form>';
 };
 $stats = $data['customer_stats'] ?? ['since' => null, 'done' => 0];
+$pay = $data['payment'] ?? null;
+$isPaid = $pay !== null && $pay['status'] === 'paid';
+$hasEmail = trim((string) ($j['email'] ?? '')) !== '';
+$totalDue = (int) ($j['booking_total_cents'] ?? 0);
+$amountValue = number_format(((int) ($pay['amount_cents'] ?? $totalDue)) / 100, 2, ',', '');
+// Choix du mode de paiement (clôture et « Noter le paiement »).
+$methodRadios = static function (string $name, ?string $checked, bool $withNone) use ($e): string {
+    $html = '';
+    foreach (FinanceService::RECORD_METHODS as $m => $label) {
+        $html .= '<label class="kn-jf-pm"><input type="radio" name="' . $name . '" value="' . $e($m) . '"' . ($m === $checked ? ' checked' : '') . '> ' . $e($label) . '</label>';
+    }
+    if ($withNone) {
+        $html .= '<label class="kn-jf-pm"><input type="radio" name="' . $name . '" value="none"' . ($checked === null ? ' checked' : '') . '> Pas encore</label>';
+    }
+
+    return $html;
+};
 $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
 ?>
 <div class="kn-job-panel<?= !empty($data['as_page']) ? ' is-page' : '' ?>" data-job-id="<?= $jobId ?>">
@@ -77,7 +95,31 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <?php if (in_array($j['status'], ['scheduled', 'en_route'], true)): ?>
                     <button type="button" class="kn-btn kn-btn-ghost" id="kn-open-resched">Déplacer</button>
                 <?php endif; ?>
-                <?php if ($next !== null): ?>
+                <?php if ($next !== null && $next[0] === 'completed'): ?>
+                    <details class="kn-jf-finish">
+                        <summary class="kn-btn kn-btn-primary">Marquer terminée</summary>
+                        <form method="post" action="/admin/job/<?= $jobId ?>/terminer" class="kn-jf-finish-pop">
+                            <?= $data['csrf'] ?>
+                            <?php if ($isPaid): ?>
+                                <p class="kn-muted" style="margin:0;">Déjà payée : <?= $e($eur((int) $pay['amount_cents'])) ?> €.</p>
+                            <?php else: ?>
+                                <fieldset>
+                                    <legend>Le client a payé par</legend>
+                                    <div class="kn-jf-pms"><?= $methodRadios('method', $pay['method'] ?? null, true) ?></div>
+                                </fieldset>
+                                <label class="kn-jf-amount">
+                                    <span>Montant</span>
+                                    <span><input type="text" name="amount" inputmode="decimal" value="<?= $e($amountValue) ?>"> €</span>
+                                </label>
+                            <?php endif; ?>
+                            <label class="kn-jf-check">
+                                <input type="checkbox" name="invoice" value="1"<?= $hasEmail ? ' checked' : '' ?>>
+                                <span>Créer la facture<?= $hasEmail ? ' et l\'envoyer à ' . $e((string) $j['email']) : ' (client sans e-mail : à remettre en main propre)' ?></span>
+                            </label>
+                            <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer la prestation</button>
+                        </form>
+                    </details>
+                <?php elseif ($next !== null): ?>
                     <?= $statusForm($next[0], $next[1], 'kn-btn kn-btn-primary') ?>
                 <?php elseif ($j['status'] === 'completed' && $reviewSentAt === null): ?>
                     <form method="post" action="/admin/job/<?= $jobId ?>/demande-avis" onsubmit="return confirm('Envoyer la demande d\'avis à <?= $e($customerName) ?> ?');">
@@ -420,21 +462,78 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <?php endif; ?>
             </table>
         </div>
-        <?php if (!empty($data['payment'])): ?>
+        <?php if (!$isException): ?>
             <?php
-            $pay = $data['payment'];
             $payLabels = ['qr' => 'par QR code', 'cash' => 'en cash', 'transfer' => 'par virement', 'invoice' => 'sur facture', 'bancontact' => 'par Bancontact', 'card' => 'par carte', 'online' => 'en ligne'];
-            $payState = match ($pay['status']) {
-                'paid' => ['payé', 'kn-st-done'],
-                'pending' => [$pay['method'] === 'invoice' ? 'facture à envoyer' : 'virement attendu', 'kn-st-todo'],
-                'refunded' => ['remboursé', 'kn-st-off'],
-                default => [(string) $pay['status'], 'kn-st-off'],
-            };
+            $inv = $data['invoice'] ?? null;
             ?>
-            <p class="kn-jf-pay" style="margin:12px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:8px;">
-                <strong>Paiement :</strong> <?= $e($eur((int) $pay['amount_cents'])) ?> € <?= $e($payLabels[$pay['method']] ?? $pay['method']) ?>
-                <span class="kn-st <?= $payState[1] ?>"><?= $e($payState[0]) ?></span>
-            </p>
+            <div class="kn-jf-money" id="paiement">
+                <div class="kn-jf-money-row">
+                    <strong>Paiement</strong>
+                    <?php if ($pay !== null): ?>
+                        <?php
+                        $payState = match ($pay['status']) {
+                            'paid' => ['payé', 'kn-st-done'],
+                            'pending' => [$pay['method'] === 'invoice' ? 'sur facture, en attente' : 'virement attendu', 'kn-st-todo'],
+                            'refunded' => ['remboursé', 'kn-st-off'],
+                            default => [(string) $pay['status'], 'kn-st-off'],
+                        };
+                        ?>
+                        <span><?= $e($eur((int) $pay['amount_cents'])) ?> € <?= $e($payLabels[$pay['method']] ?? (string) $pay['method']) ?></span>
+                        <span class="kn-st <?= $payState[1] ?>"><?= $e($payState[0]) ?></span>
+                    <?php else: ?>
+                        <span class="kn-muted">Pas encore noté</span>
+                    <?php endif; ?>
+                </div>
+                <?php if ($pay !== null && $pay['status'] === 'pending'): ?>
+                    <form method="post" action="/admin/job/<?= $jobId ?>/paiement" class="kn-jf-money-form">
+                        <?= $data['csrf'] ?>
+                        <input type="hidden" name="received" value="1">
+                        <input type="hidden" name="amount" value="<?= $e($amountValue) ?>">
+                        <label>Reçu par
+                            <select name="method">
+                                <?php foreach (FinanceService::MARK_METHODS as $m => $label): ?>
+                                    <option value="<?= $e($m) ?>"<?= $m === 'transfer' ? ' selected' : '' ?>><?= $e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </label>
+                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Marquer payé</button>
+                    </form>
+                <?php elseif ($pay === null): ?>
+                    <details class="kn-jf-money-more">
+                        <summary>Noter le paiement</summary>
+                        <form method="post" action="/admin/job/<?= $jobId ?>/paiement" class="kn-jf-money-form is-stack">
+                            <?= $data['csrf'] ?>
+                            <div class="kn-jf-pms"><?= $methodRadios('method', null, false) ?></div>
+                            <label class="kn-jf-amount"><span>Montant</span><span><input type="text" name="amount" inputmode="decimal" value="<?= $e($amountValue) ?>"> €</span></label>
+                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Enregistrer le paiement</button>
+                        </form>
+                    </details>
+                <?php endif; ?>
+
+                <div class="kn-jf-money-row">
+                    <strong>Facture</strong>
+                    <?php if ($inv !== null): ?>
+                        <a href="/admin/factures/<?= (int) $inv['id'] ?>" target="_blank" rel="noopener"><?= $e((string) $inv['number']) ?></a>
+                        <span class="kn-muted"><?= $inv['invoice_type'] === 'simplified' ? 'ticket simplifié' : 'facture complète' ?> · <?= $inv['emailed_at'] !== null ? 'envoyée le ' . $e(DateFmt::eu((string) $inv['emailed_at'])) : 'pas encore envoyée' ?></span>
+                        <?php if ($hasEmail): ?>
+                            <form method="post" action="/admin/job/<?= $jobId ?>/facture" class="kn-jf-inline">
+                                <?= $data['csrf'] ?>
+                                <input type="hidden" name="resend" value="1">
+                                <button type="submit" class="kn-linkbtn"><?= $inv['emailed_at'] !== null ? 'Renvoyer par e-mail' : 'Envoyer par e-mail' ?></button>
+                            </form>
+                        <?php endif; ?>
+                    <?php elseif (($j['booking_status'] ?? '') === 'completed'): ?>
+                        <span class="kn-muted">Pas encore créée</span>
+                        <form method="post" action="/admin/job/<?= $jobId ?>/facture" class="kn-jf-inline">
+                            <?= $data['csrf'] ?>
+                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm"><?= $hasEmail ? 'Créer et envoyer au client' : 'Créer la facture' ?></button>
+                        </form>
+                    <?php else: ?>
+                        <span class="kn-muted">Créée quand la prestation est terminée</span>
+                    <?php endif; ?>
+                </div>
+            </div>
         <?php endif; ?>
 
         <?php if ($block === null): ?>

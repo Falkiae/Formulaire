@@ -1422,6 +1422,33 @@ a.kn-jl-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-jf-menu-item { display: block; width: 100%; padding: 9px 10px; border: 0; border-radius: 8px; background: none; color: var(--kn-ink); font: inherit; font-size: var(--kn-fs-small); font-weight: 600; text-align: left; cursor: pointer; }
 .kn-jf-menu-item:hover { background: var(--kn-paper); }
 .kn-jf-menu-item.is-danger { color: var(--kn-alert); }
+/* « Marquer terminée » : paiement et facture dans la foulée. */
+.kn-jf-finish { position: relative; }
+.kn-jf-finish > summary { list-style: none; }
+.kn-jf-finish > summary::-webkit-details-marker { display: none; }
+.kn-jf-finish-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: grid; gap: 14px; width: min(340px, calc(100vw - 32px)); padding: 16px; background: #fff; border: 1px solid var(--kn-line); border-radius: 12px; box-shadow: 0 12px 32px rgba(27, 42, 74, .18); }
+.kn-jf-finish-pop fieldset { margin: 0; padding: 0; border: 0; }
+.kn-jf-finish-pop legend { margin-bottom: 8px; font-weight: 600; font-size: var(--kn-fs-small); }
+.kn-jf-pms { display: flex; flex-wrap: wrap; gap: 6px; }
+.kn-jf-pm { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border: 1px solid var(--kn-line); border-radius: 999px; font-size: var(--kn-fs-small); cursor: pointer; }
+.kn-jf-pm:has(input:checked) { border-color: var(--kn-accent); background: rgba(74, 99, 231, .08); color: var(--kn-accent-ink); font-weight: 600; }
+.kn-jf-pm input { margin: 0; accent-color: var(--kn-accent); }
+.kn-jf-amount { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: var(--kn-fs-small); font-weight: 600; }
+.kn-jf-amount input { width: 7em; text-align: right; font-variant-numeric: tabular-nums; }
+.kn-jf-check { display: flex; align-items: flex-start; gap: 8px; font-size: var(--kn-fs-small); line-height: 1.4; }
+.kn-jf-check input { margin-top: 2px; accent-color: var(--kn-accent); }
+/* Encadré « Paiement · Facture » sous les prestations. */
+.kn-jf-money { display: grid; gap: 10px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--kn-line); border-radius: 12px; background: var(--kn-paper); }
+.kn-jf-money-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--kn-fs-small); }
+.kn-jf-money-row > strong { min-width: 78px; }
+.kn-jf-money-row a { font-weight: 700; color: var(--kn-ink); }
+.kn-jf-money-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: var(--kn-fs-small); }
+.kn-jf-money-form.is-stack { display: grid; justify-items: start; margin-top: 8px; }
+.kn-jf-money-form > label { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
+.kn-jf-money-form select { width: auto; min-width: 9em; }
+.kn-jf-money-more > summary { cursor: pointer; font-size: var(--kn-fs-small); font-weight: 600; color: var(--kn-accent-ink); }
+.kn-jf-inline { display: inline; margin: 0; }
+.kn-linkbtn { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--kn-accent-ink); text-decoration: underline; cursor: pointer; }
 .kn-job-panel.is-page .kn-job-panel-close { display: none; }
 .kn-jf-steps { display: flex; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; counter-reset: none; }
 .kn-jf-steps li { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--kn-surface); border: 1px solid var(--kn-line); color: var(--kn-muted); font-size: var(--kn-fs-small); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1457,6 +1484,10 @@ a.kn-jl-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
     .kn-jf-actions { width: 100%; }
     .kn-jf-actions > form:not(.kn-jf-menu form), .kn-jf-actions > #kn-open-resched { flex: 1 1 auto; }
     .kn-jf-actions .kn-btn { justify-content: center; }
+    .kn-jf-finish { flex: 1 1 auto; }
+    .kn-jf-finish > summary { width: 100%; }
+    .kn-jf-finish[open] { flex: 1 1 100%; }
+    .kn-jf-finish-pop { position: static; width: auto; margin-top: 8px; }
     .kn-jf-steps li { padding: 6px; font-size: 0; gap: 0; justify-content: center; }
     .kn-jf-steps li.is-now { font-size: 12px; gap: 6px; flex: 2.4 1 0; }
 }

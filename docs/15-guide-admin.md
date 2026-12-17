@@ -233,6 +233,19 @@ montant et nombre de prestations ; clic : ouvre le mois), avec un tableau
 dépliable. Puis le chiffre d'affaires par catégorie de service et par
 technicien, et la conversion de la réservation en ligne.
 
+## Terminer une prestation, paiement et facture (fiche prestation)
+
+- **Marquer terminée** ouvre un petit encadré : mode de paiement (QR code,
+  Virement, Cash, Sur facture ou *Pas encore*), montant (le total par défaut),
+  et la case **Créer la facture et l'envoyer au client** (cochée si le client
+  a un e-mail). « Terminer la prestation » fait tout d'un coup : statut,
+  message « Intervention terminée », paiement, facture.
+- Même règle que l'app technicien : QR code et cash sont **payés** ; virement
+  et « sur facture » restent **en attente**.
+- L'encadré **Paiement · Facture**, sous les prestations, permet ensuite de :
+  *Noter le paiement* s'il manque, *Marquer payé* un virement reçu, créer la
+  facture, l'ouvrir en PDF ou la renvoyer par e-mail.
+
 ## Modifier une commande déjà planifiée
 
 Depuis la fiche d'un rendez-vous (Planning → cliquer un rendez-vous), le bloc

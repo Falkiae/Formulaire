@@ -127,4 +127,28 @@ final class FinanceTest extends TestCase
         self::assertSame('2031-01', $q2['prev']);
         self::assertSame(20000, $finance->report($q2)['revenue']);
     }
+
+    public function testRecordPaymentFollowsFieldRulesAndNeverDuplicates(): void
+    {
+        $finance = new FinanceService($this->db);
+        $booking = $this->completedBooking(gmdate('Y-m-d H:i:s', time() - 86400), 12100);
+        $payments = fn (): array => $this->db->select('SELECT method, status, amount_cents FROM payments WHERE booking_id = :b', ['b' => $booking]);
+
+        self::assertSame('invalid', $finance->recordPayment($booking, 'bitcoin', 12100, null));
+        // Virement : attendu, pas reçu.
+        self::assertSame('pending', $finance->recordPayment($booking, 'transfer', 12100, null));
+        // Le bureau voit l'argent arriver : le même paiement passe à « payé ».
+        self::assertSame('paid', $finance->recordPayment($booking, 'transfer', 12100, null, true));
+        self::assertCount(1, $payments());
+        self::assertSame('paid', $payments()[0]['status']);
+        self::assertSame('already', $finance->recordPayment($booking, 'cash', 12100, null));
+        self::assertCount(1, $payments());
+        self::assertSame('paid', $this->db->scalar('SELECT payment_status FROM bookings WHERE id = :id', ['id' => $booking]));
+
+        // QR code : reçu tout de suite ; la facture existante passe payée.
+        $other = $this->completedBooking(gmdate('Y-m-d H:i:s', time() - 86400), 8000);
+        $invoice = (new InvoiceService($this->db))->createFromBooking($other);
+        self::assertSame('paid', $finance->recordPayment($other, 'qr', 8000, null));
+        self::assertSame('paid', $this->db->scalar('SELECT status FROM invoices WHERE id = :id', ['id' => (int) $invoice['id']]));
+    }
 }

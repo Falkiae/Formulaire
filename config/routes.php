@@ -438,6 +438,8 @@ return static function (Router $router, Container $container): void {
         $c->get(NotificationService::class),
         $c->get(\Keepnew\Booking\BookingEditService::class),
         $c->get(CatalogRepository::class),
+        $c->get(FinanceService::class),
+        $c->get(InvoiceService::class),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -719,6 +721,9 @@ return static function (Router $router, Container $container): void {
             $r->post('/dispatch/reassign', [DispatchController::class, 'reassign'], [CsrfMiddleware::class]);
             // Jobs — mutations
             $r->post('/job/{id}/statut', [JobController::class, 'updateStatus'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/terminer', [JobController::class, 'complete'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/paiement', [JobController::class, 'recordPayment'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/facture', [JobController::class, 'invoice'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/note', [JobController::class, 'addNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/planifier', [JobController::class, 'updateSchedule'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/annuler-commande', [JobController::class, 'cancelBooking'], [CsrfMiddleware::class]);
