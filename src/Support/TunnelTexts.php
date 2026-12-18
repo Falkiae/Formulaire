@@ -223,21 +223,33 @@ final class TunnelTexts
      * compris : une valeur stockée identique à l'ancien défaut n'est pas un
      * choix de l'équipe, elle laisse donc place au nouveau défaut.
      *
-     * @var array<string, array<string, string>>
+     * @var array<string, array<string, list<string>>>
      */
     public const RETIRED = [
         'where' => [
-            'title' => "À domicile ou à l'atelier ?",
-            'onsite_title' => "Je veux qu'on vienne chez moi",
-            'onsite_subtitle' => 'Un technicien vient chez vous. Déplacement offert.',
-            'workshop_title' => "Je viens à l'atelier",
-            'workshop_subtitle' => 'À notre atelier de Visé. Moins cher pour les véhicules.',
-            'continue_button' => 'Continuer',
+            'title' => ["À domicile ou à l'atelier ?", 'Où souhaitez-vous être nettoyé ?'],
+            'onsite_title' => ["Je veux qu'on vienne chez moi"],
+            'onsite_subtitle' => ['Un technicien vient chez vous. Déplacement offert.', 'Un technicien se déplace à votre adresse.'],
+            'workshop_title' => ["Je viens à l'atelier"],
+            'workshop_subtitle' => ['À notre atelier de Visé. Moins cher pour les véhicules.', 'Vous déposez, nous nettoyons. Souvent moins cher.'],
+            'continue_button' => ['Continuer'],
+            'zone_reassurance' => ['Oui, nous intervenons à Liège et dans un rayon de 25 km.'],
         ],
-        'what' => ['back_link' => '← Revenir'],
-        'cart' => ['title' => 'Votre sélection', 'checkout_button' => 'Finaliser ma réservation'],
-        'contact' => ['continue_button' => 'Choisir un créneau'],
-        'slot' => ['title' => 'Choisissez votre créneau'],
+        'what' => ['back_link' => ['← Revenir'], 'title' => ['Quelle prestation ?']],
+        'cart' => ['title' => ['Votre sélection', 'Votre devis'], 'checkout_button' => ['Finaliser ma réservation']],
+        'contact' => [
+            'continue_button' => ['Choisir un créneau'],
+            'email_label' => ['Email'],
+            'privacy_reassurance' => ['Vos données servent uniquement à organiser votre rendez-vous. Conservées le temps légal. Voir notre politique de confidentialité.'],
+        ],
+        'slot' => [
+            'title' => ['Choisissez votre créneau'],
+            'empty_onsite' => ['Aucun créneau à domicile disponible sur la période.'],
+            'empty_workshop' => ['Aucun créneau atelier disponible sur la période.'],
+            'no_slot_heading' => ['Aucune disponibilité sur cette période'],
+        ],
+        'recap' => ['title' => ['Récapitulatif'], 'confirm_button' => ['Confirmer la demande']],
+        'done' => ['title' => ["C'est confirmé"], 'contact_fallback_phone' => ['+32 4 000 00 00']],
     ];
 
     /**
@@ -247,12 +259,23 @@ final class TunnelTexts
     {
         $raw = $db->scalar("SELECT `value` FROM settings WHERE `key` = 'widget.tunnel_texts'");
         $stored = $raw !== null ? (json_decode((string) $raw, true) ?: []) : [];
-        if (!is_array($stored)) {
-            $stored = [];
-        }
+
+        return self::merge(is_array($stored) ? $stored : []);
+    }
+
+    /**
+     * Textes stockés + défauts : les anciens défauts et les valeurs égales au
+     * défaut actuel sont ignorés.
+     *
+     * @param array<mixed> $stored
+     * @return array<string, array<string, string>>
+     */
+    public static function merge(array $stored): array
+    {
         foreach (self::RETIRED as $step => $keys) {
-            foreach ($keys as $key => $old) {
-                if (($stored[$step][$key] ?? null) === $old) {
+            foreach ($keys as $key => $olds) {
+                $value = $stored[$step][$key] ?? null;
+                if (is_string($value) && in_array(trim($value), $olds, true)) {
                     unset($stored[$step][$key]);
                 }
             }
