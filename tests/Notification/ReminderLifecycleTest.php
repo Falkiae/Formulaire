@@ -377,9 +377,21 @@ final class ReminderLifecycleTest extends TestCase
             self::assertCount(1, $mail);
             self::assertStringContainsString('https://keepnew.be/rendez-vous-en-ligne?kn_cart=' . $token, $mail[0]['body']);
 
-            // Bouton de test : relance renvoyée tout de suite.
+            // RGPD : les coordonnées ne servaient qu'à la relance, elles sont
+            // effacées dès l'envoi ; le panier (prestations, code postal) reste.
+            self::assertSame(
+                ['email' => null, 'first_name' => null, 'phone' => null, 'postal_code' => '4000'],
+                $this->db->selectOne('SELECT email, first_name, phone, postal_code FROM carts WHERE id = :id', ['id' => $cartId]),
+            );
+            self::assertSame(0, (int) $this->db->scalar(
+                "SELECT COUNT(*) FROM notifications_log WHERE cart_id = :id AND recipient <> 'effacé (RGPD)'",
+                ['id' => $cartId],
+            ));
+            self::assertSame(1, (int) $this->db->scalar('SELECT COUNT(*) FROM cart_items WHERE cart_id = :id', ['id' => $cartId]));
+
+            // Plus personne à relancer : le bouton de test n'envoie plus rien.
             $r = $this->notifications->remindCartNow($cartId);
-            self::assertSame(1, $r['sent']);
+            self::assertSame(0, $r['sent']);
         } finally {
             $this->db->run("UPDATE settings SET `value` = :v WHERE `key` = 'company.booking_page_url'", ['v' => $page]);
         }

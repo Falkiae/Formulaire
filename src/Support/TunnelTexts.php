@@ -188,6 +188,8 @@ final class TunnelTexts
         ],
         'shared' => [
             'loading' => 'Chargement…',
+            'resume_welcome' => 'Bon retour ! Votre panier :',
+            'resume_view' => 'Voir',
             'generic_error' => 'Une erreur est survenue.',
             'field_required' => 'Ce champ est nécessaire.',
             'email_invalid' => 'Cette adresse e-mail semble incorrecte.',

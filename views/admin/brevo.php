@@ -76,7 +76,7 @@ $setupDone = $data['list_id'] !== '';
                 « dernière prestation » par catégorie, le dossier « Keepnew » avec la liste <em>Clients Keepnew</em>,
                 et les retours de livraison. Rejouable sans risque.</p>
             <p class="kn-muted">Les personnes qui abandonnent une réservation sans être clientes n'entrent jamais dans Brevo :
-                leur relance part comme un e-mail ponctuel, et leurs coordonnées sont effacées 7 jours plus tard.</p>
+                leur relance part comme un e-mail ponctuel, et leurs coordonnées sont effacées dès son envoi (7 jours après la saisie si aucune relance ne part).</p>
             <?php if ($setupDone): ?>
                 <p class="kn-muted">Fait : liste clients n° <?= $e($data['list_id']) ?>,
                     champs de nom <?= $e($data['names']['first']) ?> / <?= $e($data['names']['last']) ?>.</p>

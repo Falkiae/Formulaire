@@ -438,6 +438,8 @@
     },
     shared: {
       loading: "Chargement…",
+      resume_welcome: "Bon retour ! Votre panier :",
+      resume_view: "Voir",
       field_required: "Ce champ est nécessaire.",
       email_invalid: "Cette adresse e-mail semble incorrecte.",
       phone_invalid: "Ce numéro semble incomplet.",
@@ -596,6 +598,21 @@
       new ResizeObserver(syncFootHeight).observe(footEl);
     }
     window.addEventListener("popstate", onPopState);
+    // Saisie gardée au fil de l'eau : sans cela, ce qui était tapé dans les
+    // coordonnées n'était enregistré qu'au passage à l'écran suivant, et
+    // perdu si le client fermait l'onglet entre-temps.
+    var saveTimer = null;
+    function saveSoon() {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(save, 400);
+    }
+    ["input", "change", "click"].forEach(function (type) {
+      root.addEventListener(type, saveSoon);
+    });
+    window.addEventListener("pagehide", function () {
+      clearTimeout(saveTimer);
+      save();
+    });
   }
 
   // Saisie en cours sur un écran tactile (clavier ouvert) : la barre du bas
@@ -783,6 +800,7 @@
   function goto(step, opts) {
     opts = opts || {};
     closeCart({ keepHistory: true });
+    if (!opts.initial) state._resumed = false;
     // Fiche quittée sans ajouter au panier : la prestation est oubliée, pour
     // que le retour ne ramène pas plus tard sur cette fiche.
     if (state.step === "details" && step !== "details") forgetService(state);
@@ -1792,6 +1810,8 @@
     var title = el('<div class="kn-title"><h1 class="kn-h"></h1></div>');
     title.firstChild.textContent = t("contact.title");
     body.appendChild(title);
+    var banner = resumeBanner();
+    if (banner) title.appendChild(banner);
     if (!state._form) {
       body.appendChild(loading());
       api("/form?token=" + encodeURIComponent(state.token))
@@ -2225,6 +2245,20 @@
     }
   }
 
+  // Arrivée par le lien de la relance : rappel du panier en haut du premier
+  // écran, sans ouvrir le tiroir qui cacherait le calendrier.
+  function resumeBanner() {
+    if (!state._resumed || cartCount() === 0) return null;
+    var box = el('<div class="kn-resume"><p></p><button type="button" class="kn-link"></button></div>');
+    var labels = state.cart.items.map(function (it) { return it.label; }).join(", ");
+    box.firstChild.textContent = t("shared.resume_welcome") + " " + labels + " · " + cartTotalLabel();
+    box.lastChild.textContent = t("shared.resume_view");
+    box.lastChild.addEventListener("click", function () {
+      openCart();
+    });
+    return box;
+  }
+
   function renderSlot(body) {
     var foot = setFooter(body, {
       label: t("cart.total_label"),
@@ -2256,6 +2290,8 @@
       var minutes = cartMinutes();
       if (minutes) parts.push(t("slot.duration_prefix") + durationLabel(minutes));
       box.lastChild.textContent = parts.join(" · ");
+      var banner = resumeBanner();
+      if (banner) box.appendChild(banner);
       return box;
     }
 
@@ -3317,7 +3353,9 @@
     startLink();
   } else if (resumeToken) {
     api("/cart/" + encodeURIComponent(resumeToken) + "/resume")
-      .then(function (d) { applyResume(d); })
+      .then(function (d) {
+        if (applyResume(d)) return fillCityFromPostal();
+      })
       .catch(function () {}) // panier converti ou expiré : on repart normalement
       .then(function () {
         cleanResumeParam();
@@ -3339,14 +3377,28 @@
     }
   }
 
+  // Ville déduite du code postal (localité principale, modifiable ensuite).
+  function fillCityFromPostal() {
+    var postal = (state.address && state.address.postal_code) || state.postal || "";
+    if (!/^\d{4}$/.test(postal) || (state.address && state.address.city)) return;
+    return checkPostalZone(postal).then(function (res) {
+      state.address = state.address || {};
+      if (!state.address.city && res.localities.length) {
+        state.address.city = res.localities[0];
+        state.address.postal_code = state.address.postal_code || postal;
+        save();
+      }
+    });
+  }
+
   function applyResume(d) {
     if (!d || !d.cart || !d.cart.item_count) return false;
     if (state.token && state.token === d.cart.token) {
       // Même navigateur : on garde tout ce qui a été saisi (adresse,
       // questions, nom…) et on se place simplement sur le panier à jour.
       state.cart = d.cart;
-      state.step = "what";
-      state._openCart = true;
+      state.step = "slot";
+      state._resumed = true;
       forgetDate(state);
       forgetService(state);
       state.categoryId = null;
@@ -3359,8 +3411,8 @@
     }
     var first = d.cart.items[0];
     state = {
-      step: "what",
-      _openCart: true,
+      step: "slot",
+      _resumed: true,
       token: d.cart.token,
       postal: d.postal_code || "",
       mode: first.mode,
@@ -3443,6 +3495,8 @@
       ".kn a{color:var(--ai)}" +
       ".kn [hidden]{display:none!important}" +
       ".kn-ico{flex:0 0 auto;display:block}" +
+      ".kn-resume{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:14px 0 0;padding:10px 14px;border-radius:12px;background:var(--rose);color:var(--navy);font-size:14px;line-height:1.4}" +
+      ".kn-resume p{margin:0}.kn-resume .kn-link{flex:0 0 auto;font-weight:600}" +
       // En-tête navy fixe : retour, étape, panier rose, progression.
       ".kn-head{position:relative;flex:0 0 auto;z-index:30;background:var(--navy);color:#fff;padding:max(10px,env(safe-area-inset-top)) 16px 0;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
       ".kn-head-inner{max-width:600px;margin:0 auto;display:flex;align-items:center;gap:8px;min-height:44px}" +

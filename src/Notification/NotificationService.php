@@ -301,7 +301,18 @@ final class NotificationService
         }
         // Marqué même sans envoi (modèle désactivé, panier vide) : le cron ne
         // doit pas réexaminer ce panier toutes les cinq minutes.
-        $this->db->run('UPDATE carts SET reminded_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => $cartId]);
+        // RGPD : la relance était la seule raison de garder les coordonnées.
+        // Elles sont effacées dès maintenant ; le lien de reprise ne rouvre
+        // plus que le panier (prestations, code postal), qui ne permet plus
+        // de savoir à qui il appartient.
+        $this->db->run(
+            'UPDATE carts SET reminded_at = UTC_TIMESTAMP(), email = NULL, first_name = NULL, phone = NULL WHERE id = :id',
+            ['id' => $cartId],
+        );
+        $this->db->run(
+            "UPDATE notifications_log SET recipient = 'effacé (RGPD)' WHERE cart_id = :id AND booking_id IS NULL",
+            ['id' => $cartId],
+        );
 
         return $count;
     }
