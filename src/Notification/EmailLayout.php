@@ -140,21 +140,31 @@ final class EmailLayout
     /**
      * Liste de conseils : numérotée (rappel) ou à puces ✦ (confirmation).
      *
-     * @param list<string> $items HTML échappé
+     * Les éléments sont soit des lignes (HTML échappé), soit des groupes
+     * ['title' => …, 'tips' => […]] (HTML échappé) : un groupe titré reçoit
+     * un sous-titre, la numérotation continue d'un groupe à l'autre.
+     *
+     * @param list<string|array{title: string, tips: list<string>}> $items
      */
     public static function tips(string $title, array $items, bool $numbered, string $note = ''): string
     {
-        if ($items === []) {
+        $groups = [];
+        foreach ($items as $item) {
+            $groups[] = is_array($item) ? $item : ['title' => '', 'tips' => [$item]];
+        }
+        if (array_sum(array_map(static fn (array $g): int => count($g['tips']), $groups)) === 0) {
             return '';
         }
         $html = '<h2 style="margin:26px 0 10px;font-family:' . self::SANS . ';font-size:17px;font-weight:600;color:' . self::NAVY . ';">' . $title . '</h2>'
             . '<table role="presentation" cellpadding="0" cellspacing="0" border="0">';
-        foreach (array_values($items) as $i => $item) {
-            $mark = $numbered
-                ? '<div style="width:26px;height:26px;line-height:26px;border:1px solid ' . self::NAVY . ';border-radius:13px;text-align:center;font-size:14px;font-weight:600;">' . ($i + 1) . '</div>'
-                : '<span style="color:' . self::ROYAL . ';">&#10022;</span>';
-            $html .= '<tr><td valign="top" width="38" style="padding:4px 0;font-family:' . self::SANS . ';color:' . self::NAVY . ';">' . $mark . '</td>'
-                . '<td valign="top" style="padding:' . ($numbered ? '6px' : '4px') . ' 0;font-family:' . self::SANS . ';font-size:15px;line-height:1.45;color:' . self::NAVY . ';">' . $item . '</td></tr>';
+        $i = 0;
+        foreach ($groups as $g) {
+            if ($g['title'] !== '') {
+                $html .= '<tr><td colspan="2" style="padding:' . ($i > 0 ? '14px' : '2px') . ' 0 4px;font-family:' . self::SANS . ';font-size:13px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:' . self::ROYAL . ';">' . $g['title'] . '</td></tr>';
+            }
+            foreach ($g['tips'] as $item) {
+                $html .= self::tipRow($item, $numbered, $i++);
+            }
         }
         $html .= '</table>';
         if ($note !== '') {
@@ -162,6 +172,16 @@ final class EmailLayout
         }
 
         return $html;
+    }
+
+    private static function tipRow(string $item, bool $numbered, int $i): string
+    {
+        $mark = $numbered
+            ? '<div style="width:26px;height:26px;line-height:26px;border:1px solid ' . self::NAVY . ';border-radius:13px;text-align:center;font-size:14px;font-weight:600;">' . ($i + 1) . '</div>'
+            : '<span style="color:' . self::ROYAL . ';">&#10022;</span>';
+
+        return '<tr><td valign="top" width="38" style="padding:4px 0;font-family:' . self::SANS . ';color:' . self::NAVY . ';">' . $mark . '</td>'
+            . '<td valign="top" style="padding:' . ($numbered ? '6px' : '4px') . ' 0;font-family:' . self::SANS . ';font-size:15px;line-height:1.45;color:' . self::NAVY . ';">' . $item . '</td></tr>';
     }
 
     /** Encadré pointillé ✦ (astuce). */

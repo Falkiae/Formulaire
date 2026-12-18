@@ -65,7 +65,12 @@ final class EmailComposer
         $job = $ctx['job'] ?? [];
         $booking = $ctx['booking'] ?? [];
         $who = (string) ($ctx['technician']['who'] ?? 'notre technicien');
-        $tips = array_map([self::class, 'e'], $ctx['_prep_tips'] ?? []);
+        $tips = array_map(
+            static fn (array|string $g): array|string => is_array($g)
+                ? ['title' => self::e((string) $g['title']), 'tips' => array_map([self::class, 'e'], $g['tips'])]
+                : self::e($g),
+            $ctx['_prep_tips'] ?? [],
+        );
         $where = self::e((string) ($job['address'] ?? ''));
         $services = self::e((string) ($job['services'] ?? ''));
         $when = self::e(self::ucfirst((string) ($job['when_label'] ?? '')));

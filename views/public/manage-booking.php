@@ -149,11 +149,16 @@ $intro = match (true) {
     <?php if ($p['tips'] !== []): ?>
         <section class="rdv-tips" aria-label="Conseils de préparation">
             <span class="rdv-label"><?= $p['workshop'] ? 'Avant votre visite' : 'Avant notre passage' ?></span>
-            <ul>
-                <?php foreach ($p['tips'] as $tip): ?>
-                    <li><span aria-hidden="true">✦</span><span><?= $e($tip) ?></span></li>
-                <?php endforeach; ?>
-            </ul>
+            <?php foreach ($p['tips'] as $group): ?>
+                <?php if ($group['title'] !== ''): ?>
+                    <p class="rdv-tips-group"><?= $e($group['title']) ?></p>
+                <?php endif; ?>
+                <ul>
+                    <?php foreach ($group['tips'] as $tip): ?>
+                        <li><span aria-hidden="true">✦</span><span><?= $e($tip) ?></span></li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endforeach; ?>
         </section>
     <?php endif; ?>
 

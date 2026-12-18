@@ -572,4 +572,33 @@ final class ReminderLifecycleTest extends TestCase
         self::assertSame('À mardi.', \Keepnew\Notification\EmailComposer::tidy('À mardi, .'));
         self::assertSame('Cela fait un moment', \Keepnew\Notification\EmailComposer::tidy(', cela fait un moment'));
     }
+
+    public function testPrepTipsAreGroupedByServiceWithCommonTipsAtTheEnd(): void
+    {
+        $prise = 'Une prise électrique à quelques mètres.';
+        $this->db->run('UPDATE services SET prep_tips = :t WHERE id = 4', ['t' => "Dégagez le canapé.\n- " . $prise]);
+        $this->db->run('UPDATE services SET prep_tips = :t WHERE id = 5', ['t' => "Retirez les draps.\n" . $prise]);
+        $this->db->run('UPDATE services SET prep_tips = :t WHERE id = 1', ['t' => "Videz le véhicule.\n" . $prise]);
+        try {
+            // Une prestation : un seul groupe, sans titre.
+            self::assertSame([['title' => '', 'tips' => ['Retirez les draps.', $prise]]], $this->notifications->prepTips([['service_id' => 5]]));
+
+            // Deux prestations : un groupe par prestation, dans l'ordre, puis le commun.
+            self::assertSame([
+                ['title' => 'Nettoyage matelas', 'tips' => ['Retirez les draps.']],
+                ['title' => 'Nettoyage canapé', 'tips' => ['Dégagez le canapé.']],
+                ['title' => 'Pour les deux', 'tips' => [$prise]],
+            ], $this->notifications->prepTips([['service_id' => 5], ['service_id' => 4], ['service_id' => 5]]));
+
+            $three = $this->notifications->prepTips([['service_id' => 4], ['service_id' => 5], ['service_id' => 1]]);
+            self::assertSame('Pour toutes les prestations', $three[3]['title']);
+
+            // Rendu e-mail : sous-titres et numérotation continue.
+            $html = \Keepnew\Notification\EmailLayout::tips('À préparer', [['title' => 'Matelas', 'tips' => ['A']], ['title' => 'Canapé', 'tips' => ['B']]], true);
+            self::assertStringContainsString('Matelas', $html);
+            self::assertStringContainsString('>2</div>', $html);
+        } finally {
+            $this->db->run('UPDATE services SET prep_tips = NULL WHERE id IN (1, 4, 5)');
+        }
+    }
 }

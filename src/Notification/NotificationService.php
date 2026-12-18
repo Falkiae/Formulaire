@@ -1265,11 +1265,14 @@ final class NotificationService
     }
 
     /**
-     * Conseils de préparation des services de la commande (un par ligne
-     * dans la fiche du service), sans doublon.
+     * Conseils de préparation des services de la commande (un par ligne dans
+     * la fiche du service), groupés par prestation dans l'ordre de la
+     * commande. Avec plusieurs prestations, les conseils communs à toutes
+     * sont regroupés une seule fois à la fin (« Pour les deux »…). Une seule
+     * prestation, ou des conseils tous identiques : un groupe sans titre.
      *
      * @param list<array<string, mixed>> $items
-     * @return list<string>
+     * @return list<array{title: string, tips: list<string>}>
      */
     public function prepTips(array $items): array
     {
@@ -1277,17 +1280,43 @@ final class NotificationService
         if ($ids === [] || !SchemaStatus::hasColumn($this->db, 'services', 'prep_tips')) {
             return [];
         }
-        $tips = [];
-        foreach ($this->db->select('SELECT prep_tips FROM services WHERE id IN (' . implode(',', $ids) . ')') as $row) {
-            foreach (preg_split('/\R/', (string) ($row['prep_tips'] ?? '')) ?: [] as $line) {
+        $rows = [];
+        foreach ($this->db->select('SELECT id, name, prep_tips FROM services WHERE id IN (' . implode(',', $ids) . ')') as $row) {
+            $rows[(int) $row['id']] = $row;
+        }
+        $byService = [];
+        foreach ($ids as $id) {
+            $tips = [];
+            foreach (preg_split('/\R/', (string) ($rows[$id]['prep_tips'] ?? '')) ?: [] as $line) {
                 $line = trim(ltrim(trim($line), '-•✦* '));
                 if ($line !== '' && !in_array($line, $tips, true)) {
                     $tips[] = $line;
                 }
             }
+            if ($tips !== []) {
+                $byService[] = ['title' => trim((string) ($rows[$id]['name'] ?? '')), 'tips' => $tips];
+            }
+        }
+        if (count($byService) <= 1) {
+            return array_map(static fn (array $g): array => ['title' => '', 'tips' => array_slice($g['tips'], 0, 6)], $byService);
         }
 
-        return array_slice($tips, 0, 6);
+        $common = array_values(array_intersect(...array_map(static fn (array $g): array => $g['tips'], $byService)));
+        $groups = [];
+        foreach ($byService as $g) {
+            $own = array_values(array_diff($g['tips'], $common));
+            if ($own !== []) {
+                $groups[] = ['title' => $g['title'], 'tips' => array_slice($own, 0, 4)];
+            }
+        }
+        if ($common !== []) {
+            $groups[] = [
+                'title' => $groups === [] ? '' : (count($byService) === 2 ? 'Pour les deux' : 'Pour toutes les prestations'),
+                'tips' => array_slice($common, 0, 4),
+            ];
+        }
+
+        return $groups;
     }
 
     /**

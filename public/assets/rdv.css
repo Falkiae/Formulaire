@@ -72,6 +72,7 @@
 .rdv-tips ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
 .rdv-tips li { display: flex; gap: 10px; font-size: 15px; line-height: 1.45; }
 .rdv-tips li span:first-child { color: var(--royal); }
+.rdv-tips .rdv-tips-group { margin: 6px 0 0; font-size: 13px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--navy); }
 
 /* Changer la date */
 .rdv-change { padding-bottom: 170px; gap: 12px; }
