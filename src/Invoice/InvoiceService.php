@@ -38,6 +38,20 @@ final class InvoiceService
      * somme des prix TVAC (voir Money::totalsFromTvacLines). Gérée par le
      * logiciel : jamais affichée dans l'écran d'édition ni sur le ticket.
      */
+    /** draftFromBooking() : passage d'abonnement à 0 €, aucune facture. */
+    public const NOT_NEEDED = 'not_needed';
+
+    /**
+     * Condition SQL (alias b = bookings) : la commande se facture. Exclut les
+     * passages d'abonnement à 0 € (couverts par la facture de l'abonnement).
+     */
+    public static function billableSql(Database $db): string
+    {
+        return \Keepnew\Support\SchemaStatus::hasColumn($db, 'bookings', 'subscription_id')
+            ? '(b.subscription_id IS NULL OR b.total_cents > 0)'
+            : '1 = 1';
+    }
+
     public const ROUNDING_LABEL = 'Arrondi TVA';
 
     public function __construct(private readonly Database $db)
@@ -81,6 +95,11 @@ final class InvoiceService
         $booking = $this->db->selectOne('SELECT * FROM bookings WHERE id = :id', ['id' => $bookingId]);
         if ($booking === null) {
             throw new NotFoundException('Commande introuvable.');
+        }
+        // Passage d'abonnement sans voiture hors abonnement : déjà payé par la
+        // facture de l'abonnement, rien à facturer.
+        if (!empty($booking['subscription_id']) && (int) $booking['total_cents'] === 0) {
+            return ['id' => 0, 'status' => self::NOT_NEEDED, 'number' => null];
         }
 
         return $this->db->transaction(function (Database $db) use ($booking, $bookingId): array {

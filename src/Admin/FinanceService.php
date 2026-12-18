@@ -131,7 +131,8 @@ final class FinanceService
             'to_invoice' => (int) $this->db->scalar(
                 "SELECT COUNT(*) FROM bookings b
                   WHERE b.status = 'completed' AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id
-                     AND i.status NOT IN ('draft', 'cancelled', 'credited') AND i.invoice_type <> 'credit_note')",
+                     AND i.status NOT IN ('draft', 'cancelled', 'credited') AND i.invoice_type <> 'credit_note')
+                    AND " . InvoiceService::billableSql($this->db),
             ),
         ];
     }
@@ -156,7 +157,7 @@ final class FinanceService
                     ) AS done_at
                FROM bookings b
                JOIN customers c ON c.id = b.customer_id
-              WHERE b.status = 'completed' AND " . self::NO_ACTIVE_INVOICE . "
+              WHERE b.status = 'completed' AND " . self::NO_ACTIVE_INVOICE . ' AND ' . InvoiceService::billableSql($this->db) . "
               ORDER BY done_at ASC, b.id ASC
               LIMIT " . max(1, $limit),
         );

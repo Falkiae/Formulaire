@@ -88,6 +88,8 @@ final class SettingsController
             'help' => 'Le temps que le client remplisse ses coordonnées, personne d\'autre ne peut prendre son créneau.'],
         ['page' => 'reservation', 'section' => 'Réservation en cours', 'key' => 'cart.expiry_days', 'name' => 'cart_expiry_days', 'label' => 'Panier abandonné effacé après', 'type' => 'int', 'min' => 1, 'max' => 90, 'suffix' => 'jours',
             'help' => 'Les coordonnées laissées sans réservation sont supprimées ensuite (RGPD).'],
+        ['page' => 'reservation', 'section' => 'Abonnements', 'key' => 'subscription.low_threshold', 'name' => 'subscription_low_threshold', 'label' => 'E-mail « bientôt épuisé » quand il reste', 'type' => 'int', 'min' => 0, 'max' => 50, 'default' => '4', 'suffix' => 'nettoyages ou moins',
+            'help' => 'Envoyé une seule fois par abonnement, avec un bouton pour renouveler. 0 = jamais.'],
         ['page' => 'reservation', 'section' => 'Trajets entre rendez-vous', 'key' => 'geo.ors_api_key', 'name' => 'geo_ors_api_key', 'label' => 'Clé OpenRouteService', 'type' => 'secret',
             'help' => 'Calcule le temps de route entre deux rendez-vous. Laisser vide garde la clé actuelle.'],
 

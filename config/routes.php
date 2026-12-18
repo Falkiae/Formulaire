@@ -152,6 +152,11 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         $c->get(CatalogRepository::class),
     ));
+    $container->singleton(\Keepnew\Subscription\SubscriptionService::class, static fn (Container $c): \Keepnew\Subscription\SubscriptionService => new \Keepnew\Subscription\SubscriptionService(
+        $c->get(Database::class),
+        $c->get(CatalogRepository::class),
+        $c->get(\Keepnew\Booking\BookingEditService::class),
+    ));
     $container->singleton(HoldService::class, static fn (Container $c): HoldService => new HoldService($c->get(Database::class)));
     $container->singleton(NominatimGeocoder::class, static fn (): NominatimGeocoder => new NominatimGeocoder());
     $container->singleton(BookingService::class, static fn (Container $c): BookingService => new BookingService(
@@ -274,6 +279,8 @@ return static function (Router $router, Container $container): void {
         $service->setInvoicePdf($c->get(InvoicePdf::class));
         // L'e-mail « choisissez votre date » propose les 3 prochains créneaux libres.
         $service->setSlotSuggestions($c->get(\Keepnew\Notification\SlotSuggestions::class));
+        // Solde et passages d'abonnement dans les messages.
+        $service->setSubscriptions($c->get(\Keepnew\Subscription\SubscriptionService::class));
 
         return $service;
     });
@@ -335,6 +342,7 @@ return static function (Router $router, Container $container): void {
         $c->get(BookingService::class),
         $c->get(BillingProfile::class),
         $c->get(\Keepnew\Tech\FieldEditService::class),
+        $c->get(\Keepnew\Subscription\SubscriptionService::class),
     ));
     $container->singleton(\Keepnew\Tech\FieldEditService::class, static fn (Container $c): \Keepnew\Tech\FieldEditService => new \Keepnew\Tech\FieldEditService(
         $c->get(Database::class),
@@ -466,6 +474,7 @@ return static function (Router $router, Container $container): void {
         $c->get(BillingProfile::class),
         $c->get(\Keepnew\Invoice\AccountableBridge::class),
         $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
+        $c->get(\Keepnew\Subscription\SubscriptionService::class),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -483,6 +492,15 @@ return static function (Router $router, Container $container): void {
         $c->get(CustomerRepository::class),
         $c->get(\Keepnew\Customer\CustomerDirectory::class),
         $c->get(\Keepnew\Brevo\BrevoSync::class),
+        $c->get(\Keepnew\Subscription\SubscriptionService::class),
+    ));
+    $container->singleton(\Keepnew\Admin\SubscriptionController::class, static fn (Container $c): \Keepnew\Admin\SubscriptionController => new \Keepnew\Admin\SubscriptionController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Subscription\SubscriptionService::class),
+        $c->get(NotificationService::class),
     ));
     $container->singleton(\Keepnew\Customer\CustomerDirectory::class, static fn (Container $c): \Keepnew\Customer\CustomerDirectory => new \Keepnew\Customer\CustomerDirectory($c->get(Database::class)));
     $container->singleton(LocationController::class, static fn (Container $c): LocationController => new LocationController(
@@ -597,6 +615,14 @@ return static function (Router $router, Container $container): void {
         $c->get(BookingService::class),
         $c->get(RescheduleAvailabilityService::class),
         $c->get(NotificationService::class),
+    ));
+    $container->singleton(\Keepnew\Public\SubscriptionPortalController::class, static fn (Container $c): \Keepnew\Public\SubscriptionPortalController => new \Keepnew\Public\SubscriptionPortalController(
+        $c->get(View::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Subscription\SubscriptionService::class),
+        $c->get(InvoicePdf::class),
+        $c->get(Config::class),
     ));
     $container->singleton(\Keepnew\Public\ShortLinkController::class, static fn (Container $c): \Keepnew\Public\ShortLinkController => new \Keepnew\Public\ShortLinkController(
         $c->get(Database::class),
@@ -784,6 +810,14 @@ return static function (Router $router, Container $container): void {
             $r->get('/prestations/nouvelle', [\Keepnew\Admin\JobCreateController::class, 'createForm']);
             $r->post('/prestations/nouvelle', [\Keepnew\Admin\JobCreateController::class, 'create'], [CsrfMiddleware::class]);
             $r->get('/clients/recherche', [\Keepnew\Admin\JobCreateController::class, 'searchCustomers']);
+            // Abonnements auto prépayés (création, solde, passages).
+            $r->get('/abonnements/nouveau', [\Keepnew\Admin\SubscriptionController::class, 'createForm']);
+            $r->post('/abonnements/apercu', [\Keepnew\Admin\SubscriptionController::class, 'preview'], [CsrfMiddleware::class]);
+            $r->post('/abonnements', [\Keepnew\Admin\SubscriptionController::class, 'create'], [CsrfMiddleware::class]);
+            $r->post('/abonnement/{id}/solde', [\Keepnew\Admin\SubscriptionController::class, 'adjust'], [CsrfMiddleware::class]);
+            $r->post('/abonnement/{id}/passages', [\Keepnew\Admin\SubscriptionController::class, 'addPassages'], [CsrfMiddleware::class]);
+            $r->post('/abonnement/{id}/passage/{booking}/voitures', [\Keepnew\Admin\SubscriptionController::class, 'passageCars'], [CsrfMiddleware::class]);
+            $r->post('/abonnement/{id}/arreter', [\Keepnew\Admin\SubscriptionController::class, 'stop'], [CsrfMiddleware::class]);
             // Retouche d'une commande déjà passée (prix, prestations, remise).
             $r->post('/job/{id}/ligne', [JobController::class, 'addLine'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}', [JobController::class, 'updateLine'], [CsrfMiddleware::class]);
@@ -860,6 +894,8 @@ return static function (Router $router, Container $container): void {
             // Clients (lecture ; l'édition est ajoutée en Phase D)
             $r->get('/clients', [CustomerController::class, 'index']);
             $r->get('/client/{id}', [CustomerController::class, 'show']);
+            $r->get('/abonnements', [\Keepnew\Admin\SubscriptionController::class, 'index']);
+            $r->get('/abonnement/{id}', [\Keepnew\Admin\SubscriptionController::class, 'show']);
             // Fiche job (lecture)
             $r->get('/job/{id}', [JobController::class, 'show']);
             // Prestations : toutes les interventions, recherche et onglets
@@ -957,6 +993,19 @@ return static function (Router $router, Container $container): void {
         $r->get('/{token}/agenda', [\Keepnew\Public\ShortLinkController::class, 'calendar'], [$manageBookingLimit]);
         $r->get('/{token}/choisir', [\Keepnew\Public\SlotChoiceController::class, 'show'], [$manageBookingLimit]);
         $r->post('/{token}/choisir', [\Keepnew\Public\SlotChoiceController::class, 'choose'], [$manageBookingLimit, CsrfMiddleware::class]);
+    });
+
+    // --- Espace client d'un abonnement (/abonnement/{token}, sans compte) ----
+    $router->group('/abonnement', [], static function (Router $r) use ($manageBookingLimit): void {
+        $P = \Keepnew\Public\SubscriptionPortalController::class;
+        $r->get('/{token}', [$P, 'show'], [$manageBookingLimit]);
+        $r->get('/{token}/agenda', [$P, 'calendar'], [$manageBookingLimit]);
+        $r->get('/{token}/facture', [$P, 'invoice'], [$manageBookingLimit]);
+        // Le bouton « Je renouvelle » des e-mails est un simple lien.
+        $r->get('/{token}/renouveler', [$P, 'renew'], [$manageBookingLimit]);
+        $r->post('/{token}/renouveler', [$P, 'renew'], [$manageBookingLimit, CsrfMiddleware::class]);
+        $r->post('/{token}/planifier', [$P, 'plan'], [$manageBookingLimit, CsrfMiddleware::class]);
+        $r->post('/{token}/passage/{booking}/voitures', [$P, 'cars'], [$manageBookingLimit, CsrfMiddleware::class]);
     });
 
     // --- Liens courts des SMS et relances (rdv.keepnew.be/7KQ2M) -----------

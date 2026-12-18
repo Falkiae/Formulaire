@@ -48,6 +48,11 @@ final class NotificationService
     public const MAINTENANCE = 'maintenance_reminder';
     /** Client sans rendez-vous depuis longtemps (offre de retour). */
     public const WINBACK = 'winback';
+    /** Abonnements auto prépayés. */
+    public const SUB_WELCOME = 'subscription_welcome';
+    public const SUB_USAGE = 'subscription_usage';
+    public const SUB_LOW = 'subscription_low';
+    public const SUB_ENDED = 'subscription_ended';
     /** Une relance n'est envoyée que si son échéance date de moins de 30 jours. */
     private const FOLLOWUP_WINDOW_DAYS = 30;
 
@@ -70,6 +75,8 @@ final class NotificationService
     private ?InvoicePdf $invoicePdf = null;
 
     private ?SlotSuggestions $slotSuggestions = null;
+
+    private ?\Keepnew\Subscription\SubscriptionService $subscriptions = null;
 
     private readonly ShortLinks $links;
 
@@ -95,6 +102,12 @@ final class NotificationService
     public function setInvoicePdf(InvoicePdf $pdf): void
     {
         $this->invoicePdf = $pdf;
+    }
+
+    /** Abonnements : solde et passages dans les messages ({{subscription.*}}). */
+    public function setSubscriptions(\Keepnew\Subscription\SubscriptionService $subscriptions): void
+    {
+        $this->subscriptions = $subscriptions;
     }
 
     /** Créneaux libres proposés dans l'e-mail « choisissez votre date ». */
@@ -151,6 +164,12 @@ final class NotificationService
             return;
         }
         $this->notifyListeners(static fn (NotificationListener $l) => $l->onBookingEvent($eventKey, $bookingId));
+        // Passage d'abonnement terminé : le client reçoit son décompte
+        // (subscription_usage, envoyé par l'abonnement), pas le « c'est
+        // terminé » ni la demande d'avis à chaque passage.
+        if ($eventKey === 'job_completed' && $this->subscriptionIdOf($bookingId) !== null) {
+            return;
+        }
         if ($eventKey === 'job_completed') {
             $this->scheduleReviewRequest($bookingId);
         }
@@ -196,6 +215,56 @@ final class NotificationService
                 $this->deliver($logId);
             }
         }
+    }
+
+    /**
+     * Message d'un abonnement (bienvenue, décompte, « plus que N », fin).
+     * `$bookingId` : le passage concerné, pour le décompte.
+     */
+    public function triggerSubscription(string $eventKey, int $subscriptionId, ?int $bookingId = null): void
+    {
+        if (!SchemaStatus::hasColumn($this->db, 'notifications_log', 'subscription_id')) {
+            return;
+        }
+        $templates = $this->activeTemplates($eventKey);
+        if ($templates === []) {
+            return;
+        }
+        $context = $this->subscriptionOnlyContext($subscriptionId, $bookingId);
+        if ($context === null) {
+            return;
+        }
+        $now = Clock::nowUtc();
+        foreach ($templates as $tpl) {
+            $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
+            if ($recipient === '') {
+                continue;
+            }
+            $scheduledAt = $now->modify(sprintf('%+d minutes', (int) $tpl['offset_minutes']));
+            $logId = $this->db->insert('notifications_log', [
+                'booking_id' => $bookingId,
+                'subscription_id' => $subscriptionId,
+                'event_key' => $eventKey,
+                'template_id' => (int) $tpl['id'],
+                'channel' => $tpl['channel'],
+                'recipient' => $recipient,
+                'status' => 'queued',
+                'scheduled_at' => $scheduledAt->format('Y-m-d H:i:s'),
+            ]);
+            if ($scheduledAt <= $now) {
+                $this->deliver($logId);
+            }
+        }
+    }
+
+    private function subscriptionIdOf(int $bookingId): ?int
+    {
+        if (!SchemaStatus::hasColumn($this->db, 'bookings', 'subscription_id')) {
+            return null;
+        }
+        $id = $this->db->scalar('SELECT subscription_id FROM bookings WHERE id = :id', ['id' => $bookingId]);
+
+        return $id !== null ? (int) $id : null;
     }
 
     /**
@@ -669,6 +738,9 @@ final class NotificationService
         if ($log['cart_id'] !== null) {
             $context = $this->cartContext((int) $log['cart_id']);
             $reason = $context === null ? 'Panier introuvable' : $this->cartStaleReason($context);
+        } elseif (!empty($log['subscription_id'])) {
+            $context = $this->subscriptionOnlyContext((int) $log['subscription_id'], $log['booking_id'] !== null ? (int) $log['booking_id'] : null);
+            $reason = $context === null ? 'Abonnement introuvable' : $this->subscriptionStaleReason((string) $log['event_key'], $context);
         } else {
             $context = $log['booking_id'] !== null
                 ? $this->context((int) $log['booking_id'], $log['anchor_at'] ?? null)
@@ -696,7 +768,7 @@ final class NotificationService
 
         // Coordonnées lues au moment de l'envoi : un numéro corrigé sur la
         // fiche client entre la programmation et l'envoi doit être utilisé.
-        $recipient = ($log['cart_id'] !== null
+        $recipient = ($log['cart_id'] !== null || !empty($log['subscription_id'])
             ? $this->recipientFor((string) $log['channel'], $context['customer'])
             : $this->recipientForEvent((string) $log['event_key'], (string) $log['channel'], $context)) ?: (string) $log['recipient'];
 
@@ -1155,12 +1227,149 @@ final class NotificationService
                 'reason_text' => trim((string) ($credit['note'] ?? '')),
             ],
             'company' => $this->companyContext(),
+            // Passage d'abonnement : solde, « inclus dans votre abonnement ».
+            'subscription' => $this->subscriptionBlock(
+                !empty($booking['subscription_id']) ? (int) $booking['subscription_id'] : null,
+                $bookingId,
+            ),
             // Lien public où déposer un avis (Google, Trustpilot…), réglé une
             // fois dans /admin/reglages.
             'review' => [
                 'url' => $this->setting('company.review_url'),
             ],
         ];
+    }
+
+    /**
+     * {{subscription.*}} : vide (mais présent) hors abonnement, pour que le
+     * SMS de rappel commun rende « RDV mardi 12/05 entre 8h30 et 9h30. ».
+     *
+     * @return array<string, mixed>
+     */
+    private function subscriptionBlock(?int $subscriptionId, ?int $bookingId): array
+    {
+        $empty = [
+            'active' => false, 'label' => '', 'total' => 0, 'address' => '', 'total_label' => '', 'balance' => 0, 'balance_label' => '',
+            'balance_after' => 0, 'balance_after_label' => '', 'cars' => 0, 'cars_label' => '',
+            'cars_done_label' => '', 'planned_label' => '', 'to_plan' => 0, 'to_plan_label' => '',
+            'sms_note' => '', 'manage_url' => '', 'renew_url' => '', 'next_label' => '', 'dates' => [],
+            'renewal_requested' => false, 'status' => '',
+        ];
+        if ($subscriptionId === null || $this->subscriptions === null) {
+            return $empty;
+        }
+        try {
+            $s = $this->subscriptions->summary($subscriptionId);
+        } catch (\Throwable) {
+            return $empty;
+        }
+        $S = \Keepnew\Subscription\SubscriptionService::class;
+        $cars = 0;
+        $done = 0;
+        foreach ($s['passages'] as $p) {
+            if ($p['booking_id'] === $bookingId) {
+                $cars = $p['cars'];
+                $done = $p['debited'];
+            }
+        }
+        $upcoming = array_values(array_filter($s['passages'], static fn (array $p): bool => $p['upcoming'] && $p['start'] !== null));
+        $dated = count($upcoming);
+        $appUrl = rtrim((string) $this->config->get('app.url', ''), '/');
+        $portal = $appUrl . '/abonnement/' . $s['sub']['manage_token'];
+        $next = $upcoming[0] ?? null;
+        // Solde après ce passage : seulement si le passage n'est pas encore décompté.
+        $after = $done > 0 ? $s['balance'] : max(0, $s['balance'] - $cars);
+
+        return [
+            'active' => true,
+            'label' => (string) $s['sub']['label'],
+            'total' => (int) $s['credited'],
+            'address' => (string) $s['address_line'],
+            'total_label' => $S::cleanings((int) $s['credited']),
+            'balance' => (int) $s['balance'],
+            'balance_label' => $S::cleanings((int) $s['balance']),
+            'balance_after' => $after,
+            'balance_after_label' => $S::cleanings($after),
+            'cars' => $cars,
+            'cars_label' => $cars > 0 ? $S::cars($cars) : '',
+            'cars_done_label' => $S::cars($done > 0 ? $done : $cars),
+            'planned_label' => $dated . ' passage' . ($dated > 1 ? 's' : '') . ' planifié' . ($dated > 1 ? 's' : ''),
+            'to_plan' => (int) $s['to_plan'],
+            'to_plan_label' => $S::cleanings((int) $s['to_plan']),
+            // SMS : « , 2 voitures, inclus dans votre abonnement »
+            'sms_note' => $cars > 0 ? ', ' . $S::cars($cars) . ', inclus dans votre abonnement' : '',
+            'manage_url' => $portal,
+            'renew_url' => $portal . '/renouveler',
+            'next_label' => $next !== null ? $next['date_label'] . ($next['window'] !== '' ? ', entre ' . str_replace('–', ' et ', $next['window']) : '') : '',
+            'dates' => array_map(static fn (array $p): array => [
+                'date' => $p['date_label'], 'window' => $p['window'], 'cars' => $S::cars($p['cars']),
+            ], array_slice($upcoming, 0, 24)),
+            'renewal_requested' => $s['sub']['renewal_requested_at'] !== null,
+            'status' => (string) $s['sub']['status'],
+        ];
+    }
+
+    /**
+     * Contexte d'un message d'abonnement : celui du passage s'il y en a un,
+     * sinon client + entreprise + abonnement.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function subscriptionOnlyContext(int $subscriptionId, ?int $bookingId): ?array
+    {
+        if ($this->subscriptions === null) {
+            return null;
+        }
+        $sub = $this->subscriptions->find($subscriptionId);
+        if ($sub === null) {
+            return null;
+        }
+        if ($bookingId !== null) {
+            $ctx = $this->context($bookingId);
+            if ($ctx !== null) {
+                $ctx['subscription'] = $this->subscriptionBlock($subscriptionId, $bookingId);
+
+                return $ctx;
+            }
+        }
+        $c = $this->db->selectOne('SELECT * FROM customers WHERE id = :id', ['id' => (int) $sub['customer_id']]);
+        if ($c === null) {
+            return null;
+        }
+        $block = $this->subscriptionBlock($subscriptionId, null);
+
+        return [
+            '_customer_id' => (int) $c['id'],
+            '_unsubscribed' => $c['unsubscribed_at'] !== null,
+            '_prep_tips' => [],
+            'booking' => ['reference' => '', 'total' => '', 'manage_url' => $block['manage_url'], 'schedule_url' => '', 'short_link' => '', 'calendar_url' => '', 'rebook_url' => ''],
+            'customer' => [
+                'first_name' => $c['first_name'], 'last_name' => $c['last_name'], 'email' => $c['email'], 'phone' => $c['phone'],
+                'company' => $c['company_name'] ?? '', 'unsubscribe_url' => '', 'stop_link' => '',
+            ],
+            'job' => ['date' => '', 'day' => '', 'services' => '', 'address' => '', 'when_label' => '', 'is_workshop' => false],
+            'technician' => ['first_name' => '', 'who' => 'notre technicien'],
+            'company' => $this->companyContext(),
+            'subscription' => $block,
+            'review' => ['url' => $this->setting('company.review_url')],
+        ];
+    }
+
+    /** @param array<string, mixed> $context */
+    private function subscriptionStaleReason(string $eventKey, array $context): ?string
+    {
+        $sub = $context['subscription'];
+        if (!$sub['active'] || $sub['status'] === 'cancelled') {
+            return 'Abonnement arrêté';
+        }
+        if (in_array($eventKey, [self::SUB_LOW, self::SUB_ENDED], true) && $sub['renewal_requested']) {
+            return 'Renouvellement déjà demandé';
+        }
+        if ($eventKey === self::SUB_ENDED && ($sub['balance'] > 0 || $sub['status'] !== 'finished')) {
+            return 'Abonnement rechargé entre-temps';
+        }
+
+        return null;
     }
 
     /**

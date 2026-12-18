@@ -113,6 +113,11 @@ final class InvoiceController
             return Response::redirect('/admin/factures');
         }
         $invoice = $this->invoices->draftFromBooking($bookingId);
+        if ($invoice['status'] === InvoiceService::NOT_NEEDED) {
+            $this->session->flash('inv_ok', 'Passage inclus dans l\'abonnement : rien à facturer.');
+
+            return Response::redirect('/admin/factures');
+        }
         if ($invoice['status'] !== 'draft') {
             $this->session->flash('inv_ok', 'Facture ' . $invoice['number'] . ' déjà émise.');
 

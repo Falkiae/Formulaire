@@ -150,7 +150,9 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                                     <span class="kn-home-title"><?= $e($t['title']) ?></span>
                                     <span class="kn-home-detail"><?= $e($t['detail']) ?></span>
                                 </span>
-                                <?php if ($t['action'] === 'Appeler'): ?>
+                                <?php if (isset($t['href'])): ?>
+                                    <a class="kn-btn kn-btn-primary kn-btn-sm" href="<?= $e($t['href']) ?>"><?= $e($t['action']) ?></a>
+                                <?php elseif ($t['action'] === 'Appeler'): ?>
                                     <a class="kn-btn kn-btn-ghost kn-btn-sm" href="<?= $e($tel($t['phone'])) ?>">Appeler</a>
                                 <?php else: ?>
                                     <a class="kn-btn <?= in_array($t['kind'], ['close', 'schedule'], true) ? 'kn-btn-primary' : 'kn-btn-ghost' ?> kn-btn-sm" href="/admin/job/<?= (int) $t['job_id'] ?>"><?= $e($t['action']) ?></a>

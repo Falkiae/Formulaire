@@ -50,6 +50,7 @@ final class JobController
         private readonly BillingProfile $billing,
         private readonly AccountableBridge $accountable,
         private readonly InvoiceDispatcher $dispatcher,
+        private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
     ) {
     }
 
@@ -146,6 +147,7 @@ final class JobController
         return [
             'csrf' => $this->csrf->field(),
             'csrf_token' => $this->csrf->token(),
+            'passage' => $this->subscriptions?->passageInfo((int) $job['booking_id']),
             'link' => $link,
             'job' => $job,
             'statuses' => self::STATUSES,
@@ -357,11 +359,18 @@ final class JobController
 
             return $this->finish($request, $id);
         }
-        $messages = [str_replace('Statut mis à jour.', 'Prestation terminée.', $this->applyStatus($id, 'completed'))];
+        // Passage d'abonnement : les voitures nettoyées sont décomptées du
+        // solde ; seules celles au-delà se paient.
+        $passage = $this->subscriptions?->passageInfo($bookingId);
+        $cars = $passage !== null ? max(0, min(50, $request->int('cars', $passage['planned']))) : null;
+        $messages = [str_replace('Statut mis à jour.', 'Prestation terminée.', $this->applyStatus($id, 'completed', $cars))];
+        if ($passage !== null) {
+            $job['total_cents'] = (int) $this->db->scalar('SELECT total_cents FROM bookings WHERE id = :id', ['id' => $bookingId]);
+        }
 
         $method = $request->string('method');
-        if ($method !== '' && $method !== 'none') {
-            $outcome = $this->finance->recordPayment($bookingId, $method, $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId());
+        if ($method !== '' && $method !== 'none' && ($passage === null || (int) $job['total_cents'] > 0)) {
+            $outcome = $this->finance->recordPayment($bookingId, $method, $passage !== null ? (int) $job['total_cents'] : $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId());
             $messages[] = $this->paymentMessage($outcome, $method);
         }
         // La facture naît en brouillon : relue (et retouchée au besoin) avant
@@ -425,6 +434,11 @@ final class JobController
             return $this->finish($request, $id);
         }
         $invoice = $this->invoices->draftFromBooking($bookingId);
+        if ($invoice['status'] === InvoiceService::NOT_NEEDED) {
+            $this->session->flash('job_ok', 'Passage inclus dans l\'abonnement : rien à facturer.');
+
+            return $this->finish($request, $id);
+        }
         if ($invoice['status'] !== 'draft') {
             $this->session->flash('job_ok', 'Facture ' . $invoice['number'] . ' déjà émise.');
 
@@ -537,11 +551,18 @@ final class JobController
     }
 
     /** Met à jour le statut du rendez-vous et renvoie le message à afficher. */
-    private function applyStatus(int $id, string $status): string
+    private function applyStatus(int $id, string $status, ?int $cars = null): string
     {
         $job = $this->db->selectOne('SELECT status, booking_id FROM jobs WHERE id = :id', ['id' => $id]);
         if ($job === null) {
             throw new NotFoundException('Job introuvable.');
+        }
+        // Passage d'abonnement terminé : décompte AVANT le statut, pour que la
+        // commande (et une éventuelle facture des voitures en plus) soit juste.
+        $passage = $status === 'completed' && $status !== $job['status'] ? $this->subscriptions?->passageInfo((int) $job['booking_id']) : null;
+        $decompte = null;
+        if ($passage !== null) {
+            $decompte = $this->subscriptions->recordPassage((int) $job['booking_id'], $cars ?? $passage['planned'], $this->session->userId());
         }
 
         $this->db->transaction(function (Database $db) use ($id, $status, $job): void {
@@ -574,6 +595,13 @@ final class JobController
                 $this->notifications->trigger($event, (int) $job['booking_id']);
                 $message .= ' Le client est prévenu (voir « Messages au client »).';
             }
+        }
+        if ($passage !== null && $decompte !== null) {
+            $this->subscriptions->notifyAfterPassage($this->notifications, (int) $job['booking_id']);
+            $message .= ' Abonnement : ' . \Keepnew\Subscription\SubscriptionService::cleanings((int) $decompte['included']) . ' décompté'
+                . ((int) $decompte['included'] > 1 ? 's' : '') . ', solde ' . (int) $decompte['balance_after'] . '.'
+                . ((int) $decompte['extra'] > 0 ? ' ' . \Keepnew\Subscription\SubscriptionService::cars((int) $decompte['extra']) . ' hors abonnement à facturer.' : '')
+                . ' Le décompte est envoyé au client.';
         }
 
         return $message;

@@ -35,6 +35,7 @@ final class TechController
         private readonly BookingService $bookings,
         private readonly BillingProfile $billing,
         private readonly FieldEditService $fieldEdits,
+        private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
     ) {
     }
 
@@ -177,6 +178,7 @@ final class TechController
             'job' => $job,
             'items' => $this->items((int) $job['id']),
             'changes' => $this->fieldEdits->changes($job),
+            'passage' => $this->subscriptions?->passageInfo((int) $job['booking_id']),
             'locked' => $this->fieldEdits->lockReason((int) $job['booking_id']),
             'vat_bp' => (int) $this->db->scalar('SELECT vat_rate_bp FROM bookings WHERE id = :id', ['id' => (int) $job['booking_id']]),
             'ok' => $this->session->pullFlash('tech_ok'),
@@ -210,8 +212,17 @@ final class TechController
         $alreadyPaid = $this->db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' LIMIT 1", ['b' => $bookingId]) !== null;
         $method = $request->string('method');
         $methods = ['qr', 'transfer', 'cash', 'invoice'];
-        if (!$alreadyPaid && !in_array($method, $methods, true)) {
-            $this->session->flash('tech_error', 'Choisissez comment le client a payé.');
+        // Passage d'abonnement : rien à encaisser, sauf les voitures au-delà
+        // du solde, facturées au prix normal.
+        $passage = $this->subscriptions?->passageInfo($bookingId);
+        $cars = null;
+        $needsPayment = !$alreadyPaid;
+        if ($passage !== null) {
+            $cars = max(0, min(50, $request->int('cars', $passage['planned'])));
+            $needsPayment = !$alreadyPaid && $passage['debited'] === 0 && $cars > max(0, $passage['balance']);
+        }
+        if ($needsPayment && !in_array($method, $methods, true)) {
+            $this->session->flash('tech_error', $passage !== null ? 'Choisissez comment le client a payé les voitures en plus.' : 'Choisissez comment le client a payé.');
 
             return Response::redirect('/tech/job/' . $jobId . '/fin');
         }
@@ -236,6 +247,17 @@ final class TechController
         }
 
         $signature = $this->storeSignature($request->string('signature'));
+
+        // Décompte du solde AVANT la clôture : la commande porte alors le
+        // bon total (0 €, ou les voitures en plus).
+        $decompte = null;
+        if ($passage !== null && $cars !== null) {
+            $decompte = $this->subscriptions->recordPassage($bookingId, $cars, $this->session->userId());
+            $amount = (int) $this->db->scalar('SELECT total_cents FROM bookings WHERE id = :id', ['id' => $bookingId]);
+            if (!in_array($method, $methods, true)) {
+                $alreadyPaid = true; // rien à encaisser
+            }
+        }
 
         $this->db->transaction(function (Database $db) use ($tech, $job, $jobId, $bookingId, $alreadyPaid, $method, $amount, $signature): void {
             if ($signature !== null) {
@@ -275,13 +297,17 @@ final class TechController
 
         $this->notifications->trigger('job_completed', $bookingId);
         $this->bookings->syncStatusFromJobs($bookingId, $this->session->userId());
+        if ($decompte !== null) {
+            $this->subscriptions->notifyAfterPassage($this->notifications, $bookingId);
+        }
         // Commande terminée : son brouillon de facture attend le bureau, qui le
         // relit puis l'émet.
         if ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) === 'completed') {
             (new \Keepnew\Invoice\InvoiceService($this->db))->draftFromBooking($bookingId);
         }
 
-        $this->session->flash('tech_ok', 'Prestation de ' . trim($job['first_name'] . ' ' . $job['last_name']) . ' terminée.');
+        $this->session->flash('tech_ok', 'Prestation de ' . trim($job['first_name'] . ' ' . $job['last_name']) . ' terminée.'
+            . ($decompte !== null ? ' Solde de l\'abonnement : ' . (int) $decompte['balance_after'] . '.' : ''));
 
         return Response::redirect('/tech');
     }
@@ -376,6 +402,10 @@ final class TechController
         $status = $request->string('status');
         if (!in_array($status, ['en_route', 'in_progress', 'completed', 'no_show'], true)) {
             return Response::redirect('/tech/job/' . (int) $job['id']);
+        }
+        // Un passage d'abonnement se termine par l'écran de fin (décompte).
+        if ($status === 'completed' && $this->subscriptions?->passageInfo((int) $job['booking_id']) !== null) {
+            return Response::redirect('/tech/job/' . (int) $job['id'] . '/fin');
         }
 
         // Le pointage suit le statut : arrivée = début, fin = arrêt. Le

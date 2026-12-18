@@ -193,6 +193,74 @@ final class EmailLayout
             . '</tr></table>';
     }
 
+    /**
+     * Carte bleu nuit du solde d'abonnement : « 10 nettoyages restants »,
+     * barre de progression, ligne de détail.
+     */
+    public static function balance(int $left, int $total, string $detailHtml): string
+    {
+        $pct = $total > 0 ? max(0, min(100, (int) round(100 * $left / $total))) : 0;
+        $bar = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:14px 0 0;"><tr>'
+            . ($pct > 0 ? '<td width="' . $pct . '%" style="height:8px;background:' . self::ROSE . ';border-radius:4px 0 0 4px;font-size:0;line-height:0;">&nbsp;</td>' : '')
+            . ($pct < 100 ? '<td style="height:8px;background:#3B4C77;border-radius:' . ($pct > 0 ? '0 4px 4px 0' : '4px') . ';font-size:0;line-height:0;">&nbsp;</td>' : '')
+            . '</tr></table>';
+
+        return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 0;background:' . self::NAVY . ';border-radius:8px;"><tr>'
+            . '<td style="padding:20px 22px;font-family:' . self::SANS . ';color:#ffffff;">'
+            . '<div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:' . self::ROSE . ';">Votre solde</div>'
+            . '<div style="margin-top:4px;font-family:' . self::SERIF . ';font-size:30px;font-weight:700;line-height:1.15;">' . $left . ' nettoyage' . ($left > 1 ? 's' : '') . ' <span style="font-family:' . self::SANS . ';font-size:16px;font-weight:400;">restant' . ($left > 1 ? 's' : '') . ' sur ' . $total . '</span></div>'
+            . $bar
+            . ($detailHtml !== '' ? '<div style="margin-top:12px;font-size:14px;line-height:1.5;color:#D9DEEA;">' . $detailHtml . '</div>' : '')
+            . '</td></tr></table>';
+    }
+
+    /** Encadré vert « Inclus dans votre abonnement, rien à payer. » */
+    public static function included(string $html): string
+    {
+        return '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 0;background:#E8F3EC;border:1px solid #B9DCC6;border-radius:8px;"><tr>'
+            . '<td valign="top" width="30" style="padding:14px 0 14px 18px;color:#1F6B3A;font-size:16px;">&#10003;</td>'
+            . '<td style="padding:14px 18px 14px 6px;font-family:' . self::SANS . ';font-size:15px;line-height:1.5;color:#17442A;">' . $html . '</td>'
+            . '</tr></table>';
+    }
+
+    /**
+     * Liste des dates de passage (bienvenue d'abonnement).
+     *
+     * @param list<array{date:string, window:string, cars:string}> $dates
+     */
+    public static function dateList(string $title, array $dates, string $more = ''): string
+    {
+        if ($dates === []) {
+            return '';
+        }
+        $html = '<p style="margin:26px 0 8px;font-family:' . self::SANS . ';font-size:13px;letter-spacing:1.5px;text-transform:uppercase;color:' . self::MUTED . ';">' . $title . '</p>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ' . self::LINE . ';border-radius:8px;">';
+        $last = count($dates) - 1;
+        foreach ($dates as $i => $d) {
+            $border = $i < $last ? 'border-bottom:1px solid ' . self::LINE . ';' : '';
+            $html .= '<tr>'
+                . '<td style="padding:10px 0 10px 18px;' . $border . 'font-family:' . self::SANS . ';font-size:15px;font-weight:600;color:' . self::NAVY . ';">' . self::esc(self::ucfirstText($d['date'])) . '</td>'
+                . '<td align="right" style="padding:10px 18px 10px 8px;' . $border . 'font-family:' . self::SANS . ';font-size:14px;color:' . self::MUTED . ';white-space:nowrap;">' . self::esc(trim($d['window'] . ' · ' . $d['cars'], ' ·')) . '</td>'
+                . '</tr>';
+        }
+        $html .= '</table>';
+        if ($more !== '') {
+            $html .= '<p style="margin:8px 0 0;font-family:' . self::SANS . ';font-size:14px;color:' . self::MUTED . ';">' . $more . '</p>';
+        }
+
+        return $html;
+    }
+
+    private static function esc(string $s): string
+    {
+        return htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    }
+
+    private static function ucfirstText(string $s): string
+    {
+        return mb_strtoupper(mb_substr($s, 0, 1)) . mb_substr($s, 1);
+    }
+
     /** Cinq étoiles cliquables (demande d'avis). */
     public static function stars(string $url): string
     {

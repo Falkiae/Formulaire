@@ -81,6 +81,25 @@ final class HomeService
         ) ?? [];
 
         [$todo, $todoTotal, $todoMore] = $this->todo($now, $nowUtc);
+        // Abonnements : le client a cliqué « Je renouvelle ».
+        if (\Keepnew\Subscription\SubscriptionService::enabled($this->db)) {
+            $renewals = $this->db->select(
+                "SELECT s.id, s.label, s.total_cleanings, s.renewal_requested_at, c.first_name, c.last_name, c.company_name
+                   FROM subscriptions s JOIN customers c ON c.id = s.customer_id
+                  WHERE s.renewal_requested_at IS NOT NULL AND s.renewed_to_id IS NULL AND s.status <> 'cancelled'
+                  ORDER BY s.renewal_requested_at",
+            );
+            foreach (array_reverse($renewals) as $r) {
+                array_unshift($todo, [
+                    'kind' => 'renew', 'variant' => 'todo', 'label' => 'Renouvellement',
+                    'title' => \Keepnew\Subscription\SubscriptionService::customerName($r),
+                    'detail' => 'Veut renouveler son abonnement de ' . (int) $r['total_cleanings'] . ' nettoyages (' . $r['label'] . ')',
+                    'action' => 'Préparer', 'href' => '/admin/abonnements/nouveau?renouveler=' . (int) $r['id'],
+                    'job_id' => 0, 'phone' => '',
+                ]);
+                $todoTotal++;
+            }
+        }
 
         return [
             'today' => $today,

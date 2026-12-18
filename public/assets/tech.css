@@ -293,3 +293,12 @@ form.tk-inline { margin: 0; }
 .tk-ed-foot > b { font-size: 20px; }
 .tk-ed-foot .is-up { color: #8A4210; }
 .tk-ed-foot .is-down { color: var(--kn-success); }
+
+/* Passage d'abonnement (fin d'intervention) */
+.tk-abo-tag { align-self: flex-start; margin: 0; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; background: var(--kn-navy); color: #fff; }
+.tk-abo-count { display: flex; align-items: center; gap: 14px; }
+.tk-abo-balance { margin: 0; font-size: 16px; }
+.tk-abo-balance b { font-variant-numeric: tabular-nums; }
+.tk-abo-extra { margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 14px; background: var(--kn-alert-bg); border: 1px solid var(--kn-alert-border); color: var(--kn-ink); }
+.tk-abo-help summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--kn-muted); }
+.tk-pay[hidden], .tk-bill[hidden], .tk-abo-extra[hidden] { display: none !important; }

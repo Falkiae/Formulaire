@@ -112,6 +112,7 @@ final class CronTasks
                     -- corrige puis refacture à la main (LEFT JOIN ci-dessus :
                     -- toute facture, même créditée, exclut la commande).
                     AND b.status = 'completed'
+                    AND " . InvoiceService::billableSql($db) . "
                   LIMIT 100",
             );
             $drafted = 0;

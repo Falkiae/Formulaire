@@ -78,12 +78,30 @@ final class EmailComposer
         $manage = ['label' => 'Gérer ma réservation', 'url' => (string) ($booking['manage_url'] ?? '')];
         $calendar = ($booking['calendar_url'] ?? '') !== '' ? ['label' => 'Ajouter à mon agenda', 'url' => (string) $booking['calendar_url']] : null;
         $rebook = (string) ($booking['rebook_url'] ?? '');
+        $sub = $ctx['subscription'] ?? [];
+        $isPassage = ($sub['active'] ?? false) && (int) ($sub['cars'] ?? 0) > 0;
+        $included = $isPassage
+            ? EmailLayout::included('<b>Inclus dans votre abonnement, rien à payer.</b><br>Solde : '
+                . (int) $sub['balance'] . ' &rarr; ' . (int) $sub['balance_after'] . ' après ce passage.')
+            : '';
+        $portal = ['label' => 'Ouvrir mon espace abonnement', 'url' => (string) ($sub['manage_url'] ?? '')];
 
         switch ($event) {
             case 'booking_created':
                 return ['blocks' => [EmailLayout::recap([['Demande', $services], ['Où', $where]])]];
 
             case 'booking_confirmed':
+                if ($isPassage) {
+                    return [
+                        'blocks' => [
+                            EmailLayout::recap([['Quand', $when], ['Où', $where], ['Prestation', self::e((string) $sub['cars_label'] . ' · ' . $sub['label'])]]),
+                            $included,
+                        ],
+                        'button' => $portal,
+                        'secondary' => $calendar,
+                    ];
+                }
+
                 return [
                     'blocks' => [
                         EmailLayout::recap([['Quand', $when], ['Où', $where], ['Prestation', $services], ['Total', $pay]]),
@@ -101,6 +119,19 @@ final class EmailComposer
                         self::e(self::ucfirst($who) . ' viendra chez vous'),
                         $when . '.',
                     );
+
+                if ($isPassage) {
+                    return [
+                        'blocks' => [
+                            $card,
+                            EmailLayout::recap([['Où', $where], ['Prestation', self::e((string) $sub['cars_label'] . ' · ' . $sub['label'])]]),
+                            $included,
+                            EmailLayout::tips(self::e('À préparer avant l\'arrivée de ' . $who), $tips, true),
+                        ],
+                        'button' => $portal,
+                        'note' => 'Un imprévu ? Changez la date ou le nombre de voitures en ligne, jusqu\'à 48 h avant.',
+                    ];
+                }
 
                 return [
                     'blocks' => [
@@ -180,6 +211,52 @@ final class EmailComposer
                     ['Document', 'PDF joint à cet e-mail'],
                 ])]];
 
+            case 'subscription_welcome':
+                $dates = $sub['dates'] ?? [];
+                $shown = array_slice($dates, 0, 12);
+                $rest = count($dates) - count($shown);
+
+                return [
+                    'blocks' => [
+                        EmailLayout::recap([
+                            ['Abonnement', self::e((string) ($sub['total_label'] ?? '') . ' · ' . ($sub['label'] ?? ''))],
+                            ['Où', self::e((string) ($sub['address'] ?? ''))],
+                        ]),
+                        EmailLayout::dateList('Vos prochains passages', $shown, $rest > 0 ? self::e('… et ' . $rest . ' autre' . ($rest > 1 ? 's' : '') . ' date' . ($rest > 1 ? 's' : '') . ', visibles dans votre espace.') : ''),
+                        ($sub['to_plan'] ?? 0) > 0 ? EmailLayout::tipBox(self::e('Il vous reste ' . $sub['to_plan_label'] . ' sans date : choisissez-la quand vous voulez depuis votre espace.')) : '',
+                        EmailLayout::tipBox('<b>Votre espace abonnement</b> : votre solde, vos dates, changer une date ou le nombre de voitures, votre facture. Pas de mot de passe, gardez simplement cet e-mail.'),
+                    ],
+                    'button' => $portal,
+                ];
+
+            case 'subscription_usage':
+                $next = (string) ($sub['next_label'] ?? '');
+
+                return [
+                    'blocks' => [
+                        EmailLayout::balance((int) ($sub['balance'] ?? 0), (int) ($sub['total'] ?? 0), self::e(
+                            $next !== '' ? 'Prochain passage : ' . $next . '.' : (($sub['balance'] ?? 0) > 0 ? 'Aucun passage planifié : choisissez une date dans votre espace.' : ''),
+                        )),
+                    ],
+                    'button' => $portal,
+                ];
+
+            case 'subscription_low':
+                return [
+                    'blocks' => [
+                        EmailLayout::balance((int) ($sub['balance'] ?? 0), (int) ($sub['total'] ?? 0), self::e(
+                            ($sub['next_label'] ?? '') !== '' ? 'Prochain passage : ' . $sub['next_label'] . '.' : '',
+                        )),
+                    ],
+                    'button' => ['label' => 'Je renouvelle mon abonnement', 'url' => (string) ($sub['renew_url'] ?? '')],
+                    'secondary' => $portal,
+                ];
+
+            case 'subscription_ended':
+                return [
+                    'button' => ['label' => 'Je renouvelle mon abonnement', 'url' => (string) ($sub['renew_url'] ?? '')],
+                ];
+
             case 'review_request':
                 $url = (string) ($ctx['review']['url'] ?? '');
 
@@ -237,6 +314,10 @@ final class EmailComposer
             'review_request' => 'Merci pour votre confiance',
             'maintenance_reminder' => 'Entretien conseillé',
             'winback' => 'Une attention pour vous',
+            'subscription_welcome' => 'Votre abonnement',
+            'subscription_usage' => 'Votre décompte',
+            'subscription_low' => 'Bientôt la fin de votre abonnement',
+            'subscription_ended' => 'Abonnement terminé',
             default => '',
         };
     }

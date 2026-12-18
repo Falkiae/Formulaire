@@ -185,6 +185,26 @@ $addressFields = static function (array $a, callable $e): string {
             </section>
 
             <div class="kn-cf-side">
+                <?php if (!empty($data['subscriptions']) || $canEdit): ?>
+                    <section class="kn-cf-card" aria-labelledby="cf-subs">
+                        <div class="kn-cf-card-head">
+                            <h2 id="cf-subs">Abonnements</h2>
+                            <?php if ($canEdit): ?><a href="/admin/abonnements/nouveau?client=<?= $cid ?>" class="kn-cf-link">+ Nouveau</a><?php endif; ?>
+                        </div>
+                        <?php if (empty($data['subscriptions'])): ?>
+                            <p class="kn-muted">Aucun abonnement.</p>
+                        <?php else: ?>
+                            <ul class="kn-ab-ledger">
+                                <?php foreach ($data['subscriptions'] as $sb): ?>
+                                    <li>
+                                        <span><a href="/admin/abonnement/<?= (int) $sb['id'] ?>"><b><?= (int) $sb['total_cleanings'] ?> nettoyages</b></a><small><?= $e((string) $sb['label']) ?></small></span>
+                                        <span class="kn-muted"><?= $sb['status'] === 'active' ? (int) $sb['balance'] . ' restant' . ((int) $sb['balance'] > 1 ? 's' : '') : ($sb['status'] === 'finished' ? 'Terminé' : 'Arrêté') ?></span>
+                                    </li>
+                                <?php endforeach; ?>
+                            </ul>
+                        <?php endif; ?>
+                    </section>
+                <?php endif; ?>
                 <section class="kn-cf-card" aria-labelledby="cf-addr">
                     <div class="kn-cf-card-head">
                         <h2 id="cf-addr">Adresses</h2>

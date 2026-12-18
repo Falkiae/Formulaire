@@ -136,12 +136,17 @@ $intro = match (true) {
     <?php if ($p['lines'] !== []): ?>
         <section class="rdv-card" aria-label="Prestations">
             <span class="rdv-label">Prestations</span>
+            <?php $isPassage = ($p['subscription_url'] ?? '') !== ''; ?>
             <?php foreach ($p['lines'] as [$label, $cents]): ?>
-                <div class="rdv-line"><span><?= $e($label) ?></span><b><?= $e($eur((int) $cents)) ?></b></div>
+                <div class="rdv-line"><span><?= $e($label) ?></span><b><?= $isPassage && (int) $cents === 0 ? 'Inclus' : $e($eur((int) $cents)) ?></b></div>
             <?php endforeach; ?>
+            <?php if ($isPassage && (int) $p['total_cents'] === 0): ?>
+                <p class="rdv-note">Inclus dans votre abonnement prépayé : rien à régler. Un passage annulé n'est pas décompté.</p>
+            <?php else: ?>
             <div class="rdv-total"><span>Total TVAC</span><strong><?= $e($eur((int) $p['total_cents'])) ?></strong></div>
             <?php if (in_array($status, ['pending', 'confirmed'], true)): ?>
                 <p class="rdv-note"><?= $e($p['pay_note']) ?></p>
+            <?php endif; ?>
             <?php endif; ?>
         </section>
     <?php endif; ?>
@@ -181,6 +186,9 @@ $intro = match (true) {
         <button type="button" class="rdv-link" data-rdv-cancel>Annuler mon rendez-vous</button>
     <?php endif; ?>
 
+    <?php if (($p['subscription_url'] ?? '') !== ''): ?>
+        <a class="rdv-btn rdv-btn-sec" href="<?= $e($p['subscription_url']) ?>">Mon abonnement : solde et passages</a>
+    <?php endif; ?>
     <p class="rdv-ref">Réservation <?= $e($p['reference']) ?></p>
 </main>
 

@@ -101,6 +101,12 @@ final class ManageBookingController
             'SELECT service_id, label_snapshot, quantity, line_total_cents FROM booking_items WHERE booking_id = :b ORDER BY id',
             ['b' => $bookingId],
         );
+        // Passage d'un abonnement prépayé : lien vers l'espace abonnement.
+        $portalUrl = '';
+        if (!empty($booking['subscription_id'])) {
+            $subToken = $this->db->scalar('SELECT manage_token FROM subscriptions WHERE id = :id', ['id' => (int) $booking['subscription_id']]);
+            $portalUrl = $subToken !== null ? '/abonnement/' . $subToken : '';
+        }
         $lines = [];
         foreach ($items as $it) {
             $label = (string) $it['label_snapshot'];
@@ -172,7 +178,8 @@ final class ManageBookingController
             'pay_note' => $workshop ? 'À régler à la reprise : cash, QR code ou virement.' : 'À régler après l\'intervention : cash, QR code ou virement.',
             'tips' => in_array($status, ['pending', 'confirmed'], true) ? $this->notifications->prepTips($items) : [],
             'calendar_url' => $start !== null && $status === 'confirmed' ? '/rdv/' . $token . '/agenda' : '',
-            'rebook_url' => $rebookUrl,
+            'rebook_url' => $portalUrl !== '' ? '' : $rebookUrl,
+            'subscription_url' => $portalUrl,
         ];
     }
 

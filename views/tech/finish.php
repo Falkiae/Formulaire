@@ -16,6 +16,11 @@ $changes = $data['changes'];
 $bp = (int) $data['vat_bp'];
 $tvac = static fn (int $ht): int => $ht + \Keepnew\Support\Money::vat($ht, $bp);
 $company = $data['company'];
+// Passage d'abonnement : voitures décomptées du solde, paiement seulement
+// pour celles au-delà.
+$passage = $data['passage'] ?? null;
+$unitTtc = $passage !== null ? $tvac((int) $passage['unit_ht']) : 0;
+$extraNow = $passage !== null && (int) $passage['debited'] === 0 ? max(0, (int) $passage['planned'] - max(0, (int) $passage['balance'])) : 0;
 $min = $data['minutes_on_site'];
 $onSite = $min === null ? null : ($min >= 60 ? intdiv($min, 60) . ' h ' . str_pad((string) ($min % 60), 2, '0', STR_PAD_LEFT) : $min . ' min') . ' sur place';
 $methods = [
@@ -48,6 +53,31 @@ include __DIR__ . '/_head.php';
                 <p class="tk-flash" role="status"><?= $e($data['ok']) ?></p>
             <?php endif; ?>
 
+            <?php if ($passage !== null): ?>
+            <section class="tk-card tk-abo" aria-labelledby="h-abo">
+                <p class="tk-abo-tag">Abonnement prépayé</p>
+                <p class="tk-muted" style="margin:0;"><?= $e($passage['label']) ?> · rien à encaisser, pas de facture.</p>
+                <h2 id="h-abo">Combien de voitures nettoyées ?</h2>
+                <div class="tk-abo-count">
+                    <span class="tk-ed-step">
+                        <button type="button" data-step="-1" aria-label="Une voiture de moins">−</button>
+                        <input type="number" name="cars" id="tk-cars" min="0" max="50" value="<?= (int) $passage['planned'] ?>" inputmode="numeric" aria-label="Voitures nettoyées">
+                        <button type="button" data-step="1" aria-label="Une voiture de plus">+</button>
+                    </span>
+                    <span class="tk-muted">prévu : <?= (int) $passage['planned'] ?></span>
+                </div>
+                <?php if ((int) $passage['debited'] > 0): ?>
+                    <p class="tk-flash" style="margin:0;">Déjà décompté : <?= (int) $passage['debited'] ?> voiture<?= (int) $passage['debited'] > 1 ? 's' : '' ?>.</p>
+                <?php else: ?>
+                    <p class="tk-abo-balance">Solde : <b><?= (int) $passage['balance'] ?></b> → il restera <b id="tk-abo-rest"><?= max(0, (int) $passage['balance'] - (int) $passage['planned']) ?></b> nettoyage<span id="tk-abo-rest-s"><?= max(0, (int) $passage['balance'] - (int) $passage['planned']) > 1 ? 's' : '' ?></span></p>
+                    <p class="tk-abo-extra" id="tk-abo-extra"<?= $extraNow === 0 ? ' hidden' : '' ?>>Le solde ne suffit pas : <b id="tk-abo-extra-n"><?= $extraNow ?></b> voiture(s) en plus, facturée(s) au prix normal (<?= $e($eur($unitTtc)) ?> l'une). Choisissez le paiement ci-dessous.</p>
+                    <details class="tk-abo-help">
+                        <summary>Si le solde ne suffit pas</summary>
+                        <p class="tk-muted" style="margin:6px 0 0;">Les voitures en plus sont facturées au prix normal (<?= $e($eur($unitTtc)) ?>). Le paiement s'ouvre alors pour ces voitures seulement.</p>
+                    </details>
+                <?php endif; ?>
+            </section>
+            <?php else: ?>
             <section class="tk-card" aria-labelledby="h-total">
                 <div class="tk-ed-head">
                     <h2 id="h-total"><?= $paid !== null ? 'Montant' : 'À payer' ?></h2>
@@ -81,9 +111,10 @@ include __DIR__ . '/_head.php';
                     <?php if ($changes !== null): ?><p class="tk-muted" style="margin:0;font-size:13px;">Le client, le bureau, la facture et le planning voient le nouveau détail.</p><?php endif; ?>
                 <?php endif; ?>
             </section>
+            <?php endif; ?>
 
             <?php if ($paid === null): ?>
-                <fieldset class="tk-pay">
+                <fieldset class="tk-pay" id="tk-pay"<?= $passage !== null && $extraNow === 0 ? ' hidden disabled' : '' ?>>
                     <legend>Paiement</legend>
                     <div class="tk-pay-grid">
                         <?php foreach ($methods as $key => [$label, $hint]): ?>
@@ -109,7 +140,7 @@ include __DIR__ . '/_head.php';
             $bill = $data['bill'];
             $billSummary = \Keepnew\Customer\BillingProfile::summary($bill);
             ?>
-            <details class="tk-card tk-bill" id="tk-bill"<?= $bill['kind'] === 'entreprise' ? ' open' : '' ?>>
+            <details class="tk-card tk-bill" id="tk-bill"<?= $bill['kind'] === 'entreprise' ? ' open' : '' ?><?= $passage !== null && $extraNow === 0 ? ' hidden' : '' ?>>
                 <summary><?= $bill['kind'] === 'entreprise' ? 'Facturer à : ' . $e($billSummary) : 'Facture au nom d\'une entreprise ? Compléter la facturation' ?></summary>
                 <?php $fieldClass = 'tk-field'; $billId = 'tk-bill'; include dirname(__DIR__) . '/_billing_fields.php'; ?>
                 <p class="tk-muted" style="margin:10px 0 0;font-size:13px;">Le bureau relit la facture puis l'envoie au client : il peut encore corriger ces informations.</p>
@@ -117,7 +148,7 @@ include __DIR__ . '/_head.php';
 
             <section class="tk-card" aria-labelledby="h-sign">
                 <div class="tk-sighead">
-                    <h2 id="h-sign">Signature du client</h2>
+                    <h2 id="h-sign">Signature du client<?= $passage !== null ? ' <span class="tk-muted" style="font-weight:400;">(facultatif)</span>' : '' ?></h2>
                     <button type="button" class="tk-link" id="tk-sig-clear">Effacer</button>
                 </div>
                 <div class="tk-sigbox">
@@ -126,11 +157,11 @@ include __DIR__ . '/_head.php';
                 </div>
             </section>
 
-            <p class="tk-muted" style="margin:0;padding:0 4px;">La prestation passe « Terminée » dans l'admin dès la validation.</p>
+            <p class="tk-muted" style="margin:0;padding:0 4px;"><?= $passage !== null ? 'Le client reçoit son décompte par e-mail.' : 'La prestation passe « Terminée » dans l\'admin dès la validation.' ?></p>
         </main>
 
         <div class="tk-foot">
-            <button class="tk-cta is-go" type="submit" id="tk-submit"<?= $paid === null ? ' disabled' : '' ?>><?= $paid === null ? 'Choisissez le paiement' : 'Valider la fin' ?></button>
+            <button class="tk-cta is-go" type="submit" id="tk-submit"<?= $paid === null && ($passage === null || $extraNow > 0) ? ' disabled' : '' ?>><?= $passage !== null && $extraNow === 0 ? 'Valider ' . (int) $passage['planned'] . ' voiture' . ((int) $passage['planned'] > 1 ? 's' : '') : ($paid === null ? 'Choisissez le paiement' : 'Valider la fin') ?></button>
         </div>
     </form>
 
@@ -140,13 +171,17 @@ include __DIR__ . '/_head.php';
         "use strict";
         var DUE = <?= (int) $due ?>;
         var PAID = <?= $paid !== null ? 'true' : 'false' ?>;
+        var PASS = <?= $passage !== null ? json_encode(['balance' => max(0, (int) $passage['balance']), 'unit' => $unitTtc, 'debited' => (int) $passage['debited']]) : 'null' ?>;
+        var carsInput = document.getElementById("tk-cars");
+        function cars() { return carsInput ? Math.max(0, Math.min(50, parseInt(carsInput.value, 10) || 0)) : 0; }
+        function extra() { return PASS && PASS.debited === 0 ? Math.max(0, cars() - PASS.balance) : 0; }
         var CO = <?= json_encode(['name' => $company['name'], 'iban' => $company['iban'], 'bic' => $company['bic'], 'ref' => (string) $j['reference']], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP) ?>;
         var LABEL = { qr: "par QR code", cash: "en cash", transfer: "par virement", invoice: "sur facture" };
         var form = document.getElementById("tk-finish");
         var submit = document.getElementById("tk-submit");
         var billOpened = false;
 
-        function cents() { return DUE; }
+        function cents() { return PASS ? extra() * PASS.unit : DUE; }
         function fmt(c) {
             var s = (c / 100).toFixed(2).replace(".", ",").replace(",00", "");
             return s.replace(/\B(?=(\d{3})+(?!\d))/g, " ") + " €";
@@ -176,6 +211,22 @@ include __DIR__ . '/_head.php';
             var c = cents();
             var total = document.getElementById("tk-total-show");
             if (total) total.textContent = fmt(c);
+            if (PASS) {
+                var n = cars(), x = extra(), rest = Math.max(0, PASS.balance - n);
+                var r = document.getElementById("tk-abo-rest");
+                if (r) { r.textContent = rest; document.getElementById("tk-abo-rest-s").textContent = rest > 1 ? "s" : ""; }
+                var ex = document.getElementById("tk-abo-extra");
+                if (ex) { ex.hidden = x === 0; document.getElementById("tk-abo-extra-n").textContent = x; }
+                var pay = document.getElementById("tk-pay");
+                if (pay) { pay.hidden = x === 0; pay.disabled = x === 0; }
+                var bill = document.getElementById("tk-bill");
+                if (bill) bill.hidden = x === 0;
+                if (x === 0 || PAID) {
+                    submit.disabled = false;
+                    submit.textContent = "Valider " + n + " voiture" + (n > 1 ? "s" : "");
+                    return;
+                }
+            }
             if (PAID) return;
             var m = method();
             var qrPanel = document.getElementById("tk-qr");
@@ -195,6 +246,15 @@ include __DIR__ . '/_head.php';
         }
 
         form.addEventListener("change", refresh);
+        if (carsInput) {
+            carsInput.addEventListener("input", refresh);
+            form.querySelectorAll("[data-step]").forEach(function (b) {
+                b.addEventListener("click", function () {
+                    carsInput.value = Math.max(0, Math.min(50, cars() + parseInt(b.getAttribute("data-step"), 10)));
+                    refresh();
+                });
+            });
+        }
 
         // Signature au doigt.
         var canvas = document.getElementById("tk-sig");
@@ -225,8 +285,8 @@ include __DIR__ . '/_head.php';
         });
 
         form.addEventListener("submit", function (ev) {
-            if (!PAID && !method()) { ev.preventDefault(); return; }
-            if (!signed && !window.confirm("Le client n'a pas signé. Valider quand même ?")) { ev.preventDefault(); return; }
+            if (!PAID && !method() && (!PASS || extra() > 0)) { ev.preventDefault(); return; }
+            if (!signed && !PASS && !window.confirm("Le client n'a pas signé. Valider quand même ?")) { ev.preventDefault(); return; }
             if (signed) document.getElementById("tk-sig-data").value = canvas.toDataURL("image/png");
             submit.disabled = true;
             submit.textContent = "Enregistrement…";

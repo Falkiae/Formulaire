@@ -82,6 +82,7 @@ $billBlock = static function (string $id) use ($bill, $billSummary, $e): string 
     return (string) ob_get_clean();
 };
 $pay = $data['payment'] ?? null;
+$passage = $data['passage'] ?? null;
 $isPaid = $pay !== null && $pay['status'] === 'paid';
 $hasEmail = trim((string) ($j['email'] ?? '')) !== '';
 $totalDue = (int) ($j['booking_total_cents'] ?? 0);
@@ -104,6 +105,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
     <header class="kn-jf-head">
         <div class="kn-jf-id">
             <p class="kn-jf-ref"><?= $e($j['reference']) ?> · créée le <?= $e(DateFmt::utc((string) $j['booking_created_at'], false)) ?></p>
+            <?php if ($passage !== null): ?><p class="kn-jf-ref"><a class="kn-cl-tag" href="/admin/abonnement/<?= (int) $passage['id'] ?>">Abonnement · solde <?= (int) $passage['balance'] ?></a></p><?php endif; ?>
             <h2 class="kn-jf-name"><?= $e($customerName) ?></h2>
             <p class="kn-jf-when">
                 <strong><?= $e($whenLine) ?></strong>
@@ -123,6 +125,19 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         <summary class="kn-btn kn-btn-primary">Marquer terminée</summary>
                         <form method="post" action="/admin/job/<?= $jobId ?>/terminer" class="kn-jf-finish-pop" data-kn-nav>
                             <?= $data['csrf'] ?>
+                            <?php if ($passage !== null): ?>
+                                <label class="kn-jf-amount">
+                                    <span>Voitures nettoyées</span>
+                                    <span><input type="number" name="cars" min="0" max="50" value="<?= (int) $passage['planned'] ?>" style="width:5em;"></span>
+                                </label>
+                                <p class="kn-muted" style="margin:0;">Solde de l'abonnement : <b><?= (int) $passage['balance'] ?></b>. Les voitures au-delà sont facturées au prix normal (<?= $e($eur((int) round($passage['unit_ht'] * 1.21))) ?> € TVAC).</p>
+                                <fieldset>
+                                    <legend>Voitures en plus du solde : payées par</legend>
+                                    <div class="kn-jf-pms"><?= $methodRadios('method', null, true) ?></div>
+                                </fieldset>
+                                <p class="kn-jf-note">Le client reçoit son décompte par e-mail. Pas de facture si tout est inclus.</p>
+                                <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer le passage</button>
+                            <?php else: ?>
                             <?php if ($isPaid): ?>
                                 <p class="kn-muted" style="margin:0;">Déjà payée : <?= $e($eur((int) $pay['amount_cents'])) ?> €.</p>
                             <?php else: ?>
@@ -138,6 +153,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                             <?= $billBlock('kn-finish-bill') ?>
                             <p class="kn-jf-note">Le brouillon de facture est préparé : vous le relisez (et le modifiez au besoin) avant de l'émettre.</p>
                             <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer la prestation</button>
+                            <?php endif; ?>
                         </form>
                     </details>
                 <?php elseif ($next !== null): ?>

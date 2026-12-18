@@ -651,6 +651,7 @@ CREATE TABLE bookings (
     id                 BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     reference          VARCHAR(20)     NOT NULL,   -- ex. 'KN-2026-000123'
     customer_id        BIGINT UNSIGNED NOT NULL,
+    subscription_id    BIGINT UNSIGNED NULL,     -- passage d'un abonnement (subscriptions)
     address_id         BIGINT UNSIGNED NULL,       -- adresse d'intervention (onsite)
     source_cart_id     BIGINT UNSIGNED NULL,
     booking_mode       ENUM('instant','request') NOT NULL DEFAULT 'instant',
@@ -687,6 +688,7 @@ CREATE TABLE bookings (
     UNIQUE KEY uq_bookings_reference (reference),
     UNIQUE KEY uq_bookings_manage_token (manage_token),
     KEY idx_bookings_customer (customer_id),
+    KEY idx_bookings_subscription (subscription_id),
     KEY idx_bookings_status (status, created_at),
     CONSTRAINT fk_bookings_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
     CONSTRAINT fk_bookings_address  FOREIGN KEY (address_id)  REFERENCES addresses(id) ON DELETE SET NULL,
@@ -1127,6 +1129,7 @@ CREATE TABLE notifications_log (
     booking_id     BIGINT UNSIGNED NULL,
     cart_id        BIGINT UNSIGNED NULL,       -- relance de panier (sans réservation)
     followup_id    BIGINT UNSIGNED NULL,       -- relance (customer_followups)
+    subscription_id BIGINT UNSIGNED NULL,      -- message d'un abonnement
     event_key      VARCHAR(80)     NOT NULL,
     template_id    BIGINT UNSIGNED NULL,       -- modèle qui a produit l'envoi
     channel        ENUM('email','sms') NOT NULL,
@@ -1142,6 +1145,7 @@ CREATE TABLE notifications_log (
     created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_notiflog_booking (booking_id),
+    KEY idx_notiflog_subscription (subscription_id),
     KEY idx_notiflog_booking_event (booking_id, event_key),
     KEY idx_notiflog_status (status, scheduled_at),
     KEY idx_notiflog_provider (provider_ref),
@@ -1295,4 +1299,56 @@ CREATE TABLE customer_followups (
     created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_followups (customer_id, kind, category_id, last_service_on)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Abonnements de nettoyage auto prépayés (migration 021).
+CREATE TABLE subscriptions (
+    id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id       BIGINT UNSIGNED NOT NULL,
+    address_id        BIGINT UNSIGNED NULL,
+    service_id        BIGINT UNSIGNED NOT NULL,
+    variant_id        BIGINT UNSIGNED NULL,
+    label             VARCHAR(190)    NOT NULL,              -- « Nettoyage complet auto »
+    -- new : vendu ici (brouillon de facture) ; reprise : en cours dans l'ancien outil.
+    kind              ENUM('new','reprise') NOT NULL DEFAULT 'new',
+    total_cleanings   SMALLINT UNSIGNED NOT NULL,            -- 1 voiture = 1 nettoyage
+    price_cents       INT UNSIGNED    NOT NULL DEFAULT 0,    -- prix total TVAC
+    start_date        DATE            NOT NULL,
+    limit_date        DATE            NULL,                  -- facultative
+    status            ENUM('active','finished','cancelled') NOT NULL DEFAULT 'active',
+    manage_token      CHAR(48)        NOT NULL,
+    invoice_id        BIGINT UNSIGNED NULL,
+    -- Rythme des passages : weekly, biweekly, monthly_nth (2ᵉ mercredi), monthly_day (le 12).
+    rhythm            VARCHAR(20)     NULL,
+    cars_per_passage  TINYINT UNSIGNED NOT NULL DEFAULT 1,
+    arrival_from      TIME            NULL,                  -- heure locale
+    arrival_to        TIME            NULL,
+    technician_id     BIGINT UNSIGNED NULL,
+    note              TEXT            NULL,
+    low_notified_at   DATETIME        NULL,
+    ended_notified_at DATETIME        NULL,
+    renewal_requested_at DATETIME     NULL,
+    renewed_to_id     BIGINT UNSIGNED NULL,
+    created_by        BIGINT UNSIGNED NULL,
+    created_at        DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at        DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_subscriptions_token (manage_token),
+    KEY idx_subscriptions_customer (customer_id),
+    KEY idx_subscriptions_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE subscription_ledger (
+    id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    subscription_id  BIGINT UNSIGNED NOT NULL,
+    booking_id       BIGINT UNSIGNED NULL,
+    delta            SMALLINT        NOT NULL,               -- +24 achat, −2 passage…
+    -- purchase | reprise | passage | adjustment
+    kind             VARCHAR(20)     NOT NULL,
+    note             VARCHAR(255)    NULL,
+    created_by       BIGINT UNSIGNED NULL,
+    created_at       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_subledger_subscription (subscription_id),
+    KEY idx_subledger_booking (booking_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -33,6 +33,7 @@ $_knIcons = [
     'list' => '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
     'users' => '<path d="M15 19v-1a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v1M9 10a3 3 0 1 0 0-6 3 3 0 0 0 0 6M21 19v-1a4 4 0 0 0-3-3.9M15.5 4.2a3 3 0 0 1 0 5.6"/>',
     'tag' => '<path d="M20 12l-8 8-9-9V3h8zM7.5 7.5h.01"/>',
+    'repeat' => '<path d="M17 2l4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"/>',
     'team' => '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
     'euro' => '<path d="M17 6.5a6 6 0 1 0 0 11M4 10h9M4 14h9"/>',
     'sliders' => '<path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4"/>',
@@ -63,6 +64,10 @@ $_knSections = [
             ['label' => 'Tous les clients', 'href' => '/admin/clients',          'match' => '/admin/client',           'roles' => $_knAll],
             ['label' => 'Doublons',         'href' => '/admin/clients/doublons', 'match' => '/admin/clients/doublons', 'roles' => $_knOps],
             ['label' => 'Simulateur',       'href' => '/admin/simulateur',       'match' => '/admin/simulateur',       'roles' => $_knOps],
+        ]],
+        ['label' => 'Abonnements', 'icon' => 'repeat', 'also' => ['/admin/abonnement'], 'children' => [
+            ['label' => 'Tous les abonnements', 'href' => '/admin/abonnements',         'match' => '/admin/abonnements',         'roles' => $_knAll],
+            ['label' => 'Nouvel abonnement',    'href' => '/admin/abonnements/nouveau', 'match' => '/admin/abonnements/', 'roles' => $_knOps],
         ]],
     ],
     'config' => [

@@ -32,6 +32,7 @@ INSERT INTO settings (`key`, `value`, value_type, `group`, label, is_secret) VAL
 ('winback.offer',                '',                      'string',  'general',      'Relance longue durée : offre proposée', 0),
 ('winback.coupon_code',          '',                      'string',  'general',      'Relance longue durée : code promo appliqué dans le lien', 0),
 ('winback.valid_days',           '30',                    'int',     'general',      'Relance longue durée : validité de l''offre (jours)', 0),
+('subscription.low_threshold',   '4',                     'int',     'general',      'Abonnement : e-mail « bientôt la fin » quand il reste N nettoyages', 0),
 ('brevo.sync_enabled',           '0',                     'bool',    'integrations', 'Brevo : synchroniser les clients et les événements', 0),
 ('brevo.send_email',             '0',                     'bool',    'integrations', 'Brevo : envoyer les e-mails aux clients', 0),
 ('brevo.list_id',                '',                      'int',     'integrations', 'Brevo : liste des clients Keepnew', 0),
@@ -384,14 +385,18 @@ INSERT INTO notification_events (id, event_key, label, is_active) VALUES
 (13, 'invoice_issued',      'Facture envoyée au client', 1),
 (14, 'credit_note_issued',  'Note de crédit envoyée au client', 1),
 (15, 'maintenance_reminder', 'Entretien conseillé', 1),
-(16, 'winback',             'Client sans rendez-vous depuis longtemps', 1);
+(16, 'winback',             'Client sans rendez-vous depuis longtemps', 1),
+(17, 'subscription_welcome', 'Abonnement : bienvenue', 1),
+(18, 'subscription_usage',  'Abonnement : décompte après un passage', 1),
+(19, 'subscription_low',    'Abonnement : bientôt la fin', 1),
+(20, 'subscription_ended',  'Abonnement : terminé (merci et renouvellement)', 1);
 
 INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active) VALUES
 (1, 'email', 0, 'Demande reçue : nous revenons vers vous très vite', 'Merci {{customer.first_name}}, c''est bien reçu.', 'Nous revenons vers vous avec un prix et une date.', 'Nous regardons votre demande et revenons vers vous très vite avec un prix précis et une date.\n\nPour un devis plus juste, répondez à cet e-mail avec une ou deux photos.', 1),
 (2, 'email', 0, 'C''est confirmé : {{job.when_label}}', 'Merci {{customer.first_name}}, c''est confirmé.', 'Tout ce qu''il faut savoir avant notre passage.', 'Voici le récapitulatif de votre rendez-vous. Vous pouvez le déplacer ou l''annuler en ligne.', 1),
 (2, 'sms', 0, NULL, NULL, NULL, 'RDV Keepnew confirmé {{job.day_short}}, {{job.sms_slot}}. Détails ou modification : {{booking.short_link}}', 1),
 (3, 'email', -2880, 'Rappel : votre rendez-vous Keepnew {{job.when_label}}', 'À {{job.weekday}}, {{customer.first_name}}.', 'Quelques petites choses à préparer pour gagner du temps.', 'Petit rappel de votre rendez-vous, avec ce qu''il faut préparer.', 1),
-(3, 'sms', -120, NULL, NULL, NULL, 'Rappel Keepnew : RDV {{job.sms_when}}. Un imprévu ? {{booking.short_link}}', 1),
+(3, 'sms', -120, NULL, NULL, NULL, 'Rappel Keepnew : RDV {{job.sms_when}}{{subscription.sms_note}}. Un imprévu ? {{booking.short_link}}', 1),
 (5, 'sms', 0, NULL, NULL, NULL, 'Keepnew : {{technician.who}} vient de partir et arrive chez vous d''ici peu. A tout de suite !', 1),
 (10, 'email', 10, 'Votre rendez-vous Keepnew est déplacé au {{job.when_label}}', 'Votre rendez-vous est déplacé.', 'Votre nouvelle date, et comment la changer si besoin.', 'Voici votre nouvelle date. Si elle ne vous convient pas, choisissez-en une autre en ligne ou répondez à cet e-mail.\n\nVous recevrez un rappel avant le rendez-vous.', 1),
 (10, 'sms', 10, NULL, NULL, NULL, 'Votre RDV Keepnew est déplacé au {{job.day_short}}, {{job.sms_slot}}. Détails : {{booking.short_link}}', 0),
@@ -407,7 +412,11 @@ INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, 
 (7, 'sms', 1440, NULL, NULL, NULL, 'Merci pour votre confiance ! Un avis Google aide beaucoup notre petite équipe : {{review.url}}', 0),
 (15, 'email', 0, '{{followup.elapsed_cap}} déjà depuis votre dernier nettoyage', '{{followup.elapsed_cap}} déjà depuis le dernier nettoyage.', 'Reprenez le même rendez-vous en deux clics.', 'Bonjour {{customer.first_name}}, avec le temps, la poussière et les taches reviennent. Un entretien régulier garde le résultat plus longtemps.\n\nVotre dernière prestation est déjà dans le panier : il ne reste qu''à choisir la date.', 1),
 (15, 'sms', 0, NULL, NULL, NULL, 'Keepnew : {{followup.elapsed}} depuis votre dernier nettoyage. Reprenez RDV en 2 clics : {{followup.short_link}} Stop SMS : {{customer.stop_link}}', 0),
-(16, 'email', 787680, '{{customer.first_name}}, cela fait un moment', '{{customer.first_name}}, cela fait un moment.', '{{offer.text}}', 'Nous ne nous sommes pas vus depuis un moment. Pour vous donner envie de revenir, voici une petite attention.', 0);
+(16, 'email', 787680, '{{customer.first_name}}, cela fait un moment', '{{customer.first_name}}, cela fait un moment.', '{{offer.text}}', 'Nous ne nous sommes pas vus depuis un moment. Pour vous donner envie de revenir, voici une petite attention.', 0),
+(17, 'email', 0, 'Votre abonnement Keepnew est prêt · {{subscription.planned_label}}', 'Bienvenue, {{customer.first_name}} !', 'Vos dates, votre solde et votre espace pour tout gérer.', 'Votre abonnement de {{subscription.total_label}} est en place. Voici vos prochains passages : chaque date reste modifiable en ligne jusqu''à 48 h avant.\n\nSans date de fin : vos nettoyages restent valables jusqu''au dernier.', 1),
+(18, 'email', 0, '{{subscription.cars_done_label}} · il vous reste {{subscription.balance_label}}', 'C''est fait, {{customer.first_name}} !', 'Votre décompte après notre passage.', 'Nous venons de nettoyer {{subscription.cars_done_label}}. Voici où en est votre abonnement.', 1),
+(19, 'email', 0, 'Plus que {{subscription.balance_label}} dans votre abonnement · on continue ?', 'Plus que {{subscription.balance_label}}, {{customer.first_name}}', 'Renouvelez en un clic pour garder vos passages.', 'Votre abonnement touche à sa fin. Pour garder le même rythme, renouvelez-le en un clic : nous préparons la suite et vous envoyons les nouvelles dates.\n\nSans réponse, l''abonnement s''arrête simplement après le dernier nettoyage.', 1),
+(20, 'email', 1440, 'Votre abonnement Keepnew est terminé · merci !', 'Merci, {{customer.first_name}} !', 'Envie de continuer ? Il suffit d''un clic.', 'Votre dernier nettoyage est fait : votre abonnement est terminé. Merci pour votre confiance.\n\nPour repartir sur un nouvel abonnement, cliquez ci-dessous : nous préparons la suite et vous envoyons les nouvelles dates.', 1);
 
 SET FOREIGN_KEY_CHECKS = 1;
 

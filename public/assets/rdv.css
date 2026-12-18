@@ -114,3 +114,38 @@ button.rdv-d.is-on { background: var(--navy); border-color: var(--navy); color: 
   .rdv-sheet { border-radius: 20px; margin-bottom: 10vh; }
   .rdv-sheet-backdrop { align-items: center; }
 }
+
+/* Espace client d'un abonnement (/abonnement/{jeton}) */
+.rdv-ab-big { margin: 2px 0 4px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.rdv-ab-big b { font-family: "Playfair Display", Georgia, serif; font-size: 52px; line-height: 1; }
+.rdv-ab-big span { color: #E8E4DA; }
+.rdv-ab-meter { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: rgba(255,255,255,.18); margin: 4px 0; }
+.rdv-ab-meter .is-used { background: rgba(255,255,255,.45); }
+.rdv-ab-meter .is-planned { background: var(--rose); }
+.rdv-ab-hl { color: var(--rose); }
+.rdv-ab-todo { gap: 10px; border-color: var(--rose); background: var(--blush); }
+.rdv-ab-day { margin: 0; font-family: "Playfair Display", Georgia, serif; font-size: 24px; font-weight: 700; line-height: 1.2; }
+.rdv-ab-place { margin: 0; display: flex; gap: 8px; align-items: flex-start; color: var(--muted); font-size: 15px; }
+.rdv-ab-place svg { flex-shrink: 0; margin-top: 2px; }
+.rdv-ab-cars { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.rdv-ab-cars label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.rdv-ab-cars input { width: 84px; min-height: 48px; border: 1px solid var(--line-strong); border-radius: 12px; padding: 0 12px; font: inherit; font-size: 17px; font-weight: 600; color: var(--navy); background: #fff; }
+.rdv-ab-cars .rdv-btn { flex: 1; }
+.rdv-ab-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rdv-ab-list li { display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
+.rdv-ab-list li:first-child { border-top: 0; padding-top: 0; }
+.rdv-ab-date { display: flex; flex-direction: column; align-items: center; justify-content: center; width: 48px; height: 52px; border-radius: 10px; background: var(--cream); line-height: 1.1; }
+.rdv-ab-date small { font-size: 12px; color: var(--muted); }
+.rdv-ab-date b { font-size: 20px; }
+.rdv-ab-what { display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.rdv-ab-what span { color: var(--muted); font-size: 14px; }
+.rdv-ab-edit summary { list-style: none; cursor: pointer; color: var(--royal); font-weight: 600; font-size: 15px; }
+.rdv-ab-edit summary::-webkit-details-marker { display: none; }
+.rdv-ab-edit[open] { grid-column: 1 / -1; }
+.rdv-ab-edit[open] summary { margin-bottom: 10px; }
+.rdv-ab-edit > div { display: flex; flex-direction: column; gap: 10px; }
+.rdv-ab-hist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; font-size: 15px; }
+.rdv-ab-hist li { display: flex; justify-content: space-between; gap: 12px; }
+.rdv-ab-hist b { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rdv-ab-hist b.is-plus { color: #1F5130; }
+.rdv-ab-hist b.is-off { color: var(--muted); font-weight: 500; font-size: 14px; }
