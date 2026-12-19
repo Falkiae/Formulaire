@@ -856,6 +856,53 @@ final class RugTourService
     }
 
     /**
+     * Créneaux atelier (dépôt ou retrait de tapis) entre deux dates, pour
+     * l'agenda : qui est présent pendant tout le créneau et quels clients
+     * sont attendus. Les jours fermés sont omis.
+     *
+     * @return list<array{date:string, kind:string, from:string, to:string, who:list<array{id:int, name:string}>, expected:list<string>}>
+     */
+    public function atelierAgenda(string $fromDate, string $toDate): array
+    {
+        $rules = $this->settings->atelierRules();
+        if ($rules === []) {
+            return [];
+        }
+        $closed = $this->settings->closedDates();
+        $out = [];
+        $end = new \DateTimeImmutable($toDate);
+        for ($d = new \DateTimeImmutable($fromDate); $d <= $end; $d = $d->modify('+1 day')) {
+            $date = $d->format('Y-m-d');
+            if (isset($closed[$date])) {
+                continue;
+            }
+            foreach ($rules as $r) {
+                if ((int) $d->format('w') !== $r['day']) {
+                    continue;
+                }
+                $col = $r['kind'] === 'pickup' ? 'return' : 'dropoff';
+                $names = $this->db->select(
+                    "SELECT c.first_name, c.last_name, c.company_name FROM rug_orders o JOIN customers c ON c.id = o.customer_id
+                      WHERE o.mode = 'atelier' AND o.status = 'open' AND o.{$col}_on = :d AND o.{$col}_from = :f ORDER BY o.id",
+                    ['d' => $date, 'f' => $r['from'] . ':00'],
+                );
+                $out[] = [
+                    'date' => $date, 'kind' => $r['kind'], 'from' => $r['from'], 'to' => $r['to'],
+                    'who' => $this->presence($date, $r['from'], $r['to']),
+                    'expected' => array_map(
+                        static fn (array $c): string => trim((string) ($c['company_name'] ?? '')) !== ''
+                            ? (string) $c['company_name']
+                            : trim($c['first_name'] . ' ' . mb_substr((string) $c['last_name'], 0, 1) . '.'),
+                        $names,
+                    ),
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
      * Techniciens à l'atelier une partie du créneau seulement (pour proposer
      * « Prolonger X »).
      *

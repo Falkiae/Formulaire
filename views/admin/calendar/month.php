@@ -100,6 +100,9 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                             echo '<span class="kn-month-cell is-out" aria-hidden="true"><span class="kn-month-num">' . (int) $cell['day'] . '</span></span>';
                             continue;
                         }
+                        $rugTours = array_values(array_filter($cell['tours'], static fn (array $t): bool => $t['agenda_kind'] === 'tour'));
+                        $atelier = array_values(array_filter($cell['tours'], static fn (array $t): bool => $t['agenda_kind'] === 'atelier'));
+                        $nobody = array_filter($atelier, static fn (array $t): bool => $t['technician_id'] === null) !== [];
                         $cap = (int) $cell['capacity_min'];
                         $booked = (int) $cell['booked_min'];
                         $closed = $cap === 0 && $cell['count'] === 0 && $cell['tours'] === [];
@@ -113,7 +116,7 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                             $cap > 0 => $dur($free) . ' libres',
                             default => '',
                         };
-                        $aria = $dayNames[$i] . ' ' . $cell['day'] . ' : ' . ($closed ? 'fermé' : $cell['count'] . ' rendez-vous' . ($cell['tours'] !== [] ? ', ' . count($cell['tours']) . ' tournée' . (count($cell['tours']) > 1 ? 's' : '') . ' tapis' : '') . ($state !== '' && !$cell['is_past'] ? ', ' . mb_strtolower($state) : ''));
+                        $aria = $dayNames[$i] . ' ' . $cell['day'] . ' : ' . ($closed ? 'fermé' : $cell['count'] . ' rendez-vous' . ($rugTours !== [] ? ', ' . count($rugTours) . ' tournée' . (count($rugTours) > 1 ? 's' : '') . ' tapis' : '') . ($nobody ? ', personne à l\'atelier pour accueillir les tapis' : ($atelier !== [] ? ', présence à l\'atelier' : '')) . ($state !== '' && !$cell['is_past'] ? ', ' . mb_strtolower($state) : ''));
                         ?>
                         <a class="kn-month-cell<?= $cell['is_today'] ? ' is-today' : '' ?><?= $cell['is_past'] ? ' is-past' : '' ?><?= $closed ? ' is-closed' : '' ?><?= $full ? ' is-full' : '' ?>"
                            href="/admin/dispatch?date=<?= $e($cell['date']) . $qs ?>" aria-label="<?= $e($aria) ?>">
@@ -124,8 +127,13 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                             <?php if (!$closed): ?>
                                 <span class="kn-plan-bar" aria-hidden="true"><span style="width: <?= $pct ?>%"<?= $full ? ' class="is-full"' : '' ?>></span></span>
                             <?php endif; ?>
-                            <?php if ($cell['tours'] !== []): ?>
-                                <span class="kn-month-tour"><?= count($cell['tours']) > 1 ? count($cell['tours']) . ' tournées tapis' : 'Tournée tapis ' . $e($cell['tours'][0]['start_local']) ?></span>
+                            <?php if ($rugTours !== []): ?>
+                                <span class="kn-month-tour"><?= count($rugTours) > 1 ? count($rugTours) . ' tournées tapis' : 'Tournée tapis ' . $e($rugTours[0]['start_local']) ?></span>
+                            <?php endif; ?>
+                            <?php if ($nobody): ?>
+                                <span class="kn-month-tour is-alert">Atelier : personne</span>
+                            <?php elseif ($atelier !== []): ?>
+                                <span class="kn-month-tour is-atelier">Atelier tapis <?= $e($atelier[0]['start_local']) ?></span>
                             <?php endif; ?>
                             <span class="kn-month-state"><?= $e($state) ?></span>
                         </a>

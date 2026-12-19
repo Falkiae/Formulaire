@@ -195,13 +195,14 @@ final class CalendarController
 
     /**
      * Temps pris par les tournées tapis d'un jour (celles qui ont un
-     * technicien) : il occupe l'agenda comme un rendez-vous.
+     * technicien) : il occupe l'agenda comme un rendez-vous. La présence à
+     * l'atelier, elle, laisse le technicien libre pour d'autres travaux.
      *
      * @param list<array<string,mixed>> $tours
      */
     private static function tourMinutes(array $tours): int
     {
-        return array_sum(array_map(static fn (array $t): int => $t['technician_id'] !== null ? (int) $t['active_duration_min'] : 0, $tours));
+        return array_sum(array_map(static fn (array $t): int => $t['technician_id'] !== null && ($t['agenda_kind'] ?? 'tour') === 'tour' ? (int) $t['active_duration_min'] : 0, $tours));
     }
 
     /** « 14 – 20 décembre », « 28 décembre – 3 janvier 2027 ». */

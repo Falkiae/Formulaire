@@ -199,7 +199,8 @@ $toPlace = $data['unassigned'];
                 <?php else: ?>
                     <?= (int) $summary['job_count'] ?> rendez-vous · <?= $e($dur((int) $summary['total_duration_min'])) ?> · <?= $e($euro((int) $summary['total_tvac_cents'])) ?>
                 <?php endif; ?>
-                <?php if ($tours !== []): ?> · <?= count($tours) ?> tournée<?= count($tours) > 1 ? 's' : '' ?> tapis<?php endif; ?>
+                <?php $nRugTours = count(array_filter($tours, static fn (array $t): bool => $t['agenda_kind'] === 'tour')); ?>
+                <?php if ($nRugTours > 0): ?> · <?= $nRugTours ?> tournée<?= $nRugTours > 1 ? 's' : '' ?> tapis<?php endif; ?>
             </span>
             <div class="kn-plan-tools">
                 <?php if ($summary['route_url'] !== null): ?>
@@ -268,7 +269,7 @@ $toPlace = $data['unassigned'];
                                             $canDrag = !$workshop && !$isTour && in_array($j['status'], ['scheduled'], true) && $c['id'] > 0;
                                             $w = 100 / $laneCount;
                                             ?>
-                                            <a class="kn-plan-job<?= $workshop ? ' is-workshop' : '' ?><?= $isTour ? ' is-tour' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $h < 56 ? ' is-short' : '' ?>"
+                                            <a class="kn-plan-job<?= $workshop ? ' is-workshop' : '' ?><?= $isTour ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= $isTour && $j['technician_id'] === null ? ' is-alert' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $h < 56 ? ' is-short' : '' ?>"
                                                href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>"
                                                style="top: <?= $top($s) + 2 ?>px; height: <?= max(24, $h - 4) ?>px; left: calc(<?= $lane[$i] * $w ?>% + 4px); width: calc(<?= $w ?>% - 8px); --bg: <?= $e($c['tint']['bg']) ?>; --fg: <?= $e($c['tint']['fg']) ?>"
                                                <?php if ($canDrag): ?>data-kn-drag data-job-id="<?= (int) $j['id'] ?>" data-duration="<?= max(30, (int) $j['active_duration_min']) ?>" data-label="<?= $e($j['customer']) ?>" data-scheduled="1" data-from="<?= $e($j['start_local']) ?>" data-tech-id="<?= (int) $c['id'] ?>"<?php endif; ?>>
@@ -299,12 +300,17 @@ $toPlace = $data['unassigned'];
                                 <h2>
                                     <span class="kn-plan-avatar" style="background: <?= $e($c['tint']['bg']) ?>; color: <?= $e($c['tint']['fg']) ?>" aria-hidden="true"><?= $e($c['initials']) ?></span>
                                     <?= $e($c['name']) ?>
-                                    <?php $nTours = count(array_filter($c['jobs'], static fn (array $j): bool => !empty($j['is_tour']))); $nJobs = count($c['jobs']) - $nTours; ?>
-                                    <span><?= $c['jobs'] === [] ? 'Libre' : $e(trim(($nJobs > 0 ? $nJobs . ' RDV' : '') . ($nJobs > 0 && $nTours > 0 ? ' · ' : '') . ($nTours > 0 ? 'tournée tapis' : ''))) ?></span>
+                                    <?php
+                                    $nTours = count(array_filter($c['jobs'], static fn (array $j): bool => ($j['agenda_kind'] ?? '') === 'tour'));
+                                    $nAtelier = count(array_filter($c['jobs'], static fn (array $j): bool => ($j['agenda_kind'] ?? '') === 'atelier'));
+                                    $nJobs = count($c['jobs']) - $nTours - $nAtelier;
+                                    $bits = array_filter([$nJobs > 0 ? $nJobs . ' RDV' : '', $nTours > 0 ? 'tournée tapis' : '', $nAtelier > 0 ? 'atelier tapis' : '']);
+                                    ?>
+                                    <span><?= $c['jobs'] === [] ? 'Libre' : $e(implode(' · ', $bits)) ?></span>
                                 </h2>
                                 <?php foreach ($c['jobs'] as $j): ?>
                                     <?php [$chipLabel, $chipKind] = $chip($j); ?>
-                                    <a class="kn-plan-list-job<?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--fg: <?= $e($c['tint']['fg']) ?>">
+                                    <a class="kn-plan-list-job<?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--fg: <?= $e($c['tint']['fg']) ?>">
                                         <span class="kn-plan-list-time"><?= $e($j['start_local'] ?? '') ?><small><?= $e($j['end_local'] ?? '') ?></small></span>
                                         <span class="kn-plan-list-body">
                                             <strong><?= $e($j['customer']) ?></strong>

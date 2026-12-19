@@ -274,6 +274,32 @@ final class RugFlowTest extends TestCase
         }
     }
 
+    public function testAtelierPresenceShowsInThePlanning(): void
+    {
+        $techId = (int) $this->db->scalar('SELECT id FROM technicians WHERE is_active = 1 ORDER BY id DESC LIMIT 1');
+        // Un lundi dans trois semaines : créneau de dépôt 10:00 – 11:30 (données de base).
+        $monday = (new \DateTimeImmutable('monday next week'))->modify('+14 days')->format('Y-m-d');
+        $avail = $this->db->insert('technician_availability', [
+            'technician_id' => $techId, 'weekday' => 1, 'start_time' => '09:00:00', 'end_time' => '12:00:00',
+            'mode' => 'workshop', 'valid_from' => $monday, 'valid_until' => $monday,
+        ]);
+        try {
+            $dispatch = new \Keepnew\Admin\DispatchService($this->db, new HaversineGeoProvider(), new \Keepnew\Availability\EngineConfig(), $this->tours);
+            $mine = array_values(array_filter(
+                $dispatch->rugTours($monday, $monday, ['technician_id' => $techId]),
+                static fn (array $i): bool => $i['agenda_kind'] === 'atelier',
+            ));
+            self::assertCount(1, $mine);
+            self::assertSame(['10:00', '11:30', 'Atelier : dépôts tapis', 'Aucun client attendu'], [$mine[0]['start_local'], $mine[0]['end_local'], $mine[0]['customer'], $mine[0]['where']]);
+            // Le filtre « Domicile » ne montre pas la présence à l'atelier.
+            self::assertSame([], array_filter($dispatch->rugTours($monday, $monday, ['mode' => 'onsite', 'technician_id' => $techId]), static fn (array $i): bool => $i['agenda_kind'] === 'atelier'));
+            $slot = array_values(array_filter($this->tours->atelierAgenda($monday, $monday), static fn (array $sl): bool => $sl['kind'] === 'dropoff'))[0];
+            self::assertContains($techId, array_column($slot['who'], 'id'));
+        } finally {
+            $this->db->run('DELETE FROM technician_availability WHERE id = :id', ['id' => $avail]);
+        }
+    }
+
     public function testAbsenceFeeIsADecisionNotAutomatic(): void
     {
         $id = $this->newOrder();

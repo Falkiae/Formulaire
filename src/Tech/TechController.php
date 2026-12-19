@@ -37,6 +37,7 @@ final class TechController
         private readonly FieldEditService $fieldEdits,
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
         private readonly ?\Keepnew\TimeClock\WorkDayService $workDays = null,
+        private readonly ?\Keepnew\Rug\RugTourService $rugTours = null,
     ) {
     }
 
@@ -151,6 +152,11 @@ final class TechController
                   ORDER BY t.window_from",
                 ['d' => $date, 't' => (int) $tech['id']],
             ) : [],
+            // Créneaux où il accueille les tapis à l'atelier.
+            'rug_atelier' => $this->rugTours !== null && \Keepnew\Rug\RugService::enabled($this->db) ? array_values(array_filter(
+                $this->rugTours->atelierAgenda($date, $date),
+                static fn (array $s): bool => in_array((int) $tech['id'], array_column($s['who'], 'id'), true),
+            )) : [],
         ]);
     }
 

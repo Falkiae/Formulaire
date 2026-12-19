@@ -139,7 +139,16 @@ include __DIR__ . '/_head.php';
             </a>
         <?php endforeach; ?>
 
-        <?php if ($jobs === [] && empty($data['rug_tours'])): ?>
+        <?php foreach ($data['rug_atelier'] ?? [] as $ra): ?>
+            <?php $n = count($ra['expected']); ?>
+            <section class="tk-card tk-rug-link is-atelier">
+                <span class="tk-rug-kind is-atelier">Atelier · <?= $ra['kind'] === 'pickup' ? 'retraits tapis' : 'dépôts tapis' ?></span>
+                <b><?= $e($ra['from']) ?> – <?= $e($ra['to']) ?></b>
+                <span><?= $n === 0 ? 'Aucun client attendu pour l\'instant. Soyez présent à l\'atelier pendant ce créneau.' : $e($n . ' client' . ($n > 1 ? 's' : '') . ' attendu' . ($n > 1 ? 's' : '') . ' : ' . implode(', ', $ra['expected'])) ?></span>
+            </section>
+        <?php endforeach; ?>
+
+        <?php if ($jobs === [] && empty($data['rug_tours']) && empty($data['rug_atelier'])): ?>
             <p class="tk-empty"><?= $isToday ? "Aucun rendez-vous aujourd'hui." : 'Aucun rendez-vous ce jour-là.' ?></p>
         <?php endif; ?>
 

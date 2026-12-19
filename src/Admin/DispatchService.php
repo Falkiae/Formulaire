@@ -25,6 +25,7 @@ final class DispatchService
         private readonly Database $db,
         private readonly GeoProviderInterface $geo,
         private readonly EngineConfig $config,
+        private readonly ?\Keepnew\Rug\RugTourService $rugTours = null,
     ) {
     }
 
@@ -210,12 +211,15 @@ final class DispatchService
      */
     public function rugTours(string $fromDate, string $toDate, array $filters = []): array
     {
-        if (!\Keepnew\Rug\RugService::enabled($this->db)
-            || ($filters['mode'] ?? '') === 'workshop' || (int) ($filters['location_id'] ?? 0) > 0) {
+        if (!\Keepnew\Rug\RugService::enabled($this->db)) {
             return [];
         }
         $techId = (int) ($filters['technician_id'] ?? 0);
-        $rows = $this->db->select(
+        // Filtre « Atelier » : seulement la présence à l'atelier ; filtre
+        // « Domicile » : seulement les tournées.
+        $withTours = ($filters['mode'] ?? '') !== 'workshop' && (int) ($filters['location_id'] ?? 0) === 0;
+        $withAtelier = ($filters['mode'] ?? '') !== 'onsite' && (int) ($filters['zone_id'] ?? 0) === 0;
+        $rows = !$withTours ? [] : $this->db->select(
             "SELECT t.id, t.tour_date, t.window_from, t.window_to, t.technician_id, t.status,
                     COALESCE(SUM(s.kind = 'pickup' AND s.status <> 'cancelled'), 0) AS pickups,
                     COALESCE(SUM(s.kind = 'return' AND s.status <> 'cancelled'), 0) AS returns_n
@@ -234,8 +238,67 @@ final class DispatchService
             }
             $out[] = self::tourItem($r, $pickups, $returns);
         }
+        if ($this->rugTours !== null && $withAtelier) {
+            $today = Clock::format(Clock::nowUtc(), 'Y-m-d');
+            foreach ($this->rugTours->atelierAgenda($fromDate, $toDate) as $slot) {
+                $who = $techId > 0 ? array_values(array_filter($slot['who'], static fn (array $w): bool => $w['id'] === $techId)) : $slot['who'];
+                if ($slot['who'] === []) {
+                    // Personne pour accueillir : seulement si un client est attendu.
+                    if ($techId === 0 && $slot['expected'] !== [] && $slot['date'] >= $today) {
+                        $out[] = self::atelierItem($slot, null);
+                    }
+                    continue;
+                }
+                foreach ($who as $w) {
+                    $out[] = self::atelierItem($slot, $w['id']);
+                }
+            }
+            usort($out, static fn (array $a, array $b): int => strcmp($a['date'] . $a['start_local'], $b['date'] . $b['start_local']));
+        }
 
         return $out;
+    }
+
+    /**
+     * Présence à l'atelier pour un créneau de dépôt ou de retrait de tapis :
+     * n'occupe pas l'agenda (d'autres travaux restent possibles), mais montre
+     * qui accueille et qui est attendu.
+     *
+     * @param array{date:string, kind:string, from:string, to:string, who:list<array{id:int, name:string}>, expected:list<string>} $slot
+     * @return array<string,mixed>
+     */
+    private static function atelierItem(array $slot, ?int $techId): array
+    {
+        [$fh, $fm] = array_map('intval', explode(':', $slot['from']));
+        [$th, $tm] = array_map('intval', explode(':', $slot['to']));
+        $n = count($slot['expected']);
+
+        return [
+            'id' => 0,
+            'is_tour' => true,
+            'agenda_kind' => 'atelier',
+            'href' => '/admin/tapis/tournees#atelier',
+            'date' => $slot['date'],
+            'technician_id' => $techId,
+            'start_local' => $slot['from'],
+            'end_local' => $slot['to'],
+            'status' => 'scheduled',
+            'status_variant' => '',
+            'tour_chip' => $techId === null ? ['Personne', 'late'] : ['', ''],
+            'mode' => 'rug_atelier',
+            'customer' => $slot['kind'] === 'pickup' ? 'Atelier : retraits tapis' : 'Atelier : dépôts tapis',
+            'where' => $n === 0 ? 'Aucun client attendu' : $n . ' client' . ($n > 1 ? 's' : '') . ' attendu' . ($n > 1 ? 's' : ''),
+            'services' => implode(', ', $slot['expected']),
+            'expected' => $slot['expected'],
+            'kind' => $slot['kind'],
+            'city' => null,
+            'location_name' => null,
+            'lat' => null,
+            'lng' => null,
+            'active_duration_min' => max(0, ($th * 60 + $tm) - ($fh * 60 + $fm)),
+            'duration_min' => 0,
+            'total_ht_cents' => 0,
+        ];
     }
 
     /**
@@ -266,6 +329,7 @@ final class DispatchService
         return [
             'id' => (int) $r['id'],
             'is_tour' => true,
+            'agenda_kind' => 'tour',
             'href' => '/admin/tapis/tournee/' . (int) $r['id'],
             'date' => (string) $r['tour_date'],
             'technician_id' => $r['technician_id'] !== null ? (int) $r['technician_id'] : null,

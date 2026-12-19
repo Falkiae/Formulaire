@@ -934,6 +934,9 @@ table.kn-table {
 .kn-plan-job.is-workshop { background: var(--kn-surface); border: 1.5px dashed var(--fg); }
 /* Tournée tapis : la plage entière, rayée à la teinte du technicien. */
 .kn-plan-job.is-tour { background: repeating-linear-gradient(135deg, var(--bg) 0 10px, var(--kn-surface) 10px 20px); border: 1.5px solid var(--fg); border-left-width: 4px; }
+/* Présence à l'atelier pour les tapis : n'occupe pas la journée, cadre pointillé. */
+.kn-plan-job.is-tour.is-rug-atelier, .kn-plan-mini.is-tour.is-rug-atelier { background: var(--kn-surface); border: 1.5px dotted var(--fg); border-left: 4px solid var(--fg); }
+.kn-plan-job.is-tour.is-alert, .kn-plan-mini.is-tour.is-alert { --fg: #B42318; background: #FEF3F2; border-color: #B42318; }
 .kn-plan-job.is-done { opacity: .6; }
 .kn-plan-job.is-short { flex-direction: row; flex-wrap: wrap; gap: 0 6px; align-items: baseline; padding-top: 3px; }
 .kn-plan-job.is-short .kn-plan-job-where { display: none; }
@@ -1042,6 +1045,9 @@ a.kn-month-cell:hover { border-color: var(--kn-ink); color: var(--kn-ink); }
 .kn-month-count { font-size: 12px; font-weight: 700; white-space: nowrap; }
 .kn-month-state { margin-top: auto; font-size: 12px; color: var(--kn-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kn-month-tour { align-self: flex-start; max-width: 100%; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--kn-ink); font-size: 11px; font-weight: 700; color: var(--kn-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kn-month-tour + .kn-month-tour { margin-top: -4px; }
+.kn-month-tour.is-atelier { border-style: dotted; }
+.kn-month-tour.is-alert { border-color: #B42318; color: #B42318; background: #FEF3F2; }
 .kn-month-cell.is-full .kn-month-state { color: #C2410C; font-weight: 700; }
 .kn-month-legend { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: var(--kn-space-3) 0 0; font-size: 12px; color: var(--kn-muted); }
 .kn-month-legend > span { display: inline-flex; align-items: center; gap: 8px; }
@@ -1087,6 +1093,7 @@ a.kn-month-cell:hover { border-color: var(--kn-ink); color: var(--kn-ink); }
 .kn-plan-list-job { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--kn-line); color: var(--kn-ink); text-decoration: none; min-height: 56px; }
 .kn-plan-list-job.is-done { opacity: .6; }
 .kn-plan-list-job.is-tour .kn-plan-list-time { border-left-style: double; border-left-width: 4px; }
+.kn-plan-list-job.is-rug-atelier .kn-plan-list-time { border-left-style: dotted; }
 .kn-plan-list-time { flex: 0 0 52px; display: flex; flex-direction: column; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--fg); border-left: 3px solid var(--fg); padding-left: 8px; }
 .kn-plan-list-time small { font-weight: 500; color: var(--kn-muted); font-size: 12px; }
 .kn-plan-list-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

@@ -354,6 +354,8 @@ form.tk-inline { margin: 0; }
 .tk-rug-link b { font-size: 18px; }
 .tk-rug-kind { align-self: flex-start; font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; background: #EAF2FB; color: #1F4E8C; }
 .tk-rug-kind.is-return { background: #EAF6EF; color: #1E6B43; }
+.tk-rug-link.is-atelier { border-left-style: dotted; }
+.tk-rug-kind.is-atelier { background: #F4EFE6; color: #6B4E1E; }
 .tk-rug-stop .tk-now-link { gap: 4px; }
 .tk-rug-form { display: flex; flex-direction: column; gap: 12px; }
 .tk-rug-item { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }

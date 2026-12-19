@@ -353,6 +353,7 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Tech\FieldEditService::class),
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
         $c->get(\Keepnew\TimeClock\WorkDayService::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
     ));
     $container->singleton(\Keepnew\TimeClock\WorkDayService::class, static fn (Container $c): \Keepnew\TimeClock\WorkDayService => new \Keepnew\TimeClock\WorkDayService($c->get(Database::class)));
     $container->singleton(\Keepnew\TimeClock\TimeClockStats::class, static fn (Container $c): \Keepnew\TimeClock\TimeClockStats => new \Keepnew\TimeClock\TimeClockStats(
@@ -461,6 +462,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         $c->get(GeoProviderInterface::class),
         $c->get(EngineConfig::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
     ));
     $container->singleton(DispatchController::class, static fn (Container $c): DispatchController => new DispatchController(
         $c->get(View::class),
