@@ -164,6 +164,7 @@ $on = (int) $s['is_active'] === 1;
 
                 <div class="kn-sv-sizes" role="table" aria-label="Tailles">
                     <div class="kn-sv-size kn-jl-th" role="row">
+                        <span role="columnheader"><span class="kn-visually-hidden">Ordre</span></span>
                         <span role="columnheader">Par défaut</span>
                         <span role="columnheader">Taille</span>
                         <span role="columnheader">Prix TVAC</span>
@@ -181,6 +182,7 @@ $on = (int) $s['is_active'] === 1;
                             ?>
                             <div class="kn-sv-size<?= $hidden ? ' is-hidden' : '' ?>" role="row">
                                 <input type="hidden" name="sizes[<?= $k ?>][id]" value="<?= $vid ?>">
+                                <button type="button" class="kn-sv-grip" data-kn-grip aria-label="Déplacer « <?= $e($v['label']) ?> » (flèches haut et bas)" title="Glisser pour changer l'ordre">⠿</button>
                                 <span role="cell"><input type="radio" name="size_default" value="<?= $k ?>"<?= (int) $v['is_default'] === 1 ? ' checked' : '' ?> aria-label="Taille proposée par défaut : <?= $e($v['label']) ?>"></span>
                                 <span role="cell"><input type="text" name="sizes[<?= $k ?>][label]" value="<?= $e($v['label']) ?>" aria-label="Nom de la taille" required></span>
                                 <span role="cell" class="kn-sv-money"><input type="text" name="sizes[<?= $k ?>][price]" value="<?= $e($money($price)) ?>" inputmode="decimal" aria-label="Prix TVAC"> €</span>
@@ -194,6 +196,7 @@ $on = (int) $s['is_active'] === 1;
                     </div>
                     <template id="sv-size-tpl">
                         <div class="kn-sv-size is-new" role="row">
+                            <button type="button" class="kn-sv-grip" data-kn-grip aria-label="Déplacer cette taille (flèches haut et bas)" title="Glisser pour changer l'ordre">⠿</button>
                             <span role="cell"><input type="radio" name="size_default" value="__K__" aria-label="Taille proposée par défaut"></span>
                             <span role="cell"><input type="text" name="sizes[__K__][label]" aria-label="Nom de la taille" placeholder="Ex. Canapé 4 à 5 places"></span>
                             <span role="cell" class="kn-sv-money"><input type="text" name="sizes[__K__][price]" inputmode="decimal" aria-label="Prix TVAC"> €</span>
@@ -201,6 +204,8 @@ $on = (int) $s['is_active'] === 1;
                             <span role="cell" class="kn-sv-size-act"><button type="button" class="kn-sv-mini is-danger" data-kn-drop>Retirer</button></span>
                         </div>
                     </template>
+                    <p class="kn-cf-hint kn-sv-order-hint">Glissez la poignée ⠿ pour changer l'ordre dans le formulaire client, puis enregistrez.</p>
+                    <p class="kn-visually-hidden" id="sv-order-status" role="status" aria-live="polite"></p>
                     <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="sv-add-size">+ Ajouter une taille</button>
                 </div>
             </section>
@@ -353,6 +358,80 @@ $on = (int) $s['is_active'] === 1;
                 row.classList.toggle("is-removed", ev.target.checked);
                 row.querySelectorAll("input[type=text],input[type=number]").forEach(function (i) { i.required = false; i.readOnly = ev.target.checked; });
             }
+        });
+
+        // Tailles : ordre par glisser-déposer (souris et doigt) ou au clavier.
+        // On déplace seulement les lignes ; l'enregistrement suit leur ordre.
+        var status = document.getElementById("sv-order-status");
+        function rows() { return Array.prototype.slice.call(list.querySelectorAll(":scope > .kn-sv-size")); }
+        function rowName(row) {
+            var i = row.querySelector("[name$='[label]']");
+            return i && i.value.trim() ? i.value.trim() : "La taille";
+        }
+        function said(row) {
+            var r = rows();
+            status.textContent = rowName(row) + " : position " + (r.indexOf(row) + 1) + " sur " + r.length + ".";
+        }
+        var drag = null;
+        list.addEventListener("pointerdown", function (ev) {
+            var grip = ev.target.closest("[data-kn-grip]");
+            if (!grip || ev.button > 0) return;
+            ev.preventDefault();
+            var row = grip.closest(".kn-sv-size");
+            drag = { row: row, grip: grip, moved: false };
+            row.classList.add("is-dragging");
+            list.classList.add("is-sorting");
+        });
+        // Écouté sur le document : déplacer la ligne dans la page ferait perdre
+        // la « capture » du pointeur, et les mouvements suivants avec.
+        document.addEventListener("pointermove", function (ev) {
+            if (!drag) return;
+            var r = rows();
+            for (var i = 0; i < r.length; i++) {
+                var el = r[i];
+                if (el === drag.row) continue;
+                var box = el.getBoundingClientRect();
+                if (ev.clientY > box.top && ev.clientY < box.bottom) {
+                    var after = ev.clientY > box.top + box.height / 2;
+                    var ref = after ? el.nextElementSibling : el;
+                    if (ref !== drag.row && ref !== drag.row.nextElementSibling) {
+                        list.insertBefore(drag.row, ref);
+                        drag.moved = true;
+                    } else if (!after && el.nextElementSibling === drag.row) {
+                        list.insertBefore(drag.row, el);
+                        drag.moved = true;
+                    }
+                    break;
+                }
+            }
+        });
+        function endDrag() {
+            if (!drag) return;
+            drag.row.classList.remove("is-dragging");
+            list.classList.remove("is-sorting");
+            if (drag.moved) { markDirty(); said(drag.row); }
+            drag = null;
+        }
+        // Au doigt : empêcher la page de défiler pendant qu'on tient la poignée.
+        list.addEventListener("touchstart", function (ev) {
+            if (ev.target.closest("[data-kn-grip]")) ev.preventDefault();
+        }, { passive: false });
+        list.addEventListener("touchmove", function (ev) {
+            if (drag) ev.preventDefault();
+        }, { passive: false });
+        document.addEventListener("pointerup", endDrag);
+        document.addEventListener("pointercancel", endDrag);
+        list.addEventListener("keydown", function (ev) {
+            var grip = ev.target.closest("[data-kn-grip]");
+            if (!grip || (ev.key !== "ArrowUp" && ev.key !== "ArrowDown")) return;
+            ev.preventDefault();
+            var row = grip.closest(".kn-sv-size");
+            if (ev.key === "ArrowUp" && row.previousElementSibling) list.insertBefore(row, row.previousElementSibling);
+            else if (ev.key === "ArrowDown" && row.nextElementSibling) list.insertBefore(row.nextElementSibling, row);
+            else return;
+            grip.focus();
+            markDirty();
+            said(row);
         });
 
         // Options : la ligne s'allume quand elle est cochée.

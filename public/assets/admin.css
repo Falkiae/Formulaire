@@ -1907,7 +1907,7 @@ a.kn-cf-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-sv-money input { width: 84px; min-height: 40px; padding: 0 10px; border: 1px solid var(--kn-line-strong); border-radius: 10px; font: inherit; font-size: 15px; color: var(--kn-ink); text-align: right; font-variant-numeric: tabular-nums; background: var(--kn-surface); }
 .kn-sv-sizes { margin-top: 14px; border: 1px solid var(--kn-line); border-radius: 12px; overflow: hidden; }
 .kn-sv-sizes > .kn-btn { margin: 10px 12px; }
-.kn-sv-size { display: grid; grid-template-columns: 80px minmax(0, 1fr) 130px 120px 190px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid #EFEAE0; }
+.kn-sv-size { display: grid; grid-template-columns: 28px 80px minmax(0, 1fr) 130px 120px 190px; gap: 10px; align-items: center; padding: 8px 12px; border-top: 1px solid #EFEAE0; }
 .kn-sv-size.kn-jl-th { border-top: 0; }
 #sv-sizes .kn-sv-size:first-child { border-top: 1px solid #EFEAE0; }
 .kn-sv-size > span:first-child { display: flex; justify-content: center; }
@@ -1918,6 +1918,12 @@ a.kn-cf-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-sv-size.is-removed input[type=text], .kn-sv-size.is-removed input[type=number] { text-decoration: line-through; opacity: .6; }
 .kn-sv-size.is-new { background: #F5F8FF; }
 .kn-sv-size-act { display: flex; gap: 10px; justify-content: flex-end; }
+.kn-sv-grip { width: 28px; height: 40px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--kn-muted); font-size: 18px; line-height: 1; cursor: grab; touch-action: none; user-select: none; }
+.kn-sv-grip:hover { background: #F3EFE6; color: var(--kn-navy); }
+.kn-sv-grip:focus-visible { outline: 2px solid var(--kn-navy); outline-offset: 1px; }
+#sv-sizes.is-sorting, #sv-sizes.is-sorting * { cursor: grabbing; user-select: none; }
+.kn-sv-size.is-dragging { position: relative; z-index: 1; background: #FFFFFF; box-shadow: 0 6px 18px rgba(20, 30, 70, .16); border-radius: 10px; }
+.kn-sv-order-hint { margin: 8px 12px 10px; }
 .kn-sv-mini { display: inline-flex; align-items: center; gap: 4px; min-height: 32px; padding: 0 4px; border: 0; background: none; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--kn-muted); cursor: pointer; }
 .kn-sv-mini.is-danger { color: var(--kn-alert); }
 .kn-sv-opts { list-style: none; margin: 0; padding: 0; border: 1px solid var(--kn-line); border-radius: 12px; overflow: hidden; }
@@ -1958,12 +1964,13 @@ a.kn-cf-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
     .kn-sv-photo { max-width: 260px; }
     .kn-sv-places { grid-template-columns: 1fr; }
     .kn-sv-size.kn-jl-th { display: none; }
-    .kn-sv-size { grid-template-columns: 28px minmax(0, 1fr) auto; grid-template-areas: "def label label" "def price dur" "def act act"; gap: 6px 10px; padding: 12px; }
+    .kn-sv-size { grid-template-columns: 28px 28px minmax(0, 1fr) auto; grid-template-areas: "grip def label label" "grip def price dur" "grip def act act"; gap: 6px 10px; padding: 12px 12px 12px 6px; }
     .kn-sv-size > :nth-child(2), .kn-sv-size > span:nth-of-type(1) { grid-area: def; }
     .kn-sv-size > span:nth-of-type(2) { grid-area: label; }
     .kn-sv-size > span:nth-of-type(3) { grid-area: price; }
     .kn-sv-size > span:nth-of-type(4) { grid-area: dur; }
     .kn-sv-size > span:nth-of-type(5) { grid-area: act; justify-content: flex-start; }
+    .kn-sv-size > .kn-sv-grip { grid-area: grip; align-self: stretch; height: auto; }
     .kn-sv-opt { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "main main" "price dur"; }
     .kn-sv-opt-main { grid-area: main; }
     .kn-sv-opt-price { grid-area: price; }
