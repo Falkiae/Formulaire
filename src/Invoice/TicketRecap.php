@@ -24,7 +24,7 @@ final class TicketRecap
     private const LINE = [228, 222, 207];
     private const PAPER = [247, 244, 236];
 
-    private const METHODS = [
+    public const METHODS = [
         'cash' => 'Cash',
         'qr' => 'QR code',
         'transfer' => 'Virement',

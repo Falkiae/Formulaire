@@ -32,17 +32,23 @@ final class JournalExporter
         // Trié par série puis numéro : chaque série se lit d'un bloc, sans trou.
         $rows = $this->db->select(
             "SELECT i.number, i.series, i.issued_at, i.invoice_type, i.subtotal_cents, i.vat_cents, i.total_cents, i.bill_vat,
-                    (SELECT o.number FROM invoices o WHERE o.id = i.credits_invoice_id) AS credits_number,
+                    o.number AS credits_number,
                     c.type AS customer_type,
+                    (SELECT p.method FROM payments p WHERE p.booking_id = COALESCE(i.booking_id, o.booking_id) AND p.status = 'paid' ORDER BY p.id DESC LIMIT 1) AS paid_method,
+                    (SELECT p.method FROM payments p WHERE p.booking_id = COALESCE(i.booking_id, o.booking_id) ORDER BY p.id DESC LIMIT 1) AS any_method,
+                    (SELECT GROUP_CONCAT(DISTINCT TRIM(CONCAT(COALESCE(t.first_name,''), ' ', COALESCE(t.last_name,''))) ORDER BY t.first_name SEPARATOR ', ')
+                       FROM jobs j JOIN technicians t ON t.id = j.technician_id
+                      WHERE j.booking_id = COALESCE(i.booking_id, o.booking_id) AND j.status <> 'cancelled') AS technicians,
                     COALESCE(NULLIF(i.bill_name, ''), NULLIF(c.company_name, ''), CONCAT(c.first_name,' ',c.last_name)) AS customer
              FROM invoices i JOIN customers c ON c.id = i.customer_id
+             LEFT JOIN invoices o ON o.id = i.credits_invoice_id
              WHERE i.status <> 'cancelled' AND DATE(i.issued_at) BETWEEN :from AND :to{$where}
              ORDER BY i.series, i.number",
             $params,
         );
 
         $out = fopen('php://temp', 'r+');
-        fputcsv($out, ['Série', 'Numéro', 'Date', 'Type', 'Client', 'N° TVA client', 'B2B/B2C', 'HTVA (€)', 'TVA (€)', 'TVAC (€)'], ';');
+        fputcsv($out, ['Série', 'Numéro', 'Date', 'Type', 'Client', 'N° TVA client', 'B2B/B2C', 'HTVA (€)', 'TVA (€)', 'TVAC (€)', 'Moyen de paiement', 'Technicien'], ';');
         $totHt = 0;
         $totVat = 0;
         $totTvac = 0;
@@ -68,15 +74,30 @@ final class JournalExporter
                 number_format(((int) $r['subtotal_cents']) / 100, 2, ',', ''),
                 number_format(((int) $r['vat_cents']) / 100, 2, ',', ''),
                 number_format(((int) $r['total_cents']) / 100, 2, ',', ''),
+                self::method($r),
+                (string) ($r['technicians'] ?? ''),
             ], ';');
             $totHt += (int) $r['subtotal_cents'];
             $totVat += (int) $r['vat_cents'];
             $totTvac += (int) $r['total_cents'];
         }
-        fputcsv($out, ['', '', '', '', '', '', 'TOTAUX', number_format($totHt / 100, 2, ',', ''), number_format($totVat / 100, 2, ',', ''), number_format($totTvac / 100, 2, ',', '')], ';');
+        fputcsv($out, ['', '', '', '', '', '', 'TOTAUX', number_format($totHt / 100, 2, ',', ''), number_format($totVat / 100, 2, ',', ''), number_format($totTvac / 100, 2, ',', ''), '', ''], ';');
 
         rewind($out);
 
         return (string) stream_get_contents($out);
+    }
+
+    /**
+     * Moyen de paiement : le dernier paiement encaissé de la réservation, à
+     * défaut le dernier enregistré (ex. « Sur facture » pas encore réglé).
+     *
+     * @param array<string,mixed> $r
+     */
+    private static function method(array $r): string
+    {
+        $m = (string) ($r['paid_method'] ?? $r['any_method'] ?? '');
+
+        return TicketRecap::METHODS[$m] ?? ($m !== '' ? ucfirst($m) : TicketRecap::METHODS['']);
     }
 }
