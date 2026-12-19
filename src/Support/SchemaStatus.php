@@ -33,6 +33,7 @@ final class SchemaStatus
         '018_modification_sur_place.sql' => ['jobs', 'field_edit_before'],
         '020_nouveaux_messages.sql' => ['notification_templates', 'headline'],
         '021_abonnements.sql' => ['bookings', 'subscription_id'],
+        '022_pointage.sql' => ['technicians', 'weekly_hours'],
     ];
 
     /** @var array<string, bool> */

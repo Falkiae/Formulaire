@@ -93,6 +93,14 @@ final class SettingsController
         ['page' => 'reservation', 'section' => 'Trajets entre rendez-vous', 'key' => 'geo.ors_api_key', 'name' => 'geo_ors_api_key', 'label' => 'Clé OpenRouteService', 'type' => 'secret',
             'help' => 'Calcule le temps de route entre deux rendez-vous. Laisser vide garde la clé actuelle.'],
 
+        // ===== Pointage des techniciens =====
+        ['page' => 'pointage', 'section' => 'Pause de midi', 'key' => 'timeclock.min_break_min', 'name' => 'timeclock_min_break_min', 'label' => 'Pause minimum déduite', 'type' => 'int', 'min' => 0, 'max' => 120, 'default' => '30', 'suffix' => 'minutes',
+            'help' => 'Si le technicien prend moins de pause (ou pas du tout), la différence est retirée de ses heures. 0 = rien n\'est retiré.'],
+        ['page' => 'pointage', 'section' => 'Pause de midi', 'key' => 'timeclock.min_break_after_hours', 'name' => 'timeclock_min_break_after_hours', 'label' => 'Seulement pour les journées de plus de', 'type' => 'int', 'min' => 0, 'max' => 12, 'default' => '0', 'suffix' => 'heures',
+            'help' => '0 = toutes les journées. Ex. 6 : une demi-journée de 4 h n\'a pas de pause retirée.'],
+        ['page' => 'pointage', 'section' => 'Heures de contrat', 'key' => 'timeclock.tolerance_pct', 'name' => 'timeclock_tolerance_pct', 'label' => 'Tolérance autour des heures dues', 'type' => 'int', 'min' => 0, 'max' => 20, 'default' => '3', 'suffix' => '%',
+            'help' => 'Dans Statistiques, « Au-dessus » ou « En dessous » au-delà de cet écart. Les heures par semaine (37 h) se changent sur la fiche de chaque technicien.'],
+
         // ===== Prix et facturation =====
         ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_percent_bp', 'name' => 'discount_multi_item_percent', 'label' => 'Remise', 'type' => 'percent', 'suffix' => '%',
             'help' => 'Exemple : canapé + matelas = 10 % sur le total. 0 pour aucune remise.'],
@@ -124,6 +132,7 @@ final class SettingsController
         'reservation' => 'Réservation en ligne',
         'prix' => 'Prix et TVA',
         'comptabilite' => 'Comptabilité',
+        'pointage' => 'Pointage',
     ];
 
     public function __construct(

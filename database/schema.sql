@@ -502,6 +502,7 @@ CREATE TABLE technicians (
     home_lng      DECIMAL(10,7)   NULL,
     home_postal   VARCHAR(12)     NULL,
     max_jobs_per_day SMALLINT     NOT NULL DEFAULT 6,
+    weekly_hours  DECIMAL(4,2)    NOT NULL DEFAULT 37.00, -- heures prévues au contrat (pointage)
     is_active     TINYINT(1)      NOT NULL DEFAULT 1,
     created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -1351,4 +1352,24 @@ CREATE TABLE subscription_ledger (
     PRIMARY KEY (id),
     KEY idx_subledger_subscription (subscription_id),
     KEY idx_subledger_booking (booking_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Pointage de la journée des techniciens (migration 022). Immuable : une
+-- correction ajoute une ligne qui remplace l'originale (replaces_id).
+CREATE TABLE work_day_events (
+    id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    technician_id  BIGINT UNSIGNED NOT NULL,
+    work_date      DATE            NOT NULL,
+    event_type     ENUM('day_start','pause_start','pause_end','day_end') NOT NULL,
+    occurred_at    DATETIME        NOT NULL,
+    source         ENUM('tech','auto','admin') NOT NULL DEFAULT 'tech',
+    replaces_id    BIGINT UNSIGNED NULL,
+    is_void        TINYINT(1)      NOT NULL DEFAULT 0,
+    reason         VARCHAR(255)    NULL,
+    created_by     BIGINT UNSIGNED NULL,
+    created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_workday_tech_date (technician_id, work_date),
+    KEY idx_workday_replaces (replaces_id),
+    CONSTRAINT fk_workday_tech FOREIGN KEY (technician_id) REFERENCES technicians(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

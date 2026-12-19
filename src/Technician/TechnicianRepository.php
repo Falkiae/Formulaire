@@ -164,7 +164,7 @@ final class TechnicianRepository
      */
     private function columns(array $data): array
     {
-        return [
+        $cols = [
             'user_id' => ($data['user_id'] ?? 0) > 0 ? (int) $data['user_id'] : null,
             'first_name' => (string) ($data['first_name'] ?? ''),
             'last_name' => (string) ($data['last_name'] ?? ''),
@@ -176,6 +176,12 @@ final class TechnicianRepository
             'max_jobs_per_day' => max(1, (int) ($data['max_jobs_per_day'] ?? 6)),
             'is_active' => ($data['is_active'] ?? false) ? 1 : 0,
         ];
+        // Heures de contrat (pointage, migration 022).
+        if (isset($data['weekly_hours']) && \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'technicians', 'weekly_hours')) {
+            $cols['weekly_hours'] = round(min(60, max(0, (float) str_replace(',', '.', (string) $data['weekly_hours']))), 2);
+        }
+
+        return $cols;
     }
 
     /**

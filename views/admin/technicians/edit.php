@@ -181,6 +181,13 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
                             <label for="max_jobs_per_day">Rendez-vous maximum par jour</label>
                             <input type="number" id="max_jobs_per_day" name="max_jobs_per_day" min="1" max="20" value="<?= (int) ($tech['max_jobs_per_day'] ?? 6) ?>" class="kn-tf-num">
                         </div>
+                        <?php if ($tech === null || array_key_exists('weekly_hours', $tech)): ?>
+                        <div class="kn-field">
+                            <label for="weekly_hours">Heures de contrat par semaine</label>
+                            <input type="text" id="weekly_hours" name="weekly_hours" value="<?= $e(rtrim(rtrim(number_format((float) ($tech['weekly_hours'] ?? 37), 2, ',', ''), '0'), ',')) ?>" inputmode="decimal" class="kn-tf-num">
+                            <span class="kn-cf-hint">Sert aux statistiques de pointage : heures prestées par rapport aux heures dues (÷ 5 par jour ouvrable).</span>
+                        </div>
+                        <?php endif; ?>
                         <p class="kn-tf-color"><span style="background:<?= $color['bg'] ?>;border-color:<?= $color['fg'] ?>"></span> Sa couleur dans le planning<?= $isNew ? ' sera attribuée à la création' : '' ?>.</p>
                         <details class="kn-tf-adv">
                             <summary>Coordonnées GPS exactes (facultatif)</summary>

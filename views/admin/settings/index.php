@@ -93,7 +93,7 @@ $wide = ['text', 'email', 'url', 'iban', 'secret', 'numformat'];
             <?php endforeach; ?>
 
             <div class="kn-set-save">
-                <span><?= match ($page) { 'entreprise' => 'Repris sur les factures, les e-mails et le formulaire.', 'comptabilite' => 'S\'applique aux prochaines factures.', default => 'Les changements s\'appliquent tout de suite au formulaire.' } ?></span>
+                <span><?= match ($page) { 'entreprise' => 'Repris sur les factures, les e-mails et le formulaire.', 'comptabilite' => 'S\'applique aux prochaines factures.', 'pointage' => 'S\'applique au calcul des heures, y compris des journées passées.', default => 'Les changements s\'appliquent tout de suite au formulaire.' } ?></span>
                 <button type="submit" class="kn-btn kn-btn-primary">Enregistrer</button>
             </div>
         </form>

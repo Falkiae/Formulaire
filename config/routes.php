@@ -343,6 +343,20 @@ return static function (Router $router, Container $container): void {
         $c->get(BillingProfile::class),
         $c->get(\Keepnew\Tech\FieldEditService::class),
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
+        $c->get(\Keepnew\TimeClock\WorkDayService::class),
+    ));
+    $container->singleton(\Keepnew\TimeClock\WorkDayService::class, static fn (Container $c): \Keepnew\TimeClock\WorkDayService => new \Keepnew\TimeClock\WorkDayService($c->get(Database::class)));
+    $container->singleton(\Keepnew\TimeClock\TimeClockStats::class, static fn (Container $c): \Keepnew\TimeClock\TimeClockStats => new \Keepnew\TimeClock\TimeClockStats(
+        $c->get(Database::class),
+        $c->get(\Keepnew\TimeClock\WorkDayService::class),
+    ));
+    $container->singleton(\Keepnew\Admin\TimeClockController::class, static fn (Container $c): \Keepnew\Admin\TimeClockController => new \Keepnew\Admin\TimeClockController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\TimeClock\WorkDayService::class),
+        $c->get(\Keepnew\TimeClock\TimeClockStats::class),
     ));
     $container->singleton(\Keepnew\Tech\FieldEditService::class, static fn (Container $c): \Keepnew\Tech\FieldEditService => new \Keepnew\Tech\FieldEditService(
         $c->get(Database::class),
@@ -676,6 +690,9 @@ return static function (Router $router, Container $container): void {
 
         // ===== Sections réservées à l'administrateur =====
         $r->group('', [$adminOnly], static function (Router $r): void {
+            // Statistiques d'équipe (pointage, chrono, productivité)
+            $r->get('/statistiques', [\Keepnew\Admin\TimeClockController::class, 'statistics']);
+            $r->post('/statistiques/ajuster', [\Keepnew\Admin\TimeClockController::class, 'adjust'], [CsrfMiddleware::class]);
             // Catalogue — vue d'ensemble
             $r->get('/catalogue', [CatalogController::class, 'index']);
             // Grille tarifaire Keepnew : aperçu (GET) puis application (POST).
@@ -788,6 +805,10 @@ return static function (Router $router, Container $container): void {
 
         // ===== Opérationnel (admin + dispatcher) =====
         $r->group('', [$ops], static function (Router $r): void {
+            // Pointages des techniciens
+            $r->get('/pointages', [\Keepnew\Admin\TimeClockController::class, 'index']);
+            $r->post('/pointages/corriger', [\Keepnew\Admin\TimeClockController::class, 'correct'], [CsrfMiddleware::class]);
+            $r->get('/pointages/export', [\Keepnew\Admin\TimeClockController::class, 'export']);
             // Dispatch
             // Accueil « Aujourd'hui » : chiffres du jour et liste « À traiter »
             $r->get('/accueil', [\Keepnew\Admin\HomeController::class, 'index']);
@@ -911,6 +932,8 @@ return static function (Router $router, Container $container): void {
     // --- App technicien (PWA, authentifiée) --------------------------------
     $router->group('/tech', [AuthMiddleware::class], static function (Router $r): void {
         $r->get('', [TechController::class, 'planning']);
+        $r->get('/journee', [TechController::class, 'workDay']);
+        $r->post('/journee/{action}', [TechController::class, 'workDayPunch'], [CsrfMiddleware::class]);
         $r->get('/job/{id}', [TechController::class, 'job']);
         $r->get('/photo/{id}', [TechController::class, 'servePhoto']);
         $r->post('/job/{id}/pointer', [TechController::class, 'punch'], [CsrfMiddleware::class]);

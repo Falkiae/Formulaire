@@ -77,6 +77,8 @@ $_knSections = [
         ]],
         ['label' => 'Équipe et zones', 'icon' => 'team', 'children' => [
             ['label' => 'Techniciens', 'href' => '/admin/techniciens', 'match' => '/admin/technicien',  'roles' => $_knOps],
+            ['label' => 'Pointages',   'href' => '/admin/pointages',   'match' => '/admin/pointages',   'roles' => $_knOps],
+            ['label' => 'Statistiques', 'href' => '/admin/statistiques', 'match' => '/admin/statistiques', 'roles' => ['admin']],
             ['label' => 'Zones',       'href' => '/admin/zones',       'match' => '/admin/zones',       'roles' => ['admin']],
             ['label' => 'Ateliers',    'href' => '/admin/ateliers',    'match' => '/admin/ateliers',    'roles' => $_knOps],
             ['label' => 'Compétences', 'href' => '/admin/competences', 'match' => '/admin/competences', 'roles' => ['admin']],
@@ -95,6 +97,7 @@ $_knSections = [
             ['group' => 'Réservation', 'label' => 'Textes du formulaire',    'href' => '/admin/formulaire/textes',    'match' => '/admin/formulaire/textes',    'roles' => ['admin']],
             ['group' => 'Facturation', 'label' => 'Prix et TVA',             'href' => '/admin/reglages/prix',        'match' => '/admin/reglages/prix',        'roles' => ['admin']],
             ['group' => 'Facturation', 'label' => 'Comptabilité',            'href' => '/admin/reglages/comptabilite', 'match' => '/admin/reglages/comptabilite', 'roles' => ['admin']],
+            ['group' => 'Équipe',      'label' => 'Pointage',                'href' => '/admin/reglages/pointage',    'match' => '/admin/reglages/pointage',    'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Messages aux clients',    'href' => '/admin/notifications',        'match' => '/admin/notifications',        'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Brevo',                   'href' => '/admin/brevo',                'match' => '/admin/brevo',                'roles' => ['admin']],
             ['group' => '',            'label' => 'Diagnostic technique',    'href' => '/admin/diagnostic',           'match' => '/admin/diagnostic',           'roles' => ['admin']],

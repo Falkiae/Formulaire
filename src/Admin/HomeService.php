@@ -100,6 +100,35 @@ final class HomeService
                 $todoTotal++;
             }
         }
+        // Pointage : journées à vérifier et heures hors contrat sur le trimestre.
+        if (\Keepnew\TimeClock\WorkDayService::enabled($this->db)) {
+            $workDays = new \Keepnew\TimeClock\WorkDayService($this->db);
+            $stats = new \Keepnew\TimeClock\TimeClockStats($this->db, $workDays);
+            foreach (array_reverse($stats->quarterAlerts()) as $a) {
+                $over = $a['diff'] > 0;
+                array_unshift($todo, [
+                    'kind' => 'hours', 'variant' => 'todo', 'label' => 'Heures',
+                    'title' => trim($a['tech']['first_name'] . ' ' . $a['tech']['last_name']),
+                    'detail' => ($over ? 'Au-dessus' : 'En dessous') . ' du contrat ce trimestre : '
+                        . \Keepnew\TimeClock\WorkDayCalculator::hm((int) $a['diff'], true)
+                        . ' (' . ($over ? '+' : '−') . number_format(abs($a['pct']), 0, ',', ' ') . ' %)',
+                    'action' => 'Voir', 'href' => '/admin/statistiques?periode=trimestre&tech=' . (int) $a['tech']['id'],
+                    'job_id' => 0, 'phone' => '',
+                ]);
+                $todoTotal++;
+            }
+            foreach (array_reverse($workDays->toReview()) as $r) {
+                array_unshift($todo, [
+                    'kind' => 'clock', 'variant' => 'todo', 'label' => 'Pointage',
+                    'title' => $r['name'],
+                    'detail' => ($r['status'] === 'review' ? "N'a pas dépointé " : "N'a pas pointé sa journée ")
+                        . \Keepnew\Support\DateFmt::long($r['date'], false),
+                    'action' => 'Vérifier', 'href' => '/admin/pointages?jour=' . $r['date'] . '&tech=' . (int) $r['technician_id'],
+                    'job_id' => 0, 'phone' => '',
+                ]);
+                $todoTotal++;
+            }
+        }
 
         return [
             'today' => $today,

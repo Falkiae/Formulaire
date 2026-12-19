@@ -36,7 +36,14 @@ final class TechController
         private readonly BillingProfile $billing,
         private readonly FieldEditService $fieldEdits,
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
+        private readonly ?\Keepnew\TimeClock\WorkDayService $workDays = null,
     ) {
+    }
+
+    /** Pointage de la journée, si la migration 022 est passée. */
+    private function workDays(): ?\Keepnew\TimeClock\WorkDayService
+    {
+        return $this->workDays !== null && \Keepnew\TimeClock\WorkDayService::enabled($this->db) ? $this->workDays : null;
     }
 
     /**
@@ -126,8 +133,75 @@ final class TechController
                 'city' => $tomorrow[0]['city'] ?? null,
             ],
             'flash' => $this->session->pullFlash('tech_ok'),
+            'flash_error' => $this->session->pullFlash('tech_error'),
             'user_name' => $this->session->get('user_name'),
+            'work_day' => $date === Clock::format(Clock::nowUtc(), 'Y-m-d') ? $this->workDays()?->day((int) $tech['id'], $date) : null,
+            'now_ts' => Clock::nowUtc()->getTimestamp(),
         ]);
+    }
+
+    /**
+     * GET /tech/journee — « Terminer ma journée » (aperçu) ou résumé de la
+     * journée terminée.
+     */
+    public function workDay(Request $request): Response
+    {
+        $tech = $this->technician();
+        $service = $this->workDays();
+        if ($service === null) {
+            return Response::redirect('/tech');
+        }
+        $day = $service->previewEnd((int) $tech['id']);
+        if ($day['state'] === 'none') {
+            return Response::redirect('/tech');
+        }
+        $running = $this->db->scalar(
+            "SELECT COUNT(*) FROM jobs WHERE technician_id = :t AND status = 'in_progress'",
+            ['t' => (int) $tech['id']],
+        );
+
+        return $this->view->render('tech/workday', [
+            'csrf' => $this->csrf->field(),
+            'tech' => $tech,
+            'day' => $day,
+            'min_break' => $service->setting('timeclock.min_break_min', 30),
+            'running' => (int) $running,
+            'flash' => $this->session->pullFlash('tech_ok'),
+            'flash_error' => $this->session->pullFlash('tech_error'),
+        ]);
+    }
+
+    /**
+     * POST /tech/journee/{action} — commencer, pause, reprendre, terminer.
+     */
+    public function workDayPunch(Request $request): Response
+    {
+        $tech = $this->technician();
+        $service = $this->workDays();
+        if ($service === null) {
+            return Response::redirect('/tech');
+        }
+        $action = (string) $request->attribute('action');
+        $type = ['commencer' => 'day_start', 'pause' => 'pause_start', 'reprendre' => 'pause_end', 'terminer' => 'day_end'][$action] ?? null;
+        if ($type === null) {
+            throw new NotFoundException();
+        }
+        try {
+            $service->punch((int) $tech['id'], $type, 'tech', $this->session->userId());
+        } catch (\DomainException $e) {
+            $this->session->flash('tech_error', $e->getMessage());
+
+            return Response::redirect($type === 'day_end' ? '/tech/journee' : '/tech');
+        }
+        $time = Clock::format(Clock::nowUtc(), 'H:i');
+        $this->session->flash('tech_ok', match ($type) {
+            'day_start' => 'Journée commencée à ' . $time . '. Bonne journée !',
+            'pause_start' => 'Pause commencée à ' . $time . '.',
+            'pause_end' => 'Pause terminée à ' . $time . '.',
+            default => 'Fin de journée enregistrée à ' . $time . '.',
+        });
+
+        return Response::redirect($type === 'day_end' ? '/tech/journee' : '/tech');
     }
 
     /**
@@ -417,14 +491,24 @@ final class TechController
             $this->time->punch((int) $tech['id'], (int) $job['id'], 'stop', null, null);
         }
 
+        // Pas encore pointé ? « En route » ou « Je suis arrivé » commence la
+        // journée à la même heure.
+        $autoStarted = in_array($status, ['en_route', 'in_progress'], true)
+            && ($this->workDays()?->ensureStarted((int) $tech['id'], $this->session->userId()) ?? false);
+
         $this->db->transaction(function (Database $db) use ($job, $status): void {
             $db->run('UPDATE jobs SET status = :s WHERE id = :id', ['s' => $status, 'id' => (int) $job['id']]);
             $db->insert('booking_status_history', [
                 'booking_id' => (int) $job['booking_id'], 'job_id' => (int) $job['id'],
                 'old_status' => $job['status'], 'new_status' => $status,
                 'changed_by' => $this->session->userId(), 'note' => 'Mise à jour terrain',
+                'created_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
             ]);
         });
+        if ($autoStarted) {
+            $this->session->flash('tech_ok', 'Journée pointée à ' . Clock::format(Clock::nowUtc(), 'H:i')
+                . ' en même temps que « ' . ($status === 'en_route' ? 'Je pars' : 'Je suis arrivé') . ' ».');
+        }
 
         // Notifications selon la transition.
         if ($status === 'en_route') {

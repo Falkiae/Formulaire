@@ -84,6 +84,48 @@ include __DIR__ . '/_head.php';
         <?php if (!empty($data['flash'])): ?>
             <p class="tk-flash" role="status"><?= $e($data['flash']) ?></p>
         <?php endif; ?>
+        <?php if (!empty($data['flash_error'])): ?>
+            <p class="tk-flash is-error" role="alert"><?= $e($data['flash_error']) ?></p>
+        <?php endif; ?>
+
+        <?php $wd = $data['work_day'] ?? null; ?>
+        <?php if ($wd !== null): ?>
+            <?php $hm = static fn (int $ts): string => \Keepnew\Support\Clock::format(new DateTimeImmutable('@' . $ts), 'G:i'); ?>
+            <section class="tk-card tk-wd is-<?= $e($wd['state']) ?>" aria-labelledby="h-wd">
+                <?php if ($wd['state'] === 'none'): ?>
+                    <h2 id="h-wd">Vous n'avez pas encore pointé</h2>
+                    <p class="tk-muted" style="margin:0;">Pointez en arrivant sur le premier chantier ou au point de rendez-vous.</p>
+                    <form class="tk-inline" method="post" action="/tech/journee/commencer">
+                        <?= $data['csrf'] ?>
+                        <button class="tk-cta is-go" type="submit">▶&nbsp; Commencer ma journée</button>
+                    </form>
+                    <p class="tk-wd-hint">Il est <?= $e($hm((int) $data['now_ts'])) ?>. L'heure est enregistrée telle quelle.</p>
+                <?php elseif ($wd['state'] === 'ended'): ?>
+                    <div class="tk-wd-top"><h2 id="h-wd">Journée terminée</h2><span class="tk-wd-chip">✓ Pointée</span></div>
+                    <p class="tk-wd-big"><?= $e(\Keepnew\TimeClock\WorkDayCalculator::hm((int) $wd['worked_min'])) ?> <small>prestées · <?= $e($hm((int) $wd['start'])) ?> → <?= $e($hm((int) $wd['end'])) ?></small></p>
+                    <a class="tk-link" href="/tech/journee">Voir le détail de ma journée ›</a>
+                <?php else: ?>
+                    <?php $paused = $wd['state'] === 'paused'; ?>
+                    <div class="tk-wd-top">
+                        <h2 id="h-wd"><?= $paused ? 'En pause depuis ' . $e($hm((int) $wd['open_pause_since'])) : '● Pointé depuis ' . $e($hm((int) $wd['start'])) ?></h2>
+                    </div>
+                    <p class="tk-wd-big"><span data-wd-worked data-start="<?= (int) $wd['start'] ?>" data-pause="<?= (int) $wd['pause_taken_min'] ?>" data-now="<?= (int) $data['now_ts'] ?>" data-paused="<?= $paused ? 1 : 0 ?>"><?= $e(\Keepnew\TimeClock\WorkDayCalculator::hm((int) $wd['amplitude_min'] - (int) $wd['pause_taken_min'])) ?></span> <small>de travail · pause prise : <?= $e(\Keepnew\TimeClock\WorkDayCalculator::hm((int) $wd['pause_taken_min'])) ?></small></p>
+                    <div class="tk-btns">
+                        <form class="tk-inline" method="post" action="/tech/journee/<?= $paused ? 'reprendre' : 'pause' ?>">
+                            <?= $data['csrf'] ?>
+                            <button class="tk-btn<?= $paused ? ' is-resume' : '' ?>" type="submit" style="width:100%;"><?= $paused ? '▶&nbsp; Reprendre' : '❚❚&nbsp; Pause' ?></button>
+                        </form>
+                        <a class="tk-btn" href="/tech/journee">Terminer ma journée</a>
+                    </div>
+                    <?php if ($wd['segments'] !== []): ?>
+                        <details class="tk-wd-more">
+                            <summary>Ma journée jusqu'ici</summary>
+                            <?php $day = $wd; include __DIR__ . '/_workday_timeline.php'; ?>
+                        </details>
+                    <?php endif; ?>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
 
         <?php if ($jobs === []): ?>
             <p class="tk-empty"><?= $isToday ? "Aucun rendez-vous aujourd'hui." : 'Aucun rendez-vous ce jour-là.' ?></p>
@@ -176,6 +218,18 @@ include __DIR__ . '/_head.php';
         if ("serviceWorker" in navigator) {
             navigator.serviceWorker.register("/tech-sw.js").catch(function () {});
         }
+        (function () {
+            var el = document.querySelector("[data-wd-worked]");
+            if (!el || el.dataset.paused === "1") return;
+            var offset = Date.now() / 1000 - Number(el.dataset.now);
+            function tick() {
+                var now = Date.now() / 1000 - offset;
+                var m = Math.max(0, Math.round((now - Number(el.dataset.start)) / 60) - Number(el.dataset.pause));
+                el.textContent = m < 60 ? m + " min" : Math.floor(m / 60) + " h " + String(m % 60).padStart(2, "0");
+            }
+            tick();
+            setInterval(tick, 30000);
+        })();
         document.addEventListener("click", function (ev) {
             document.querySelectorAll("details.tk-menu[open]").forEach(function (d) { if (!d.contains(ev.target)) d.removeAttribute("open"); });
         });

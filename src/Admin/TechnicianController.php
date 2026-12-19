@@ -477,6 +477,7 @@ final class TechnicianController
             'home_lng' => $lng,
             'home_postal' => $postal,
             'max_jobs_per_day' => $request->int('max_jobs_per_day', 6),
+            'weekly_hours' => $request->has('weekly_hours') ? ($request->string('weekly_hours') !== '' ? $request->string('weekly_hours') : '37') : null,
             'is_active' => $current === null ? true : $request->bool('is_active'),
         ];
     }
