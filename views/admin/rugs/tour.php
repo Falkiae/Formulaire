@@ -37,10 +37,25 @@ include __DIR__ . '/_top.php';
             <div>
                 <span class="kn-st <?= $stClass ?>"><?= $e($stLabel) ?></span>
                 <h1>Tournée du <?= $e(RT::dayLabel((string) $t['tour_date'])) ?></h1>
+                <?php if (!empty($data['off_rules'])): ?><p class="kn-rug-off">Cette tournée ne correspond plus aux réglages : retirez ou déplacez ses clients, puis supprimez-la.</p><?php endif; ?>
                 <p class="kn-cl-sub"><?= $e($hm((string) $t['window_from']) . ' – ' . $hm((string) $t['window_to'])) ?> · départ et retour à l'atelier · <?= (int) $data['stop_minutes'] ?> min par arrêt<?= (int) $t['is_extra'] ? ' · exceptionnelle' : '' ?></p>
             </div>
-            <?php if ($canEdit && $status !== 'done'): ?>
+            <?php if ($canEdit && ($status !== 'done' || $data['delete_blocker'] === null)): ?>
                 <div class="kn-ab-actions">
+                    <?php if ($data['delete_blocker'] === null):
+                        $nPl = count($planned);
+                        $conf = 'Supprimer cette tournée ?';
+                        if ($nPl > 0) {
+                            $conf .= "\n\n" . $nPl . ($nPl > 1 ? ' clients passeront' : ' client passera') . ' dans « à rappeler » : il faudra leur proposer un autre passage.';
+                            if ($status === 'validated') {
+                                $conf .= "\nIls ont déjà reçu leur heure de passage par SMS.";
+                            }
+                        }
+                    ?>
+                        <form method="post" action="/admin/tapis/tournee/<?= $tid ?>/supprimer" onsubmit="return confirm(<?= $e(json_encode($conf, JSON_UNESCAPED_UNICODE)) ?>);"><?= $csrf ?>
+                            <button type="submit" class="kn-btn kn-btn-danger">Supprimer la tournée</button>
+                        </form>
+                    <?php endif; ?>
                     <?php if ($status === 'open' || $status === 'closed'): ?>
                         <form method="post" action="/admin/tapis/tournee/<?= $tid ?>/<?= $status === 'open' ? 'fermer' : 'ouvrir' ?>"><?= $csrf ?>
                             <button type="submit" class="kn-btn kn-btn-ghost"><?= $status === 'open' ? 'Fermer à la réservation' : 'Rouvrir à la réservation' ?></button>

@@ -186,6 +186,64 @@ final class RugFlowTest extends TestCase
         self::assertNotNull($this->db->scalar('SELECT id FROM invoices WHERE booking_id = :b', ['b' => $bookingId]));
     }
 
+    public function testChangingRulesCleansEmptyToursAndToursCanBeDeleted(): void
+    {
+        $before = $this->settings->string('rug.tour_rules');
+        $count = fn (int $dow, string $from): int => (int) $this->db->scalar(
+            "SELECT COUNT(*) FROM rug_tours WHERE tour_date >= CURDATE() AND DAYOFWEEK(tour_date) = :w AND window_from = :f AND is_extra = 0",
+            ['w' => $dow + 1, 'f' => $from . ':00'],
+        );
+        try {
+            // Mardi 9h–12h30 seulement.
+            $this->settings->save(['rug.tour_rules' => json_encode([['day' => 2, 'from' => '09:00', 'to' => '12:30', 'technician_id' => null]])]);
+            $this->settings->reset();
+            $this->tours->ensureTours();
+            self::assertGreaterThan(1, $count(2, '09:00'));
+
+            // Un client sur le premier mardi.
+            $tue = $this->db->selectOne("SELECT * FROM rug_tours WHERE tour_date > DATE_ADD(CURDATE(), INTERVAL 3 DAY) AND DAYOFWEEK(tour_date) = 3 AND window_from = '09:00:00' AND is_extra = 0 ORDER BY tour_date LIMIT 1");
+            $order = $this->newOrder();
+            $this->rugs->schedulePickup($order, (int) $tue['id'], 1, true);
+
+            // On passe au mercredi : les mardis vides disparaissent, celui avec un client reste.
+            $this->settings->save(['rug.tour_rules' => json_encode([['day' => 3, 'from' => '09:00', 'to' => '12:30', 'technician_id' => null]])]);
+            $this->settings->reset();
+            $this->tours->ensureTours();
+            self::assertSame(1, $count(2, '09:00'));
+            self::assertGreaterThan(1, $count(3, '09:00'));
+            $kept = $this->tours->find((int) $tue['id']);
+            self::assertNotNull($kept);
+            self::assertFalse($this->tours->matchesRules($kept));
+            self::assertNull($this->tours->deleteBlocker($kept));
+
+            // Suppression : le client passe dans « à rappeler ».
+            self::assertSame(1, $this->rugs->deleteTour((int) $tue['id'], 1));
+            self::assertNull($this->tours->find((int) $tue['id']));
+            self::assertNull($this->rugs->find($order)['dropoff_on']);
+
+            // Un mercredi supprimé à la main ne revient pas.
+            $wed = $this->db->selectOne("SELECT * FROM rug_tours WHERE tour_date >= CURDATE() AND DAYOFWEEK(tour_date) = 4 AND window_from = '09:00:00' AND is_extra = 0 ORDER BY tour_date LIMIT 1");
+            $n = $count(3, '09:00');
+            self::assertSame(0, $this->rugs->deleteTour((int) $wed['id'], 1));
+            $this->tours->ensureTours();
+            self::assertSame($n - 1, $count(3, '09:00'));
+            self::assertContains($wed['tour_date'] . ' 09:00', $this->tours->skippedTours());
+
+            // Heure de fin changée : les tournées vides suivent.
+            $this->settings->save(['rug.tour_rules' => json_encode([['day' => 3, 'from' => '09:00', 'to' => '13:00', 'technician_id' => null]])]);
+            $this->settings->reset();
+            $this->tours->ensureTours();
+            self::assertSame(0, (int) $this->db->scalar("SELECT COUNT(*) FROM rug_tours WHERE tour_date >= CURDATE() AND DAYOFWEEK(tour_date) = 4 AND window_from = '09:00:00' AND is_extra = 0 AND window_to <> '13:00:00'"));
+
+            // Une tournée passée ou terminée ne se supprime pas.
+            self::assertNotNull($this->tours->deleteBlocker(['id' => 0, 'status' => 'done', 'tour_date' => date('Y-m-d')]));
+            self::assertNotNull($this->tours->deleteBlocker(['id' => 0, 'status' => 'closed', 'tour_date' => '2020-01-07']));
+        } finally {
+            $this->settings->save(['rug.tour_rules' => $before, 'rug.skipped_tours' => '[]']);
+            $this->settings->reset();
+        }
+    }
+
     public function testAbsenceFeeIsADecisionNotAutomatic(): void
     {
         $id = $this->newOrder();

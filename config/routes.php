@@ -966,6 +966,7 @@ return static function (Router $router, Container $container): void {
             $r->post('/tapis/commande/{id}/retirer-arret', [\Keepnew\Admin\RugController::class, 'removeStop'], [CsrfMiddleware::class]);
             $r->post('/tapis/tapis/{rug}/{action}', [\Keepnew\Admin\RugController::class, 'rugAction'], [CsrfMiddleware::class]);
             $r->post('/tapis/tournees/extra', [\Keepnew\Admin\RugController::class, 'addExtra'], [CsrfMiddleware::class]);
+            $r->post('/tapis/tournees/supprimer', [\Keepnew\Admin\RugController::class, 'deleteTours'], [CsrfMiddleware::class]);
             $r->post('/tapis/tournee/{id}/{action}', [\Keepnew\Admin\RugController::class, 'tourAction'], [CsrfMiddleware::class]);
             $r->post('/tapis/partenaire/depart', [\Keepnew\Admin\RugController::class, 'partnerSend'], [CsrfMiddleware::class]);
             $r->post('/tapis/lot/{id}/retour', [\Keepnew\Admin\RugController::class, 'lotReturn'], [CsrfMiddleware::class]);

@@ -499,6 +499,34 @@ final class RugService
         $this->tours->optimize((int) $s['tour_id'], false);
     }
 
+    /**
+     * Supprime une tournée : ses clients prévus sont retirés (ils passent dans
+     * « à rappeler »), puis la tournée disparaît.
+     *
+     * @return int clients retirés
+     */
+    public function deleteTour(int $tourId, ?int $userId): int
+    {
+        $tour = $this->tours->find($tourId);
+        if ($tour === null) {
+            return 0;
+        }
+        $blocker = $this->tours->deleteBlocker($tour);
+        if ($blocker !== null) {
+            throw new \RuntimeException($blocker);
+        }
+        $ids = array_map('intval', array_column($this->db->select(
+            "SELECT id FROM rug_tour_stops WHERE tour_id = :t AND status = 'planned'",
+            ['t' => $tourId],
+        ), 'id'));
+        foreach ($ids as $stopId) {
+            $this->removeStop($stopId, $userId);
+        }
+        $this->tours->delete($tourId);
+
+        return count($ids);
+    }
+
     /** SMS de la demi-heure de passage d'un arrêt. */
     public function notifyStop(int $stopId): void
     {

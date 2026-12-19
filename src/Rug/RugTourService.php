@@ -45,9 +45,11 @@ final class RugTourService
     public function ensureTours(?string $today = null): int
     {
         $today ??= $this->today();
+        $this->syncWithRules($today);
         $weeks = max(1, min(12, $this->settings->int('rug.weeks_ahead', 4)));
         $rules = $this->settings->tourRules();
         $closed = $this->settings->closedDates();
+        $skipped = array_flip($this->skippedTours());
         $n = 0;
         $d = new \DateTimeImmutable($today);
         for ($i = 0; $i <= $weeks * 7; $i++, $d = $d->modify('+1 day')) {
@@ -56,7 +58,7 @@ final class RugTourService
                 continue;
             }
             foreach ($rules as $r) {
-                if ((int) $d->format('w') !== $r['day']) {
+                if ((int) $d->format('w') !== $r['day'] || isset($skipped[$date . ' ' . $r['from']])) {
                     continue;
                 }
                 $n += $this->db->run(
@@ -67,6 +69,131 @@ final class RugTourService
         }
 
         return $n;
+    }
+
+    /**
+     * Aligne les tournées à venir sur les réglages : une tournée sans client
+     * qui ne correspond plus à aucune règle (jour ou heure de début changés,
+     * jour fermé, au-delà de l'horizon) est supprimée ; si seule l'heure de fin
+     * a changé, elle est mise à jour. Les tournées avec des clients, validées
+     * ou exceptionnelles ne sont jamais touchées.
+     *
+     * @return int tournées supprimées
+     */
+    public function syncWithRules(?string $today = null): int
+    {
+        $today ??= $this->today();
+        $rules = $this->settings->tourRules();
+        $closed = $this->settings->closedDates();
+        $horizon = (new \DateTimeImmutable($today))->modify('+' . (max(1, min(12, $this->settings->int('rug.weeks_ahead', 4))) * 7) . ' days')->format('Y-m-d');
+        $rows = $this->db->select(
+            "SELECT t.id, t.tour_date, t.window_from, t.window_to, t.technician_id,
+                    (SELECT COUNT(*) FROM rug_tour_stops s WHERE s.tour_id = t.id AND s.status <> 'cancelled') AS active
+               FROM rug_tours t
+              WHERE t.tour_date >= :d AND t.status IN ('open', 'closed') AND t.is_extra = 0",
+            ['d' => $today],
+        );
+        $deleted = 0;
+        foreach ($rows as $t) {
+            if ((int) $t['active'] > 0) {
+                continue;
+            }
+            $rule = $this->ruleFor((string) $t['tour_date'], substr((string) $t['window_from'], 0, 5), $rules);
+            if ($rule === null || isset($closed[(string) $t['tour_date']]) || (string) $t['tour_date'] > $horizon) {
+                $this->purge((int) $t['id']);
+                $deleted++;
+                continue;
+            }
+            if (substr((string) $t['window_to'], 0, 5) !== $rule['to'] || ($t['technician_id'] === null && $rule['technician_id'] !== null)) {
+                $this->db->run(
+                    'UPDATE rug_tours SET window_to = :t, technician_id = COALESCE(technician_id, :tech) WHERE id = :id',
+                    ['t' => $rule['to'] . ':00', 'tech' => $rule['technician_id'], 'id' => (int) $t['id']],
+                );
+            }
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * Ce qui empêche de supprimer une tournée (null = suppression possible).
+     *
+     * @param array<string, mixed> $tour
+     */
+    public function deleteBlocker(array $tour): ?string
+    {
+        if ($tour['status'] === 'done') {
+            return 'Une tournée terminée reste dans l\'historique.';
+        }
+        if ((string) $tour['tour_date'] < $this->today()) {
+            return 'Une tournée passée reste dans l\'historique.';
+        }
+        $finished = (int) $this->db->scalar(
+            "SELECT COUNT(*) FROM rug_tour_stops WHERE tour_id = :t AND status IN ('done', 'absent')",
+            ['t' => (int) $tour['id']],
+        );
+
+        return $finished > 0 ? 'Des passages de cette tournée sont déjà faits.' : null;
+    }
+
+    /**
+     * Supprime une tournée (ses clients prévus doivent avoir été retirés avant).
+     * Une tournée créée par les réglages est mémorisée pour ne pas revenir.
+     */
+    public function delete(int $tourId): void
+    {
+        $t = $this->find($tourId);
+        if ($t === null) {
+            return;
+        }
+        if ((int) $t['is_extra'] === 0 && $this->ruleFor((string) $t['tour_date'], substr((string) $t['window_from'], 0, 5), $this->settings->tourRules()) !== null) {
+            $today = $this->today();
+            $keep = array_filter($this->skippedTours(), static fn (string $k): bool => substr($k, 0, 10) >= $today);
+            $keep[] = $t['tour_date'] . ' ' . substr((string) $t['window_from'], 0, 5);
+            $this->settings->save(['rug.skipped_tours' => json_encode(array_values(array_unique($keep)))]);
+        }
+        $this->purge($tourId);
+    }
+
+    /** @param array<string, mixed> $tour La tournée correspond-elle encore aux réglages ? */
+    public function matchesRules(array $tour): bool
+    {
+        return (int) $tour['is_extra'] === 1
+            || ($this->ruleFor((string) $tour['tour_date'], substr((string) $tour['window_from'], 0, 5), $this->settings->tourRules()) !== null
+                && !isset($this->settings->closedDates()[(string) $tour['tour_date']]));
+    }
+
+    /** @return list<string> « AAAA-MM-JJ HH:MM » des tournées supprimées à la main */
+    public function skippedTours(): array
+    {
+        $d = json_decode($this->settings->string('rug.skipped_tours', '[]'), true);
+
+        return is_array($d) ? array_values(array_filter($d, static fn ($k): bool => is_string($k) && preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $k) === 1)) : [];
+    }
+
+    /**
+     * @param list<array{day:int, from:string, to:string, technician_id:?int}> $rules
+     * @return array{day:int, from:string, to:string, technician_id:?int}|null
+     */
+    private function ruleFor(string $date, string $from, array $rules): ?array
+    {
+        $w = (int) (new \DateTimeImmutable($date))->format('w');
+        foreach ($rules as $r) {
+            if ($r['day'] === $w && $r['from'] === $from) {
+                return $r;
+            }
+        }
+
+        return null;
+    }
+
+    private function purge(int $tourId): void
+    {
+        $this->db->run("DELETE FROM rug_tour_stops WHERE tour_id = :t AND status = 'cancelled'", ['t' => $tourId]);
+        $this->db->run(
+            "DELETE FROM rug_tours WHERE id = :t AND NOT EXISTS (SELECT 1 FROM rug_tour_stops s WHERE s.tour_id = :t2)",
+            ['t' => $tourId, 't2' => $tourId],
+        );
     }
 
     /** Ferme à la réservation en ligne les tournées trop proches. */

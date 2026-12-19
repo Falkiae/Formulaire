@@ -368,6 +368,8 @@ final class RugController
         foreach ($rows as &$t) {
             $t['summary'] = ((int) $t['pickups'] + (int) $t['returns']) > 0 ? $this->tours->summary((int) $t['id']) : null;
             $t['window'] = RugTourService::windowMinutes($t);
+            $t['off_rules'] = $t['status'] !== 'done' && !$this->tours->matchesRules($t);
+            $t['deletable'] = $this->tours->deleteBlocker($t) === null;
         }
         unset($t);
 
@@ -394,6 +396,35 @@ final class RugController
         return Response::redirect('/admin/tapis/tournee/' . $id);
     }
 
+    /** POST /admin/tapis/tournees/supprimer : suppression de plusieurs tournées cochées. */
+    public function deleteTours(Request $request): Response
+    {
+        if (!$this->canEdit()) {
+            throw new NotFoundException('Action non autorisée.');
+        }
+        $done = 0;
+        $clients = 0;
+        $kept = 0;
+        foreach (array_unique(array_map('intval', (array) $request->array('tour', []))) as $id) {
+            try {
+                $clients += $this->rugs->deleteTour($id, $this->session->userId());
+                $done++;
+            } catch (\RuntimeException) {
+                $kept++;
+            }
+        }
+        $msg = $done . ' tournée' . ($done > 1 ? 's' : '') . ' supprimée' . ($done > 1 ? 's' : '') . '.';
+        if ($clients > 0) {
+            $msg .= ' ' . $clients . ' client' . ($clients > 1 ? 's' : '') . ' à rappeler (Tapis → Commandes).';
+        }
+        if ($kept > 0) {
+            $msg .= ' ' . $kept . ' conservée' . ($kept > 1 ? 's' : '') . ' : passages déjà faits ou tournée passée.';
+        }
+        $this->session->flash('rug_ok', $msg);
+
+        return Response::redirect('/admin/tapis/tournees');
+    }
+
     /** GET /admin/tapis/tournee/{id} */
     public function tour(Request $request): Response
     {
@@ -410,6 +441,8 @@ final class RugController
             'stops' => $stops,
             'summary' => $this->tours->summary($id),
             'changed' => $changed,
+            'delete_blocker' => $this->tours->deleteBlocker($tour),
+            'off_rules' => $tour['status'] !== 'done' && !$this->tours->matchesRules($tour),
             'to_notify' => $tour['status'] === 'validated' ? count($changed) : count(array_filter($stops, static fn (array $s): bool => $s['status'] === 'planned')),
             'technicians' => $this->technicians(),
             'stop_minutes' => $this->settings->int('rug.stop_minutes', 10),
@@ -455,6 +488,17 @@ final class RugController
                 $this->tours->setOpen($id, $action === 'ouvrir');
                 $msg = $action === 'ouvrir' ? 'Tournée rouverte à la réservation.' : 'Tournée fermée à la réservation.';
                 break;
+            case 'supprimer':
+                try {
+                    $n = $this->rugs->deleteTour($id, $this->session->userId());
+                } catch (\RuntimeException $ex) {
+                    $this->session->flash('rug_error', $ex->getMessage());
+
+                    return Response::redirect($back);
+                }
+                $this->session->flash('rug_ok', 'Tournée supprimée.' . ($n > 0 ? ' ' . $n . ' client' . ($n > 1 ? 's' : '') . ' à rappeler (Tapis → Commandes).' : ''));
+
+                return Response::redirect('/admin/tapis/tournees');
             case 'retirer':
                 $this->rugs->removeStop($request->int('stop_id'), $this->session->userId());
                 $msg = 'Client retiré : il apparaît dans « à rappeler ».';
