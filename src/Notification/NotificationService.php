@@ -78,6 +78,12 @@ final class NotificationService
 
     private ?\Keepnew\Subscription\SubscriptionService $subscriptions = null;
 
+    /** Colonnes de notifications_log par type d'objet (demandes, tapis). */
+    private const ENTITY_COLUMNS = ['request' => 'request_id', 'rug' => 'rug_order_id'];
+
+    /** @var array<string, EntityNotifier> */
+    private array $entityNotifiers = [];
+
     private readonly ShortLinks $links;
 
     private readonly EmailComposer $composer;
@@ -108,6 +114,91 @@ final class NotificationService
     public function setSubscriptions(\Keepnew\Subscription\SubscriptionService $subscriptions): void
     {
         $this->subscriptions = $subscriptions;
+    }
+
+    /** Demandes et devis (« request »), commandes de tapis (« rug »). */
+    public function registerEntityNotifier(string $kind, EntityNotifier $notifier): void
+    {
+        $this->entityNotifiers[$kind] = $notifier;
+    }
+
+    /**
+     * Message d'une demande, d'un devis ou d'une commande de tapis.
+     *
+     * @return int nombre de messages programmés ou partis
+     */
+    public function triggerEntity(string $kind, string $eventKey, int $id): int
+    {
+        $column = self::ENTITY_COLUMNS[$kind] ?? null;
+        $notifier = $this->entityNotifiers[$kind] ?? null;
+        if ($column === null || $notifier === null || !SchemaStatus::hasColumn($this->db, 'notifications_log', $column)) {
+            return 0;
+        }
+        $templates = $this->activeTemplates($eventKey);
+        if ($templates === []) {
+            return 0;
+        }
+        $context = $notifier->context($id, $eventKey);
+        if ($context === null) {
+            return 0;
+        }
+        $now = Clock::nowUtc();
+        $n = 0;
+        foreach ($templates as $tpl) {
+            $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
+            if ($recipient === '') {
+                continue;
+            }
+            $scheduledAt = $now->modify(sprintf('%+d minutes', (int) $tpl['offset_minutes']));
+            $logId = $this->db->insert('notifications_log', [
+                $column => $id,
+                'event_key' => $eventKey,
+                'template_id' => (int) $tpl['id'],
+                'channel' => $tpl['channel'],
+                'recipient' => $recipient,
+                'status' => 'queued',
+                'scheduled_at' => $scheduledAt->format('Y-m-d H:i:s'),
+            ]);
+            $n++;
+            if ($scheduledAt <= $now) {
+                $this->deliver($logId);
+            }
+        }
+
+        return $n;
+    }
+
+    /**
+     * Messages d'un objet (pour l'historique d'une demande ou d'un tapis).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function entityLog(string $kind, int $id): array
+    {
+        $column = self::ENTITY_COLUMNS[$kind] ?? null;
+        if ($column === null || !SchemaStatus::hasColumn($this->db, 'notifications_log', $column)) {
+            return [];
+        }
+
+        return $this->db->select(
+            "SELECT event_key, channel, recipient, status, error, scheduled_at, sent_at FROM notifications_log WHERE {$column} = :id ORDER BY id DESC",
+            ['id' => $id],
+        );
+    }
+
+    /**
+     * @param array<string, mixed> $log
+     * @return array{0: string, 1: EntityNotifier}|null
+     */
+    private function entityOf(array $log): ?array
+    {
+        foreach (self::ENTITY_COLUMNS as $kind => $column) {
+            if (!empty($log[$column]) && isset($this->entityNotifiers[$kind])) {
+                return [$column, $this->entityNotifiers[$kind]];
+            }
+        }
+
+        return null;
     }
 
     /** Créneaux libres proposés dans l'e-mail « choisissez votre date ». */
@@ -735,7 +826,14 @@ final class NotificationService
         }
 
         $tpl = $this->templateForLog($log);
-        if ($log['cart_id'] !== null) {
+        $entity = $this->entityOf($log);
+        if ($entity !== null) {
+            $context = $entity[1]->context((int) $log[$entity[0]], (string) $log['event_key']);
+            $reason = $context === null ? 'Demande introuvable' : $entity[1]->staleReason((string) $log['event_key'], $context);
+            if ($context !== null) {
+                $context['company'] ??= $this->companyContext();
+            }
+        } elseif ($log['cart_id'] !== null) {
             $context = $this->cartContext((int) $log['cart_id']);
             $reason = $context === null ? 'Panier introuvable' : $this->cartStaleReason($context);
         } elseif (!empty($log['subscription_id'])) {
@@ -768,7 +866,7 @@ final class NotificationService
 
         // Coordonnées lues au moment de l'envoi : un numéro corrigé sur la
         // fiche client entre la programmation et l'envoi doit être utilisé.
-        $recipient = ($log['cart_id'] !== null || !empty($log['subscription_id'])
+        $recipient = ($entity !== null || $log['cart_id'] !== null || !empty($log['subscription_id'])
             ? $this->recipientFor((string) $log['channel'], $context['customer'])
             : $this->recipientForEvent((string) $log['event_key'], (string) $log['channel'], $context)) ?: (string) $log['recipient'];
 
@@ -808,6 +906,15 @@ final class NotificationService
                     // de modèle Brevo ici).
                     $attachments = $this->invoiceAttachments($context, $log['event_key'] === self::CREDIT_NOTE_ISSUED ? '_credit_id' : '_invoice_id');
                     $brevoTemplate = 0;
+                }
+                if ($entity !== null) {
+                    $attachments = $entity[1]->attachments((string) $log['event_key'], $context);
+                    if ($attachments !== []) {
+                        if (!$this->mailer instanceof AttachmentMailerInterface) {
+                            throw new \RuntimeException('L\'envoi de pièces jointes n\'est pas disponible avec ce mode d\'envoi.');
+                        }
+                        $brevoTemplate = 0;
+                    }
                 }
                 if ($brevoTemplate > 0 && $this->mailer instanceof TemplateMailerInterface && $this->mailer->supportsTemplates()) {
                     // Mise en forme confiée au modèle conçu dans Brevo : les

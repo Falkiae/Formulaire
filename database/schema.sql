@@ -1131,6 +1131,8 @@ CREATE TABLE notifications_log (
     cart_id        BIGINT UNSIGNED NULL,       -- relance de panier (sans réservation)
     followup_id    BIGINT UNSIGNED NULL,       -- relance (customer_followups)
     subscription_id BIGINT UNSIGNED NULL,      -- message d'un abonnement
+    request_id     BIGINT UNSIGNED NULL,       -- message d'une demande / d'un devis
+    rug_order_id   BIGINT UNSIGNED NULL,       -- message d'une demande tapis
     event_key      VARCHAR(80)     NOT NULL,
     template_id    BIGINT UNSIGNED NULL,       -- modèle qui a produit l'envoi
     channel        ENUM('email','sms') NOT NULL,
@@ -1147,6 +1149,8 @@ CREATE TABLE notifications_log (
     PRIMARY KEY (id),
     KEY idx_notiflog_booking (booking_id),
     KEY idx_notiflog_subscription (subscription_id),
+    KEY idx_notiflog_request (request_id),
+    KEY idx_notiflog_rug (rug_order_id),
     KEY idx_notiflog_booking_event (booking_id, event_key),
     KEY idx_notiflog_status (status, scheduled_at),
     KEY idx_notiflog_provider (provider_ref),
@@ -1280,13 +1284,15 @@ CREATE TABLE short_links (
     kind         VARCHAR(20)     NOT NULL,
     booking_id   BIGINT UNSIGNED NULL,
     customer_id  BIGINT UNSIGNED NULL,
+    ref_id       BIGINT UNSIGNED NULL,       -- devis (quote) ou demande tapis (rug)
     coupon_code  VARCHAR(60)     NULL,
     hits         INT UNSIGNED    NOT NULL DEFAULT 0,
     created_at   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_shortlinks_code (code),
     KEY idx_shortlinks_booking (booking_id, kind),
-    KEY idx_shortlinks_customer (customer_id, kind)
+    KEY idx_shortlinks_customer (customer_id, kind),
+    KEY idx_shortlinks_ref (kind, ref_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Relances déjà faites (une seule par client, catégorie et dernière prestation).
@@ -1372,4 +1378,242 @@ CREATE TABLE work_day_events (
     KEY idx_workday_tech_date (technician_id, work_date),
     KEY idx_workday_replaces (replaces_id),
     CONSTRAINT fk_workday_tech FOREIGN KEY (technician_id) REFERENCES technicians(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Demandes (devis du site) et Tapis (migration 023).
+CREATE TABLE requests (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    -- quote : devis à faire · terrace : prix du simulateur, date à fixer · callback : être rappelé
+    kind            ENUM('quote','terrace','callback') NOT NULL DEFAULT 'quote',
+    service_id      BIGINT UNSIGNED NULL,
+    customer_id     BIGINT UNSIGNED NOT NULL,
+    address_id      BIGINT UNSIGNED NULL,
+    city            VARCHAR(120)    NULL,       -- commune donnée sans adresse complète
+    title           VARCHAR(190)    NOT NULL,   -- « Camping-car 7 m · extérieur + toit »
+    status          ENUM('new','quote_sent','accepted','to_schedule','scheduled','refused','no_answer','closed') NOT NULL DEFAULT 'new',
+    message         TEXT            NULL,
+    details         TEXT            NULL,       -- JSON : [[libellé, valeur], …]
+    estimate_cents  INT             NULL,       -- prix du simulateur (terrasse)
+    source          VARCHAR(20)     NOT NULL DEFAULT 'site',   -- site | phone
+    source_page     VARCHAR(255)    NULL,
+    booking_id      BIGINT UNSIGNED NULL,
+    preferred_days  VARCHAR(255)    NULL,       -- préférence donnée après acceptation
+    internal_note   TEXT            NULL,
+    closed_reason   VARCHAR(255)    NULL,
+    created_by      BIGINT UNSIGNED NULL,
+    created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_requests_status (status, created_at),
+    KEY idx_requests_customer (customer_id),
+    KEY idx_requests_booking (booking_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE request_photos (
+    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    request_id  BIGINT UNSIGNED NOT NULL,
+    path        VARCHAR(255)    NOT NULL,
+    created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_reqphotos_request (request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE request_events (
+    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    request_id  BIGINT UNSIGNED NOT NULL,
+    kind        VARCHAR(40)     NOT NULL,
+    note        VARCHAR(500)    NULL,
+    created_by  BIGINT UNSIGNED NULL,
+    created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_reqevents_request (request_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE quotes (
+    id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    request_id       BIGINT UNSIGNED NOT NULL,
+    number           VARCHAR(40)     NULL,       -- donné à l'envoi : DEV / 2027 / 00001
+    year             SMALLINT UNSIGNED NULL,
+    seq              INT UNSIGNED    NULL,
+    status           ENUM('draft','sent','accepted','refused','expired') NOT NULL DEFAULT 'draft',
+    valid_until      DATE            NULL,
+    duration_min     SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    note             TEXT            NULL,       -- mot pour le client (e-mail et PDF)
+    subtotal_cents   INT             NOT NULL DEFAULT 0,   -- HTVA
+    vat_cents        INT             NOT NULL DEFAULT 0,
+    total_cents      INT             NOT NULL DEFAULT 0,   -- TVAC
+    token            CHAR(48)        NOT NULL,
+    sent_at          DATETIME        NULL,
+    reminded1_at     DATETIME        NULL,
+    reminded2_at     DATETIME        NULL,
+    viewed_at        DATETIME        NULL,
+    views            INT UNSIGNED    NOT NULL DEFAULT 0,
+    accepted_at      DATETIME        NULL,
+    accepted_ip      VARCHAR(45)     NULL,
+    refused_at       DATETIME        NULL,
+    refuse_reason    VARCHAR(500)    NULL,
+    question         TEXT            NULL,
+    question_at      DATETIME        NULL,
+    created_by       BIGINT UNSIGNED NULL,
+    created_at       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at       DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_quotes_token (token),
+    UNIQUE KEY uq_quotes_number (number),
+    KEY idx_quotes_request (request_id),
+    KEY idx_quotes_status (status, sent_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE quote_lines (
+    id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    quote_id         BIGINT UNSIGNED NOT NULL,
+    position         SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    label            VARCHAR(255)    NOT NULL,
+    quantity         DECIMAL(8,2)    NOT NULL DEFAULT 1,
+    unit_price_cents INT             NOT NULL DEFAULT 0,   -- TVAC
+    vat_rate         DECIMAL(4,2)    NOT NULL DEFAULT 21.00,
+    total_cents      INT             NOT NULL DEFAULT 0,   -- TVAC
+    PRIMARY KEY (id),
+    KEY idx_quotelines_quote (quote_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE rug_orders (
+    id                BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id       BIGINT UNSIGNED NOT NULL,
+    address_id        BIGINT UNSIGNED NULL,
+    mode              ENUM('home','atelier') NOT NULL DEFAULT 'home',
+    status            ENUM('open','returned','cancelled') NOT NULL DEFAULT 'open',
+    -- Dépôt et retrait à l'atelier (mode atelier) : date et plage locales.
+    dropoff_on        DATE            NULL,
+    dropoff_from      TIME            NULL,
+    dropoff_to        TIME            NULL,
+    return_on         DATE            NULL,
+    return_from       TIME            NULL,
+    return_to         TIME            NULL,
+    announced_cents   INT             NOT NULL DEFAULT 0,   -- prix annoncé à la demande
+    total_cents       INT             NOT NULL DEFAULT 0,   -- prix actuel (après mesure)
+    discount_cents    INT             NOT NULL DEFAULT 0,   -- remise atelier
+    fee_cents         INT             NOT NULL DEFAULT 0,   -- frais d'absence facturés
+    -- Client absent : pending (à décider), billed (ajouté), waived (pas facturé)
+    absent_status     ENUM('pending','billed','waived') NULL,
+    absent_at         DATETIME        NULL,
+    notes             TEXT            NULL,
+    source            VARCHAR(20)     NOT NULL DEFAULT 'site',
+    source_page       VARCHAR(255)    NULL,
+    manage_token      CHAR(48)        NOT NULL,
+    ready_notified_at DATETIME        NULL,
+    return_reminded_at DATETIME       NULL,
+    booking_id        BIGINT UNSIGNED NULL,     -- créée au paiement (ticket ou facture)
+    returned_at       DATETIME        NULL,
+    created_by        BIGINT UNSIGNED NULL,
+    created_at        DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at        DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_rugorders_token (manage_token),
+    KEY idx_rugorders_customer (customer_id),
+    KEY idx_rugorders_status (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE rugs (
+    id                   BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id             BIGINT UNSIGNED NOT NULL,
+    number               VARCHAR(16)     NULL,      -- T-26-0419, donné à la collecte
+    position             SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+    announced_length_cm  SMALLINT UNSIGNED NULL,
+    announced_width_cm   SMALLINT UNSIGNED NULL,
+    length_cm            SMALLINT UNSIGNED NULL,    -- mesuré
+    width_cm             SMALLINT UNSIGNED NULL,
+    material             VARCHAR(60)     NULL,
+    defects              VARCHAR(500)    NULL,
+    client_note          VARCHAR(500)    NULL,
+    announced_cents      INT             NOT NULL DEFAULT 0,
+    price_cents          INT             NOT NULL DEFAULT 0,
+    status               ENUM('to_collect','atelier','partner','control','ready','returned','cancelled') NOT NULL DEFAULT 'to_collect',
+    lot_id               BIGINT UNSIGNED NULL,
+    anomaly              VARCHAR(500)    NULL,      -- bloque le retour tant qu'elle est ouverte
+    collected_at         DATETIME        NULL,
+    returned_at          DATETIME        NULL,
+    created_at           DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at           DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_rugs_number (number),
+    KEY idx_rugs_order (order_id),
+    KEY idx_rugs_status (status),
+    KEY idx_rugs_lot (lot_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE rug_photos (
+    id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    rug_id      BIGINT UNSIGNED NOT NULL,
+    stage       ENUM('pickup','control','return','other') NOT NULL DEFAULT 'pickup',
+    path        VARCHAR(255)    NOT NULL,
+    created_at  DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_rugphotos_rug (rug_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE rug_events (
+    id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id       BIGINT UNSIGNED NOT NULL,
+    rug_id         BIGINT UNSIGNED NULL,
+    kind           VARCHAR(40)     NOT NULL,
+    note           VARCHAR(500)    NULL,
+    user_id        BIGINT UNSIGNED NULL,
+    technician_id  BIGINT UNSIGNED NULL,
+    created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_rugevents_order (order_id),
+    KEY idx_rugevents_rug (rug_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE rug_tours (
+    id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tour_date      DATE            NOT NULL,
+    window_from    TIME            NOT NULL,    -- heure locale
+    window_to      TIME            NOT NULL,
+    technician_id  BIGINT UNSIGNED NULL,
+    -- open : réservable en ligne · closed : fermée (pas de réservation) ·
+    -- validated : SMS envoyés, visible dans l'app · done : terminée
+    status         ENUM('open','closed','validated','done') NOT NULL DEFAULT 'open',
+    is_extra       TINYINT(1)      NOT NULL DEFAULT 0,   -- tournée exceptionnelle
+    validated_at   DATETIME        NULL,
+    validated_by   BIGINT UNSIGNED NULL,
+    created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_rugtours_slot (tour_date, window_from),
+    KEY idx_rugtours_tech (technician_id, tour_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE rug_tour_stops (
+    id           BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    tour_id      BIGINT UNSIGNED NOT NULL,
+    order_id     BIGINT UNSIGNED NOT NULL,
+    kind         ENUM('pickup','return') NOT NULL,
+    position     SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    eta          TIME            NULL,          -- heure d'arrivée calculée
+    notified_slot VARCHAR(5)     NULL,          -- demi-heure envoyée par SMS (« 09:30 »)
+    notified_at  DATETIME        NULL,
+    status       ENUM('planned','done','absent','cancelled') NOT NULL DEFAULT 'planned',
+    done_at      DATETIME        NULL,
+    payment_method VARCHAR(20)   NULL,
+    amount_cents INT             NULL,
+    created_at   DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_rugstops_tour (tour_id, position),
+    KEY idx_rugstops_order (order_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE rug_lots (
+    id                     BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    departure_date         DATE            NOT NULL,
+    expected_return        DATE            NULL,
+    status                 ENUM('at_partner','returned') NOT NULL DEFAULT 'at_partner',
+    partner_invoice_cents  INT             NULL,     -- facture réelle (HTVA)
+    note                   VARCHAR(500)    NULL,
+    returned_at            DATETIME        NULL,
+    created_by             BIGINT UNSIGNED NULL,
+    created_at             DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_ruglots_date (departure_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

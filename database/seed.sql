@@ -421,6 +421,130 @@ INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, 
 (19, 'email', 0, 'Plus que {{subscription.balance_label}} dans votre abonnement · on continue ?', 'Plus que {{subscription.balance_label}}, {{customer.first_name}}', 'Renouvelez en un clic pour garder vos passages.', 'Votre abonnement touche à sa fin. Pour garder le même rythme, renouvelez-le en un clic : nous préparons la suite et vous envoyons les nouvelles dates.\n\nSans réponse, l''abonnement s''arrête simplement après le dernier nettoyage.', 1),
 (20, 'email', 1440, 'Votre abonnement Keepnew est terminé · merci !', 'Merci, {{customer.first_name}} !', 'Envie de continuer ? Il suffit d''un clic.', 'Votre dernier nettoyage est fait : votre abonnement est terminé. Merci pour votre confiance.\n\nPour repartir sur un nouvel abonnement, cliquez ci-dessous : nous préparons la suite et vous envoyons les nouvelles dates.', 1);
 
+-- Demandes et Tapis (migration 023)
+INSERT IGNORE INTO settings (`key`, `value`, value_type, `group`, label, is_secret) VALUES
+('site.api_secret', SHA2(CONCAT(RAND(), UUID(), NOW(6)), 256), 'string', 'integrations', 'Clé partagée avec le site keepnew.be (demandes et tapis)', 1),
+('request.quote_valid_days', '30', 'int', 'general', 'Devis : validité (jours)', 0),
+('request.reminder1_days', '3', 'int', 'general', 'Devis : première relance (jours après l''envoi)', 0),
+('request.reminder2_days', '10', 'int', 'general', 'Devis : deuxième relance (jours après l''envoi)', 0),
+('request.no_answer_days', '17', 'int', 'general', 'Devis : « sans réponse » après N jours', 0),
+('rug.tour_rules', '[{"day":2,"from":"09:00","to":"12:30","technician_id":null},{"day":4,"from":"09:00","to":"12:30","technician_id":null},{"day":6,"from":"09:00","to":"12:30","technician_id":null}]', 'json', 'rugs', 'Tapis : tournées de la semaine', 0),
+('rug.atelier_rules', '[{"day":1,"kind":"dropoff","from":"10:00","to":"11:30"},{"day":3,"kind":"pickup","from":"16:00","to":"18:00"},{"day":6,"kind":"pickup","from":"10:00","to":"12:00"}]', 'json', 'rugs', 'Tapis : créneaux de dépôt et de retrait à l''atelier', 0),
+('rug.closed_dates', '[]', 'json', 'rugs', 'Tapis : dates fermées', 0),
+('rug.stop_minutes', '10', 'int', 'rugs', 'Tapis : temps par arrêt (minutes)', 0),
+('rug.close_days', '2', 'int', 'rugs', 'Tapis : fermeture en ligne (jours avant la tournée)', 0),
+('rug.van_max_rugs', '', 'string', 'rugs', 'Tapis : limite de la camionnette (tapis)', 0),
+('rug.van_max_m2', '', 'string', 'rugs', 'Tapis : limite de la camionnette (m²)', 0),
+('rug.price_tiers', '[{"to":4,"rate":2700},{"to":8,"rate":2000},{"to":15,"rate":1700},{"to":null,"rate":1600}]', 'json', 'rugs', 'Tapis : prix au m² par tranche', 0),
+('rug.min_rug_cents', '3900', 'int', 'rugs', 'Tapis : minimum par tapis', 0),
+('rug.min_order_cents', '8900', 'int', 'rugs', 'Tapis : minimum par commande', 0),
+('rug.atelier_discount_cents', '2000', 'int', 'rugs', 'Tapis : remise dépôt et retrait à l''atelier', 0),
+('rug.partner_day', '1', 'int', 'rugs', 'Tapis : jour d''enlèvement du partenaire (1 = lundi)', 0),
+('rug.partner_days', '7', 'int', 'rugs', 'Tapis : retour du lot (jours)', 0),
+('rug.zone', '4000-4999', 'string', 'rugs', 'Tapis : codes postaux desservis', 0),
+('rug.partner_price_cents', '1999', 'int', 'rugs', 'Tapis : tarif du partenaire (€/m² TVAC)', 0),
+('rug.partner_discount_pct', '35', 'int', 'rugs', 'Tapis : remise du partenaire (%)', 0),
+('rug.absent_fee_cents', '2500', 'int', 'rugs', 'Tapis : frais si client absent (TVAC)', 0),
+('rug.return_reminder_days', '3', 'int', 'rugs', 'Tapis : relance du choix de retour (jours)', 0),
+('rug.weeks_ahead', '4', 'int', 'rugs', 'Tapis : semaines proposées sur le site', 0);
+
+-- ----------------------------------------------------------------------------
+-- Messages
+-- ----------------------------------------------------------------------------
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'request_received', 'Demande : bien reçue', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'request_received');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'quote_sent', 'Devis : envoi (PDF joint)', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'quote_sent');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'quote_reminder', 'Devis : relance à 3 jours', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'quote_reminder');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'quote_reminder_last', 'Devis : relance à 10 jours', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'quote_reminder_last');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'quote_accepted', 'Devis : accepté', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'quote_accepted');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'rug_received', 'Tapis : demande reçue', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'rug_received');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'rug_pickup_time', 'Tapis : heure de passage (retrait)', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'rug_pickup_time');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'rug_collected', 'Tapis : collectés (mesures et prix)', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'rug_collected');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'rug_ready', 'Tapis : prêts (choisir le retour)', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'rug_ready');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'rug_return_reminder', 'Tapis : relance du choix de retour', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'rug_return_reminder');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'rug_return_time', 'Tapis : heure de retour', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'rug_return_time');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Demande bien reçue · {{request.title}}', 'Merci {{customer.first_name}}, c''est bien reçu.', '{{request.next_step}}', 'Nous avons bien reçu votre demande. {{request.next_step}}', 1
+    FROM notification_events e WHERE e.event_key = 'request_received'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Votre devis Keepnew · {{request.title}}', 'Votre devis est prêt, {{customer.first_name}}', '{{quote.total}} TVAC · valable jusqu''au {{quote.valid_until}}.', '{{quote.note}}', 1
+    FROM notification_events e WHERE e.event_key = 'quote_sent'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Votre devis vous attend · {{request.title}}', 'Votre devis vous attend, {{customer.first_name}}', 'Un clic suffit pour l''accepter.', 'Nous vous avons envoyé votre devis il y a quelques jours. Il suffit d''un clic pour l''accepter : nous vous appelons ensuite pour fixer la date ensemble.\n\nUne question ? Répondez simplement à cet e-mail.', 1
+    FROM notification_events e WHERE e.event_key = 'quote_reminder'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Votre devis est valable jusqu''au {{quote.valid_until}}', 'Toujours partant, {{customer.first_name}} ?', 'Votre devis est valable jusqu''au {{quote.valid_until}}.', 'Petit rappel : votre devis reste valable jusqu''au {{quote.valid_until}}. Si vous avez changé d''avis, un clic sur « Refuser » nous évite de vous relancer.', 1
+    FROM notification_events e WHERE e.event_key = 'quote_reminder_last'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Devis accepté · merci {{customer.first_name}} !', 'Merci {{customer.first_name}}, c''est noté !', 'Nous vous appelons sous 2 jours ouvrables pour fixer la date.', 'Vous avez accepté le devis {{quote.number}}. Nous vous appelons sous 2 jours ouvrables pour fixer la date ensemble.\n\nVous trouverez le devis accepté en pièce jointe.', 1
+    FROM notification_events e WHERE e.event_key = 'quote_accepted'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Demande bien reçue · nettoyage de vos tapis', 'Merci {{customer.first_name}}, c''est bien reçu.', '{{rug.when_label}}', 'Nous avons bien reçu votre demande de nettoyage de tapis. Voici le récapitulatif.\n\nVotre présence est requise lors de l''enlèvement et de la remise des tapis. En cas d''absence, des frais de déplacement peuvent être facturés, conformément à nos conditions générales.', 1
+    FROM notification_events e WHERE e.event_key = 'rug_received'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'sms', 0, NULL, NULL, NULL, 'Keepnew : passage pour vos tapis {{rug.sms_when}}. Un imprévu ? {{rug.short_link}}', 1
+    FROM notification_events e WHERE e.event_key = 'rug_pickup_time'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'sms');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Vos tapis sont chez nous · {{rug.total}}', 'Vos tapis sont entre de bonnes mains, {{customer.first_name}}', 'Mesures, numéros et prix confirmé.', 'Nous avons collecté vos tapis et les avons mesurés. Voici leurs numéros, leurs mesures et le prix confirmé.\n\nNous vous prévenons dès qu''ils sont prêts : vous choisirez alors quand nous les rapportons.', 1
+    FROM notification_events e WHERE e.event_key = 'rug_collected'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Votre tapis est prêt : choisissez votre retour', 'Vos tapis sont tout propres, {{customer.first_name}} !', 'Il ne reste qu''à choisir quand nous vous les rapportons.', 'Ils sont revenus du nettoyage et nous les avons contrôlés. Il ne reste qu''à choisir quand nous vous les rapportons.', 1
+    FROM notification_events e WHERE e.event_key = 'rug_ready'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'sms', 0, NULL, NULL, NULL, 'Keepnew : vos tapis sont propres ! Choisissez votre jour de retour : {{rug.short_link}}', 1
+    FROM notification_events e WHERE e.event_key = 'rug_ready'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'sms');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Vos tapis vous attendent · choisissez votre retour', 'Vos tapis vous attendent, {{customer.first_name}}', 'Choisissez le jour qui vous arrange.', 'Vos tapis sont propres et prêts à rentrer à la maison. Choisissez le jour qui vous arrange : cela prend une minute.\n\nAucune date ne vous convient ? Répondez à cet e-mail ou appelez-nous.', 1
+    FROM notification_events e WHERE e.event_key = 'rug_return_reminder'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'sms', 0, NULL, NULL, NULL, 'Keepnew : retour de vos tapis {{rug.sms_when}}. {{rug.sms_amount}} Un imprévu ? {{rug.short_link}}', 1
+    FROM notification_events e WHERE e.event_key = 'rug_return_time'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'sms');
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- =============================================================================

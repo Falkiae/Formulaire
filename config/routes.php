@@ -281,6 +281,11 @@ return static function (Router $router, Container $container): void {
         $service->setSlotSuggestions($c->get(\Keepnew\Notification\SlotSuggestions::class));
         // Solde et passages d'abonnement dans les messages.
         $service->setSubscriptions($c->get(\Keepnew\Subscription\SubscriptionService::class));
+        // Demandes et devis (e-mails avec le devis PDF joint) : résolu au
+        // premier envoi, pour éviter une dépendance circulaire au démarrage.
+        $service->registerEntityNotifier('request', new \Keepnew\Notification\LazyEntityNotifier(
+            static fn (): \Keepnew\Notification\EntityNotifier => $c->get(\Keepnew\Request\RequestNotifier::class),
+        ));
 
         return $service;
     });
@@ -514,6 +519,47 @@ return static function (Router $router, Container $container): void {
         $c->get(Csrf::class),
         $c->get(Database::class),
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
+        $c->get(NotificationService::class),
+    ));
+    // --- Demandes (devis, terrasses, rappels) -----------------------------
+    $container->singleton(\Keepnew\Request\RequestService::class, static fn (Container $c): \Keepnew\Request\RequestService => new \Keepnew\Request\RequestService(
+        $c->get(Database::class),
+        $c->get(BookingService::class),
+        $c->get(\Keepnew\Booking\BookingEditService::class),
+        $c->get(ImageUpload::class),
+    ));
+    $container->singleton(\Keepnew\Request\QuoteService::class, static fn (Container $c): \Keepnew\Request\QuoteService => new \Keepnew\Request\QuoteService(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Request\RequestService::class),
+    ));
+    $container->singleton(\Keepnew\Request\QuotePdf::class, static fn (Container $c): \Keepnew\Request\QuotePdf => new \Keepnew\Request\QuotePdf(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Request\QuoteService::class),
+        $c->get(\Keepnew\Request\RequestService::class),
+        rtrim((string) $c->get(Config::class)->get('app.url', ''), '/'),
+    ));
+    $container->singleton(\Keepnew\Request\RequestNotifier::class, static fn (Container $c): \Keepnew\Request\RequestNotifier => new \Keepnew\Request\RequestNotifier(
+        $c->get(\Keepnew\Request\RequestService::class),
+        $c->get(\Keepnew\Request\QuoteService::class),
+        $c->get(\Keepnew\Request\QuotePdf::class),
+    ));
+    $container->singleton(\Keepnew\Admin\RequestController::class, static fn (Container $c): \Keepnew\Admin\RequestController => new \Keepnew\Admin\RequestController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Request\RequestService::class),
+        $c->get(\Keepnew\Request\QuoteService::class),
+        $c->get(\Keepnew\Request\QuotePdf::class),
+        $c->get(NotificationService::class),
+    ));
+    $container->singleton(\Keepnew\Public\QuotePageController::class, static fn (Container $c): \Keepnew\Public\QuotePageController => new \Keepnew\Public\QuotePageController(
+        $c->get(View::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Request\QuoteService::class),
+        $c->get(\Keepnew\Request\RequestService::class),
+        $c->get(\Keepnew\Request\QuotePdf::class),
         $c->get(NotificationService::class),
     ));
     $container->singleton(\Keepnew\Customer\CustomerDirectory::class, static fn (Container $c): \Keepnew\Customer\CustomerDirectory => new \Keepnew\Customer\CustomerDirectory($c->get(Database::class)));
@@ -831,6 +877,17 @@ return static function (Router $router, Container $container): void {
             $r->get('/prestations/nouvelle', [\Keepnew\Admin\JobCreateController::class, 'createForm']);
             $r->post('/prestations/nouvelle', [\Keepnew\Admin\JobCreateController::class, 'create'], [CsrfMiddleware::class]);
             $r->get('/clients/recherche', [\Keepnew\Admin\JobCreateController::class, 'searchCustomers']);
+            // Demandes : saisie téléphone, devis, appels, planification.
+            $r->get('/demandes/nouvelle', [\Keepnew\Admin\RequestController::class, 'createForm']);
+            $r->post('/demandes', [\Keepnew\Admin\RequestController::class, 'create'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/devis', [\Keepnew\Admin\RequestController::class, 'draft'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/devis/{quote}', [\Keepnew\Admin\RequestController::class, 'saveQuote'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/devis/{quote}/reviser', [\Keepnew\Admin\RequestController::class, 'revise'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/appel', [\Keepnew\Admin\RequestController::class, 'call'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/note', [\Keepnew\Admin\RequestController::class, 'note'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/classer', [\Keepnew\Admin\RequestController::class, 'close'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/rouvrir', [\Keepnew\Admin\RequestController::class, 'reopen'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/planifier', [\Keepnew\Admin\RequestController::class, 'schedule'], [CsrfMiddleware::class]);
             // Abonnements auto prépayés (création, solde, passages).
             $r->get('/abonnements/nouveau', [\Keepnew\Admin\SubscriptionController::class, 'createForm']);
             $r->post('/abonnements/apercu', [\Keepnew\Admin\SubscriptionController::class, 'preview'], [CsrfMiddleware::class]);
@@ -916,6 +973,10 @@ return static function (Router $router, Container $container): void {
             $r->get('/clients', [CustomerController::class, 'index']);
             $r->get('/client/{id}', [CustomerController::class, 'show']);
             $r->get('/abonnements', [\Keepnew\Admin\SubscriptionController::class, 'index']);
+            $r->get('/demandes', [\Keepnew\Admin\RequestController::class, 'index']);
+            $r->get('/demande/photo/{id}', [\Keepnew\Admin\RequestController::class, 'photo']);
+            $r->get('/demande/{id}', [\Keepnew\Admin\RequestController::class, 'show']);
+            $r->get('/demande/{id}/devis/{quote}/pdf', [\Keepnew\Admin\RequestController::class, 'pdf']);
             $r->get('/abonnement/{id}', [\Keepnew\Admin\SubscriptionController::class, 'show']);
             // Fiche job (lecture)
             $r->get('/job/{id}', [JobController::class, 'show']);
@@ -1029,6 +1090,17 @@ return static function (Router $router, Container $container): void {
         $r->post('/{token}/renouveler', [$P, 'renew'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->post('/{token}/planifier', [$P, 'plan'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->post('/{token}/passage/{booking}/voitures', [$P, 'cars'], [$manageBookingLimit, CsrfMiddleware::class]);
+    });
+
+    // --- Devis en ligne (/d/{token}, sans compte) ---------------------------
+    $router->group('/d', [], static function (Router $r) use ($manageBookingLimit): void {
+        $Q = \Keepnew\Public\QuotePageController::class;
+        $r->get('/{token}', [$Q, 'show'], [$manageBookingLimit]);
+        $r->get('/{token}/pdf', [$Q, 'download'], [$manageBookingLimit]);
+        $r->post('/{token}/accepter', [$Q, 'accept'], [$manageBookingLimit, CsrfMiddleware::class]);
+        $r->post('/{token}/refuser', [$Q, 'refuse'], [$manageBookingLimit, CsrfMiddleware::class]);
+        $r->post('/{token}/question', [$Q, 'question'], [$manageBookingLimit, CsrfMiddleware::class]);
+        $r->post('/{token}/preference', [$Q, 'preference'], [$manageBookingLimit, CsrfMiddleware::class]);
     });
 
     // --- Liens courts des SMS et relances (rdv.keepnew.be/7KQ2M) -----------

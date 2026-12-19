@@ -149,3 +149,16 @@ button.rdv-d.is-on { background: var(--navy); border-color: var(--navy); color: 
 .rdv-ab-hist b { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rdv-ab-hist b.is-plus { color: #1F5130; }
 .rdv-ab-hist b.is-off { color: var(--muted); font-weight: 500; font-size: 14px; }
+
+/* Page client d'un devis (/d/{jeton}) */
+.rdv-q-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.rdv-q-head a { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; font-weight: 600; text-decoration: none; }
+.rdv-q-accept { display: flex; flex-direction: column; gap: 12px; }
+.rdv-q-check { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; line-height: 1.4; }
+.rdv-q-check input { width: 22px; height: 22px; flex-shrink: 0; margin: 0; accent-color: var(--navy); }
+.rdv-q-input { width: 100%; min-height: 46px; border: 1px solid var(--line-strong); border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 16px; color: var(--navy); background: #fff; }
+.rdv-q-more { display: flex; flex-direction: column; gap: 10px; }
+.rdv-q-more > summary { list-style: none; }
+.rdv-q-more > summary::-webkit-details-marker { display: none; }
+.rdv-q-more[open] > summary { margin-bottom: 10px; }
+.rdv-q-more > summary.rdv-link { display: block; text-align: center; }

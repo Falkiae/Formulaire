@@ -59,6 +59,11 @@ final class CronTasks
             $care = $notifications->remindMaintenance();
             $back = $notifications->remindWinback();
             $log("Relances entretien : {$care} · relances longue durée : {$back}");
+            // Devis : relances à J+3 et J+10, « sans réponse » à J+17.
+            if (\Keepnew\Request\RequestService::enabled($container->get(Database::class))) {
+                $q = $container->get(\Keepnew\Request\QuoteService::class)->remindDue($notifications);
+                $log("Devis : {$q['reminded']} relance(s), {$q['last']} dernière(s) relance(s), {$q['no_answer']} sans réponse");
+            }
             $sent = $notifications->dispatchDue();
             $log("Notifications expédiées : {$sent}");
             // Dernier passage, affiché dans Messages aux clients : sans cron,

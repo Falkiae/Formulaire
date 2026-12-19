@@ -34,6 +34,7 @@ final class SchemaStatus
         '020_nouveaux_messages.sql' => ['notification_templates', 'headline'],
         '021_abonnements.sql' => ['bookings', 'subscription_id'],
         '022_pointage.sql' => ['technicians', 'weekly_hours'],
+        '023_tapis_demandes.sql' => ['rug_orders', null],
     ];
 
     /** @var array<string, bool> */

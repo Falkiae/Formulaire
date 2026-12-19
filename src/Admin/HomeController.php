@@ -32,6 +32,10 @@ final class HomeController
 
     public function counters(Request $request): Response
     {
-        return Response::json(['prestations' => $this->home->toScheduleCount()]);
+        return Response::json([
+            'prestations' => $this->home->toScheduleCount(),
+            'demandes' => $this->home->requestsCount(),
+            'tapis' => $this->home->rugsCount(),
+        ]);
     }
 }

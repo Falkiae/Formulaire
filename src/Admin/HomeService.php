@@ -148,6 +148,26 @@ final class HomeService
         ];
     }
 
+    /** Pastille du menu « Demandes » : nouvelles, acceptées, à planifier. */
+    public function requestsCount(): int
+    {
+        return \Keepnew\Request\RequestService::enabled($this->db)
+            ? (int) $this->db->scalar("SELECT COUNT(*) FROM requests WHERE status IN ('new','accepted','to_schedule')")
+            : 0;
+    }
+
+    /** Pastille du menu « Tapis » : tournées à valider, absences et anomalies à décider. */
+    public function rugsCount(): int
+    {
+        if (!\Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rug_orders', 'id')) {
+            return 0;
+        }
+
+        return (int) $this->db->scalar("SELECT COUNT(*) FROM rug_tours WHERE status = 'closed'")
+            + (int) $this->db->scalar("SELECT COUNT(*) FROM rug_orders WHERE absent_status = 'pending'")
+            + (int) $this->db->scalar("SELECT COUNT(*) FROM rugs WHERE anomaly IS NOT NULL AND anomaly <> '' AND status IN ('control','ready')");
+    }
+
     /** Pastille du menu « Prestations » : ce qui reste à planifier. */
     public function toScheduleCount(): int
     {

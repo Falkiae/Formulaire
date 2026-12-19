@@ -37,6 +37,8 @@ $_knIcons = [
     'team' => '<path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
     'euro' => '<path d="M17 6.5a6 6 0 1 0 0 11M4 10h9M4 14h9"/>',
     'sliders' => '<path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4"/>',
+    'inbox' => '<path d="M3 13h5l2 3h4l2-3h5M5.5 5h13L21 13v6H3v-6z"/>',
+    'rug' => '<path d="M6 4h12v16H6zM9 8h6v8H9zM3.5 6h2.5M3.5 10h2.5M3.5 14h2.5M3.5 18h2.5M18 6h2.5M18 10h2.5M18 14h2.5M18 18h2.5"/>',
 ];
 
 /**
@@ -59,6 +61,10 @@ $_knSections = [
         ['label' => 'Prestations', 'icon' => 'list', 'badge' => 'prestations', 'also' => ['/admin/job'], 'children' => [
             ['label' => 'Toutes les prestations', 'href' => '/admin/prestations',          'match' => '/admin/prestations',          'roles' => $_knAll],
             ['label' => 'Nouvelle prestation',    'href' => '/admin/prestations/nouvelle', 'match' => '/admin/prestations/nouvelle', 'roles' => $_knOps],
+        ]],
+        ['label' => 'Demandes', 'icon' => 'inbox', 'badge' => 'demandes', 'badge_title' => 'à traiter', 'also' => ['/admin/demande'], 'children' => [
+            ['label' => 'Toutes les demandes', 'href' => '/admin/demandes',          'match' => '/admin/demandes',          'roles' => $_knOps],
+            ['label' => 'Demande par téléphone', 'href' => '/admin/demandes/nouvelle', 'match' => '/admin/demandes/nouvelle', 'roles' => $_knOps],
         ]],
         ['label' => 'Clients', 'icon' => 'users', 'children' => [
             ['label' => 'Tous les clients', 'href' => '/admin/clients',          'match' => '/admin/client',           'roles' => $_knAll],
@@ -214,7 +220,7 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
                     <?= $_knIcon($_g['icon']) ?>
                     <span class="kn-side-label"><?= $e($_g['label']) ?></span>
                     <?php if (isset($_g['badge'])): ?>
-                        <span class="kn-side-badge" data-kn-count="<?= $e($_g['badge']) ?>" hidden></span>
+                        <span class="kn-side-badge" data-kn-count="<?= $e($_g['badge']) ?>" data-kn-title="<?= $e($_g['badge_title'] ?? 'à planifier') ?>" hidden></span>
                     <?php endif; ?>
                 </a>
             <?php endforeach; ?>
@@ -325,7 +331,7 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
                     var n = parseInt(data[b.getAttribute('data-kn-count')], 10) || 0;
                     if (n > 0) {
                         b.textContent = n > 99 ? '99+' : String(n);
-                        b.setAttribute('title', n + ' à planifier');
+                        b.setAttribute('title', n + ' ' + (b.getAttribute('data-kn-title') || 'à planifier'));
                         b.hidden = false;
                     }
                 });

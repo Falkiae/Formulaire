@@ -46,7 +46,11 @@ final class EmailComposer
             'signature' => self::e('L\'équipe ' . $this->brand($ctx)),
             'footer' => $this->footer($ctx),
         ];
-        $parts = array_merge($parts, $this->eventParts($event, $ctx));
+        // Demandes, devis, tapis : blocs déjà composés par leur fournisseur.
+        $parts = array_merge($parts, isset($ctx['_parts']) && is_array($ctx['_parts']) ? $ctx['_parts'] : $this->eventParts($event, $ctx));
+        if (isset($ctx['_overline'])) {
+            $parts['overline'] = self::e((string) $ctx['_overline']);
+        }
         if (in_array($event, self::MARKETING, true)) {
             $parts['unsubscribe'] = (string) ($ctx['customer']['unsubscribe_url'] ?? '');
         }
