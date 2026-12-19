@@ -68,6 +68,10 @@ final class CalendarController
         $jobs = $this->dispatch->range($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), $filters);
         $byDate = $this->groupByDate($jobs);
         $capacity = $this->dispatch->capacityByDate($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), (int) $filters['technician_id']);
+        $tours = [];
+        foreach ($this->dispatch->rugTours($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), $filters) as $t) {
+            $tours[$t['date']][] = $t;
+        }
 
         $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
         $month = (int) $anchor->format('n');
@@ -88,7 +92,8 @@ final class CalendarController
                     'is_past' => $d < $today,
                     'jobs' => $dayJobs,
                     'count' => count(array_filter($dayJobs, static fn (array $j): bool => $j['status'] !== 'no_show')),
-                    'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)),
+                    'tours' => $tours[$d] ?? [],
+                    'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)) + self::tourMinutes($tours[$d] ?? []),
                     'capacity_min' => $capacity[$d] ?? 0,
                 ];
                 $cursor = $cursor->modify('+1 day');
@@ -141,6 +146,10 @@ final class CalendarController
         $jobs = $techId > 0 ? array_values(array_filter($all, static fn (array $j): bool => (int) $j['technician_id'] === $techId)) : $all;
         $byDate = $this->groupByDate($jobs);
         $capacity = $this->dispatch->capacityByDate($monday->format('Y-m-d'), $sunday->format('Y-m-d'), $techId);
+        $tours = [];
+        foreach ($this->dispatch->rugTours($monday->format('Y-m-d'), $sunday->format('Y-m-d'), $filters) as $t) {
+            $tours[$t['date']][] = $t;
+        }
 
         $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
         $days = [];
@@ -153,7 +162,8 @@ final class CalendarController
                 'label' => self::DAYS_FR[$i] . ' ' . $cursor->format('j'),
                 'is_today' => $d === $today,
                 'jobs' => $dayJobs,
-                'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)),
+                'tours' => $tours[$d] ?? [],
+                'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)) + self::tourMinutes($tours[$d] ?? []),
                 'capacity_min' => $capacity[$d] ?? 0,
             ];
             $cursor = $cursor->modify('+1 day');
@@ -181,6 +191,17 @@ final class CalendarController
             'day_link' => '/admin/dispatch?date=' . $monday->format('Y-m-d') . ScheduleFilters::queryString($filters),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    /**
+     * Temps pris par les tournées tapis d'un jour (celles qui ont un
+     * technicien) : il occupe l'agenda comme un rendez-vous.
+     *
+     * @param list<array<string,mixed>> $tours
+     */
+    private static function tourMinutes(array $tours): int
+    {
+        return array_sum(array_map(static fn (array $t): int => $t['technician_id'] !== null ? (int) $t['active_duration_min'] : 0, $tours));
     }
 
     /** « 14 – 20 décembre », « 28 décembre – 3 janvier 2027 ». */

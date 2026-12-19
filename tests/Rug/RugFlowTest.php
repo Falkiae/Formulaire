@@ -244,6 +244,36 @@ final class RugFlowTest extends TestCase
         }
     }
 
+    public function testToursShowInTheTechnicianPlanning(): void
+    {
+        $techId = (int) $this->db->scalar('SELECT id FROM technicians WHERE is_active = 1 ORDER BY id LIMIT 1');
+        $date = (new \DateTimeImmutable('+19 days'))->format('Y-m-d');
+        $mine = $this->tours->addExtra($date, '08:30', '12:00', $techId);
+        $nobody = $this->tours->addExtra($date, '14:00', '17:00', null);
+        try {
+            $dispatch = new \Keepnew\Admin\DispatchService($this->db, new HaversineGeoProvider(), new \Keepnew\Availability\EngineConfig());
+            $items = array_column($dispatch->rugTours($date, $date), null, 'id');
+            // Sa tournée, même vide, occupe sa colonne ; une tournée vide
+            // sans technicien n'encombre pas le planning.
+            self::assertArrayHasKey($mine, $items);
+            self::assertArrayNotHasKey($nobody, $items);
+            self::assertSame($techId, $items[$mine]['technician_id']);
+            self::assertSame(['08:30', '12:00', 210], [$items[$mine]['start_local'], $items[$mine]['end_local'], $items[$mine]['active_duration_min']]);
+            self::assertSame('/admin/tapis/tournee/' . $mine, $items[$mine]['href']);
+            self::assertSame([], $dispatch->rugTours($date, $date, ['mode' => 'workshop']));
+
+            // Dès qu'un client y est placé, la tournée sans technicien apparaît.
+            $this->rugs->schedulePickup($this->newOrder(), $nobody, 1, true);
+            $items = array_column($dispatch->rugTours($date, $date), null, 'id');
+            self::assertSame('1 enlèvement', $items[$nobody]['where'] ?? null);
+            self::assertNull($items[$nobody]['technician_id']);
+            self::assertSame([$mine], array_column($dispatch->rugTours($date, $date, ['technician_id' => $techId]), 'id'));
+        } finally {
+            $this->db->run('DELETE FROM rug_tour_stops WHERE tour_id IN (:a, :b)', ['a' => $mine, 'b' => $nobody]);
+            $this->db->run('DELETE FROM rug_tours WHERE id IN (:a, :b)', ['a' => $mine, 'b' => $nobody]);
+        }
+    }
+
     public function testAbsenceFeeIsADecisionNotAutomatic(): void
     {
         $id = $this->newOrder();

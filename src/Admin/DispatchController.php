@@ -80,6 +80,7 @@ final class DispatchController
             'next' => (new \DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d'),
             'technicians' => $this->dispatch->activeTechnicians(),
             'jobs' => $jobs,
+            'tours' => $this->dispatch->rugTours($date, $date, $filters),
             'unassigned' => $unassigned,
             'filters' => $filters,
             'filter_qs' => ScheduleFilters::queryString($filters),

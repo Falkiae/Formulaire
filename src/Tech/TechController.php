@@ -138,13 +138,17 @@ final class TechController
             'work_day' => $date === Clock::format(Clock::nowUtc(), 'Y-m-d') ? $this->workDays()?->day((int) $tech['id'], $date) : null,
             'now_ts' => Clock::nowUtc()->getTimestamp(),
             'rug_tours' => \Keepnew\Rug\RugService::enabled($this->db) ? $this->db->select(
-                "SELECT t.id, t.window_from, t.window_to, t.status,
-                        SUM(s.kind = 'pickup' AND s.status <> 'cancelled') AS pickups,
-                        SUM(s.kind = 'return' AND s.status <> 'cancelled') AS returns_n,
-                        SUM(s.status IN ('done', 'absent')) AS done_n
-                   FROM rug_tours t JOIN rug_tour_stops s ON s.tour_id = t.id
+                // Sa tournée apparaît même sans client (la plage lui est
+                // réservée) ; une tournée sans technicien, dès qu'elle en a.
+                "SELECT t.id, t.window_from, t.window_to, t.status, t.technician_id,
+                        COALESCE(SUM(s.kind = 'pickup' AND s.status <> 'cancelled'), 0) AS pickups,
+                        COALESCE(SUM(s.kind = 'return' AND s.status <> 'cancelled'), 0) AS returns_n,
+                        COALESCE(SUM(s.status IN ('done', 'absent')), 0) AS done_n
+                   FROM rug_tours t LEFT JOIN rug_tour_stops s ON s.tour_id = t.id
                   WHERE t.tour_date = :d AND (t.technician_id = :t OR t.technician_id IS NULL)
-                  GROUP BY t.id HAVING SUM(s.status <> 'cancelled') > 0 ORDER BY t.window_from",
+                  GROUP BY t.id, t.window_from, t.window_to, t.status, t.technician_id
+                 HAVING t.technician_id IS NOT NULL OR COALESCE(SUM(s.status <> 'cancelled'), 0) > 0
+                  ORDER BY t.window_from",
                 ['d' => $date, 't' => (int) $tech['id']],
             ) : [],
         ]);

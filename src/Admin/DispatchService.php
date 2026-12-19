@@ -199,6 +199,95 @@ final class DispatchService
      *
      * @return list<array<string,mixed>>
      */
+    /**
+     * Tournées tapis entre deux dates, mises en forme comme des rendez-vous
+     * pour le planning : bloc horaire dans la colonne du technicien, lien vers
+     * la tournée, jamais déplaçable. Une tournée sans technicien n'apparaît
+     * que si elle a déjà des clients (colonne « Sans technicien »).
+     *
+     * @param array{mode?:string, technician_id?:int, location_id?:int} $filters
+     * @return list<array<string,mixed>>
+     */
+    public function rugTours(string $fromDate, string $toDate, array $filters = []): array
+    {
+        if (!\Keepnew\Rug\RugService::enabled($this->db)
+            || ($filters['mode'] ?? '') === 'workshop' || (int) ($filters['location_id'] ?? 0) > 0) {
+            return [];
+        }
+        $techId = (int) ($filters['technician_id'] ?? 0);
+        $rows = $this->db->select(
+            "SELECT t.id, t.tour_date, t.window_from, t.window_to, t.technician_id, t.status,
+                    COALESCE(SUM(s.kind = 'pickup' AND s.status <> 'cancelled'), 0) AS pickups,
+                    COALESCE(SUM(s.kind = 'return' AND s.status <> 'cancelled'), 0) AS returns_n
+               FROM rug_tours t LEFT JOIN rug_tour_stops s ON s.tour_id = t.id
+              WHERE t.tour_date BETWEEN :f AND :t" . ($techId > 0 ? ' AND t.technician_id = :tech' : '') . "
+              GROUP BY t.id, t.tour_date, t.window_from, t.window_to, t.technician_id, t.status
+              ORDER BY t.tour_date, t.window_from",
+            ['f' => $fromDate, 't' => $toDate] + ($techId > 0 ? ['tech' => $techId] : []),
+        );
+        $out = [];
+        foreach ($rows as $r) {
+            $pickups = (int) $r['pickups'];
+            $returns = (int) $r['returns_n'];
+            if ($r['technician_id'] === null && $pickups + $returns === 0) {
+                continue;
+            }
+            $out[] = self::tourItem($r, $pickups, $returns);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param array<string,mixed> $r
+     * @return array<string,mixed>
+     */
+    private static function tourItem(array $r, int $pickups, int $returns): array
+    {
+        $from = substr((string) $r['window_from'], 0, 5);
+        $to = substr((string) $r['window_to'], 0, 5);
+        $parts = [];
+        if ($pickups > 0) {
+            $parts[] = $pickups . ' enlèvement' . ($pickups > 1 ? 's' : '');
+        }
+        if ($returns > 0) {
+            $parts[] = $returns . ' retour' . ($returns > 1 ? 's' : '');
+        }
+        $chip = match ((string) $r['status']) {
+            'open' => ['Réservable', ''],
+            'closed' => $parts === [] ? ['Fermée', 'off'] : ['À valider', 'late'],
+            'validated' => ['Validée', 'route'],
+            'done' => ['Terminée', 'done'],
+            default => ['', ''],
+        };
+        [$fh, $fm] = array_map('intval', explode(':', $from));
+        [$th, $tm] = array_map('intval', explode(':', $to));
+
+        return [
+            'id' => (int) $r['id'],
+            'is_tour' => true,
+            'href' => '/admin/tapis/tournee/' . (int) $r['id'],
+            'date' => (string) $r['tour_date'],
+            'technician_id' => $r['technician_id'] !== null ? (int) $r['technician_id'] : null,
+            'start_local' => $from,
+            'end_local' => $to,
+            'status' => $r['status'] === 'done' ? 'completed' : 'scheduled',
+            'status_variant' => '',
+            'tour_chip' => $chip,
+            'mode' => 'rug_tour',
+            'customer' => 'Tournée tapis',
+            'where' => $parts === [] ? 'Aucun client pour l\'instant' : implode(' · ', $parts),
+            'services' => 'Départ et retour à l\'atelier',
+            'city' => null,
+            'location_name' => null,
+            'lat' => null,
+            'lng' => null,
+            'active_duration_min' => max(0, ($th * 60 + $tm) - ($fh * 60 + $fm)),
+            'duration_min' => 0,
+            'total_ht_cents' => 0,
+        ];
+    }
+
     public function activeTechnicians(): array
     {
         return $this->db->select('SELECT id, first_name, last_name FROM technicians WHERE is_active = 1 ORDER BY first_name');

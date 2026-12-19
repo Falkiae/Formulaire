@@ -131,7 +131,11 @@ include __DIR__ . '/_head.php';
             <a class="tk-card tk-rug-link" href="/tech/tapis/<?= (int) $rt['id'] ?>">
                 <span class="tk-rug-kind is-pickup">Tournée tapis</span>
                 <b><?= $e(substr((string) $rt['window_from'], 0, 5)) ?> – <?= $e(substr((string) $rt['window_to'], 0, 5)) ?></b>
-                <span><?= (int) $rt['pickups'] ?> enlèvement<?= (int) $rt['pickups'] > 1 ? 's' : '' ?> · <?= (int) $rt['returns_n'] ?> retour<?= (int) $rt['returns_n'] > 1 ? 's' : '' ?><?= (int) $rt['done_n'] > 0 ? ' · ' . (int) $rt['done_n'] . ' fait' . ((int) $rt['done_n'] > 1 ? 's' : '') : '' ?></span>
+                <?php if ((int) $rt['pickups'] + (int) $rt['returns_n'] === 0): ?>
+                    <span>Aucun client pour l'instant · plage réservée<?= $rt['status'] === 'open' ? ', réservations ouvertes' : '' ?></span>
+                <?php else: ?>
+                    <span><?= (int) $rt['pickups'] ?> enlèvement<?= (int) $rt['pickups'] > 1 ? 's' : '' ?> · <?= (int) $rt['returns_n'] ?> retour<?= (int) $rt['returns_n'] > 1 ? 's' : '' ?><?= (int) $rt['done_n'] > 0 ? ' · ' . (int) $rt['done_n'] . ' fait' . ((int) $rt['done_n'] > 1 ? 's' : '') : '' ?><?= in_array($rt['status'], ['open', 'closed'], true) ? ' · pas encore validée' : '' ?></span>
+                <?php endif; ?>
             </a>
         <?php endforeach; ?>
 

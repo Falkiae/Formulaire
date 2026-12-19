@@ -102,7 +102,7 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                         }
                         $cap = (int) $cell['capacity_min'];
                         $booked = (int) $cell['booked_min'];
-                        $closed = $cap === 0 && $cell['count'] === 0;
+                        $closed = $cap === 0 && $cell['count'] === 0 && $cell['tours'] === [];
                         $pct = $cap > 0 ? (int) min(100, round($booked / $cap * 100)) : ($booked > 0 ? 100 : 0);
                         $full = !$closed && !$cell['is_past'] && $pct >= 90;
                         $free = max(0, $cap - $booked);
@@ -113,7 +113,7 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                             $cap > 0 => $dur($free) . ' libres',
                             default => '',
                         };
-                        $aria = $dayNames[$i] . ' ' . $cell['day'] . ' : ' . ($closed ? 'fermé' : $cell['count'] . ' rendez-vous' . ($state !== '' && !$cell['is_past'] ? ', ' . mb_strtolower($state) : ''));
+                        $aria = $dayNames[$i] . ' ' . $cell['day'] . ' : ' . ($closed ? 'fermé' : $cell['count'] . ' rendez-vous' . ($cell['tours'] !== [] ? ', ' . count($cell['tours']) . ' tournée' . (count($cell['tours']) > 1 ? 's' : '') . ' tapis' : '') . ($state !== '' && !$cell['is_past'] ? ', ' . mb_strtolower($state) : ''));
                         ?>
                         <a class="kn-month-cell<?= $cell['is_today'] ? ' is-today' : '' ?><?= $cell['is_past'] ? ' is-past' : '' ?><?= $closed ? ' is-closed' : '' ?><?= $full ? ' is-full' : '' ?>"
                            href="/admin/dispatch?date=<?= $e($cell['date']) . $qs ?>" aria-label="<?= $e($aria) ?>">
@@ -123,6 +123,9 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                             </span>
                             <?php if (!$closed): ?>
                                 <span class="kn-plan-bar" aria-hidden="true"><span style="width: <?= $pct ?>%"<?= $full ? ' class="is-full"' : '' ?>></span></span>
+                            <?php endif; ?>
+                            <?php if ($cell['tours'] !== []): ?>
+                                <span class="kn-month-tour"><?= count($cell['tours']) > 1 ? count($cell['tours']) . ' tournées tapis' : 'Tournée tapis ' . $e($cell['tours'][0]['start_local']) ?></span>
                             <?php endif; ?>
                             <span class="kn-month-state"><?= $e($state) ?></span>
                         </a>
