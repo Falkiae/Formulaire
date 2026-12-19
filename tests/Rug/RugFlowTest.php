@@ -283,6 +283,7 @@ final class RugFlowTest extends TestCase
             $res = match ($path) {
                 '/api/site/tapis/creneaux' => $api->rugSlots($req),
                 '/api/site/tapis' => $api->rugCreate($req),
+                '/api/site/tapis/etat' => $api->rugStatus($req),
                 default => $api->requestCreate($req),
             };
 
@@ -298,6 +299,29 @@ final class RugFlowTest extends TestCase
         [$status, $json] = $call('GET', '/api/site/tapis/creneaux', ['mode' => 'atelier', 'rugs' => '300x200, 60x40'], null, $key);
         self::assertSame(200, $status);
         self::assertSame(14800 + 3900 - 2000, $json['quote']['total']);
+        if ($json['slots'] === []) {
+            self::assertContains($json['reason'], ['no_atelier_rules', 'no_presence']);
+        }
+        [$status, $json] = $call('GET', '/api/site/tapis/creneaux', ['mode' => 'home', 'rugs' => '300x200'], null, $key);
+        self::assertSame('need_address', $json['reason']);
+
+        // État pour « Tester la liaison » : chiffres et raisons d'un vide.
+        [$status, $json] = $call('GET', '/api/site/tapis/etat', [], null, $key);
+        self::assertSame(200, $status);
+        self::assertTrue($json['enabled']);
+        self::assertSame($this->tours->openTourCount(), $json['open_tours']);
+        self::assertIsArray($json['warnings']);
+        if ($json['drop_rules'] > 0 && $json['drop_slots'] === 0) {
+            self::assertStringContainsString('Personne n\'est prévu à l\'atelier', implode(' ', $json['warnings']));
+        }
+        $saved = $this->settings->string('rug.tour_rules', '[]');
+        try {
+            $this->settings->save(['rug.tour_rules' => '[]']);
+            [, $json] = $call('GET', '/api/site/tapis/etat', [], null, $key);
+            self::assertStringContainsString('Aucun jour de tournée', implode(' ', $json['warnings']));
+        } finally {
+            $this->settings->save(['rug.tour_rules' => $saved]);
+        }
 
         [$status, $json] = $call('POST', '/api/site/tapis', [], [
             'mode' => 'home',

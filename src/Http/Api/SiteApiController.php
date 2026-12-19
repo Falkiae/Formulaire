@@ -102,6 +102,9 @@ final class SiteApiController
             foreach ($this->tours->atelierSlots('dropoff', null, 8) as $s) {
                 $out['slots'][] = ['type' => 'slot', 'date' => $s['date'], 'from' => $s['from'], 'to' => $s['to'], 'label' => $s['label']];
             }
+            if ($out['slots'] === []) {
+                $out['reason'] = $this->settings->atelierRules() === [] ? 'no_atelier_rules' : 'no_presence';
+            }
 
             return Response::json($out);
         }
@@ -109,14 +112,38 @@ final class SiteApiController
         $postal = trim($request->string('postal_code'));
         $out['in_zone'] = $postal === '' || $this->settings->inZone($postal);
         if ($postal === '' || !$out['in_zone']) {
+            $out['reason'] = $postal === '' ? 'need_address' : 'out_of_zone';
+
             return Response::json($out);
         }
         $point = $this->point($request->string('street'), $request->string('number'), $postal, $request->string('city'));
+        $out['located'] = $point->hasCoordinates();
         foreach ($this->tours->openSlots($point, count($sizes), (float) $quote['m2'], 'pickup', null, 8) as $t) {
             $out['slots'][] = ['type' => 'tour', 'tour_id' => $t['tour_id'], 'date' => $t['date'], 'from' => $t['from'], 'to' => $t['to'], 'label' => $t['label']];
         }
+        if ($out['slots'] === []) {
+            $out['reason'] = $this->settings->tourRules() === [] ? 'no_rules' : ($this->tours->openTourCount() === 0 ? 'no_open_tours' : 'full');
+        }
 
         return Response::json($out);
+    }
+
+    /**
+     * GET /api/site/tapis/etat
+     *
+     * Ce que le site peut proposer (tournées ouvertes, créneaux de dépôt
+     * couverts) et pourquoi il n'y a rien : pour « Tester la liaison ».
+     */
+    public function rugStatus(Request $request): Response
+    {
+        if (($denied = $this->deny($request)) !== null) {
+            return $denied;
+        }
+        if (!RugService::enabled($this->db)) {
+            return Response::json(['enabled' => false, 'warnings' => ['Les demandes de tapis ne sont pas ouvertes : importez la migration 023 sur la plateforme.']]);
+        }
+
+        return Response::json(['enabled' => true] + $this->tours->siteStatus());
     }
 
     /**

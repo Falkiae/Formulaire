@@ -43,6 +43,7 @@ $partnerNet = $s->partnerNetPerM2Cents();
             </div>
         </header>
         <?php if (!$isAdmin): ?><p class="kn-alert kn-alert-warning">Seul un administrateur peut modifier ces réglages.</p><?php endif; ?>
+        <?php include __DIR__ . '/_site_status.php'; ?>
 
         <form method="post" action="/admin/tapis/reglages" class="kn-rug-settings">
             <?= $data['csrf'] ?>

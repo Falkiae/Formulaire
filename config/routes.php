@@ -1127,6 +1127,7 @@ return static function (Router $router, Container $container): void {
     $router->group('/api/site', [$siteLimit], static function (Router $r): void {
         $r->get('/tapis/tarifs', [\Keepnew\Http\Api\SiteApiController::class, 'rugPrices']);
         $r->get('/tapis/creneaux', [\Keepnew\Http\Api\SiteApiController::class, 'rugSlots']);
+        $r->get('/tapis/etat', [\Keepnew\Http\Api\SiteApiController::class, 'rugStatus']);
         $r->post('/tapis', [\Keepnew\Http\Api\SiteApiController::class, 'rugCreate']);
         $r->post('/demandes', [\Keepnew\Http\Api\SiteApiController::class, 'requestCreate']);
     });

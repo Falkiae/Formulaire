@@ -50,6 +50,7 @@ $hm = static fn (string $t): string => str_replace(':', 'h', substr($t, 0, 5));
         <?php endif; ?>
     </header>
 
+    <?php include __DIR__ . '/_site_status.php'; ?>
     <?php $canDel = !empty($data['can_edit']); ?>
     <form method="post" action="/admin/tapis/tournees/supprimer" id="kn-rug-tours-form" data-kn-tours-form>
         <?= $data['csrf'] ?>

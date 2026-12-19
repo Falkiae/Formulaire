@@ -196,6 +196,82 @@ final class RugTourService
         );
     }
 
+    /**
+     * Ce que le site peut proposer en ce moment, avec les raisons d'un vide :
+     * utilisé par l'API (« Tester la liaison » du site) et par Tapis → Réglages.
+     *
+     * @return array{tour_rules:int, open_tours:int, next_tour:?string, closed_soon:int,
+     *               drop_rules:int, drop_slots:int, drop_uncovered:int, next_drop:?string,
+     *               atelier_located:bool, zone:string, warnings:list<string>}
+     */
+    public function siteStatus(): array
+    {
+        $this->ensureTours();
+        $this->closeDue();
+        $today = $this->today();
+        $open = $this->db->select(
+            "SELECT tour_date, window_from, window_to FROM rug_tours WHERE status = 'open' AND tour_date > :d ORDER BY tour_date, window_from",
+            ['d' => $today],
+        );
+        $closedSoon = (int) $this->db->scalar(
+            "SELECT COUNT(*) FROM rug_tours WHERE status = 'closed' AND tour_date > :d",
+            ['d' => $today],
+        );
+        $tourRules = $this->settings->tourRules();
+        $dropRules = array_values(array_filter($this->settings->atelierRules(), static fn (array $r): bool => $r['kind'] === 'dropoff'));
+        $drops = $this->atelierSlots('dropoff', null, 200, false);
+        $covered = array_values(array_filter($drops, static fn (array $d): bool => $d['covered']));
+        $located = $this->atelierPoint()->hasCoordinates();
+        $close = max(0, $this->settings->int('rug.close_days', 2));
+        $weeks = max(1, min(12, $this->settings->int('rug.weeks_ahead', 4)));
+
+        $w = [];
+        if ($tourRules === []) {
+            $w[] = 'Aucun jour de tournée réglé : le site ne propose aucun enlèvement à domicile.';
+        } elseif ($open === []) {
+            $w[] = 'Aucune tournée ouverte à la réservation dans les ' . $weeks . ' prochaines semaines (la réservation en ligne ferme ' . $close . ' jour' . ($close > 1 ? 's' : '') . ' avant). Vérifiez les jours de tournée et les fermetures.';
+        }
+        foreach ($open as $t) {
+            if (self::windowMinutes($t) < 60) {
+                $w[] = 'Des tournées durent moins d\'une heure : avec les trajets depuis l\'atelier, peu d\'adresses y tiennent.';
+                break;
+            }
+        }
+        if ($this->atelier() === null) {
+            $w[] = 'Aucun atelier actif (Réglages → Lieux) : les trajets sont estimés à 15 min entre chaque arrêt.';
+        } elseif (!$located) {
+            $w[] = 'L\'adresse de l\'atelier n\'est pas localisée (Réglages → Lieux) : les trajets sont estimés à 15 min entre chaque arrêt.';
+        }
+        if ($dropRules === []) {
+            $w[] = 'Aucun créneau de dépôt à l\'atelier réglé : l\'option « dépôt à l\'atelier » n\'a aucune date sur le site.';
+        } elseif ($covered === []) {
+            $w[] = 'Personne n\'est prévu à l\'atelier pendant les créneaux de dépôt : le site n\'en propose aucun. Ajoutez un horaire « Atelier » à un technicien (Équipe → horaires) qui couvre tout le créneau.';
+        } elseif (count($covered) < count($drops)) {
+            $n = count($drops) - count($covered);
+            $w[] = $n . ' créneau' . ($n > 1 ? 'x' : '') . ' de dépôt sans présence à l\'atelier ne ' . ($n > 1 ? 'sont' : 'est') . ' pas proposé' . ($n > 1 ? 's' : '') . ' (voir Tapis → Tournées, « Présence à l\'atelier »).';
+        }
+
+        return [
+            'tour_rules' => count($tourRules),
+            'open_tours' => count($open),
+            'next_tour' => $open !== [] ? self::whenLabel((string) $open[0]['tour_date'], (string) $open[0]['window_from'], (string) $open[0]['window_to']) : null,
+            'closed_soon' => $closedSoon,
+            'drop_rules' => count($dropRules),
+            'drop_slots' => count($covered),
+            'drop_uncovered' => count($drops) - count($covered),
+            'next_drop' => $covered !== [] ? $covered[0]['label'] : null,
+            'atelier_located' => $located,
+            'zone' => $this->settings->string('rug.zone', ''),
+            'warnings' => $w,
+        ];
+    }
+
+    /** Tournées encore ouvertes à la réservation en ligne. */
+    public function openTourCount(): int
+    {
+        return (int) $this->db->scalar("SELECT COUNT(*) FROM rug_tours WHERE status = 'open' AND tour_date > :d", ['d' => $this->today()]);
+    }
+
     /** Ferme à la réservation en ligne les tournées trop proches. */
     public function closeDue(?string $today = null): int
     {

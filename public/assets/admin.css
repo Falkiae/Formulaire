@@ -2940,3 +2940,11 @@ a.kn-rq-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
     .kn-rug-margin { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .kn-rug-stop { flex-wrap: wrap; }
 }
+
+/* Tapis : ce que le site propose */
+.kn-rug-site { border: 1px solid var(--kn-border, #e5e2da); border-radius: var(--kn-radius-card, 12px); background: var(--kn-surface, #fff); padding: 14px 18px; margin: 0 0 18px; }
+.kn-rug-site.is-warn { border-color: var(--kn-warning-border); background: var(--kn-warning-bg); }
+.kn-rug-site h2 { font-size: 1rem; margin: 0 0 8px; }
+.kn-rug-site-facts, .kn-rug-site-warn { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.kn-rug-site-warn { margin-top: 10px; color: var(--kn-warning); font-weight: 500; }
+.kn-rug-site-note { margin: 10px 0 0; font-size: .85rem; }

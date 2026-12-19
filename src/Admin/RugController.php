@@ -376,6 +376,7 @@ final class RugController
         return $this->render('admin/rugs/tours', [
             'tours' => $rows,
             'presence' => $this->tours->presenceReport(21),
+            'site_status' => $this->tours->siteStatus(),
             'technicians' => $this->technicians(),
             'today' => Clock::toDisplay(Clock::nowUtc())->format('Y-m-d'),
         ]);
@@ -576,6 +577,7 @@ final class RugController
             'atelier_rules' => $this->settings->atelierRules(),
             'closed' => $this->settings->closedDates(),
             'tiers' => $this->settings->priceTiers(),
+            'site_status' => $this->tours->siteStatus(),
             's' => $this->settings,
             'technicians' => $this->technicians(),
             'errors' => $this->session->pullFlash('rug_errors') ?? [],
