@@ -286,6 +286,10 @@ return static function (Router $router, Container $container): void {
         $service->registerEntityNotifier('request', new \Keepnew\Notification\LazyEntityNotifier(
             static fn (): \Keepnew\Notification\EntityNotifier => $c->get(\Keepnew\Request\RequestNotifier::class),
         ));
+        // Tapis : messages de commande (passage, retour, tapis prêts).
+        $service->registerEntityNotifier('rug', new \Keepnew\Notification\LazyEntityNotifier(
+            static fn (): \Keepnew\Notification\EntityNotifier => $c->get(\Keepnew\Rug\RugNotifier::class),
+        ));
 
         return $service;
     });
@@ -561,6 +565,68 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Request\RequestService::class),
         $c->get(\Keepnew\Request\QuotePdf::class),
         $c->get(NotificationService::class),
+    ));
+    // --- Tapis (commandes, tournées, partenaire) --------------------------
+    $container->singleton(\Keepnew\Rug\RugSettings::class, static fn (Container $c): \Keepnew\Rug\RugSettings => new \Keepnew\Rug\RugSettings($c->get(Database::class)));
+    $container->singleton(\Keepnew\Rug\RugTourService::class, static fn (Container $c): \Keepnew\Rug\RugTourService => new \Keepnew\Rug\RugTourService(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Rug\RugSettings::class),
+        $c->get(GeoProviderInterface::class),
+    ));
+    $container->singleton(\Keepnew\Http\Api\SiteApiController::class, static fn (Container $c): \Keepnew\Http\Api\SiteApiController => new \Keepnew\Http\Api\SiteApiController(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Rug\RugSettings::class),
+        $c->get(\Keepnew\Rug\RugService::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Request\RequestService::class),
+        $c->get(NotificationService::class),
+        rtrim((string) $c->get(Config::class)->get('app.url', ''), '/'),
+        $c->get(NominatimGeocoder::class),
+    ));
+    $container->singleton(\Keepnew\Rug\RugService::class, static function (Container $c): \Keepnew\Rug\RugService {
+        $service = new \Keepnew\Rug\RugService(
+            $c->get(Database::class),
+            $c->get(\Keepnew\Rug\RugSettings::class),
+            $c->get(\Keepnew\Rug\RugTourService::class),
+            $c->get(\Keepnew\Request\RequestService::class),
+            $c->get(ImageUpload::class),
+            $c->get(NominatimGeocoder::class),
+        );
+        // Résolu à l'envoi : NotificationService dépend lui-même des tapis.
+        $service->onNotify(static fn (string $event, int $id): int => $c->get(NotificationService::class)->triggerEntity('rug', $event, $id));
+
+        return $service;
+    });
+    $container->singleton(\Keepnew\Rug\RugNotifier::class, static fn (Container $c): \Keepnew\Rug\RugNotifier => new \Keepnew\Rug\RugNotifier(
+        $c->get(\Keepnew\Rug\RugService::class),
+        $c->get(NotificationService::class)->links(),
+        rtrim((string) $c->get(Config::class)->get('app.url', ''), '/'),
+    ));
+    $container->singleton(\Keepnew\Admin\RugController::class, static fn (Container $c): \Keepnew\Admin\RugController => new \Keepnew\Admin\RugController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Rug\RugService::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Rug\RugSettings::class),
+        $c->get(NotificationService::class),
+    ));
+    $container->singleton(\Keepnew\Tech\TechRugController::class, static fn (Container $c): \Keepnew\Tech\TechRugController => new \Keepnew\Tech\TechRugController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Rug\RugService::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+    ));
+    $container->singleton(\Keepnew\Public\RugPageController::class, static fn (Container $c): \Keepnew\Public\RugPageController => new \Keepnew\Public\RugPageController(
+        $c->get(View::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Rug\RugService::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Rug\RugSettings::class),
     ));
     $container->singleton(\Keepnew\Customer\CustomerDirectory::class, static fn (Container $c): \Keepnew\Customer\CustomerDirectory => new \Keepnew\Customer\CustomerDirectory($c->get(Database::class)));
     $container->singleton(LocationController::class, static fn (Container $c): LocationController => new LocationController(
@@ -888,6 +954,24 @@ return static function (Router $router, Container $container): void {
             $r->post('/demande/{id}/classer', [\Keepnew\Admin\RequestController::class, 'close'], [CsrfMiddleware::class]);
             $r->post('/demande/{id}/rouvrir', [\Keepnew\Admin\RequestController::class, 'reopen'], [CsrfMiddleware::class]);
             $r->post('/demande/{id}/planifier', [\Keepnew\Admin\RequestController::class, 'schedule'], [CsrfMiddleware::class]);
+            // Tapis : commandes, réception, partenaire, tournées.
+            $r->get('/tapis/nouvelle', [\Keepnew\Admin\RugController::class, 'createForm']);
+            $r->post('/tapis', [\Keepnew\Admin\RugController::class, 'create'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/collecter', [\Keepnew\Admin\RugController::class, 'collect'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/planifier', [\Keepnew\Admin\RugController::class, 'schedule'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/rendu', [\Keepnew\Admin\RugController::class, 'complete'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/absence', [\Keepnew\Admin\RugController::class, 'absence'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/annuler', [\Keepnew\Admin\RugController::class, 'cancel'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/note', [\Keepnew\Admin\RugController::class, 'note'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/retirer-arret', [\Keepnew\Admin\RugController::class, 'removeStop'], [CsrfMiddleware::class]);
+            $r->post('/tapis/tapis/{rug}/{action}', [\Keepnew\Admin\RugController::class, 'rugAction'], [CsrfMiddleware::class]);
+            $r->post('/tapis/tournees/extra', [\Keepnew\Admin\RugController::class, 'addExtra'], [CsrfMiddleware::class]);
+            $r->post('/tapis/tournee/{id}/{action}', [\Keepnew\Admin\RugController::class, 'tourAction'], [CsrfMiddleware::class]);
+            $r->post('/tapis/partenaire/depart', [\Keepnew\Admin\RugController::class, 'partnerSend'], [CsrfMiddleware::class]);
+            $r->post('/tapis/lot/{id}/retour', [\Keepnew\Admin\RugController::class, 'lotReturn'], [CsrfMiddleware::class]);
+            $r->post('/tapis/lot/{id}/facture', [\Keepnew\Admin\RugController::class, 'lotInvoice'], [CsrfMiddleware::class]);
+            $r->post('/tapis/reglages', [\Keepnew\Admin\RugController::class, 'settingsSave'], [CsrfMiddleware::class]);
+            $r->post('/tapis/reglages/cle', [\Keepnew\Admin\RugController::class, 'rotateSiteKey'], [CsrfMiddleware::class]);
             // Abonnements auto prépayés (création, solde, passages).
             $r->get('/abonnements/nouveau', [\Keepnew\Admin\SubscriptionController::class, 'createForm']);
             $r->post('/abonnements/apercu', [\Keepnew\Admin\SubscriptionController::class, 'preview'], [CsrfMiddleware::class]);
@@ -978,6 +1062,13 @@ return static function (Router $router, Container $container): void {
             $r->get('/demande/{id}', [\Keepnew\Admin\RequestController::class, 'show']);
             $r->get('/demande/{id}/devis/{quote}/pdf', [\Keepnew\Admin\RequestController::class, 'pdf']);
             $r->get('/abonnement/{id}', [\Keepnew\Admin\SubscriptionController::class, 'show']);
+            $r->get('/tapis', [\Keepnew\Admin\RugController::class, 'index']);
+            $r->get('/tapis/commande/{id}', [\Keepnew\Admin\RugController::class, 'show']);
+            $r->get('/tapis/photo/{id}', [\Keepnew\Admin\RugController::class, 'photo']);
+            $r->get('/tapis/tournees', [\Keepnew\Admin\RugController::class, 'tours']);
+            $r->get('/tapis/tournee/{id}', [\Keepnew\Admin\RugController::class, 'tour']);
+            $r->get('/tapis/partenaire', [\Keepnew\Admin\RugController::class, 'partner']);
+            $r->get('/tapis/reglages', [\Keepnew\Admin\RugController::class, 'settingsForm']);
             // Fiche job (lecture)
             $r->get('/job/{id}', [JobController::class, 'show']);
             // Prestations : toutes les interventions, recherche et onglets
@@ -1006,6 +1097,13 @@ return static function (Router $router, Container $container): void {
         $r->get('/job/{id}/modifier', [TechController::class, 'editForm']);
         $r->post('/job/{id}/modifier', [TechController::class, 'applyEdit'], [CsrfMiddleware::class]);
         $r->post('/job/{id}/terminer', [TechController::class, 'complete'], [CsrfMiddleware::class]);
+        // Tournées tapis
+        $r->get('/tapis/{id}', [\Keepnew\Tech\TechRugController::class, 'tour']);
+        $r->get('/tapis/arret/{id}', [\Keepnew\Tech\TechRugController::class, 'stop']);
+        $r->get('/tapis/photo/{id}', [\Keepnew\Tech\TechRugController::class, 'photo']);
+        $r->post('/tapis/arret/{id}/collecter', [\Keepnew\Tech\TechRugController::class, 'collect'], [CsrfMiddleware::class]);
+        $r->post('/tapis/arret/{id}/rendre', [\Keepnew\Tech\TechRugController::class, 'giveBack'], [CsrfMiddleware::class]);
+        $r->post('/tapis/arret/{id}/absent', [\Keepnew\Tech\TechRugController::class, 'absent'], [CsrfMiddleware::class]);
     });
 
     // --- API REST publique (widget) ----------------------------------------
@@ -1021,6 +1119,16 @@ return static function (Router $router, Container $container): void {
     $cartLimit = new RateLimitMiddleware($db, 'api_cart', 60, 60);
     // Suggestions de rues : une requête par pause de frappe.
     $addressLimit = new RateLimitMiddleware($db, 'api_addresses', 120, 60);
+
+    // API du site keepnew.be (serveur à serveur, signée HMAC avec
+    // site.api_secret) : tarifs et créneaux tapis, dépôt des demandes.
+    $siteLimit = new RateLimitMiddleware($db, 'api_site', 120, 60);
+    $router->group('/api/site', [$siteLimit], static function (Router $r): void {
+        $r->get('/tapis/tarifs', [\Keepnew\Http\Api\SiteApiController::class, 'rugPrices']);
+        $r->get('/tapis/creneaux', [\Keepnew\Http\Api\SiteApiController::class, 'rugSlots']);
+        $r->post('/tapis', [\Keepnew\Http\Api\SiteApiController::class, 'rugCreate']);
+        $r->post('/demandes', [\Keepnew\Http\Api\SiteApiController::class, 'requestCreate']);
+    });
 
     $router->group('/api', [], static function (Router $r) use ($availabilityLimit, $bookingLimit, $zoneCheckLimit, $cartLimit, $addressLimit): void {
         // Catalogue (lecture)
@@ -1102,6 +1210,10 @@ return static function (Router $router, Container $container): void {
         $r->post('/{token}/question', [$Q, 'question'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->post('/{token}/preference', [$Q, 'preference'], [$manageBookingLimit, CsrfMiddleware::class]);
     });
+
+    // --- Suivi des tapis côté client (/tapis/{token}, sans compte) ---------
+    $router->get('/tapis/{token}', [\Keepnew\Public\RugPageController::class, 'show'], [$manageBookingLimit]);
+    $router->post('/tapis/{token}/retour', [\Keepnew\Public\RugPageController::class, 'chooseReturn'], [$manageBookingLimit, CsrfMiddleware::class]);
 
     // --- Liens courts des SMS et relances (rdv.keepnew.be/7KQ2M) -----------
     // « /r/CODE » sur l'adresse de l'application ; « /CODE » quand un

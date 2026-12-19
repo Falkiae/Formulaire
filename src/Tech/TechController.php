@@ -137,6 +137,16 @@ final class TechController
             'user_name' => $this->session->get('user_name'),
             'work_day' => $date === Clock::format(Clock::nowUtc(), 'Y-m-d') ? $this->workDays()?->day((int) $tech['id'], $date) : null,
             'now_ts' => Clock::nowUtc()->getTimestamp(),
+            'rug_tours' => \Keepnew\Rug\RugService::enabled($this->db) ? $this->db->select(
+                "SELECT t.id, t.window_from, t.window_to, t.status,
+                        SUM(s.kind = 'pickup' AND s.status <> 'cancelled') AS pickups,
+                        SUM(s.kind = 'return' AND s.status <> 'cancelled') AS returns_n,
+                        SUM(s.status IN ('done', 'absent')) AS done_n
+                   FROM rug_tours t JOIN rug_tour_stops s ON s.tour_id = t.id
+                  WHERE t.tour_date = :d AND (t.technician_id = :t OR t.technician_id IS NULL)
+                  GROUP BY t.id HAVING SUM(s.status <> 'cancelled') > 0 ORDER BY t.window_from",
+                ['d' => $date, 't' => (int) $tech['id']],
+            ) : [],
         ]);
     }
 

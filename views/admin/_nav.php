@@ -66,6 +66,12 @@ $_knSections = [
             ['label' => 'Toutes les demandes', 'href' => '/admin/demandes',          'match' => '/admin/demandes',          'roles' => $_knOps],
             ['label' => 'Demande par téléphone', 'href' => '/admin/demandes/nouvelle', 'match' => '/admin/demandes/nouvelle', 'roles' => $_knOps],
         ]],
+        ['label' => 'Tapis', 'icon' => 'rug', 'badge' => 'tapis', 'badge_title' => 'à traiter', 'children' => [
+            ['label' => 'Suivi',       'href' => '/admin/tapis',             'match' => '/admin/tapis',             'roles' => $_knOps],
+            ['label' => 'Tournées',    'href' => '/admin/tapis/tournees',    'match' => '/admin/tapis/tournee',     'roles' => $_knOps],
+            ['label' => 'Partenaire',  'href' => '/admin/tapis/partenaire',  'match' => '/admin/tapis/partenaire',  'roles' => $_knOps],
+            ['label' => 'Réglages',    'href' => '/admin/tapis/reglages',    'match' => '/admin/tapis/reglages',    'roles' => ['admin']],
+        ]],
         ['label' => 'Clients', 'icon' => 'users', 'children' => [
             ['label' => 'Tous les clients', 'href' => '/admin/clients',          'match' => '/admin/client',           'roles' => $_knAll],
             ['label' => 'Doublons',         'href' => '/admin/clients/doublons', 'match' => '/admin/clients/doublons', 'roles' => $_knOps],

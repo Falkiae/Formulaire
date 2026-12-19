@@ -162,3 +162,9 @@ button.rdv-d.is-on { background: var(--navy); border-color: var(--navy); color: 
 .rdv-q-more > summary::-webkit-details-marker { display: none; }
 .rdv-q-more[open] > summary { margin-bottom: 10px; }
 .rdv-q-more > summary.rdv-link { display: block; text-align: center; }
+
+/* Tapis : choix du retour */
+.rdv-rug-choices { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; }
+.rdv-rug-choice { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 8px 12px; border-radius: 10px; border: 1px solid var(--line-strong); background: #fff; cursor: pointer; font-size: 16px; }
+.rdv-rug-choice input { width: 18px; height: 18px; accent-color: var(--navy); }
+.rdv-rug-choice:has(input:checked) { border: 2px solid var(--navy); background: var(--blush); font-weight: 600; }

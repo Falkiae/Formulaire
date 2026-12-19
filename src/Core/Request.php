@@ -98,6 +98,22 @@ final class Request
         return $file;
     }
 
+    /** Corps brut de la requête (signature HMAC de l'API du site). */
+    public function rawBody(): string
+    {
+        return (string) $this->rawBody;
+    }
+
+    /**
+     * Paramètres d'URL bruts.
+     *
+     * @return array<string, mixed>
+     */
+    public function queryParams(): array
+    {
+        return $this->query;
+    }
+
     public function method(): string
     {
         return $this->method;

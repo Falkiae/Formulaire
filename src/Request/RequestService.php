@@ -538,7 +538,7 @@ final class RequestService
     // --- Interne -----------------------------------------------------------------
 
     /** @param array<string, string> $c */
-    private function findOrCreateCustomer(Database $db, array $c): int
+    public function findOrCreateCustomer(Database $db, array $c): int
     {
         $email = mb_strtolower(trim((string) ($c['email'] ?? '')));
         if ($email !== '') {
@@ -587,7 +587,7 @@ final class RequestService
     }
 
     /** @param array<string, string> $a */
-    private function findOrCreateAddress(Database $db, int $customerId, array $a): int
+    public function findOrCreateAddress(Database $db, int $customerId, array $a): int
     {
         $existing = $db->scalar(
             'SELECT id FROM addresses WHERE customer_id = :c AND street = :s AND COALESCE(number, \'\') = :n AND postal_code = :p LIMIT 1',

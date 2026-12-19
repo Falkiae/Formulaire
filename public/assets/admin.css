@@ -2802,3 +2802,129 @@ a.kn-rq-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-rq-addr-hint { flex-basis: 100%; margin: 0; }
 .kn-rq-addr { display: grid; grid-template-columns: 2fr 0.7fr 0.9fr 1.4fr; gap: 8px; flex-basis: 100%; }
 @media (max-width: 700px) { .kn-rq-addr { grid-template-columns: 1fr 1fr; } .kn-rq-addr-street { grid-column: 1 / -1; } }
+
+/* ==========================================================================
+   Tapis (suivi, fiche commande, tournées, partenaire, réglages)
+   ========================================================================== */
+.kn-rug-alerts { display: grid; gap: 8px; margin: 0 0 var(--kn-space-4); }
+.kn-rug-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--kn-line); background: var(--kn-surface); }
+.kn-rug-alert p { margin: 0; }
+.kn-rug-alert.is-warn { background: var(--kn-warning-bg); border-color: var(--kn-warning-border); }
+.kn-rug-alert.is-info { background: var(--kn-paper); }
+.kn-rug-alert-actions { display: flex; gap: 8px; margin: 0; }
+.kn-rug-alert + .kn-cf-grid, .kn-ab-head + .kn-rug-alert { margin-bottom: var(--kn-space-4); }
+
+.kn-rug-board { display: grid; grid-template-columns: repeat(6, minmax(170px, 1fr)); gap: 12px; overflow-x: auto; padding-bottom: 8px; }
+.kn-rug-col { background: var(--kn-paper); border: 1px solid var(--kn-line); border-radius: 14px; padding: 10px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.kn-rug-col header h2 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 6px; }
+.kn-rug-col header p { margin: 2px 0 4px; font-size: 12px; color: var(--kn-muted); }
+.kn-rug-empty { color: var(--kn-muted); text-align: center; margin: 8px 0; }
+.kn-rug-card { display: grid; gap: 2px; padding: 10px 12px; background: var(--kn-surface); border: 1px solid var(--kn-line); border-radius: 10px; color: var(--kn-ink); text-decoration: none; font-size: var(--kn-fs-small); }
+.kn-rug-card:hover, .kn-rug-card:focus-visible { border-color: var(--kn-line-strong); box-shadow: var(--kn-shadow-raised); }
+.kn-rug-card.has-anomaly { border-color: var(--kn-alert-border); }
+.kn-rug-card .kn-st { justify-self: start; margin-top: 4px; }
+.kn-rug-num { font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+.kn-rug-size, .kn-rug-when { color: var(--kn-muted); }
+.kn-rug-when em { color: var(--kn-accent-ink); font-style: normal; font-weight: 600; }
+
+.kn-rug-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.kn-rug-item { padding: 12px 14px; border: 1px solid var(--kn-line); border-radius: 12px; background: var(--kn-surface); }
+.kn-rug-item.is-off { opacity: .55; }
+.kn-rug-item p { margin: 6px 0 0; }
+.kn-rug-item-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.kn-rug-item-head .kn-rug-num { font-size: 1.1rem; }
+.kn-rug-price { margin-left: auto; font-variant-numeric: tabular-nums; }
+.kn-rug-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 0; padding: 0; counter-reset: s; }
+.kn-rug-steps li { font-size: 12px; padding: 3px 8px; border-radius: 99px; background: var(--kn-paper); color: var(--kn-muted); }
+.kn-rug-steps li.is-done { color: var(--kn-ink); }
+.kn-rug-steps li.is-done::before { content: '✓ '; }
+.kn-rug-steps li.is-now { background: var(--kn-navy); color: #fff; font-weight: 700; }
+.kn-rug-facts { color: var(--kn-muted); font-size: var(--kn-fs-small); }
+.kn-rug-photos { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.kn-rug-photos img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--kn-line); display: block; }
+.kn-rug-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
+.kn-rug-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 8px 0 0; }
+.kn-rug-inline .kn-field { margin: 0; }
+.kn-rug-file { font-size: var(--kn-fs-small); color: var(--kn-muted); display: inline-flex; align-items: center; gap: 4px; }
+.kn-rug-file input { max-width: 180px; font-size: 12px; }
+
+.kn-rug-collect fieldset.kn-rug-measure { border: 1px solid var(--kn-line); border-radius: 12px; padding: 10px 14px 4px; margin: 0 0 12px; }
+.kn-rug-collect legend { font-weight: 700; padding: 0 6px; }
+.kn-rug-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 12px; }
+.kn-rug-row > .kn-field { flex: 1 1 120px; }
+.kn-rug-row > .kn-rug-grow { flex: 3 1 200px; }
+.kn-rug-row > .kn-check { margin-bottom: 14px; }
+.kn-rug-line { padding: 4px 0; border-bottom: 1px dashed var(--kn-line); margin-bottom: 4px; }
+.kn-rug-line output { min-width: 64px; margin-bottom: 18px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.kn-rug-line .kn-rug-del { margin-bottom: 14px; }
+.kn-rug-total { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-top: var(--kn-space-4); padding: 12px 14px; border-radius: 12px; background: var(--kn-paper); }
+.kn-rug-total b { font-family: var(--kn-font-display); font-size: 1.5rem; }
+.kn-rug-total small { flex-basis: 100%; }
+
+.kn-rug-price-table { width: 100%; border-collapse: collapse; font-size: var(--kn-fs-small); }
+.kn-rug-price-table td { padding: 5px 0; border-bottom: 1px solid var(--kn-line); vertical-align: top; }
+.kn-rug-price-table td:last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; padding-left: 12px; }
+.kn-rug-price-table tr.is-total td { border-bottom: 0; font-weight: 800; font-size: var(--kn-fs-body); padding-top: 8px; }
+.kn-rug-plan { margin-top: 10px; }
+
+.kn-rug-tours .kn-jl-th, .kn-rug-tour-row { display: grid; grid-template-columns: 1.4fr 1fr 1.4fr 1fr 1.2fr; gap: 12px; align-items: center; }
+.kn-rug-tour-row { padding: 12px 14px; border-top: 1px solid var(--kn-line); color: var(--kn-ink); text-decoration: none; }
+.kn-rug-tour-row:hover, .kn-rug-tour-row:focus-visible { background: var(--kn-paper); }
+.kn-rug-tour-row.is-past { opacity: .6; }
+.kn-rug-bar { display: block; height: 8px; border-radius: 99px; background: var(--kn-paper); border: 1px solid var(--kn-line); overflow: hidden; margin: 0 0 4px; }
+.kn-rug-bar i { display: block; height: 100%; background: var(--kn-success); border-radius: 99px; }
+.kn-rug-bar.is-full i { background: var(--kn-alert); }
+.kn-rug-presence { margin-top: var(--kn-space-5); }
+.kn-rug-presence-list { list-style: none; margin: 0; padding: 0; }
+.kn-rug-presence-list li { display: grid; grid-template-columns: 1.6fr 1fr 2fr; gap: 12px; padding: 10px 0; border-top: 1px solid var(--kn-line); font-size: var(--kn-fs-small); }
+.kn-rug-presence-list li.is-warn { color: var(--kn-muted); }
+.kn-rug-presence-list li.is-alert { color: var(--kn-alert); font-weight: 700; }
+.kn-rug-presence-list li.is-off { opacity: .55; }
+
+.kn-rug-stops { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.kn-rug-stop { display: flex; align-items: flex-start; gap: 12px; padding: 10px 12px; border: 1px solid var(--kn-line); border-radius: 12px; background: var(--kn-surface); }
+.kn-rug-stop[draggable="true"] { cursor: grab; }
+.kn-rug-stop.is-dragging { opacity: .5; }
+.kn-rug-stop.is-base { background: var(--kn-paper); border-style: dashed; align-items: center; }
+.kn-rug-stop.is-done, .kn-rug-stop.is-absent { opacity: .6; }
+.kn-rug-stop-end { margin: 8px 0 0; }
+.kn-rug-stop-n { flex: none; display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--kn-navy); color: #fff; font-weight: 800; font-size: 13px; }
+.kn-rug-stop.is-return .kn-rug-stop-n { background: var(--kn-accent); }
+.kn-rug-stop.is-base .kn-rug-stop-n { background: var(--kn-line-strong); }
+.kn-rug-stop-body { flex: 1; min-width: 0; }
+.kn-rug-stop-body p { margin: 0 0 2px; }
+.kn-rug-stop-time { font-size: var(--kn-fs-small); }
+.kn-rug-stop-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.kn-rug-stop-tools form { margin: 0; }
+#kn-rug-order-form { margin-top: 12px; }
+.kn-rug-sms { padding: 10px 12px; border-radius: 12px 12px 12px 4px; background: var(--kn-paper); font-size: var(--kn-fs-small); }
+
+.kn-rug-h2 { margin: var(--kn-space-5) 0 var(--kn-space-3); }
+.kn-rug-pick { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 4px; }
+.kn-rug-back { font-size: var(--kn-fs-small); color: var(--kn-muted); }
+.kn-rug-lot { margin-bottom: var(--kn-space-4); }
+.kn-rug-lot .kn-cf-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.kn-rug-lot h3 { margin: 0; font-size: 1rem; }
+.kn-rug-margin { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 12px 0; }
+.kn-rug-margin > div { padding: 10px 12px; border: 1px solid var(--kn-line); border-radius: 12px; display: grid; }
+.kn-rug-margin span { font-size: 12px; color: var(--kn-muted); font-weight: 700; }
+.kn-rug-margin b { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.kn-rug-margin b.is-neg { color: var(--kn-alert); }
+.kn-rug-margin small { color: var(--kn-muted); }
+
+.kn-rug-settings fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.kn-rug-settings .kn-cf-card { margin-bottom: var(--kn-space-4); }
+.kn-rug-rules { border-collapse: collapse; margin: 0 0 var(--kn-space-3); }
+.kn-rug-rules th { text-align: left; font-size: 12px; color: var(--kn-muted); padding: 0 8px 4px 0; }
+.kn-rug-rules td { padding: 0 8px 6px 0; }
+.kn-rug-rules select, .kn-rug-rules input { font: inherit; padding: 6px 8px; border: 1px solid var(--kn-line-strong); border-radius: var(--kn-radius-control); background: var(--kn-surface); color: var(--kn-ink); max-width: 160px; }
+
+@media (max-width: 900px) {
+    .kn-rug-board { grid-template-columns: repeat(6, 78vw); scroll-snap-type: x mandatory; }
+    .kn-rug-col { scroll-snap-align: start; }
+    .kn-rug-tours .kn-jl-th { display: none; }
+    .kn-rug-tour-row { grid-template-columns: 1fr 1fr; }
+    .kn-rug-presence-list li { grid-template-columns: 1fr; gap: 2px; }
+    .kn-rug-margin { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kn-rug-stop { flex-wrap: wrap; }
+}

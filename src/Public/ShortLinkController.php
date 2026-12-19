@@ -42,8 +42,20 @@ final class ShortLinkController
             ShortLinks::MANAGE => $this->manage((int) $link['booking_id']),
             ShortLinks::REBOOK => $this->rebook((int) $link['booking_id'], $link['coupon_code'] !== null ? (string) $link['coupon_code'] : null),
             ShortLinks::UNSUBSCRIBE => $this->unsubscribe((int) $link['customer_id']),
+            ShortLinks::RUG => $this->rug((int) ($link['ref_id'] ?? 0)),
             default => throw new NotFoundException('Lien inconnu.'),
         };
+    }
+
+    /** Page tapis du client (suivi, choix du retour). */
+    private function rug(int $orderId): Response
+    {
+        $token = $orderId > 0 ? $this->db->scalar('SELECT manage_token FROM rug_orders WHERE id = :id', ['id' => $orderId]) : null;
+        if ($token === null) {
+            throw new NotFoundException('Ce lien n\'existe pas ou n\'est plus valable.');
+        }
+
+        return Response::redirect(rtrim((string) $this->config->get('app.url', ''), '/') . '/tapis/' . $token);
     }
 
     /** Gérer le rendez-vous, ou choisir sa date s'il n'en a pas encore. */

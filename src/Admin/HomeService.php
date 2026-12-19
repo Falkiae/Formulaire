@@ -163,7 +163,7 @@ final class HomeService
             return 0;
         }
 
-        return (int) $this->db->scalar("SELECT COUNT(*) FROM rug_tours WHERE status = 'closed'")
+        return (int) $this->db->scalar("SELECT COUNT(*) FROM rug_tours t WHERE t.status = 'closed' AND EXISTS (SELECT 1 FROM rug_tour_stops s WHERE s.tour_id = t.id AND s.status = 'planned')")
             + (int) $this->db->scalar("SELECT COUNT(*) FROM rug_orders WHERE absent_status = 'pending'")
             + (int) $this->db->scalar("SELECT COUNT(*) FROM rugs WHERE anomaly IS NOT NULL AND anomaly <> '' AND status IN ('control','ready')");
     }

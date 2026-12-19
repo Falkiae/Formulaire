@@ -348,3 +348,27 @@ form.tk-inline { margin: 0; }
 .tk-tl-row.is-pause > i { background: #f2a600; }
 .tk-tl-row.is-start > i, .tk-tl-row.is-end > i { background: var(--kn-navy); }
 .tk-tl-row.is-route > span, .tk-tl-row.is-wait > span, .tk-tl-row.is-pause > span { color: #3B4560; }
+
+/* Tournées tapis */
+.tk-rug-link { display: flex; flex-direction: column; gap: 4px; color: inherit; text-decoration: none; border-left: 4px solid var(--kn-accent); }
+.tk-rug-link b { font-size: 18px; }
+.tk-rug-kind { align-self: flex-start; font-size: 12px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; background: #EAF2FB; color: #1F4E8C; }
+.tk-rug-kind.is-return { background: #EAF6EF; color: #1E6B43; }
+.tk-rug-stop .tk-now-link { gap: 4px; }
+.tk-rug-form { display: flex; flex-direction: column; gap: 12px; }
+.tk-rug-item { margin: 0; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.tk-rug-item legend { float: left; width: 100%; padding: 0; font-size: 17px; font-weight: 700; }
+.tk-rug-item legend small { font-size: 13px; font-weight: 400; color: var(--kn-muted); margin-left: 6px; }
+.tk-rug-item > *:nth-child(2) { clear: both; }
+.tk-rug-dims { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.tk-rug-skip { display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--kn-muted); }
+.tk-rug-skip input { width: 20px; height: 20px; }
+.tk-rug-extra summary { cursor: pointer; font-weight: 600; color: var(--kn-navy); }
+.tk-rug-extra[open] { display: flex; flex-direction: column; gap: 10px; }
+.tk-rug-numbers { border: 2px solid var(--kn-success, #1E6B43); }
+.tk-rug-numbers h2 { margin: 0; font-size: 16px; }
+.tk-rug-num { margin: 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.tk-rug-num b { font-size: 30px; letter-spacing: .02em; font-variant-numeric: tabular-nums; }
+.tk-rug-num span { color: var(--kn-muted); font-size: 14px; }
+.tk-rug-item .tk-addphoto, .tk-rug-extra .tk-addphoto { position: relative; aspect-ratio: auto; min-height: 52px; }
+.tk-addphoto.is-set { border-style: solid; border-color: var(--kn-success, #1E6B43); color: var(--kn-success, #1E6B43); }

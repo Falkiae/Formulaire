@@ -64,6 +64,15 @@ final class CronTasks
                 $q = $container->get(\Keepnew\Request\QuoteService::class)->remindDue($notifications);
                 $log("Devis : {$q['reminded']} relance(s), {$q['last']} dernière(s) relance(s), {$q['no_answer']} sans réponse");
             }
+            // Tapis : tournées des semaines à venir, fermeture J-2, rappel
+            // « choisissez votre retour » aux clients qui n'ont pas répondu.
+            if (\Keepnew\Rug\RugService::enabled($container->get(Database::class))) {
+                $rugTours = $container->get(\Keepnew\Rug\RugTourService::class);
+                $created = $rugTours->ensureTours();
+                $closed = $rugTours->closeDue();
+                $reminded = $container->get(\Keepnew\Rug\RugService::class)->remindReturnDue();
+                $log("Tapis : {$created} tournée(s) créée(s), {$closed} fermée(s), {$reminded} rappel(s) de retour");
+            }
             $sent = $notifications->dispatchDue();
             $log("Notifications expédiées : {$sent}");
             // Dernier passage, affiché dans Messages aux clients : sans cron,

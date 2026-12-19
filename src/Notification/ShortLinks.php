@@ -24,6 +24,7 @@ final class ShortLinks
     public const MANAGE = 'manage';
     public const REBOOK = 'rebook';
     public const UNSUBSCRIBE = 'unsubscribe';
+    public const RUG = 'rug';
 
     /** Sans 0/O, 1/I/L : lisible à l'oral et sans confusion. */
     private const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -47,19 +48,39 @@ final class ShortLinks
         if ($existing !== null) {
             return (string) $existing;
         }
+
+        return $this->insertCode([
+            'kind' => $kind,
+            'booking_id' => $bookingId,
+            'customer_id' => $customerId,
+            'coupon_code' => $coupon,
+        ]);
+    }
+
+    /** Lien court vers un autre objet que la réservation (commande tapis…). */
+    public function refCode(string $kind, int $refId): string
+    {
+        $existing = $this->db->scalar(
+            'SELECT code FROM short_links WHERE kind = :k AND ref_id = :r ORDER BY id LIMIT 1',
+            ['k' => $kind, 'r' => $refId],
+        );
+        if ($existing !== null) {
+            return (string) $existing;
+        }
+
+        return $this->insertCode(['kind' => $kind, 'ref_id' => $refId]);
+    }
+
+    /** @param array<string, mixed> $data */
+    private function insertCode(array $data): string
+    {
         for ($try = 0; $try < 20; $try++) {
             $code = '';
             for ($i = 0; $i < self::LENGTH; $i++) {
                 $code .= self::ALPHABET[random_int(0, strlen(self::ALPHABET) - 1)];
             }
             try {
-                $this->db->insert('short_links', [
-                    'code' => $code,
-                    'kind' => $kind,
-                    'booking_id' => $bookingId,
-                    'customer_id' => $customerId,
-                    'coupon_code' => $coupon,
-                ]);
+                $this->db->insert('short_links', ['code' => $code] + $data);
 
                 return $code;
             } catch (\PDOException $e) {

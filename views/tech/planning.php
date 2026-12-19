@@ -127,7 +127,15 @@ include __DIR__ . '/_head.php';
             </section>
         <?php endif; ?>
 
-        <?php if ($jobs === []): ?>
+        <?php foreach ($data['rug_tours'] ?? [] as $rt): ?>
+            <a class="tk-card tk-rug-link" href="/tech/tapis/<?= (int) $rt['id'] ?>">
+                <span class="tk-rug-kind is-pickup">Tournée tapis</span>
+                <b><?= $e(substr((string) $rt['window_from'], 0, 5)) ?> – <?= $e(substr((string) $rt['window_to'], 0, 5)) ?></b>
+                <span><?= (int) $rt['pickups'] ?> enlèvement<?= (int) $rt['pickups'] > 1 ? 's' : '' ?> · <?= (int) $rt['returns_n'] ?> retour<?= (int) $rt['returns_n'] > 1 ? 's' : '' ?><?= (int) $rt['done_n'] > 0 ? ' · ' . (int) $rt['done_n'] . ' fait' . ((int) $rt['done_n'] > 1 ? 's' : '') : '' ?></span>
+            </a>
+        <?php endforeach; ?>
+
+        <?php if ($jobs === [] && empty($data['rug_tours'])): ?>
             <p class="tk-empty"><?= $isToday ? "Aucun rendez-vous aujourd'hui." : 'Aucun rendez-vous ce jour-là.' ?></p>
         <?php endif; ?>
 

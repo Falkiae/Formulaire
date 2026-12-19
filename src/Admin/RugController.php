@@ -1,0 +1,726 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Admin;
+
+use Keepnew\Core\Csrf;
+use Keepnew\Core\Database;
+use Keepnew\Core\Exception\NotFoundException;
+use Keepnew\Core\Exception\ValidationException;
+use Keepnew\Core\Request;
+use Keepnew\Core\Response;
+use Keepnew\Core\Session;
+use Keepnew\Core\View;
+use Keepnew\Notification\NotificationService;
+use Keepnew\Request\QuoteService;
+use Keepnew\Rug\RugPricing;
+use Keepnew\Rug\RugService;
+use Keepnew\Rug\RugSettings;
+use Keepnew\Rug\RugTourService;
+use Keepnew\Support\Clock;
+
+/**
+ * Tapis : suivi (kanban + alertes), fiche commande, tournées (ordre, SMS),
+ * présence à l'atelier, lots du partenaire, réglages.
+ */
+final class RugController
+{
+    public function __construct(
+        private readonly View $view,
+        private readonly Session $session,
+        private readonly Csrf $csrf,
+        private readonly Database $db,
+        private readonly RugService $rugs,
+        private readonly RugTourService $tours,
+        private readonly RugSettings $settings,
+        private readonly NotificationService $notifications,
+    ) {
+    }
+
+    // --- Suivi --------------------------------------------------------------------
+
+    /** GET /admin/tapis */
+    public function index(Request $request): Response
+    {
+        if (!RugService::enabled($this->db)) {
+            return $this->missing('Tapis');
+        }
+        $this->tours->ensureTours();
+        $this->tours->closeDue();
+        $q = $request->string('q');
+
+        return $this->render('admin/rugs/index', [
+            'board' => $this->rugs->board($q),
+            'alerts' => $this->rugs->alerts(),
+            'q' => $q,
+        ]);
+    }
+
+    /** GET /admin/tapis/nouvelle */
+    public function createForm(Request $request): Response
+    {
+        if (!RugService::enabled($this->db)) {
+            return $this->missing('Nouvelle demande tapis');
+        }
+        $this->tours->ensureTours();
+        $this->tours->closeDue();
+
+        return $this->render('admin/rugs/new', [
+            'tours' => array_values(array_filter($this->tours->upcoming(null, 35), static fn (array $t): bool => $t['status'] === 'open')),
+            'dropoffs' => $this->tours->atelierSlots('dropoff', null, 8, false),
+            'pricing' => $this->settings->pricing(),
+            'errors' => $this->session->pullFlash('rug_errors') ?? [],
+            'old' => $this->session->pullFlash('rug_old') ?? [],
+            'customer' => $request->int('client') > 0
+                ? $this->db->selectOne('SELECT id, first_name, last_name, company_name, email, phone FROM customers WHERE id = :id AND anonymized_at IS NULL', ['id' => $request->int('client')])
+                : null,
+        ]);
+    }
+
+    /** POST /admin/tapis */
+    public function create(Request $request): Response
+    {
+        $rugs = [];
+        $lengths = (array) $request->array('length', []);
+        $widths = (array) $request->array('width', []);
+        $notes = (array) $request->array('note', []);
+        foreach ($lengths as $i => $l) {
+            $rugs[] = ['length' => (int) $l, 'width' => (int) ($widths[$i] ?? 0), 'note' => (string) ($notes[$i] ?? '')];
+        }
+        $mode = $request->string('mode') === 'atelier' ? 'atelier' : 'home';
+        $slot = [];
+        if ($mode === 'atelier' && $request->string('dropoff') !== '') {
+            [$d, $f, $t] = array_pad(explode('|', $request->string('dropoff')), 3, '');
+            $slot = ['date' => $d, 'from' => $f, 'to' => $t];
+        }
+        $in = [
+            'mode' => $mode,
+            'rugs' => $rugs,
+            'customer_id' => $request->int('customer_id'),
+            'customer' => [
+                'first_name' => $request->string('first_name'),
+                'last_name' => $request->string('last_name'),
+                'company_name' => $request->string('company_name'),
+                'email' => $request->string('email'),
+                'phone' => $request->string('phone'),
+            ],
+            'address' => [
+                'street' => $request->string('street'),
+                'number' => $request->string('number'),
+                'postal_code' => $request->string('postal_code'),
+                'city' => $request->string('city'),
+            ],
+            'tour_id' => $mode === 'home' ? $request->int('tour_id') : 0,
+            'slot' => $slot,
+            'notes' => $request->string('notes'),
+            'source' => 'phone',
+        ];
+        try {
+            $id = $this->rugs->create($in, $this->session->userId(), $request->bool('force'));
+        } catch (ValidationException $e) {
+            $this->session->flash('rug_errors', $e->errors());
+            $this->session->flash('rug_old', $request->all());
+
+            return Response::redirect('/admin/tapis/nouvelle');
+        }
+        $this->session->flash('rug_ok', 'Demande tapis enregistrée. Le client a reçu le récapitulatif par e-mail.');
+
+        return Response::redirect('/admin/tapis/commande/' . $id);
+    }
+
+    /** GET /admin/tapis/commande/{id} */
+    public function show(Request $request): Response
+    {
+        if (!RugService::enabled($this->db)) {
+            return $this->missing('Tapis');
+        }
+        $o = $this->order($request);
+        $id = (int) $o['id'];
+        $rugs = $this->rugs->rugs($id, true);
+        $photos = [];
+        foreach ($rugs as $r) {
+            $photos[(int) $r['id']] = $this->rugs->photos((int) $r['id']);
+        }
+        $load = $this->rugs->loadOf($id);
+        $kind = $o['ready_notified_at'] !== null || $this->hasStatus($rugs, ['ready', 'control', 'partner']) ? 'return' : 'pickup';
+        $tourChoices = [];
+        if ($o['mode'] === 'home' && $o['status'] === 'open') {
+            $tourChoices = array_values(array_filter(
+                $this->tours->upcoming(null, 35),
+                static fn (array $t): bool => in_array($t['status'], ['open', 'closed', 'validated'], true),
+            ));
+        }
+
+        return $this->render('admin/rugs/order', [
+            'o' => $o,
+            'rugs' => $rugs,
+            'photos' => $photos,
+            'events' => $this->rugs->events($id),
+            'detail' => $this->rugs->priceDetail($id),
+            'pickup' => $this->rugs->stop($id, 'pickup'),
+            'return' => $this->rugs->stop($id, 'return'),
+            'next_kind' => $kind,
+            'tour_choices' => $tourChoices,
+            'fits' => array_column(array_map(fn (array $t): array => [(int) $t['id'], $this->tours->fits((int) $t['id'], $load['point'], $load['rugs'], $load['m2'], $kind)], $tourChoices), 1, 0),
+            'atelier_slots' => $o['mode'] === 'atelier' ? $this->tours->atelierSlots($kind === 'return' ? 'pickup' : 'dropoff', null, 8, false) : [],
+            'booking' => $o['booking_id'] !== null ? $this->db->selectOne('SELECT b.id, b.reference, (SELECT j.id FROM jobs j WHERE j.booking_id = b.id ORDER BY j.id LIMIT 1) AS job_id FROM bookings b WHERE b.id = :id', ['id' => (int) $o['booking_id']]) : null,
+            'invoice' => $o['booking_id'] !== null ? $this->db->selectOne('SELECT id, number, status FROM invoices WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => (int) $o['booking_id']]) : null,
+            'log' => $this->notifications->entityLog('rug', $id),
+            'statuses' => RugService::STATUSES,
+            'methods' => RugService::METHODS,
+            'absent_fee' => $this->settings->int('rug.absent_fee_cents', 2500),
+            'error' => $this->session->pullFlash('rug_error'),
+        ]);
+    }
+
+    /** POST /admin/tapis/commande/{id}/collecter : réception à l'atelier (ou correction). */
+    public function collect(Request $request): Response
+    {
+        $o = $this->order($request);
+        $rugs = [];
+        foreach ((array) $request->array('rug', []) as $rid => $in) {
+            $rugs[(int) $rid] = (array) $in;
+        }
+        $photos = [];
+        foreach (array_keys($rugs) as $rid) {
+            $f = $request->file('photo_' . $rid);
+            if ($f !== null && ($f['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file((string) $f['tmp_name'])) {
+                $photos[$rid] = [(string) $f['tmp_name']];
+            }
+        }
+
+        return $this->act($o, function () use ($o, $rugs, $photos): string {
+            $r = $this->rugs->collect((int) $o['id'], $rugs, [], $photos, $this->session->userId());
+
+            return 'Tapis reçus : ' . implode(', ', $r['numbers']) . ($r['old_total'] !== $r['new_total'] ? ' · nouveau prix envoyé au client.' : '.');
+        });
+    }
+
+    /** POST /admin/tapis/commande/{id}/planifier : retrait ou retour (tournée ou créneau atelier). */
+    public function schedule(Request $request): Response
+    {
+        $o = $this->order($request);
+        $kind = $request->string('kind') === 'return' ? 'return' : 'pickup';
+        $force = $request->bool('force');
+
+        return $this->act($o, function () use ($o, $kind, $force, $request): string {
+            $uid = $this->session->userId();
+            if ($o['mode'] === 'home') {
+                $tourId = $request->int('tour_id');
+                if ($tourId <= 0) {
+                    throw new ValidationException(['tour' => 'Choisissez une tournée.'], 'Choisissez une tournée.');
+                }
+                $kind === 'return'
+                    ? $this->rugs->scheduleReturn((int) $o['id'], $tourId, $uid, $force)
+                    : $this->rugs->schedulePickup((int) $o['id'], $tourId, $uid, $force);
+
+                return 'Client ajouté à la tournée' . ($force ? ' (capacité dépassée, à vérifier)' : '') . '.';
+            }
+            [$d, $f, $t] = array_pad(explode('|', $request->string('slot')), 3, '');
+            if ($kind === 'return') {
+                $this->rugs->chooseReturn((int) $o['id'], null, ['date' => $d, 'from' => $f, 'to' => $t], $uid, true);
+            } else {
+                $from = RugSettings::hhmm($f);
+                $to = RugSettings::hhmm($t);
+                if ($from === null || preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) !== 1) {
+                    throw new ValidationException(['slot' => 'Créneau invalide.'], 'Choisissez un créneau.');
+                }
+                $this->db->run('UPDATE rug_orders SET dropoff_on = :d, dropoff_from = :f, dropoff_to = :t WHERE id = :id', ['d' => $d, 'f' => $from . ':00', 't' => ($to ?? $from) . ':00', 'id' => (int) $o['id']]);
+                $this->rugs->addEvent((int) $o['id'], null, 'pickup_planned', 'Dépôt à l\'atelier : ' . RugTourService::whenLabel($d, $from, $to ?? $from), $uid);
+            }
+
+            return 'Créneau enregistré.';
+        });
+    }
+
+    /** POST /admin/tapis/commande/{id}/rendu */
+    public function complete(Request $request): Response
+    {
+        $o = $this->order($request);
+
+        return $this->act($o, function () use ($o, $request): string {
+            $this->rugs->completeReturn((int) $o['id'], $request->string('method'), $this->session->userId());
+
+            return 'Tapis rendus. Le brouillon de facture est prêt dans Finances → Factures.';
+        });
+    }
+
+    /** POST /admin/tapis/commande/{id}/absence */
+    public function absence(Request $request): Response
+    {
+        $o = $this->order($request);
+
+        return $this->act($o, function () use ($o, $request): string {
+            $bill = $request->string('decision') === 'bill';
+            $this->rugs->decideAbsence((int) $o['id'], $bill, $this->session->userId());
+
+            return $bill ? 'Frais de déplacement ajoutés au montant du retour.' : 'Absence notée, sans frais.';
+        });
+    }
+
+    /** POST /admin/tapis/commande/{id}/annuler */
+    public function cancel(Request $request): Response
+    {
+        $o = $this->order($request);
+
+        return $this->act($o, function () use ($o, $request): string {
+            $this->rugs->cancel((int) $o['id'], $request->string('reason'), $this->session->userId());
+
+            return 'Commande annulée.';
+        });
+    }
+
+    /** POST /admin/tapis/commande/{id}/note */
+    public function note(Request $request): Response
+    {
+        $o = $this->order($request);
+
+        return $this->act($o, function () use ($o, $request): string {
+            $this->rugs->setNote((int) $o['id'], $request->string('notes'));
+
+            return 'Note enregistrée.';
+        });
+    }
+
+    /** POST /admin/tapis/commande/{id}/retirer-arret */
+    public function removeStop(Request $request): Response
+    {
+        $o = $this->order($request);
+
+        return $this->act($o, function () use ($o, $request): string {
+            $this->rugs->removeStop($request->int('stop_id'), $this->session->userId());
+
+            return 'Client retiré de la tournée : à rappeler.';
+        });
+    }
+
+    /** POST /admin/tapis/tapis/{rug}/{action} : modifier, controle, anomalie, etape. */
+    public function rugAction(Request $request): Response
+    {
+        $rug = $this->rugs->rug((int) $request->attribute('rug'));
+        if ($rug === null) {
+            throw new NotFoundException('Tapis introuvable.');
+        }
+        $o = $this->rugs->find((int) $rug['order_id']);
+        $action = (string) $request->attribute('action');
+
+        return $this->act($o ?? [], function () use ($rug, $action, $request): string {
+            $uid = $this->session->userId();
+            $rid = (int) $rug['id'];
+            switch ($action) {
+                case 'modifier':
+                    $this->rugs->updateRug($rid, $request->int('length'), $request->int('width'), $request->string('material'), $request->string('defects'), $uid);
+                    $f = $request->file('photo');
+                    if ($f !== null && ($f['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file((string) $f['tmp_name'])) {
+                        $this->rugs->attachPhoto($rid, (string) $f['tmp_name'], 'other');
+                    }
+
+                    return 'Tapis mis à jour.';
+                case 'controle':
+                    $photos = [];
+                    $f = $request->file('photo');
+                    if ($f !== null && ($f['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file((string) $f['tmp_name'])) {
+                        $photos[] = (string) $f['tmp_name'];
+                    }
+                    $this->rugs->controlOk($rid, $uid, $photos);
+
+                    return 'Contrôle OK : ' . ($rug['number'] ?: 'tapis') . ' est prêt à rendre.';
+                case 'anomalie':
+                    $this->rugs->setAnomaly($rid, $request->string('anomaly'), $uid);
+
+                    return $request->string('anomaly') !== '' ? 'Anomalie signalée.' : 'Anomalie réglée.';
+                case 'etape':
+                    $this->rugs->setStatus($rid, $request->string('status'), $uid);
+
+                    return 'Étape corrigée.';
+            }
+            throw new NotFoundException('Action inconnue.');
+        });
+    }
+
+    /** GET /admin/tapis/photo/{id} */
+    public function photo(Request $request): Response
+    {
+        $p = $this->rugs->photo((int) $request->attribute('id'));
+        $root = dirname(__DIR__, 2) . '/storage/uploads/';
+        $path = $p !== null ? realpath($root . $p['path']) : false;
+        if ($path === false || !str_starts_with($path, (string) realpath($root) . '/') || !is_file($path)) {
+            throw new NotFoundException('Photo introuvable.');
+        }
+
+        return Response::html((string) file_get_contents($path))
+            ->withHeader('Content-Type', 'image/jpeg')
+            ->withHeader('Cache-Control', 'private, max-age=86400');
+    }
+
+    // --- Tournées -----------------------------------------------------------------
+
+    /** GET /admin/tapis/tournees */
+    public function tours(Request $request): Response
+    {
+        if (!RugService::enabled($this->db)) {
+            return $this->missing('Tournées tapis');
+        }
+        $this->tours->ensureTours();
+        $this->tours->closeDue();
+        $rows = $this->tours->upcoming(Clock::toDisplay(Clock::nowUtc())->modify('-7 days')->format('Y-m-d'), 42);
+        foreach ($rows as &$t) {
+            $t['summary'] = ((int) $t['pickups'] + (int) $t['returns']) > 0 ? $this->tours->summary((int) $t['id']) : null;
+            $t['window'] = RugTourService::windowMinutes($t);
+        }
+        unset($t);
+
+        return $this->render('admin/rugs/tours', [
+            'tours' => $rows,
+            'presence' => $this->tours->presenceReport(21),
+            'technicians' => $this->technicians(),
+            'today' => Clock::toDisplay(Clock::nowUtc())->format('Y-m-d'),
+        ]);
+    }
+
+    /** POST /admin/tapis/tournees/extra */
+    public function addExtra(Request $request): Response
+    {
+        try {
+            $id = $this->tours->addExtra($request->string('date'), $request->string('from'), $request->string('to'), $request->int('technician_id') ?: null);
+        } catch (\InvalidArgumentException $e) {
+            $this->session->flash('rug_error', $e->getMessage());
+
+            return Response::redirect('/admin/tapis/tournees');
+        }
+        $this->session->flash('rug_ok', 'Tournée ajoutée.');
+
+        return Response::redirect('/admin/tapis/tournee/' . $id);
+    }
+
+    /** GET /admin/tapis/tournee/{id} */
+    public function tour(Request $request): Response
+    {
+        if (!RugService::enabled($this->db)) {
+            return $this->missing('Tournée tapis');
+        }
+        $tour = $this->requireTour($request);
+        $id = (int) $tour['id'];
+        $stops = $this->tours->stops($id);
+        $changed = $tour['status'] === 'validated' ? $this->tours->changedSlots($id) : [];
+
+        return $this->render('admin/rugs/tour', [
+            'tour' => $tour,
+            'stops' => $stops,
+            'summary' => $this->tours->summary($id),
+            'changed' => $changed,
+            'to_notify' => $tour['status'] === 'validated' ? count($changed) : count(array_filter($stops, static fn (array $s): bool => $s['status'] === 'planned')),
+            'technicians' => $this->technicians(),
+            'stop_minutes' => $this->settings->int('rug.stop_minutes', 10),
+            'detail' => array_combine(
+                array_map(static fn (array $s): int => (int) $s['id'], $stops),
+                array_map(fn (array $s): array => $this->rugs->priceDetail((int) $s['order_id']), $stops),
+            ) ?: [],
+        ]);
+    }
+
+    /** POST /admin/tapis/tournee/{id}/{action} : ordre, optimiser, valider, technicien, ouvrir, fermer, prevenir. */
+    public function tourAction(Request $request): Response
+    {
+        $tour = $this->requireTour($request);
+        $id = (int) $tour['id'];
+        $action = (string) $request->attribute('action');
+        $back = '/admin/tapis/tournee/' . $id;
+        $msg = '';
+        switch ($action) {
+            case 'ordre':
+                $ids = array_map('intval', explode(',', $request->string('order')));
+                $this->tours->reorder($id, $ids, false);
+                $msg = 'Ordre enregistré.';
+                break;
+            case 'optimiser':
+                $this->tours->optimize($id, false);
+                $msg = 'Meilleur ordre recalculé.';
+                break;
+            case 'valider':
+                $n = $this->rugs->validateTour($id, $this->session->userId());
+                $msg = 'Tournée validée : ' . $n . ' client' . ($n > 1 ? 's' : '') . ' prévenu' . ($n > 1 ? 's' : '') . ' par SMS.';
+                break;
+            case 'prevenir':
+                $n = $this->rugs->notifyChanged($this->tours->changedSlots($id));
+                $msg = $n . ' client' . ($n > 1 ? 's' : '') . ' prévenu' . ($n > 1 ? 's' : '') . ' de leur nouvelle heure.';
+                break;
+            case 'technicien':
+                $this->tours->setTechnician($id, $request->int('technician_id') ?: null);
+                $msg = 'Technicien enregistré.';
+                break;
+            case 'ouvrir':
+            case 'fermer':
+                $this->tours->setOpen($id, $action === 'ouvrir');
+                $msg = $action === 'ouvrir' ? 'Tournée rouverte à la réservation.' : 'Tournée fermée à la réservation.';
+                break;
+            case 'retirer':
+                $this->rugs->removeStop($request->int('stop_id'), $this->session->userId());
+                $msg = 'Client retiré : il apparaît dans « à rappeler ».';
+                break;
+            default:
+                throw new NotFoundException('Action inconnue.');
+        }
+        $this->session->flash('rug_ok', $msg);
+
+        return Response::redirect($back);
+    }
+
+    // --- Partenaire -----------------------------------------------------------------
+
+    /** GET /admin/tapis/partenaire */
+    public function partner(Request $request): Response
+    {
+        if (!RugService::enabled($this->db)) {
+            return $this->missing('Partenaire');
+        }
+
+        return $this->render('admin/rugs/partner', [
+            'atelier' => $this->rugs->atAtelier(),
+            'lots' => $this->rugs->lots(20),
+            'rate_net' => $this->settings->partnerNetPerM2Cents(),
+            'rate_tvac' => $this->settings->partnerTvacPerM2Cents(),
+            'partner_day' => $this->settings->int('rug.partner_day', 1),
+            'partner_days' => $this->settings->int('rug.partner_days', 7),
+        ]);
+    }
+
+    /** POST /admin/tapis/partenaire/depart */
+    public function partnerSend(Request $request): Response
+    {
+        try {
+            $lot = $this->rugs->sendToPartner(array_map('intval', (array) $request->array('rugs', [])), $this->session->userId(), $request->string('note'));
+            $this->session->flash('rug_ok', 'Lot n° ' . $lot . ' remis au partenaire.');
+        } catch (ValidationException $e) {
+            $this->session->flash('rug_error', $e->getMessage());
+        }
+
+        return Response::redirect('/admin/tapis/partenaire');
+    }
+
+    /** POST /admin/tapis/lot/{id}/retour */
+    public function lotReturn(Request $request): Response
+    {
+        $n = $this->rugs->lotReturn((int) $request->attribute('id'), array_map('intval', (array) $request->array('rugs', [])), $this->session->userId());
+        $this->session->flash('rug_ok', $n > 0 ? $n . ' tapis revenu' . ($n > 1 ? 's' : '') . ' : à contrôler dans le Suivi.' : 'Cochez les tapis revenus.');
+
+        return Response::redirect('/admin/tapis/partenaire');
+    }
+
+    /** POST /admin/tapis/lot/{id}/facture */
+    public function lotInvoice(Request $request): Response
+    {
+        $raw = $request->string('invoice');
+        $this->rugs->setLotInvoice((int) $request->attribute('id'), $raw !== '' ? QuoteService::parseEuros($raw) : null, $request->string('note'));
+        $this->session->flash('rug_ok', 'Facture du partenaire enregistrée : la marge est recalculée.');
+
+        return Response::redirect('/admin/tapis/partenaire');
+    }
+
+    // --- Réglages -----------------------------------------------------------------
+
+    /** GET /admin/tapis/reglages */
+    public function settingsForm(Request $request): Response
+    {
+        if (!RugService::enabled($this->db)) {
+            return $this->missing('Réglages tapis');
+        }
+
+        return $this->render('admin/rugs/settings', [
+            'tour_rules' => $this->settings->tourRules(),
+            'atelier_rules' => $this->settings->atelierRules(),
+            'closed' => $this->settings->closedDates(),
+            'tiers' => $this->settings->priceTiers(),
+            's' => $this->settings,
+            'technicians' => $this->technicians(),
+            'errors' => $this->session->pullFlash('rug_errors') ?? [],
+            // Liaison avec le site : visible des seuls administrateurs.
+            'site_key' => (string) $this->session->get('user_role', '') === 'admin' ? $this->settings->string('site.api_secret', '') : '',
+            'api_base' => ($request->isSecure() ? 'https://' : 'http://') . preg_replace('/[^A-Za-z0-9.:\-]/', '', (string) $request->header('host', '')) . '/api/site',
+        ]);
+    }
+
+    /** POST /admin/tapis/reglages/cle — nouvelle clé partagée avec le site. */
+    public function rotateSiteKey(Request $request): Response
+    {
+        if ((string) $this->session->get('user_role', '') !== 'admin') {
+            throw new \Keepnew\Core\Exception\HttpException(403, 'Seul un administrateur peut changer la clé du site.');
+        }
+        $this->db->run(
+            "INSERT INTO settings (`key`, `value`, value_type, `group`, label, is_secret)
+             VALUES ('site.api_secret', :v, 'string', 'integrations', 'Clé partagée avec le site keepnew.be (demandes et tapis)', 1)
+             ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
+            ['v' => bin2hex(random_bytes(32))],
+        );
+        $this->settings->reset();
+        $this->session->flash('rug_ok', 'Nouvelle clé créée : remplacez-la aussi dans la configuration du site, sinon ses demandes seront refusées.');
+
+        return Response::redirect('/admin/tapis/reglages');
+    }
+
+    /** POST /admin/tapis/reglages */
+    public function settingsSave(Request $request): Response
+    {
+        if ((string) $this->session->get('user_role', '') !== 'admin') {
+            throw new \Keepnew\Core\Exception\HttpException(403, 'Seul un administrateur peut modifier les réglages des tapis.');
+        }
+        $days = static fn (string $k) => array_map(static fn ($v): int => trim((string) $v) === '' ? -1 : (int) $v, (array) $request->array($k, []));
+        // Tournées : jour, de, à, technicien.
+        $tourRules = [];
+        $td = $days('tour_day');
+        $tf = (array) $request->array('tour_from', []);
+        $tt = (array) $request->array('tour_to', []);
+        $ttech = (array) $request->array('tour_tech', []);
+        foreach ($td as $i => $d) {
+            $f = RugSettings::hhmm($tf[$i] ?? '');
+            $t = RugSettings::hhmm($tt[$i] ?? '');
+            if ($f !== null && $t !== null && $t > $f && $d >= 0 && $d <= 6) {
+                $tourRules[] = ['day' => $d, 'from' => $f, 'to' => $t, 'technician_id' => (int) ($ttech[$i] ?? 0) ?: null];
+            }
+        }
+        $atelierRules = [];
+        $ad = $days('atelier_day');
+        $ak = (array) $request->array('atelier_kind', []);
+        $af = (array) $request->array('atelier_from', []);
+        $at = (array) $request->array('atelier_to', []);
+        foreach ($ad as $i => $d) {
+            $f = RugSettings::hhmm($af[$i] ?? '');
+            $t = RugSettings::hhmm($at[$i] ?? '');
+            if ($f !== null && $t !== null && $t > $f && $d >= 0 && $d <= 6) {
+                $atelierRules[] = ['day' => $d, 'kind' => ($ak[$i] ?? '') === 'pickup' ? 'pickup' : 'dropoff', 'from' => $f, 'to' => $t];
+            }
+        }
+        $closed = [];
+        foreach (preg_split('/\R/', $request->string('closed_dates')) ?: [] as $line) {
+            if (preg_match('/^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*(.*)$/', $line, $m) === 1) {
+                $closed[] = ['date' => sprintf('%04d-%02d-%02d', (int) $m[3], (int) $m[2], (int) $m[1]), 'label' => trim(ltrim(trim($m[4]), '-–:'))];
+            } elseif (preg_match('/^\s*(\d{4}-\d{2}-\d{2})\s*(.*)$/', $line, $m) === 1) {
+                $closed[] = ['date' => $m[1], 'label' => trim(ltrim(trim($m[2]), '-–:'))];
+            }
+        }
+        $tiers = [];
+        $tierTo = (array) $request->array('tier_to', []);
+        $tierRate = (array) $request->array('tier_rate', []);
+        foreach ($tierRate as $i => $rate) {
+            $cents = QuoteService::parseEuros((string) $rate);
+            if ($cents <= 0) {
+                continue;
+            }
+            $to = trim(str_replace(',', '.', (string) ($tierTo[$i] ?? '')));
+            $tiers[] = ['to' => $to !== '' && (float) $to > 0 ? (float) $to : null, 'rate' => $cents];
+        }
+        $euros = static fn (string $k): string => (string) max(0, QuoteService::parseEuros($request->string($k)));
+        $this->settings->save([
+            'rug.tour_rules' => json_encode($tourRules, JSON_UNESCAPED_UNICODE),
+            'rug.atelier_rules' => json_encode($atelierRules, JSON_UNESCAPED_UNICODE),
+            'rug.closed_dates' => json_encode($closed, JSON_UNESCAPED_UNICODE),
+            'rug.price_tiers' => json_encode($tiers, JSON_UNESCAPED_UNICODE),
+            'rug.min_rug_cents' => $euros('min_rug'),
+            'rug.min_order_cents' => $euros('min_order'),
+            'rug.atelier_discount_cents' => $euros('atelier_discount'),
+            'rug.absent_fee_cents' => $euros('absent_fee'),
+            'rug.partner_price_cents' => $euros('partner_price'),
+            'rug.partner_discount_pct' => (string) max(0, min(100, $request->int('partner_discount_pct'))),
+            'rug.partner_day' => (string) max(0, min(6, $request->int('partner_day'))),
+            'rug.partner_days' => (string) max(1, $request->int('partner_days')),
+            'rug.stop_minutes' => (string) max(0, $request->int('stop_minutes')),
+            'rug.close_days' => (string) max(0, $request->int('close_days')),
+            'rug.weeks_ahead' => (string) max(1, min(12, $request->int('weeks_ahead'))),
+            'rug.return_reminder_days' => (string) max(1, $request->int('return_reminder_days')),
+            'rug.van_max_rugs' => $request->int('van_max_rugs') > 0 ? (string) $request->int('van_max_rugs') : '',
+            'rug.van_max_m2' => $request->string('van_max_m2') !== '' && (float) str_replace(',', '.', $request->string('van_max_m2')) > 0 ? str_replace(',', '.', $request->string('van_max_m2')) : '',
+            'rug.zone' => $request->string('zone'),
+        ]);
+        $this->settings->reset();
+        $this->tours->ensureTours();
+        $this->session->flash('rug_ok', 'Réglages tapis enregistrés.');
+
+        return Response::redirect('/admin/tapis/reglages');
+    }
+
+    // ---------------------------------------------------------------------------
+
+    /** @param array<string, mixed> $data */
+    private function render(string $view, array $data): Response
+    {
+        return $this->view->render($view, $data + [
+            'can_edit' => $this->canEdit(),
+            'is_admin' => $this->session->get('user_role') === 'admin',
+            'csrf' => $this->csrf->field(),
+            'flash' => $this->session->pullFlash('rug_ok'),
+            'error' => $this->session->pullFlash('rug_error'),
+            'user_name' => $this->session->get('user_name'),
+        ]);
+    }
+
+    /** Exécute une action sur une commande puis revient à sa fiche avec un message. */
+    private function act(array $o, callable $fn): Response
+    {
+        $back = isset($o['id']) ? '/admin/tapis/commande/' . (int) $o['id'] : '/admin/tapis';
+        try {
+            $this->session->flash('rug_ok', (string) $fn());
+        } catch (ValidationException $e) {
+            $this->session->flash('rug_error', $e->getMessage());
+        }
+
+        return Response::redirect($back);
+    }
+
+    /** @return array<string, mixed> */
+    private function order(Request $request): array
+    {
+        $o = $this->rugs->find((int) $request->attribute('id'));
+        if ($o === null) {
+            throw new NotFoundException('Commande tapis introuvable.');
+        }
+
+        return $o;
+    }
+
+    /** @return array<string, mixed> */
+    private function requireTour(Request $request): array
+    {
+        $t = $this->tours->find((int) $request->attribute('id'));
+        if ($t === null) {
+            throw new NotFoundException('Tournée introuvable.');
+        }
+
+        return $t;
+    }
+
+    /** @param list<array<string, mixed>> $rugs @param list<string> $statuses */
+    private function hasStatus(array $rugs, array $statuses): bool
+    {
+        foreach ($rugs as $r) {
+            if (in_array($r['status'], $statuses, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** @return list<array{id:int, name:string}> */
+    private function technicians(): array
+    {
+        return array_map(
+            static fn (array $t): array => ['id' => (int) $t['id'], 'name' => trim($t['first_name'] . ' ' . $t['last_name'])],
+            $this->db->select('SELECT id, first_name, last_name FROM technicians WHERE is_active = 1 ORDER BY first_name'),
+        );
+    }
+
+    private function canEdit(): bool
+    {
+        return in_array((string) $this->session->get('user_role', ''), ['admin', 'dispatcher'], true);
+    }
+
+    private function missing(string $title): Response
+    {
+        return $this->view->render('admin/rugs/index', [
+            'missing' => true, 'title' => $title,
+            'board' => [], 'alerts' => [], 'q' => '', 'can_edit' => false, 'is_admin' => false, 'csrf' => '',
+            'flash' => null, 'error' => null, 'user_name' => $this->session->get('user_name'),
+        ]);
+    }
+}

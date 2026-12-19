@@ -179,6 +179,26 @@ final class AvailabilityRepository
             );
         }
 
+        // Tournées tapis : la plage entière est bloquée (départ et retour à
+        // l'atelier), qu'il y ait déjà des clients ou non.
+        if (\Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rug_tours', 'id')) {
+            $tours = $this->db->select(
+                'SELECT tour_date, window_from, window_to FROM rug_tours WHERE technician_id = :id AND tour_date = :d',
+                ['id' => $techId, 'd' => $date],
+            );
+            $atelier = $tours !== [] ? $this->db->selectOne('SELECT lat, lng, postal_code FROM locations WHERE is_active = 1 ORDER BY sort_order, id LIMIT 1') : null;
+            foreach ($tours as $t) {
+                $blocks[] = new BusyBlock(
+                    ScheduleBuilder::windowForDate($date, substr((string) $t['window_from'], 0, 5), substr((string) $t['window_to'], 0, 5)),
+                    $atelier !== null ? new GeoPoint(
+                        $atelier['lat'] !== null ? (float) $atelier['lat'] : null,
+                        $atelier['lng'] !== null ? (float) $atelier['lng'] : null,
+                        $atelier['postal_code'],
+                    ) : null,
+                );
+            }
+        }
+
         // Holds actifs (réservations temporaires du tunnel). Requête sans
         // :excludeJobId (non applicable ici) — params reconstruits sans cette
         // clé, sinon PDO (prepares natifs) rejette un paramètre lié non
