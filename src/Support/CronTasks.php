@@ -48,21 +48,30 @@ final class CronTasks
             //    écartés si le rendez-vous a bougé ou a été annulé), relance des
             //    paniers abandonnés, puis expédition de tout ce qui est dû.
             $notifications = $container->get(NotificationService::class);
-            $r = $notifications->reconcileReminders();
-            $log("Rappels : {$r['created']} créés, {$r['updated']} reprogrammés, {$r['cancelled']} écartés");
-            $carts = $notifications->remindAbandonedCarts();
-            $log("Paniers relancés : {$carts}");
-            $links = $notifications->remindBookingLinks();
-            $log("Liens de rendez-vous relancés : {$links}");
-            // Relances clients : entretien conseillé (délai par catégorie) et
-            // client sans rendez-vous depuis longtemps. Une seule fois chacune.
-            $care = $notifications->remindMaintenance();
-            $back = $notifications->remindWinback();
-            $log("Relances entretien : {$care} · relances longue durée : {$back}");
-            // Devis : relances à J+3 et J+10, « sans réponse » à J+17.
-            if (\Keepnew\Request\RequestService::enabled($container->get(Database::class))) {
-                $q = $container->get(\Keepnew\Request\QuoteService::class)->remindDue($notifications);
-                $log("Devis : {$q['reminded']} relance(s), {$q['last']} dernière(s) relance(s), {$q['no_answer']} sans réponse");
+            // Envois en pause (avant la mise en production) : aucun message
+            // automatique n'est programmé ni expédié, Brevo compris. Les
+            // tâches internes (tournées, holds, factures) tournent quand même.
+            $paused = \Keepnew\Notification\SendingPause::isPaused($container->get(Database::class));
+            if ($paused) {
+                $log('Envois aux clients EN PAUSE : rappels, relances et Brevo ne tournent pas');
+            }
+            if (!$paused) {
+                $r = $notifications->reconcileReminders();
+                $log("Rappels : {$r['created']} créés, {$r['updated']} reprogrammés, {$r['cancelled']} écartés");
+                $carts = $notifications->remindAbandonedCarts();
+                $log("Paniers relancés : {$carts}");
+                $links = $notifications->remindBookingLinks();
+                $log("Liens de rendez-vous relancés : {$links}");
+                // Relances clients : entretien conseillé (délai par catégorie) et
+                // client sans rendez-vous depuis longtemps. Une seule fois chacune.
+                $care = $notifications->remindMaintenance();
+                $back = $notifications->remindWinback();
+                $log("Relances entretien : {$care} · relances longue durée : {$back}");
+                // Devis : relances à J+3 et J+10, « sans réponse » à J+17.
+                if (\Keepnew\Request\RequestService::enabled($container->get(Database::class))) {
+                    $q = $container->get(\Keepnew\Request\QuoteService::class)->remindDue($notifications);
+                    $log("Devis : {$q['reminded']} relance(s), {$q['last']} dernière(s) relance(s), {$q['no_answer']} sans réponse");
+                }
             }
             // Tapis : tournées des semaines à venir, fermeture J-2, rappel
             // « choisissez votre retour » aux clients qui n'ont pas répondu.
@@ -70,11 +79,13 @@ final class CronTasks
                 $rugTours = $container->get(\Keepnew\Rug\RugTourService::class);
                 $created = $rugTours->ensureTours();
                 $closed = $rugTours->closeDue();
-                $reminded = $container->get(\Keepnew\Rug\RugService::class)->remindReturnDue();
+                $reminded = $paused ? 0 : $container->get(\Keepnew\Rug\RugService::class)->remindReturnDue();
                 $log("Tapis : {$created} tournée(s) créée(s), {$closed} fermée(s), {$reminded} rappel(s) de retour");
             }
-            $sent = $notifications->dispatchDue();
-            $log("Notifications expédiées : {$sent}");
+            if (!$paused) {
+                $sent = $notifications->dispatchDue();
+                $log("Notifications expédiées : {$sent}");
+            }
             // Dernier passage, affiché dans Messages aux clients : sans cron,
             // rappels, déplacements et demandes d'avis ne partent jamais.
             $container->get(Database::class)->run(
@@ -87,7 +98,7 @@ final class CronTasks
             // 1 bis. Brevo : fiches modifiées, relances arrivées à échéance,
             //        puis envoi de la file (contacts et événements).
             $brevo = $container->get(\Keepnew\Brevo\BrevoSync::class);
-            if ($brevo->enabled()) {
+            if (!$paused && $brevo->enabled()) {
                 try {
                     $changed = $brevo->collectChanges();
                     $rebook = $brevo->signalRebookings();

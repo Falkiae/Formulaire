@@ -329,12 +329,23 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
     });
 
     // Pastilles (« 13 à planifier ») : chargées après la page, sans la ralentir.
+    // Le même appel dit aussi si les envois aux clients sont en pause : un
+    // bandeau le rappelle alors en haut de chaque page.
     var badges = side.querySelectorAll('[data-kn-count]');
-    if (badges.length && window.fetch) {
+    if (window.fetch) {
         fetch('/admin/nav-compteurs', { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (data) {
                 if (!data) return;
+                if (data.envois_en_pause && !document.querySelector('.kn-pause-band') && !document.getElementById('envois')) {
+                    var band = document.createElement('a');
+                    band.className = 'kn-pause-band';
+                    band.href = '/admin/notifications#envois';
+                    band.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 6v12M15 6v12"/></svg>'
+                        + '<span><b>Envois aux clients en pause.</b> Rappels, relances et Brevo ne partent pas.</span><span class="kn-pause-band-go">Réactiver</span>';
+                    var main = document.querySelector('main');
+                    if (main) main.insertBefore(band, main.firstChild); else document.body.appendChild(band);
+                }
                 badges.forEach(function (b) {
                     var n = parseInt(data[b.getAttribute('data-kn-count')], 10) || 0;
                     if (n > 0) {

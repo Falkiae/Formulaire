@@ -396,12 +396,21 @@ final class QuoteService
             if ($q['question_at'] !== null) {
                 continue;
             }
+            // Relance dont l'échéance tombe avant la reprise des envois : pas
+            // de rattrapage (l'expiration ci-dessus s'applique quand même).
+            $sentAt = (string) $q['sent_at'];
             if ($age >= $d2 && $q['reminded2_at'] === null) {
+                if ($sentAt < \Keepnew\Notification\SendingPause::sentNotBefore($this->db, $d2 . ' days')) {
+                    continue;
+                }
                 $this->db->run('UPDATE quotes SET reminded2_at = UTC_TIMESTAMP(), reminded1_at = COALESCE(reminded1_at, UTC_TIMESTAMP()) WHERE id = :id', ['id' => (int) $q['id']]);
                 $notifications->triggerEntity('request', 'quote_reminder_last', $rid);
                 $this->requests->addEvent($rid, 'reminder', 'Dernière relance envoyée');
                 $out['last']++;
             } elseif ($age >= $d1 && $q['reminded1_at'] === null) {
+                if ($sentAt < \Keepnew\Notification\SendingPause::sentNotBefore($this->db, $d1 . ' days')) {
+                    continue;
+                }
                 $this->db->run('UPDATE quotes SET reminded1_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => (int) $q['id']]);
                 $notifications->triggerEntity('request', 'quote_reminder', $rid);
                 $this->requests->addEvent($rid, 'reminder', 'Relance envoyée');

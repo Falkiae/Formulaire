@@ -31,6 +31,12 @@ final class HomeService
     {
     }
 
+    /** Envois aux clients en pause (Réglages → Messages) : bandeau dans tout l'admin. */
+    public function sendingPaused(): bool
+    {
+        return \Keepnew\Notification\SendingPause::isPaused($this->db);
+    }
+
     /**
      * @return array{
      *   today:string,

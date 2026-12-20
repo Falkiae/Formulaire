@@ -503,7 +503,8 @@ final class NotificationService
               ORDER BY c.contact_captured_at LIMIT 50",
             [
                 'due' => $now->modify("-{$delay} minutes")->format('Y-m-d H:i:s'),
-                'oldest' => $now->modify('-3 days')->format('Y-m-d H:i:s'),
+                // Rien d'antérieur à la reprise des envois n'est rattrapé.
+                'oldest' => SendingPause::notBefore($this->db, $now->modify('-3 days')->format('Y-m-d H:i:s')),
             ],
         );
         $sent = 0;
@@ -578,10 +579,10 @@ final class NotificationService
         $bookings = $this->db->select(
             "SELECT b.id FROM bookings b
               WHERE b.status = 'pending' AND b.link_sent_at IS NOT NULL AND b.link_reminded_at IS NULL
-                AND b.link_sent_at <= :due
+                AND b.link_sent_at <= :due AND b.link_sent_at >= :since
                 AND EXISTS (SELECT 1 FROM jobs j WHERE j.booking_id = b.id AND j.status = 'unscheduled')
               ORDER BY b.link_sent_at LIMIT 50",
-            ['due' => $now->modify("-{$delay} minutes")->format('Y-m-d H:i:s')],
+            ['due' => $now->modify("-{$delay} minutes")->format('Y-m-d H:i:s'), 'since' => SendingPause::sentNotBefore($this->db, $delay . ' minutes')],
         );
         $sent = 0;
         foreach ($bookings as $row) {
@@ -1705,8 +1706,13 @@ final class NotificationService
               GROUP BY b.customer_id, s.category_id, sc.rebook_after_days
              HAVING DATE_ADD(MAX(j.scheduled_start), INTERVAL sc.rebook_after_days DAY) <= :now
                 AND DATE_ADD(MAX(j.scheduled_start), INTERVAL sc.rebook_after_days + :win DAY) > :now2
+                AND DATE_ADD(MAX(j.scheduled_start), INTERVAL sc.rebook_after_days DAY) >= :since
               LIMIT 200",
-            ['now' => $now->format('Y-m-d H:i:s'), 'now2' => $now->format('Y-m-d H:i:s'), 'win' => self::FOLLOWUP_WINDOW_DAYS],
+            [
+                'now' => $now->format('Y-m-d H:i:s'), 'now2' => $now->format('Y-m-d H:i:s'), 'win' => self::FOLLOWUP_WINDOW_DAYS,
+                // Échéance tombée avant la reprise des envois : pas rattrapée.
+                'since' => SendingPause::notBefore($this->db, '1970-01-01 00:00:00'),
+            ],
         );
         $sent = 0;
         foreach ($rows as $row) {
@@ -1764,7 +1770,13 @@ final class NotificationService
               LIMIT 200",
             [
                 'due' => $now->modify("-{$days} days")->format('Y-m-d H:i:s'),
-                'oldest' => $now->modify('-' . ($days + self::FOLLOWUP_WINDOW_DAYS) . ' days')->format('Y-m-d H:i:s'),
+                // Échéance (dernière prestation + délai) tombée avant la reprise
+                // des envois : pas rattrapée.
+                'oldest' => self::laterOf(
+                    $now->modify('-' . ($days + self::FOLLOWUP_WINDOW_DAYS) . ' days')->format('Y-m-d H:i:s'),
+                    ($since = SendingPause::activeSince($this->db)) !== null
+                        ? (new \DateTimeImmutable($since))->modify("-{$days} days")->format('Y-m-d H:i:s') : null,
+                ),
             ],
         );
         $sent = 0;
@@ -2222,6 +2234,11 @@ final class NotificationService
     private function money(int $cents): string
     {
         return number_format($cents / 100, 2, ',', ' ') . ' €';
+    }
+
+    private static function laterOf(string $a, ?string $b): string
+    {
+        return $b !== null && $b > $a ? $b : $a;
     }
 
     private function setting(string $key): string

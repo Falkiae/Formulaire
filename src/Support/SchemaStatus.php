@@ -17,7 +17,8 @@ final class SchemaStatus
 {
     /**
      * Migration → ce qu'elle ajoute : [table, colonne] (colonne null = la
-     * table elle-même) ou ['event', clé d'événement de notification].
+     * table elle-même), ['event', clé d'événement de notification] ou
+     * ['setting', clé de réglage].
      */
     private const MARKERS = [
         '008_rappels_panier_origine.sql' => ['notifications_log', 'template_id'],
@@ -37,6 +38,7 @@ final class SchemaStatus
         '023_tapis_demandes.sql' => ['rug_orders', null],
         '024_demandes_messages.sql' => ['requests', 'last_reply'],
         '025_messages_editeur.sql' => ['notification_templates', 'send_time'],
+        '026_envois_en_pause.sql' => ['setting', 'messages.paused'],
     ];
 
     /** @var array<string, bool> */
@@ -73,6 +75,8 @@ final class SchemaStatus
             try {
                 if ($table === 'event') {
                     $ok = $db->scalar('SELECT 1 FROM notification_events WHERE event_key = :k', ['k' => $what]) !== null;
+                } elseif ($table === 'setting') {
+                    $ok = $db->scalar('SELECT 1 FROM settings WHERE `key` = :k', ['k' => $what]) !== null;
                 } elseif ($what === null) {
                     $ok = $db->scalar(
                         'SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = :t',

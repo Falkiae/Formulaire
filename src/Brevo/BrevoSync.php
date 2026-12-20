@@ -249,9 +249,12 @@ final class BrevoSync implements NotificationListener
               GROUP BY b.customer_id, s.category_id, c.email, sc.rebook_after_days
              HAVING DATE_ADD(MAX(j.scheduled_start), INTERVAL sc.rebook_after_days DAY) <= :today
                 AND MAX(j.scheduled_start) >= :oldest
+                AND DATE_ADD(MAX(j.scheduled_start), INTERVAL sc.rebook_after_days DAY) >= :since
               LIMIT 200",
             [
                 'today' => $today->format('Y-m-d 23:59:59'),
+                // Échéance tombée avant la reprise des envois : pas rattrapée.
+                'since' => \Keepnew\Notification\SendingPause::notBefore($this->db, '1970-01-01 00:00:00'),
                 // Au-delà de deux ans, ce n'est plus une relance mais une réactivation.
                 'oldest' => $today->modify('-730 days')->format('Y-m-d'),
             ],

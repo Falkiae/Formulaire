@@ -15,6 +15,7 @@ use Keepnew\Notification\EmailAppearance;
 use Keepnew\Notification\MessageCatalog;
 use Keepnew\Notification\MessageEditor;
 use Keepnew\Notification\NotificationService;
+use Keepnew\Notification\SendingPause;
 use Keepnew\Support\Clock;
 use Keepnew\Support\ImageUpload;
 
@@ -92,9 +93,30 @@ final class NotificationController
             'groups' => $groups,
             'counts' => $counts,
             'cron' => $this->cronState(),
+            'pause' => $this->pauseState(),
             'flash' => $this->session->pullFlash('notif_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    /**
+     * POST /admin/notifications/envois — met en pause ou reprend tous les
+     * envois automatiques. À la reprise, rien n'est rattrapé.
+     */
+    public function sending(Request $request): Response
+    {
+        if ($request->string('etat') === 'pause') {
+            SendingPause::pause($this->db);
+            $message = 'Envois aux clients en pause : rappels, relances et Brevo ne partent plus. Les e-mails liés à une action (réservation, devis, test) partent toujours.';
+        } else {
+            $skipped = SendingPause::resume($this->db);
+            $message = 'Envois aux clients réactivés. Les rappels et relances partent pour les échéances à venir'
+                . ($skipped > 0 ? ' ; ' . $skipped . ' message' . ($skipped > 1 ? 's' : '') . ' en attente écarté' . ($skipped > 1 ? 's' : '') . ' (non rattrapé' . ($skipped > 1 ? 's' : '') . ')' : '')
+                . '.';
+        }
+        $this->session->flash('notif_ok', $message);
+
+        return Response::redirect('/admin/notifications#envois');
     }
 
     /** POST /admin/notifications/{id}/actif — active ou coupe un message entier. */
@@ -760,6 +782,27 @@ final class NotificationController
      *
      * @return array{last:?string, minutes:?int, late:int}
      */
+    /** @return array{paused:bool, since:?string, queued:int} */
+    private function pauseState(): array
+    {
+        $paused = SendingPause::isPaused($this->db);
+        $at = $paused ? SendingPause::pausedAt($this->db) : SendingPause::activeSince($this->db);
+        $display = null;
+        if ($at !== null) {
+            try {
+                $display = Clock::format(new \DateTimeImmutable($at, new \DateTimeZone('UTC')), 'd/m/Y à H:i');
+            } catch (\Exception) {
+                $display = null;
+            }
+        }
+        $queued = $paused ? (int) ($this->db->scalar(
+            "SELECT COUNT(*) FROM notifications_log WHERE status = 'queued' AND (scheduled_at IS NULL OR scheduled_at <= :t)",
+            ['t' => Clock::nowUtc()->format('Y-m-d H:i:s')],
+        ) ?? 0) : 0;
+
+        return ['paused' => $paused, 'since' => $display, 'queued' => $queued];
+    }
+
     private function cronState(): array
     {
         $last = $this->setting('cron.last_run_at');

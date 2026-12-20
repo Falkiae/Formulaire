@@ -887,6 +887,7 @@ return static function (Router $router, Container $container): void {
 
             // Notifications email/SMS (textes, délais, canaux)
             $r->get('/notifications', [NotificationController::class, 'index']);
+            $r->post('/notifications/envois', [NotificationController::class, 'sending'], [CsrfMiddleware::class]);
             $r->get('/notifications/apparence', [NotificationController::class, 'appearance']);
             $r->post('/notifications/apparence', [NotificationController::class, 'saveAppearance'], [CsrfMiddleware::class]);
             $r->post('/notifications/apparence/apercu', [NotificationController::class, 'appearancePreview'], [CsrfMiddleware::class]);

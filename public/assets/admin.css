@@ -3167,3 +3167,18 @@ a.kn-rq-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-ma-links label span { width: 80px; flex: none; font-size: 14px; color: var(--kn-muted); }
 .kn-alert[hidden], .kn-me-guard[hidden], .kn-me-warn[hidden] { display: none; }
 .kn-me-hrow > .kn-chan { min-width: 58px; text-align: center; }
+
+/* --- Envois aux clients en pause ------------------------------------------ */
+.kn-ml-pause { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between;
+    padding: 16px 20px; margin-bottom: var(--kn-space-4); border: 1px solid var(--kn-border); border-radius: 14px; background: var(--kn-surface); scroll-margin-top: 80px; }
+.kn-ml-pause h2 { margin: 0 0 4px; font-size: 17px; }
+.kn-ml-pause p { margin: 0; font-size: 14px; color: var(--kn-muted); max-width: 68ch; }
+.kn-ml-pause-txt { flex: 1 1 320px; }
+.kn-ml-pause .kn-ml-pause-q { margin-top: 6px; font-weight: 600; }
+.kn-ml-pause.is-paused { background: var(--kn-warning-bg); border-color: var(--kn-warning-border); }
+.kn-ml-pause.is-paused h2, .kn-ml-pause.is-paused p { color: var(--kn-warning); }
+.kn-pause-band { display: flex; align-items: center; gap: 10px; margin: 0 0 var(--kn-space-4); padding: 10px 16px; border-radius: 12px;
+    background: var(--kn-warning-bg); color: var(--kn-warning); border: 1px solid var(--kn-warning-border); text-decoration: none; font-size: 14px; }
+.kn-pause-band svg { flex: none; }
+.kn-pause-band span:nth-child(2) { flex: 1; }
+.kn-pause-band-go { font-weight: 700; text-decoration: underline; white-space: nowrap; }

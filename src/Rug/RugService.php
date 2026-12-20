@@ -1186,8 +1186,8 @@ final class RugService
         $n = 0;
         foreach ($this->db->select(
             "SELECT id FROM rug_orders WHERE status = 'open' AND ready_notified_at IS NOT NULL AND ready_notified_at <= :l
-                AND return_on IS NULL AND return_reminded_at IS NULL",
-            ['l' => $limit],
+                AND ready_notified_at >= :since AND return_on IS NULL AND return_reminded_at IS NULL",
+            ['l' => $limit, 'since' => \Keepnew\Notification\SendingPause::sentNotBefore($this->db, $days . ' days')],
         ) as $row) {
             $this->db->run('UPDATE rug_orders SET return_reminded_at = :n WHERE id = :id', ['n' => Clock::nowUtc()->format('Y-m-d H:i:s'), 'id' => (int) $row['id']]);
             $this->notify('rug_return_reminder', (int) $row['id']);

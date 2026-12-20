@@ -9,6 +9,7 @@
  */
 $cron = $data['cron'];
 $counts = $data['counts'];
+$pause = $data['pause'];
 ?>
 <!doctype html>
 <html lang="fr">
@@ -34,14 +35,36 @@ $counts = $data['counts'];
             </a>
         </div>
 
-        <?php if ($cron['last'] === null || $cron['minutes'] > 15 || $cron['late'] > 0): ?>
+        <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
+        <section class="kn-ml-pause<?= $pause['paused'] ? ' is-paused' : '' ?>" id="envois" aria-labelledby="kn-ml-pause-t">
+            <div class="kn-ml-pause-txt">
+                <h2 id="kn-ml-pause-t"><?= $pause['paused'] ? 'Envois aux clients : en pause' : 'Envois aux clients : actifs' ?></h2>
+                <?php if ($pause['paused']): ?>
+                    <p>Depuis le <?= $e((string) $pause['since']) ?>. Les rappels, relances (panier, devis, entretien, 18 mois, tapis) et les événements Brevo ne partent pas.
+                        Les e-mails liés à une action (réservation, devis envoyé, « M'envoyer un test ») partent toujours.</p>
+                    <?php if ($pause['queued'] > 0): ?><p class="kn-ml-pause-q"><?= (int) $pause['queued'] ?> message<?= $pause['queued'] > 1 ? 's' : '' ?> en attente <?= $pause['queued'] > 1 ? 'seront écartés' : 'sera écarté' ?> à la reprise.</p><?php endif; ?>
+                <?php else: ?>
+                    <p>Rappels et relances partent normalement<?= $pause['since'] !== null ? ' depuis le ' . $e((string) $pause['since']) : '' ?>. Mettez en pause tant que la plateforme n'est pas en service.</p>
+                <?php endif; ?>
+            </div>
+            <form method="post" action="/admin/notifications/envois"
+                  data-confirm="<?= $e($pause['paused']
+                      ? 'Réactiver les envois ? Rien n\'est rattrapé : seuls les rappels et relances à venir partiront.'
+                      : 'Mettre en pause tous les rappels et relances automatiques ?') ?>"
+                  onsubmit="return confirm(this.dataset.confirm);">
+                <?= $data['csrf'] ?>
+                <input type="hidden" name="etat" value="<?= $pause['paused'] ? 'reprise' : 'pause' ?>">
+                <button type="submit" class="kn-btn <?= $pause['paused'] ? 'kn-btn-primary' : 'kn-btn-ghost' ?>"><?= $pause['paused'] ? 'Réactiver les envois' : 'Mettre en pause' ?></button>
+            </form>
+        </section>
+
+        <?php if ($cron['last'] === null || $cron['minutes'] > 15 || ($cron['late'] > 0 && !$pause['paused'])): ?>
             <div class="kn-alert kn-alert-error" role="alert">
                 <strong>La tâche planifiée ne tourne pas<?= $cron['last'] !== null ? ' depuis le ' . $e($cron['last']) : '' ?>.</strong>
                 Les messages différés (rappels, rendez-vous déplacé depuis le planning, demande d'avis, relances) ne partent pas<?= $cron['late'] > 0 ? ' : ' . (int) $cron['late'] . ' message' . ($cron['late'] > 1 ? 's' : '') . ' en retard' : '' ?>.
                 Vérifiez le cron chez OVH (toutes les minutes) ou le service qui appelle l'adresse /cron/….
             </div>
         <?php endif; ?>
-        <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
         <p class="kn-alert kn-alert-ok" role="status" id="kn-ml-live" hidden></p>
 
         <div class="kn-ml-tools">
