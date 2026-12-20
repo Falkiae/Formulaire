@@ -161,8 +161,9 @@ final class RugFlowTest extends TestCase
 
         // Partenaire puis contrôle : prêts, le client est prévenu.
         $rid = (int) $rug['id'];
-        self::assertSame(1, $this->rugs->sendToPartner([$rid], 1));
-        $lot = (int) $this->rugs->rug($rid)['lot_id'];
+        $lot = $this->rugs->sendToPartner([$rid], 1);
+        self::assertGreaterThan(0, $lot);
+        self::assertSame($lot, (int) $this->rugs->rug($rid)['lot_id']);
         self::assertSame(1, $this->rugs->lotReturn($lot, [$rid], 1));
         $this->rugs->controlOk($rid, 1);
         self::assertSame('ready', $this->rugs->rug($rid)['status']);
@@ -209,7 +210,13 @@ final class RugFlowTest extends TestCase
             $this->settings->save(['rug.tour_rules' => json_encode([['day' => 3, 'from' => '09:00', 'to' => '12:30', 'technician_id' => null]])]);
             $this->settings->reset();
             $this->tours->ensureTours();
-            self::assertSame(1, $count(2, '09:00'));
+            // Plus aucun mardi vide (ceux d'anciens passages du test gardent leurs clients).
+            self::assertSame(0, (int) $this->db->scalar(
+                "SELECT COUNT(*) FROM rug_tours t WHERE t.tour_date >= CURDATE() AND DAYOFWEEK(t.tour_date) = 3
+                    AND t.window_from = '09:00:00' AND t.is_extra = 0
+                    AND NOT EXISTS (SELECT 1 FROM rug_tour_stops s WHERE s.tour_id = t.id AND s.status <> 'cancelled')",
+            ));
+            self::assertGreaterThanOrEqual(1, $count(2, '09:00'));
             self::assertGreaterThan(1, $count(3, '09:00'));
             $kept = $this->tours->find((int) $tue['id']);
             self::assertNotNull($kept);

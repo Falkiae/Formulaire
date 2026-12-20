@@ -45,17 +45,36 @@ $pause = $data['pause'];
                     <?php if ($pause['queued'] > 0): ?><p class="kn-ml-pause-q"><?= (int) $pause['queued'] ?> message<?= $pause['queued'] > 1 ? 's' : '' ?> en attente <?= $pause['queued'] > 1 ? 'seront écartés' : 'sera écarté' ?> à la reprise.</p><?php endif; ?>
                 <?php else: ?>
                     <p>Rappels et relances partent normalement<?= $pause['since'] !== null ? ' depuis le ' . $e((string) $pause['since']) : '' ?>. Mettez en pause tant que la plateforme n'est pas en service.</p>
+                    <?php $cu = $pause['catchup']; if ($cu['per_day'] > 0): ?>
+                        <p class="kn-ml-pause-q">Rattrapage « entretien » en cours : <?= (int) $cu['sent'] ?> ancien<?= $cu['sent'] > 1 ? 's' : '' ?> client<?= $cu['sent'] > 1 ? 's' : '' ?> relancé<?= $cu['sent'] > 1 ? 's' : '' ?>,
+                            <?= (int) $cu['remaining'] ?> restant<?= $cu['remaining'] > 1 ? 's' : '' ?> (<?= (int) $cu['per_day'] ?> par jour, du lundi au samedi de 9 h à 19 h<?= $cu['remaining'] > 0 ? ', environ ' . (int) ceil($cu['remaining'] / $cu['per_day']) . ' jour' . (ceil($cu['remaining'] / $cu['per_day']) > 1 ? 's' : '') . ' ouvrable' . (ceil($cu['remaining'] / $cu['per_day']) > 1 ? 's' : '') : '' ?>).</p>
+                    <?php endif; ?>
                 <?php endif; ?>
             </div>
             <form method="post" action="/admin/notifications/envois"
                   data-confirm="<?= $e($pause['paused']
-                      ? 'Réactiver les envois ? Rien n\'est rattrapé : seuls les rappels et relances à venir partiront.'
+                      ? 'Réactiver les envois ? Les messages en attente sont écartés : seuls les rappels et relances à venir partiront (et le rattrapage « entretien » s\'il est coché).'
                       : 'Mettre en pause tous les rappels et relances automatiques ?') ?>"
                   onsubmit="return confirm(this.dataset.confirm);">
                 <?= $data['csrf'] ?>
                 <input type="hidden" name="etat" value="<?= $pause['paused'] ? 'reprise' : 'pause' ?>">
+                <?php if ($pause['paused'] && $pause['catchup']['remaining'] > 0): ?>
+                    <label class="kn-ml-catchup">
+                        <input type="checkbox" name="rattrapage" value="1" checked>
+                        <span>Relancer aussi les <strong><?= (int) $pause['catchup']['remaining'] ?> anciens clients</strong> dont l'entretien conseillé est dépassé
+                            (« Entretien conseillé », un seul e-mail par client), au rythme de
+                            <input type="number" name="par_jour" value="<?= \Keepnew\Notification\SendingPause::CATCHUP_DEFAULT ?>" min="<?= \Keepnew\Notification\SendingPause::CATCHUP_MIN ?>" max="<?= \Keepnew\Notification\SendingPause::CATCHUP_MAX ?>" aria-label="Clients relancés par jour"> par jour.</span>
+                    </label>
+                <?php endif; ?>
                 <button type="submit" class="kn-btn <?= $pause['paused'] ? 'kn-btn-primary' : 'kn-btn-ghost' ?>"><?= $pause['paused'] ? 'Réactiver les envois' : 'Mettre en pause' ?></button>
             </form>
+            <?php if (!$pause['paused'] && $pause['catchup']['per_day'] > 0): ?>
+                <form method="post" action="/admin/notifications/envois" onsubmit="return confirm('Arrêter le rattrapage ? Les anciens clients pas encore relancés ne le seront pas.');">
+                    <?= $data['csrf'] ?>
+                    <input type="hidden" name="etat" value="stop_rattrapage">
+                    <button type="submit" class="kn-btn kn-btn-ghost">Arrêter le rattrapage</button>
+                </form>
+            <?php endif; ?>
         </section>
 
         <?php if ($cron['last'] === null || $cron['minutes'] > 15 || ($cron['late'] > 0 && !$pause['paused'])): ?>

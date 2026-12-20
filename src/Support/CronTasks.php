@@ -66,7 +66,9 @@ final class CronTasks
                 // client sans rendez-vous depuis longtemps. Une seule fois chacune.
                 $care = $notifications->remindMaintenance();
                 $back = $notifications->remindWinback();
-                $log("Relances entretien : {$care} · relances longue durée : {$back}");
+                // Rattrapage étalé des anciens clients (choisi à la reprise des envois).
+                $catch = $notifications->catchUpMaintenance();
+                $log("Relances entretien : {$care} (+ {$catch} en rattrapage) · relances longue durée : {$back}");
                 // Devis : relances à J+3 et J+10, « sans réponse » à J+17.
                 if (\Keepnew\Request\RequestService::enabled($container->get(Database::class))) {
                     $q = $container->get(\Keepnew\Request\QuoteService::class)->remindDue($notifications);

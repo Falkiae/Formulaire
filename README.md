@@ -68,6 +68,20 @@ mysql -uroot keepnew < database/schema.sql
 mysql -uroot keepnew < database/seed.sql
 ```
 
+## Tests
+
+Les tests d'intégration écrivent en base : lancez-les sur une base dédiée
+(schéma + seed), jamais sur la base de démo ni sur la production.
+
+```bash
+mysql -uroot -e "CREATE DATABASE keepnew_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+mysql -uroot keepnew_test < database/schema.sql
+mysql -uroot keepnew_test < database/seed.sql
+KN_TEST_DSN="mysql:host=127.0.0.1;dbname=keepnew_test;charset=utf8mb4" vendor/bin/phpunit
+```
+
+Sans `KN_TEST_DSN`, seuls les tests sans base tournent.
+
 ## Conventions transverses
 
 - **Montants** : entiers en **centimes** d'euro, jamais de float. Taux (TVA,

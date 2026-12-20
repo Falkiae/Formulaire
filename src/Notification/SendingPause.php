@@ -25,6 +25,10 @@ final class SendingPause
     public const SINCE_KEY = 'messages.active_since';
     public const PAUSED_AT_KEY = 'messages.paused_at';
     public const SKIP_REASON = 'Envois en pause : non rattrapé à la reprise';
+    public const CATCHUP_KEY = 'messages.catchup_per_day';
+    public const CATCHUP_DEFAULT = 40;
+    public const CATCHUP_MIN = 5;
+    public const CATCHUP_MAX = 300;
 
     /** @var array<string, string|null> */
     private static array $cache = [];
@@ -115,6 +119,21 @@ final class SendingPause
         }
 
         return (new \DateTimeImmutable($since, new \DateTimeZone('UTC')))->modify('-' . $delay)->format('Y-m-d H:i:s');
+    }
+
+    /**
+     * Rattrapage étalé de la relance « entretien » (choisi à la reprise) :
+     * nombre de clients relancés par jour, 0 = pas de rattrapage.
+     */
+    public static function catchupPerDay(Database $db): int
+    {
+        return max(0, min(self::CATCHUP_MAX, (int) self::read($db, self::CATCHUP_KEY)));
+    }
+
+    public static function setCatchup(Database $db, int $perDay): void
+    {
+        $perDay = $perDay <= 0 ? 0 : max(self::CATCHUP_MIN, min(self::CATCHUP_MAX, $perDay));
+        self::write($db, self::CATCHUP_KEY, (string) $perDay, 'int', 'Rattrapage de la relance entretien (clients par jour, 0 = aucun)');
     }
 
     /** Vide le cache (tests, ou après une écriture hors de cette classe). */

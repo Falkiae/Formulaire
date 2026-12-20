@@ -53,6 +53,14 @@ final class BookingFlowTest extends TestCase
         }
 
         $this->db = new Database($pdo);
+        // Libère les créneaux pris par un passage précédent de ces tests
+        // (clients « Test Intégration ») : le test reste rejouable.
+        $this->db->run(
+            "UPDATE jobs j JOIN bookings b ON b.id = j.booking_id JOIN customers c ON c.id = b.customer_id
+                SET j.status = 'cancelled', b.status = 'cancelled'
+              WHERE c.first_name = 'Test' AND c.last_name = 'Intégration' AND c.email LIKE '%@keepnew.be'
+                AND j.status IN ('scheduled','en_route','in_progress')",
+        );
         $catalog = new CatalogRepository($this->db);
         $resolver = new LineResolver($catalog);
         $calc = new PriceCalculator();

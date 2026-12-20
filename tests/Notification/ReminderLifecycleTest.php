@@ -566,6 +566,57 @@ final class ReminderLifecycleTest extends TestCase
         self::assertCount(1, array_filter($this->logs($bookingId, 'maintenance_reminder'), static fn ($l) => $l['channel'] === 'email'));
     }
 
+    public function testMaintenanceCatchUpIsSpreadAndOnlyAfterResume(): void
+    {
+        $start = $this->randomStart(5);
+        $bookingId = $this->book($start);
+        $days = (int) $this->db->scalar(
+            'SELECT sc.rebook_after_days FROM services s JOIN service_categories sc ON sc.id = s.category_id WHERE s.id = 4',
+        );
+        // Échéance dépassée depuis 90 jours : hors de la fenêtre des relances normales.
+        $this->db->run(
+            "UPDATE jobs SET status = 'completed', scheduled_start = UTC_TIMESTAMP() - INTERVAL :d DAY - INTERVAL 90 DAY WHERE booking_id = :b",
+            ['d' => $days, 'b' => $bookingId],
+        );
+        $this->db->run("UPDATE bookings SET status = 'completed' WHERE id = :b", ['b' => $bookingId]);
+        $customerId = (int) $this->db->scalar('SELECT customer_id FROM bookings WHERE id = :b', ['b' => $bookingId]);
+        $emails = fn (): int => count(array_filter($this->logs($bookingId, 'maintenance_reminder'), static fn ($l) => $l['channel'] === 'email'));
+        $tuesday10h = new \DateTimeImmutable('next tuesday 09:00', new \DateTimeZone('UTC'));
+
+        \Keepnew\Notification\SendingPause::forget();
+        try {
+            $this->notifications->remindMaintenance();
+            self::assertSame(0, $emails(), 'relance normale : échéance trop ancienne');
+
+            \Keepnew\Notification\SendingPause::pause($this->db);
+            $this->notifications->catchUpMaintenance($tuesday10h);
+            self::assertSame(0, $emails(), 'rien pendant la pause');
+
+            \Keepnew\Notification\SendingPause::resume($this->db);
+            \Keepnew\Notification\SendingPause::setCatchup($this->db, 300);
+            $ids = array_map(static fn ($r) => (int) $r['customer_id'], $this->notifications->maintenanceCatchupCandidates((string) \Keepnew\Notification\SendingPause::activeSince($this->db)));
+            self::assertContains($customerId, $ids);
+
+            // Dimanche ou la nuit : rien.
+            $this->notifications->catchUpMaintenance(new \DateTimeImmutable('next sunday 10:00', new \DateTimeZone('UTC')));
+            $this->notifications->catchUpMaintenance($tuesday10h->setTime(21, 0));
+            self::assertSame(0, $emails());
+
+            for ($i = 0; $i < 100 && $emails() === 0; $i++) {
+                if ($this->notifications->catchUpMaintenance($tuesday10h) === 0 && \Keepnew\Notification\SendingPause::catchupPerDay($this->db) === 0) {
+                    break;
+                }
+            }
+            self::assertSame(1, $emails());
+            self::assertNotContains($customerId, array_map(static fn ($r) => (int) $r['customer_id'], $this->notifications->maintenanceCatchupCandidates((string) \Keepnew\Notification\SendingPause::activeSince($this->db))));
+            $this->notifications->catchUpMaintenance($tuesday10h);
+            self::assertSame(1, $emails(), 'une seule relance par client');
+        } finally {
+            $this->db->run("DELETE FROM settings WHERE `key` IN ('messages.paused', 'messages.paused_at', 'messages.active_since', 'messages.catchup_per_day')");
+            \Keepnew\Notification\SendingPause::forget();
+        }
+    }
+
     public function testEmptyVariablesDoNotLeaveStrayPunctuation(): void
     {
         self::assertSame('Merci, c\'est confirmé.', \Keepnew\Notification\EmailComposer::tidy('Merci , c\'est confirmé.'));

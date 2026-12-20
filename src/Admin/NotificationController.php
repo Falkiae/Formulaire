@@ -105,14 +105,26 @@ final class NotificationController
      */
     public function sending(Request $request): Response
     {
+        if ($request->string('etat') === 'stop_rattrapage') {
+            SendingPause::setCatchup($this->db, 0);
+            $this->session->flash('notif_ok', 'Rattrapage de la relance « entretien » arrêté. Les relances normales continuent.');
+
+            return Response::redirect('/admin/notifications#envois');
+        }
         if ($request->string('etat') === 'pause') {
             SendingPause::pause($this->db);
             $message = 'Envois aux clients en pause : rappels, relances et Brevo ne partent plus. Les e-mails liés à une action (réservation, devis, test) partent toujours.';
         } else {
+            $wasPaused = SendingPause::isPaused($this->db);
             $skipped = SendingPause::resume($this->db);
+            $perDay = $request->bool('rattrapage') ? max(SendingPause::CATCHUP_MIN, min(SendingPause::CATCHUP_MAX, $request->int('par_jour') ?: SendingPause::CATCHUP_DEFAULT)) : 0;
+            if ($wasPaused) {
+                SendingPause::setCatchup($this->db, $perDay);
+            }
             $message = 'Envois aux clients réactivés. Les rappels et relances partent pour les échéances à venir'
                 . ($skipped > 0 ? ' ; ' . $skipped . ' message' . ($skipped > 1 ? 's' : '') . ' en attente écarté' . ($skipped > 1 ? 's' : '') . ' (non rattrapé' . ($skipped > 1 ? 's' : '') . ')' : '')
-                . '.';
+                . '.'
+                . ($wasPaused && $perDay > 0 ? ' Les anciens clients en retard d\'entretien seront relancés au rythme de ' . $perDay . ' par jour.' : '');
         }
         $this->session->flash('notif_ok', $message);
 
@@ -782,7 +794,7 @@ final class NotificationController
      *
      * @return array{last:?string, minutes:?int, late:int}
      */
-    /** @return array{paused:bool, since:?string, queued:int} */
+    /** @return array{paused:bool, since:?string, queued:int, catchup:array{per_day:int, remaining:int, sent:int}} */
     private function pauseState(): array
     {
         $paused = SendingPause::isPaused($this->db);
@@ -800,7 +812,21 @@ final class NotificationController
             ['t' => Clock::nowUtc()->format('Y-m-d H:i:s')],
         ) ?? 0) : 0;
 
-        return ['paused' => $paused, 'since' => $display, 'queued' => $queued];
+        // Rattrapage de la relance « entretien » : combien d'anciens clients
+        // sont concernés (avant la reprise) ou restent à relancer (après).
+        $perDay = SendingPause::catchupPerDay($this->db);
+        $catchup = ['per_day' => $perDay, 'remaining' => 0, 'sent' => 0];
+        if ($paused) {
+            $catchup['remaining'] = count($this->notifications->maintenanceCatchupCandidates(Clock::nowUtc()->format('Y-m-d H:i:s')));
+        } elseif ($perDay > 0 && ($since = SendingPause::activeSince($this->db)) !== null) {
+            $catchup['remaining'] = count($this->notifications->maintenanceCatchupCandidates($since));
+            $catchup['sent'] = (int) ($this->db->scalar(
+                "SELECT COUNT(DISTINCT followup_id) FROM notifications_log WHERE event_key = :e AND followup_id IS NOT NULL AND scheduled_at >= :s",
+                ['e' => NotificationService::MAINTENANCE, 's' => $since],
+            ) ?? 0);
+        }
+
+        return ['paused' => $paused, 'since' => $display, 'queued' => $queued, 'catchup' => $catchup];
     }
 
     private function cronState(): array

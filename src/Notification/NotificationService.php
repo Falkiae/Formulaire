@@ -1745,6 +1745,135 @@ final class NotificationService
         return $sent;
     }
 
+    /** Envois du rattrapage par passage de la tâche planifiée (étale la journée). */
+    private const CATCHUP_PER_RUN = 5;
+
+    /**
+     * Rattrapage étalé de la relance « Entretien conseillé » (choisi à la
+     * reprise des envois) : les anciens clients dont l'échéance est tombée
+     * AVANT la reprise sont relancés peu à peu, au plus N par jour (réglage
+     * `messages.catchup_per_day`), du lundi au samedi entre 9 h et 19 h
+     * (heure de Bruxelles). Un seul e-mail par client (sa catégorie la plus
+     * récente), jamais s'il a un rendez-vous prévu ou s'est désinscrit, et
+     * les plus récents d'abord. S'arrête de lui-même quand tous sont passés.
+     */
+    public function catchUpMaintenance(?\DateTimeImmutable $now = null): int
+    {
+        $perDay = SendingPause::catchupPerDay($this->db);
+        $since = SendingPause::activeSince($this->db);
+        if ($perDay === 0 || $since === null || SendingPause::isPaused($this->db)) {
+            return 0;
+        }
+        $templates = $this->activeTemplates(self::MAINTENANCE);
+        if ($templates === [] || !SchemaStatus::hasColumn($this->db, 'notifications_log', 'followup_id')) {
+            return 0;
+        }
+        $now ??= Clock::nowUtc();
+        $local = $now->setTimezone(new \DateTimeZone(Clock::DISPLAY_TZ));
+        $hour = (int) $local->format('G');
+        if ((int) $local->format('N') === 7 || $hour < 9 || $hour >= 19) {
+            return 0;
+        }
+        $dayStart = $local->setTime(0, 0)->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s');
+        $doneToday = (int) $this->db->scalar(
+            "SELECT COUNT(DISTINCT followup_id) FROM notifications_log
+              WHERE event_key = :e AND followup_id IS NOT NULL AND scheduled_at >= :d",
+            ['e' => self::MAINTENANCE, 'd' => $dayStart],
+        );
+        $quota = min(self::CATCHUP_PER_RUN, $perDay - $doneToday);
+        if ($quota <= 0) {
+            return 0;
+        }
+
+        $sent = 0;
+        foreach ($this->maintenanceCatchupCandidates($since) as $row) {
+            if ($quota <= 0) {
+                break;
+            }
+            $customerId = (int) $row['customer_id'];
+            $categoryId = (int) $row['category_id'];
+            $upcoming = (int) $this->db->scalar(
+                "SELECT COUNT(*) FROM bookings WHERE customer_id = :c AND status IN ('pending', 'confirmed', 'in_progress')",
+                ['c' => $customerId],
+            );
+            $bookingId = (int) $this->db->scalar(
+                "SELECT j.booking_id FROM jobs j
+                   JOIN bookings b ON b.id = j.booking_id
+                   JOIN booking_items bi ON bi.job_id = j.id
+                   JOIN services s ON s.id = bi.service_id
+                  WHERE b.customer_id = :c AND s.category_id = :k AND j.status = 'completed'
+                  ORDER BY j.scheduled_start DESC LIMIT 1",
+                ['c' => $customerId, 'k' => $categoryId],
+            );
+            $followupId = $this->recordFollowup($customerId, 'maintenance', $categoryId, substr((string) $row['last_start'], 0, 10), $bookingId);
+            if ($followupId === null || $upcoming > 0 || $bookingId === 0) {
+                continue; // noté : ne sera plus proposé
+            }
+            $n = $this->sendFollowup(self::MAINTENANCE, $templates, $bookingId, $followupId);
+            if ($n > 0) {
+                $sent += $n;
+                $quota--;
+            }
+        }
+        if ($this->maintenanceCatchupCandidates($since, true) === []) {
+            SendingPause::setCatchup($this->db, 0); // tout le monde est passé
+        }
+
+        return $sent;
+    }
+
+    /**
+     * Clients à rattraper : échéance d'entretien tombée avant la reprise, pas
+     * encore relancés depuis. Une ligne par client (catégorie la plus récente),
+     * les échéances les plus récentes d'abord.
+     *
+     * @return list<array{customer_id:int|string, category_id:int|string, last_start:string, due:string}>
+     */
+    public function maintenanceCatchupCandidates(string $before, bool $firstOnly = false): array
+    {
+        $rows = $this->db->select(
+            "SELECT b.customer_id, s.category_id, MAX(j.scheduled_start) AS last_start,
+                    DATE_ADD(MAX(j.scheduled_start), INTERVAL sc.rebook_after_days DAY) AS due
+               FROM jobs j
+               JOIN bookings b ON b.id = j.booking_id
+               JOIN customers c ON c.id = b.customer_id
+               JOIN booking_items bi ON bi.job_id = j.id
+               JOIN services s ON s.id = bi.service_id
+               JOIN service_categories sc ON sc.id = s.category_id
+              WHERE j.status = 'completed' AND sc.rebook_after_days > 0
+                AND c.anonymized_at IS NULL AND c.unsubscribed_at IS NULL AND b.reference NOT LIKE 'KN-DEMO-%'
+                AND NOT EXISTS (SELECT 1 FROM customer_followups f
+                                 WHERE f.customer_id = b.customer_id AND f.kind = 'maintenance' AND f.created_at >= :since)
+              GROUP BY b.customer_id, s.category_id, sc.rebook_after_days
+             HAVING due < :before
+              ORDER BY due DESC",
+            // Une relance déjà faite (rattrapage ou relance normale) depuis la
+            // reprise suffit : marge d'un jour pour l'horloge de la base.
+            ['before' => $before, 'since' => (new \DateTimeImmutable($before, new \DateTimeZone('UTC')))->modify('-1 day')->format('Y-m-d H:i:s')],
+        );
+        // Déjà relancé autrefois pour cette même prestation : jamais deux fois.
+        $done = [];
+        foreach ($this->db->select("SELECT customer_id, category_id, last_service_on FROM customer_followups WHERE kind = 'maintenance'") as $f) {
+            $done[$f['customer_id'] . ':' . $f['category_id'] . ':' . $f['last_service_on']] = true;
+        }
+        $out = [];
+        foreach ($rows as $row) {
+            $c = (int) $row['customer_id'];
+            if (isset($done[$c . ':' . $row['category_id'] . ':' . substr((string) $row['last_start'], 0, 10)])) {
+                continue;
+            }
+            if (isset($out[$c])) {
+                continue; // une seule relance par client : la catégorie la plus récente
+            }
+            $out[$c] = $row;
+            if ($firstOnly) {
+                break;
+            }
+        }
+
+        return array_values($out);
+    }
+
     /**
      * Relance « On ne s'est pas vus depuis longtemps » (cron) : une seule fois
      * par client, quand sa dernière prestation date du délai du modèle

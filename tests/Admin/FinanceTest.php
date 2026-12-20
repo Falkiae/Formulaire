@@ -36,6 +36,12 @@ final class FinanceTest extends TestCase
         }
         $this->db = new Database($pdo);
         $this->tag = bin2hex(random_bytes(4));
+        // Les commandes de test de 2031 d'un passage précédent fausseraient les
+        // totaux : on les retire (le test reste rejouable).
+        $this->db->run(
+            "UPDATE bookings b JOIN jobs j ON j.booking_id = b.id SET b.status = 'cancelled'
+              WHERE b.reference LIKE 'KN-F-%' AND j.scheduled_start >= '2031-01-01'",
+        );
     }
 
     /** Une commande terminée, avec son rendez-vous à la date donnée (UTC). */
