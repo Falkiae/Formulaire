@@ -328,6 +328,62 @@ final class RequestController
         return Response::redirect('/admin/demande/' . $id);
     }
 
+    /** POST /admin/demande/{id}/repondre — réponse par e-mail à un message. */
+    public function reply(Request $request): Response
+    {
+        $id = $this->requireRequest($request);
+        $r = (array) $this->requests->find($id);
+        if (trim((string) $r['email']) === '') {
+            $this->session->flash('req_error', 'Ce client n\'a pas d\'adresse e-mail : appelez-le ou ajoutez l\'e-mail sur sa fiche.');
+
+            return Response::redirect('/admin/demande/' . $id);
+        }
+        try {
+            $this->requests->saveReply($id, $request->string('reply'), $this->session->userId());
+        } catch (ValidationException $e) {
+            $this->session->flash('req_error', $e->getMessage());
+
+            return Response::redirect('/admin/demande/' . $id);
+        }
+        $this->notifications->triggerEntity('request', 'request_reply', $id);
+        $last = $this->notifications->entityLog('request', $id)[0] ?? null;
+        $sent = $last !== null && $last['event_key'] === 'request_reply' && $last['status'] === 'sent';
+        if (!$sent) {
+            $why = $last !== null && $last['event_key'] === 'request_reply' ? (string) ($last['error'] ?? '') : 'le message « Demande : réponse de l\'équipe » est désactivé ou absent (migration 024)';
+            $this->session->flash('req_error', 'La réponse n\'est pas partie' . ($why !== '' ? ' : ' . $why : '') . '. Le texte est gardé dans le suivi.');
+
+            return Response::redirect('/admin/demande/' . $id);
+        }
+        if ($request->string('mark_handled') === '1') {
+            $this->requests->setMessageStatus($id, 'handled', $this->session->userId());
+        }
+        $this->session->flash('req_ok', 'Réponse envoyée à ' . $r['email'] . '.');
+
+        return Response::redirect('/admin/demande/' . $id);
+    }
+
+    /** POST /admin/demande/{id}/statut — À traiter, Traité, Archivé (messages). */
+    public function messageStatus(Request $request): Response
+    {
+        $id = $this->requireRequest($request);
+        $status = $request->string('status');
+        $this->requests->setMessageStatus($id, $status, $this->session->userId());
+        $this->session->flash('req_ok', 'Message : ' . (RequestService::MESSAGE_STATUSES[$status] ?? 'statut inchangé') . '.');
+
+        return Response::redirect($status === 'new' ? '/admin/demande/' . $id : '/admin/demandes');
+    }
+
+    /** POST /admin/demande/{id}/transformer — le message devient une demande de devis. */
+    public function convert(Request $request): Response
+    {
+        $id = $this->requireRequest($request);
+        $this->requests->convertToQuote($id, $this->session->userId());
+        $this->quotes->draftFor($id, $this->session->userId());
+        $this->session->flash('req_ok', 'Le message est devenu une demande de devis : complétez le brouillon ci-dessous.');
+
+        return Response::redirect('/admin/demande/' . $id . '#devis');
+    }
+
     /** POST /admin/demande/{id}/planifier — crée la prestation, date fixée ensuite. */
     public function schedule(Request $request): Response
     {

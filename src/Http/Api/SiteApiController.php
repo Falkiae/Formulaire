@@ -253,6 +253,9 @@ final class SiteApiController
                 $id = $this->requests->create($data, null, $files);
             } catch (ValidationException $e) {
                 return Response::json(['error' => 'validation', 'message' => $e->getMessage(), 'errors' => $e->errors()], 422);
+            } catch (\RuntimeException $e) {
+                // Migration pas encore importée : le site garde le message et réessaie.
+                return Response::json(['error' => 'unavailable', 'message' => $e->getMessage()], 503);
             }
         } finally {
             foreach ($files as $f) {

@@ -956,6 +956,9 @@ return static function (Router $router, Container $container): void {
             $r->post('/demande/{id}/classer', [\Keepnew\Admin\RequestController::class, 'close'], [CsrfMiddleware::class]);
             $r->post('/demande/{id}/rouvrir', [\Keepnew\Admin\RequestController::class, 'reopen'], [CsrfMiddleware::class]);
             $r->post('/demande/{id}/planifier', [\Keepnew\Admin\RequestController::class, 'schedule'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/repondre', [\Keepnew\Admin\RequestController::class, 'reply'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/statut', [\Keepnew\Admin\RequestController::class, 'messageStatus'], [CsrfMiddleware::class]);
+            $r->post('/demande/{id}/transformer', [\Keepnew\Admin\RequestController::class, 'convert'], [CsrfMiddleware::class]);
             // Tapis : commandes, réception, partenaire, tournées.
             $r->get('/tapis/nouvelle', [\Keepnew\Admin\RugController::class, 'createForm']);
             $r->post('/tapis', [\Keepnew\Admin\RugController::class, 'create'], [CsrfMiddleware::class]);

@@ -22,13 +22,15 @@ $tel = preg_replace('/[^0-9+]/', '', $phone);
 $canEdit = !empty($data['can_edit']);
 $draft = $data['draft'];
 $latest = $data['latest'];
-$closed = in_array($status, ['refused', 'no_answer', 'closed'], true);
+$isMsg = $r['kind'] === 'message';
+$closed = in_array($status, ['refused', 'no_answer', 'closed', 'handled', 'archived'], true);
 $csrf = $data['csrf'];
 $dt = static fn (?string $utc, string $f = 'j/m/Y à G:i'): string => $utc === null ? '' : Clock::toDisplay(new \DateTimeImmutable($utc . ' UTC'))->format($f);
 $day = static fn (?string $ymd): string => $ymd === null ? '' : (new \DateTimeImmutable($ymd))->format('j/m/Y');
 $euro = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
 [$stLabel, $stClass] = match ($status) {
-    'new' => ['Nouvelle', 'kn-st-todo'],
+    'new' => [$isMsg ? 'À traiter' : 'Nouvelle', 'kn-st-todo'],
+    'handled' => ['Traité', 'kn-st-done'],
     'quote_sent' => ['Devis envoyé', 'kn-st-wait'],
     'accepted' => ['Devis accepté', 'kn-st-live'],
     'to_schedule' => ['Date à fixer', 'kn-st-live'],
@@ -40,12 +42,13 @@ $eventLabels = [
     'quote_reminder' => 'Relance', 'quote_accepted' => 'Accepté', 'quote_refused' => 'Refusé', 'question' => 'Question',
     'preference' => 'Préférence', 'call' => 'Appel', 'closed' => 'Classée', 'reopened' => 'Rouverte',
     'scheduled' => 'Planifiée', 'no_answer' => 'Sans réponse',
+    'reply' => 'Réponse', 'status' => 'Statut', 'converted' => 'Transformé',
 ];
 $msgLabels = [
-    'request_received' => 'Demande bien reçue', 'quote_sent' => 'Devis envoyé (PDF joint)',
+    'request_received' => $isMsg ? 'Message bien reçu' : 'Demande bien reçue', 'request_reply' => 'Réponse de l\'équipe', 'quote_sent' => 'Devis envoyé (PDF joint)',
     'quote_reminder' => 'Relance à 3 jours', 'quote_reminder_last' => 'Relance à 10 jours', 'quote_accepted' => 'Devis accepté',
 ];
-$canSchedule = $canEdit && $r['booking_id'] === null && !$closed
+$canSchedule = $canEdit && !$isMsg && $r['booking_id'] === null && !$closed
     && ($status !== 'quote_sent') && ($r['kind'] !== 'quote' || $status === 'accepted' || $status === 'to_schedule');
 $lines = $draft['lines'] ?? [];
 if ($draft !== null && $lines === []) {
@@ -100,7 +103,18 @@ $old = $data['old'] ?? [];
                             <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Enregistrer</button>
                         </form>
                     </details>
-                    <?php if ($closed): ?>
+                    <?php if ($isMsg): ?>
+                        <form method="post" action="/admin/demande/<?= $id ?>/statut" class="kn-ab-inline">
+                            <?= $csrf ?>
+                            <label class="kn-visually-hidden" for="kn-msg-status">Statut du message</label>
+                            <select id="kn-msg-status" name="status" onchange="this.form.submit()">
+                                <?php foreach (RS::MESSAGE_STATUSES as $k => $label): ?>
+                                    <option value="<?= $e($k) ?>"<?= ($status === $k || ($k === 'new' && !isset(RS::MESSAGE_STATUSES[$status]))) ? ' selected' : '' ?>><?= $e($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <noscript><button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Changer</button></noscript>
+                        </form>
+                    <?php elseif ($closed): ?>
                         <form method="post" action="/admin/demande/<?= $id ?>/rouvrir"><?= $csrf ?><button type="submit" class="kn-btn kn-btn-ghost">Rouvrir</button></form>
                     <?php elseif ($status !== 'scheduled'): ?>
                         <details class="kn-ab-pop">
@@ -123,7 +137,7 @@ $old = $data['old'] ?? [];
         <div class="kn-cf-grid">
             <div class="kn-cf-side">
                 <section class="kn-cf-card">
-                    <h2>Ce que le client demande</h2>
+                    <h2><?= $isMsg ? 'Message du client' : 'Ce que le client demande' ?></h2>
                     <dl class="kn-rq-dl">
                         <?php if (!empty($r['service_name'])): ?><dt>Service</dt><dd><?= $e((string) $r['service_name']) ?></dd><?php endif; ?>
                         <?php foreach ($data['details'] as [$label, $value]): ?>
@@ -148,7 +162,37 @@ $old = $data['old'] ?? [];
                     <?php endif; ?>
                 </section>
 
-                <?php if ($r['kind'] !== 'terrace' || $data['quotes'] !== []): ?>
+                <?php if ($isMsg && $canEdit): ?>
+                    <section class="kn-cf-card" id="repondre">
+                        <div class="kn-cf-card-head">
+                            <h2>Répondre par e-mail</h2>
+                            <?php if (!empty($r['email'])): ?><span class="kn-muted">à <?= $e((string) $r['email']) ?></span><?php endif; ?>
+                        </div>
+                        <?php if (trim((string) $r['email']) === ''): ?>
+                            <p class="kn-muted">Pas d'e-mail pour ce client : appelez-le, ou <a href="/admin/client/<?= (int) $r['customer_id'] ?>">ajoutez son e-mail sur sa fiche</a>.</p>
+                        <?php else: ?>
+                            <form method="post" action="/admin/demande/<?= $id ?>/repondre" class="kn-rq-reply">
+                                <?= $csrf ?>
+                                <label class="kn-field"><span class="kn-visually-hidden">Votre réponse</span>
+                                    <textarea name="reply" rows="8" maxlength="10000" required placeholder="Oui, le velours se nettoie très bien…"><?= $e((string) ($old['reply'] ?? '')) ?></textarea>
+                                </label>
+                                <p class="kn-muted kn-rq-reply-hint">« Bonjour <?= $e($first) ?>, » et la signature « L'équipe Keepnew » sont ajoutés automatiquement. Le client peut répondre directement à l'e-mail.</p>
+                                <div class="kn-ab-actions kn-rq-reply-foot">
+                                    <label class="kn-check"><input type="checkbox" name="mark_handled" value="1"<?= $status === 'new' ? ' checked' : '' ?>> Passer en « Traité » après l'envoi</label>
+                                    <button type="submit" class="kn-btn kn-btn-primary" onclick="return confirm('Envoyer la réponse à <?= $e(addslashes($first)) ?> ?')">Envoyer la réponse</button>
+                                </div>
+                            </form>
+                            <?php if (!empty($r['last_reply'])): ?>
+                                <details class="kn-rq-last">
+                                    <summary>Dernière réponse envoyée</summary>
+                                    <blockquote class="kn-rq-msg"><?= nl2br($e((string) $r['last_reply'])) ?></blockquote>
+                                </details>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </section>
+                <?php endif; ?>
+
+                <?php if (!$isMsg && ($r['kind'] !== 'terrace' || $data['quotes'] !== [])): ?>
                 <section class="kn-cf-card" id="devis">
                     <div class="kn-cf-card-head">
                         <h2>Devis</h2>
@@ -317,6 +361,15 @@ $old = $data['old'] ?? [];
                         </p>
                     <?php endif; ?>
                 </section>
+
+                <?php if ($isMsg && $canEdit): ?>
+                    <section class="kn-cf-card kn-rq-convert">
+                        <h2>Transformer</h2>
+                        <form method="post" action="/admin/demande/<?= $id ?>/transformer"><?= $csrf ?><button type="submit" class="kn-btn kn-btn-ghost">Faire un devis</button></form>
+                        <a class="kn-btn kn-btn-ghost" href="/admin/prestations/nouvelle?client=<?= (int) $r['customer_id'] ?>">Créer une prestation</a>
+                        <p class="kn-muted">Le devis reprend le client et le message sur cette même fiche. La prestation s'ouvre avec le client déjà choisi.</p>
+                    </section>
+                <?php endif; ?>
 
                 <section class="kn-cf-card">
                     <h2>Note interne</h2>

@@ -2960,3 +2960,14 @@ a.kn-rq-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-rug-site-facts, .kn-rug-site-warn { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
 .kn-rug-site-warn { margin-top: 10px; color: var(--kn-warning); font-weight: 500; }
 .kn-rug-site-note { margin: 10px 0 0; font-size: .85rem; }
+
+/* Demandes : messages du formulaire de contact */
+.kn-rq-reply textarea { width: 100%; box-sizing: border-box; min-height: 180px; line-height: 1.5; }
+.kn-rq-reply-hint { margin: 6px 0 10px; font-size: 14px; }
+.kn-rq-reply-foot { justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.kn-rq-last { margin-top: 12px; }
+.kn-rq-last summary { cursor: pointer; font-weight: 600; color: var(--kn-accent); }
+.kn-rq-last .kn-rq-msg { margin-top: 8px; }
+.kn-rq-convert { display: grid; gap: 10px; }
+.kn-rq-convert form, .kn-rq-convert form .kn-btn, .kn-rq-convert > .kn-btn { width: 100%; justify-content: center; box-sizing: border-box; }
+.kn-rq-convert p { margin: 0; font-size: 14px; }

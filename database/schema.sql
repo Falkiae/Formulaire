@@ -1383,14 +1383,14 @@ CREATE TABLE work_day_events (
 -- Demandes (devis du site) et Tapis (migration 023).
 CREATE TABLE requests (
     id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-    -- quote : devis à faire · terrace : prix du simulateur, date à fixer · callback : être rappelé
-    kind            ENUM('quote','terrace','callback') NOT NULL DEFAULT 'quote',
+    -- quote : devis à faire · terrace : prix du simulateur, date à fixer · callback : être rappelé · message : formulaire de contact
+    kind            ENUM('quote','terrace','callback','message') NOT NULL DEFAULT 'quote',
     service_id      BIGINT UNSIGNED NULL,
     customer_id     BIGINT UNSIGNED NOT NULL,
     address_id      BIGINT UNSIGNED NULL,
     city            VARCHAR(120)    NULL,       -- commune donnée sans adresse complète
     title           VARCHAR(190)    NOT NULL,   -- « Camping-car 7 m · extérieur + toit »
-    status          ENUM('new','quote_sent','accepted','to_schedule','scheduled','refused','no_answer','closed') NOT NULL DEFAULT 'new',
+    status          ENUM('new','quote_sent','accepted','to_schedule','scheduled','refused','no_answer','closed','handled','archived') NOT NULL DEFAULT 'new',
     message         TEXT            NULL,
     details         TEXT            NULL,       -- JSON : [[libellé, valeur], …]
     estimate_cents  INT             NULL,       -- prix du simulateur (terrasse)
@@ -1399,6 +1399,7 @@ CREATE TABLE requests (
     booking_id      BIGINT UNSIGNED NULL,
     preferred_days  VARCHAR(255)    NULL,       -- préférence donnée après acceptation
     internal_note   TEXT            NULL,
+    last_reply      TEXT            NULL,       -- dernière réponse envoyée (message)
     closed_reason   VARCHAR(255)    NULL,
     created_by      BIGINT UNSIGNED NULL,
     created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,

@@ -485,6 +485,15 @@ INSERT INTO notification_events (event_key, label, is_active)
   SELECT 'rug_return_time', 'Tapis : heure de retour', 1 FROM DUAL
    WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'rug_return_time');
 
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'request_reply', 'Demande : réponse de l''équipe', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'request_reply');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Re : {{request.title}}', 'Bonjour {{customer.first_name}},', 'Réponse à votre message', '{{reply.body}}', 1
+    FROM notification_events e WHERE e.event_key = 'request_reply'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
 INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
   SELECT e.id, 'email', 0, 'Demande bien reçue · {{request.title}}', 'Merci {{customer.first_name}}, c''est bien reçu.', '{{request.next_step}}', 'Nous avons bien reçu votre demande. {{request.next_step}}', 1
     FROM notification_events e WHERE e.event_key = 'request_received'

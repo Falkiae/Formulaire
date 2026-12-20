@@ -33,6 +33,7 @@ final class RequestNotifier implements EntityNotifier
         $nextStep = match ((string) $r['kind']) {
             'terrace' => 'Nous vous appelons sous 2 jours ouvrables pour fixer la date ensemble.',
             'callback' => 'Nous vous rappelons sous 2 jours ouvrables.',
+            'message' => 'Nous vous répondons au plus vite, en général sous 2 jours ouvrables.',
             default => 'Nous préparons votre devis et vous l\'envoyons sous 48 h.',
         };
         $quote = [
@@ -70,6 +71,7 @@ final class RequestNotifier implements EntityNotifier
                 'estimate' => (int) ($r['estimate_cents'] ?? 0) > 0 ? Money::format((int) $r['estimate_cents']) : '',
             ],
             'quote' => $quote,
+            'reply' => ['body' => (string) ($r['last_reply'] ?? '')],
             'booking' => ['reference' => '', 'total' => $quote['total'], 'manage_url' => $quote['url'], 'short_link' => ''],
         ];
     }
@@ -91,6 +93,8 @@ final class RequestNotifier implements EntityNotifier
                 return $status !== 'accepted' ? 'Devis non accepté' : null;
             case 'request_received':
                 return in_array($context['_request_status'], ['closed'], true) ? 'Demande classée' : null;
+            case 'request_reply':
+                return trim((string) ($context['reply']['body'] ?? '')) === '' ? 'Réponse vide' : null;
         }
 
         return null;
@@ -109,7 +113,7 @@ final class RequestNotifier implements EntityNotifier
     /** Le devis dont parle le message (envoyé, ou le dernier). */
     private function quoteFor(int $requestId, string $eventKey): ?array
     {
-        if ($eventKey === 'request_received') {
+        if ($eventKey === 'request_received' || $eventKey === 'request_reply') {
             return null;
         }
         $sentId = null;
@@ -127,6 +131,7 @@ final class RequestNotifier implements EntityNotifier
     {
         return match ($eventKey) {
             'request_received' => 'Demande reçue',
+            'request_reply' => 'Réponse à votre message',
             'quote_sent' => 'Votre devis',
             'quote_reminder' => 'Petit rappel',
             'quote_reminder_last' => 'Dernier rappel',
@@ -145,7 +150,17 @@ final class RequestNotifier implements EntityNotifier
         $e = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
         $accept = ['label' => 'Voir et accepter mon devis', 'url' => $quote['url']];
         switch ($eventKey) {
+            case 'request_reply':
+                $msg = trim((string) ($r['message'] ?? ''));
+
+                return $msg === '' ? [] : ['blocks' => [EmailLayout::paragraph('<span style="color:#5C6479;">Votre message :</span><br>' . nl2br($e(mb_strimwidth($msg, 0, 600, '…')), false), true)]];
+
             case 'request_received':
+                if ($r['kind'] === 'message') {
+                    $msg = trim((string) ($r['message'] ?? ''));
+
+                    return $msg === '' ? [] : ['blocks' => [EmailLayout::paragraph('<span style="color:#5C6479;">Votre message :</span><br>' . nl2br($e(mb_strimwidth($msg, 0, 600, '…')), false), true)]];
+                }
                 $rows = [['Demande', $e((string) $r['title'])]];
                 if ($place !== '') {
                     $rows[] = ['Où', $e($place)];

@@ -31,6 +31,7 @@ final class RequestService
         'quote' => 'Devis',
         'terrace' => 'Terrasse',
         'callback' => 'Être rappelé',
+        'message' => 'Message',
     ];
 
     public const STATUSES = [
@@ -42,14 +43,19 @@ final class RequestService
         'refused' => 'Refusé',
         'no_answer' => 'Sans réponse',
         'closed' => 'Classée',
+        'handled' => 'Traité',
+        'archived' => 'Archivé',
     ];
+
+    /** Statuts qu'on choisit à la main pour un message. */
+    public const MESSAGE_STATUSES = ['new' => 'À traiter', 'handled' => 'Traité', 'archived' => 'Archivé'];
 
     /** Onglets de la liste : statuts regroupés. */
     public const TABS = [
         'todo' => ['new', 'accepted', 'to_schedule'],
         'sent' => ['quote_sent'],
         'scheduled' => ['scheduled'],
-        'closed' => ['refused', 'no_answer', 'closed'],
+        'closed' => ['refused', 'no_answer', 'closed', 'handled', 'archived'],
     ];
 
     public function __construct(
@@ -64,6 +70,12 @@ final class RequestService
     public static function enabled(Database $db): bool
     {
         return SchemaStatus::hasColumn($db, 'requests', 'id');
+    }
+
+    /** La migration 024 (messages du formulaire de contact) est-elle importée ? */
+    public static function messagesEnabled(Database $db): bool
+    {
+        return SchemaStatus::hasColumn($db, 'requests', 'last_reply');
     }
 
     // --- Lecture ---------------------------------------------------------------
@@ -227,6 +239,9 @@ final class RequestService
     public function create(array $in, ?int $userId = null, array $photoFiles = []): int
     {
         $kind = isset(self::KINDS[$in['kind'] ?? '']) ? (string) $in['kind'] : 'quote';
+        if ($kind === 'message' && !self::messagesEnabled($this->db)) {
+            throw new \RuntimeException('Importez la migration 024_demandes_messages.sql pour recevoir les messages.');
+        }
         $errors = [];
         $title = trim((string) ($in['title'] ?? ''));
         $serviceId = (int) ($in['service_id'] ?? 0) ?: null;
@@ -237,7 +252,12 @@ final class RequestService
             $title = (string) $this->db->scalar('SELECT name FROM services WHERE id = :id', ['id' => $serviceId]);
         }
         if ($title === '') {
-            $title = $kind === 'callback' ? 'Être rappelé(e)' : ($kind === 'terrace' ? 'Nettoyage de terrasse' : 'Demande de devis');
+            $title = match ($kind) {
+                'callback' => 'Être rappelé(e)',
+                'terrace' => 'Nettoyage de terrasse',
+                'message' => 'Message depuis le site',
+                default => 'Demande de devis',
+            };
         }
 
         $customerId = (int) ($in['customer_id'] ?? 0);
@@ -311,7 +331,7 @@ final class RequestService
             $db->insert('request_events', [
                 'request_id' => $id,
                 'kind' => 'received',
-                'note' => $source === 'phone' ? 'Demande notée au téléphone' : 'Demande reçue depuis le site',
+                'note' => $kind === 'message' ? 'Message reçu depuis le formulaire de contact' : ($source === 'phone' ? 'Demande notée au téléphone' : 'Demande reçue depuis le site'),
                 'created_by' => $userId,
             ]);
 
@@ -382,6 +402,45 @@ final class RequestService
         );
         $this->db->run("UPDATE quotes SET status = 'expired' WHERE request_id = :r AND status IN ('draft','sent')", ['r' => $requestId]);
         $this->addEvent($requestId, 'closed', 'Classée sans suite' . (trim($reason) !== '' ? ' : ' . trim($reason) : ''), $userId);
+    }
+
+    // --- Messages (formulaire de contact) --------------------------------------
+
+    /**
+     * Enregistre la réponse à envoyer au client (le texte part dans l'e-mail
+     * « Demande : réponse de l'équipe ») et la note dans le suivi.
+     */
+    public function saveReply(int $requestId, string $body, ?int $userId): void
+    {
+        $body = trim(str_replace("\r\n", "\n", $body));
+        if ($body === '') {
+            throw new ValidationException(['reply' => 'Écrivez la réponse.'], 'Écrivez la réponse avant de l\'envoyer.');
+        }
+        $this->db->run('UPDATE requests SET last_reply = :b WHERE id = :id', ['b' => mb_substr($body, 0, 10000), 'id' => $requestId]);
+        $this->addEvent($requestId, 'reply', 'Réponse envoyée : « ' . mb_substr(preg_replace('/\s+/', ' ', $body) ?? '', 0, 160) . (mb_strlen($body) > 160 ? '…' : '') . ' »', $userId);
+    }
+
+    /** À traiter, Traité ou Archivé (messages). */
+    public function setMessageStatus(int $requestId, string $status, ?int $userId): void
+    {
+        if (!isset(self::MESSAGE_STATUSES[$status])) {
+            return;
+        }
+        $this->setStatus($requestId, $status);
+        $this->addEvent($requestId, 'status', 'Statut : ' . self::MESSAGE_STATUSES[$status], $userId);
+    }
+
+    /**
+     * Le message devient une demande de devis : même client, même texte, le
+     * brouillon de devis se prépare ensuite sur la fiche.
+     */
+    public function convertToQuote(int $requestId, ?int $userId): void
+    {
+        $this->db->run(
+            "UPDATE requests SET kind = 'quote', status = 'new' WHERE id = :id AND kind = 'message'",
+            ['id' => $requestId],
+        );
+        $this->addEvent($requestId, 'converted', 'Message transformé en demande de devis', $userId);
     }
 
     /** Rouvre une demande classée, refusée ou sans réponse. */

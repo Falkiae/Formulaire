@@ -14,7 +14,7 @@ $tabs = [
     'todo' => 'À traiter',
     'sent' => 'Devis envoyés',
     'scheduled' => 'Planifiées',
-    'closed' => 'Refusées ou sans réponse',
+    'closed' => 'Classées',
 ];
 $url = static function (array $over) use ($data): string {
     $p = array_merge(['onglet' => $data['tab'], 'type' => $data['kind'], 'q' => $data['q']], $over);
@@ -49,7 +49,7 @@ $short = static fn (?string $utc): string => $utc === null ? '' : Clock::toDispl
         <header class="kn-jl-head">
             <div>
                 <h1>Demandes</h1>
-                <p class="kn-cl-sub">Devis, terrasses et demandes de rappel venues du site ou du téléphone.</p>
+                <p class="kn-cl-sub">Messages, devis, terrasses et demandes de rappel venus du site ou du téléphone.</p>
             </div>
             <?php if (!empty($data['can_edit'])): ?>
                 <a class="kn-btn kn-btn-primary" href="/admin/demandes/nouvelle">+ Demande reçue par téléphone</a>
@@ -105,7 +105,11 @@ $short = static fn (?string $utc): string => $utc === null ? '' : Clock::toDispl
                     $amount = $r['quote_total'] !== null && $r['quote_status'] !== 'draft'
                         ? (int) $r['quote_total']
                         : ($r['estimate_cents'] !== null ? (int) $r['estimate_cents'] : null);
+                    $isMsg = $r['kind'] === 'message';
                     [$where, $pill] = match (true) {
+                        $isMsg && $status === 'new' => ['Nouveau message · ' . RS::ago($r['created_at']), 'kn-st-todo'],
+                        $status === 'handled' => ['Traité', 'kn-st-done'],
+                        $status === 'archived' => ['Archivé', 'kn-st-off'],
                         $question => ['Question du client le ' . $short($r['question_at']), 'kn-st-late'],
                         $status === 'new' && $r['quote_status'] === 'draft' => ['Devis en préparation', 'kn-st-todo'],
                         $status === 'new' => ['Nouvelle · ' . RS::ago($r['created_at']), 'kn-st-todo'],
@@ -123,7 +127,7 @@ $short = static fn (?string $utc): string => $utc === null ? '' : Clock::toDispl
                         default => ['Classée' . ($r['closed_reason'] ? ' · ' . $r['closed_reason'] : ''), 'kn-st-off'],
                     };
                     $todo = match (true) {
-                        $question => 'Répondre',
+                        $question, $isMsg && $status === 'new' => 'Répondre',
                         $status === 'new' && $r['kind'] === 'quote' => 'Faire le devis',
                         $status === 'new' && $r['kind'] === 'callback' => 'Rappeler',
                         in_array($status, ['new', 'accepted', 'to_schedule'], true) => 'Appeler · Planifier',
