@@ -246,16 +246,24 @@
       if (window.confirm(sentence(pending, dur))) save();
       return;
     }
-    dialog.querySelector("h2").textContent = scheduled ? "Déplacer ce rendez-vous ?" : "Placer ce rendez-vous ?";
+    // Même jour, même heure : seul le technicien change, le client n'est pas prévenu.
+    var sameTime = scheduled && (card.getAttribute("data-date") || cfg.date) === date &&
+      card.getAttribute("data-from") === hhmm(minutes).padStart(5, "0");
+    var fromNobody = scheduled && card.getAttribute("data-tech-id") === "0";
+    dialog.querySelector("h2").textContent = sameTime
+      ? (fromNobody ? "Assigner ce rendez-vous ?" : "Changer de technicien ?")
+      : (scheduled ? "Déplacer ce rendez-vous ?" : "Placer ce rendez-vous ?");
     dialog.querySelector(".kn-plan-dialog-text").textContent = sentence(pending, dur);
-    dialog.querySelector(".kn-plan-dialog-note").textContent = scheduled
-      ? "Le client recevra un message avec le nouveau créneau."
-      : "Le client recevra la confirmation de son rendez-vous.";
+    dialog.querySelector(".kn-plan-dialog-note").textContent = sameTime
+      ? "Même heure : le client n'est pas prévenu."
+      : (scheduled
+        ? "Le client recevra un message avec le nouveau créneau."
+        : "Le client recevra la confirmation de son rendez-vous.");
     var err = dialog.querySelector(".kn-plan-dialog-error");
     err.hidden = true;
     var ok = dialog.querySelector("[data-kn-confirm]");
     ok.disabled = false;
-    ok.textContent = scheduled ? "Déplacer" : "Placer";
+    ok.textContent = sameTime ? (fromNobody ? "Assigner" : "Changer") : (scheduled ? "Déplacer" : "Placer");
     dialog.showModal();
     ok.focus();
   }
@@ -295,7 +303,7 @@
           var err = dialog.querySelector(".kn-plan-dialog-error");
           err.textContent = msg;
           err.hidden = false;
-          if (ok) { ok.disabled = true; ok.textContent = pending.scheduled ? "Déplacer" : "Placer"; }
+          if (ok) ok.disabled = true;
         } else {
           toast(msg, true);
         }

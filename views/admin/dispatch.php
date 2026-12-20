@@ -266,7 +266,8 @@ $toPlace = $data['unassigned'];
                                             $h = $top($en) - $top($s);
                                             $workshop = $j['mode'] === 'workshop';
                                             $isTour = !empty($j['is_tour']);
-                                            $canDrag = !$workshop && !$isTour && in_array($j['status'], ['scheduled'], true) && $c['id'] > 0;
+                                            // Aussi depuis « Sans technicien » : on glisse la carte sur un technicien pour l'assigner.
+                                            $canDrag = !$workshop && !$isTour && in_array($j['status'], ['scheduled'], true);
                                             $w = 100 / $laneCount;
                                             ?>
                                             <a class="kn-plan-job<?= $workshop ? ' is-workshop' : '' ?><?= $isTour ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= $isTour && $j['technician_id'] === null ? ' is-alert' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $h < 56 ? ' is-short' : '' ?>"
