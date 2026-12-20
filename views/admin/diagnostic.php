@@ -187,8 +187,8 @@ $badge = static function (string $state): string {
         <!-- OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service. -->
         <section class="kn-card kn-mt-sm">
             <h2>Zone de développement</h2>
-            <p class="kn-muted">Pour repartir d'une base propre pendant les essais : supprime <strong>tous</strong> les rendez-vous, pas seulement ceux de démonstration. Sera retiré avant la mise en service.</p>
-            <a class="kn-btn kn-btn-danger" href="/admin/reinitialiser">Supprimer tous les rendez-vous…</a>
+            <p class="kn-muted">Pour repartir d'une base propre pendant les essais : supprime <strong>toute</strong> l'activité (rendez-vous, demandes de devis, tapis, abonnements, pointages, factures, messages), pas seulement les données de démonstration. Sera retiré avant la mise en service.</p>
+            <a class="kn-btn kn-btn-danger" href="/admin/reinitialiser">Remettre la base à zéro…</a>
         </section>
 
         <section class="kn-card kn-mt-sm">

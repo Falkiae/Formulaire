@@ -9,8 +9,10 @@ use Keepnew\Core\Database;
 /**
  * OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service réelle.
  *
- * Supprime TOUS les rendez-vous de la base (pas seulement ceux de
- * démonstration), avec ce qui n'a de sens qu'attaché à eux. Pour retirer
+ * Remet la base à zéro pour les essais : TOUTE l'activité (rendez-vous,
+ * demandes et devis, tapis, abonnements, pointages, factures, messages),
+ * pas seulement les données de démonstration. Catalogue, équipe, zones,
+ * modèles de messages et réglages restent. Pour retirer
  * l'outil : supprimer ce fichier, les deux routes « diagnostic/reinitialiser »
  * dans config/routes.php, l'entrée du conteneur et le bloc
  * « Zone de développement » de views/admin/diagnostic.php.
@@ -25,33 +27,85 @@ final class DevResetService
     }
 
     /**
-     * @return array{bookings:int, customers:int, invoices:int, queued:int}
+     * @return array<string, int>
      */
     public function counts(): array
     {
+        $n = fn (string $sql): int => (int) $this->db->scalar($sql);
+
         return [
-            'bookings' => (int) $this->db->scalar('SELECT COUNT(*) FROM bookings'),
-            'customers' => (int) $this->db->scalar('SELECT COUNT(*) FROM customers'),
-            'invoices' => (int) $this->db->scalar('SELECT COUNT(*) FROM invoices WHERE booking_id IS NOT NULL'),
-            'queued' => (int) $this->db->scalar("SELECT COUNT(*) FROM notifications_log WHERE booking_id IS NOT NULL AND status = 'queued'"),
+            'bookings' => $n('SELECT COUNT(*) FROM bookings'),
+            'requests' => $n('SELECT COUNT(*) FROM requests'),
+            'quotes' => $n('SELECT COUNT(*) FROM quotes'),
+            'rug_orders' => $n('SELECT COUNT(*) FROM rug_orders'),
+            'subscriptions' => $n('SELECT COUNT(*) FROM subscriptions'),
+            'time_entries' => $n('SELECT COUNT(*) FROM time_entries') + $n('SELECT COUNT(*) FROM work_day_events'),
+            'invoices' => $n('SELECT COUNT(*) FROM invoices'),
+            'queued' => $n("SELECT COUNT(*) FROM notifications_log WHERE status = 'queued'"),
+            'customers' => $n('SELECT COUNT(*) FROM customers'),
         ];
     }
 
     /**
-     * @return array{bookings:int, invoices:int, notifications:int, customers:int}
+     * Supprime toute l'activité : rendez-vous, demandes et devis, tapis,
+     * abonnements, pointages, factures, messages programmés et envoyés.
+     *
+     * @return array<string, int>
      */
     public function wipe(bool $withCustomers): array
     {
-        $done = $this->db->transaction(function (Database $db) use ($withCustomers): array {
-            $bookings = (int) $db->scalar('SELECT COUNT(*) FROM bookings');
+        // Photos stockées sur le disque : chemins relevés avant de vider les tables.
+        $files = array_merge(
+            $this->db->select('SELECT path AS p FROM request_photos'),
+            $this->db->select('SELECT path AS p FROM rug_photos'),
+            $this->db->select('SELECT file_path AS p FROM booking_photos'),
+        );
 
-            // Ce que les clés étrangères ne suppriment PAS d'elles-mêmes (elles
-            // mettraient booking_id à NULL) : sans ça, les rappels déjà
-            // programmés partiraient encore pour des rendez-vous disparus.
-            $notifications = $db->run('DELETE FROM notifications_log WHERE booking_id IS NOT NULL')->rowCount();
-            $db->run('DELETE FROM time_entries WHERE job_id IN (SELECT id FROM jobs)');
-            $db->run('DELETE FROM payments WHERE booking_id IS NOT NULL OR invoice_id IN (SELECT id FROM invoices WHERE booking_id IS NOT NULL)');
-            $invoices = $db->run('DELETE FROM invoices WHERE booking_id IS NOT NULL')->rowCount();
+        $done = $this->db->transaction(function (Database $db) use ($withCustomers): array {
+            $count = static fn (string $t): int => (int) $db->scalar("SELECT COUNT(*) FROM {$t}");
+            $out = [
+                'bookings' => $count('bookings'),
+                'requests' => $count('requests'),
+                'rug_orders' => $count('rug_orders'),
+                'subscriptions' => $count('subscriptions'),
+                'time_entries' => $count('time_entries') + $count('work_day_events'),
+                'invoices' => $count('invoices'),
+                'notifications' => $count('notifications_log'),
+                'customers' => 0,
+            ];
+
+            // Messages (programmés et historique), liens courts, relances : sans ça
+            // des rappels partiraient pour des rendez-vous ou des devis disparus.
+            foreach (['notifications_log', 'short_links', 'customer_followups', 'brevo_rebook_signals'] as $t) {
+                $db->run("DELETE FROM {$t}");
+            }
+
+            // Pointages et journées des techniciens.
+            $db->run('DELETE FROM time_entries');
+            $db->run('DELETE FROM work_day_events');
+
+            // Demandes de devis (site, téléphone) et devis envoyés.
+            foreach (['quote_lines', 'quotes', 'request_photos', 'request_events', 'requests'] as $t) {
+                $db->run("DELETE FROM {$t}");
+            }
+
+            // Tapis : commandes, tapis, photos, historique, lots chez le partenaire
+            // et tournées (recréées automatiquement à partir des créneaux réglés).
+            foreach (['rug_tour_stops', 'rug_photos', 'rug_events', 'rugs', 'rug_orders', 'rug_lots', 'rug_tours'] as $t) {
+                $db->run("DELETE FROM {$t}");
+            }
+
+            // Abonnements et leur décompte.
+            $db->run('DELETE FROM subscription_ledger');
+            $db->run('UPDATE subscriptions SET renewed_to_id = NULL');
+            $db->run('DELETE FROM subscriptions');
+
+            // Factures, notes de crédit et paiements : toutes, y compris celles
+            // d'abonnement (sans rendez-vous).
+            $db->run('DELETE FROM payments');
+            $db->run('UPDATE invoices SET credits_invoice_id = NULL');
+            $db->run('DELETE FROM invoice_lines');
+            $db->run('DELETE FROM invoices');
             $db->run('DELETE FROM consents WHERE booking_id IS NOT NULL');
             $db->run('DELETE FROM slot_holds');
 
@@ -59,39 +113,49 @@ final class DevResetService
             // affectations, réponses au formulaire, historique, photos.
             $db->run('DELETE FROM bookings');
 
-            $customers = 0;
             if ($withCustomers) {
-                // Un client encore lié à une facture hors rendez-vous est gardé
-                // (la clé étrangère l'interdirait de toute façon).
                 $db->run('UPDATE carts SET customer_id = NULL, address_id = NULL');
-                $db->run('DELETE FROM consents WHERE customer_id NOT IN (SELECT customer_id FROM invoices)');
-                $db->run('DELETE FROM addresses WHERE customer_id IS NULL OR customer_id NOT IN (SELECT customer_id FROM invoices)');
-                $customers = $db->run('DELETE FROM customers WHERE id NOT IN (SELECT customer_id FROM invoices)')->rowCount();
+                $db->run('UPDATE customers SET billing_address_id = NULL');
+                $db->run('DELETE FROM consents');
+                $db->run('DELETE FROM addresses');
+                $out['customers'] = $db->run('DELETE FROM customers')->rowCount();
             }
 
-            // Numérotation des factures : la loi impose une suite sans trou dans
-            // chaque série (T, F). Quand plus aucune facture n'existe, tous les
-            // compteurs repartent à zéro : la première vraie facture de chaque
-            // série porte le n° 1 (T2026-00001, F2026-00001).
-            if ((int) $db->scalar('SELECT COUNT(*) FROM invoices') === 0) {
-                $db->run("UPDATE settings SET `value` = '0' WHERE `key` LIKE 'finance.invoice\\_seq\\_%'");
-            }
-            // Paniers en cours et file d'envoi vers Brevo des essais.
-            $db->run('DELETE FROM notifications_log WHERE cart_id IS NOT NULL');
+            // Plus aucune facture : chaque série repart du n° 1 (la loi impose une
+            // suite sans trou). Les devis (DEV / AAAA / 00001) repartent d'eux-mêmes.
+            $db->run("UPDATE settings SET `value` = '0' WHERE `key` LIKE 'finance.invoice\\_seq\\_%'");
 
-            return ['bookings' => $bookings, 'invoices' => $invoices, 'notifications' => $notifications, 'customers' => $customers];
+            return $out;
         });
 
-        // Les références (KN-2026-000017) suivent l'identifiant : on fait
-        // repartir le compteur. Hors transaction, ALTER TABLE validant
-        // implicitement. MariaDB le ramène au plus grand id restant + 1.
-        $this->db->run('ALTER TABLE bookings AUTO_INCREMENT = 1');
-        $this->db->run('ALTER TABLE jobs AUTO_INCREMENT = 1');
+        foreach ($files as $f) {
+            $this->removeUpload((string) $f['p']);
+        }
+
+        // Les références (KN-2026-000017…) suivent l'identifiant : on fait
+        // repartir les compteurs. Hors transaction, ALTER TABLE validant
+        // implicitement. MariaDB les ramène au plus grand id restant + 1.
+        $tables = ['bookings', 'jobs', 'invoices', 'requests', 'quotes', 'rug_orders', 'rugs', 'rug_lots', 'rug_tours', 'subscriptions', 'time_entries'];
         if ($withCustomers) {
-            $this->db->run('ALTER TABLE customers AUTO_INCREMENT = 1');
-            $this->db->run('ALTER TABLE addresses AUTO_INCREMENT = 1');
+            array_push($tables, 'customers', 'addresses');
+        }
+        foreach ($tables as $t) {
+            $this->db->run("ALTER TABLE {$t} AUTO_INCREMENT = 1");
         }
 
         return $done;
+    }
+
+    /** Fichier d'upload (chemin relatif à storage/uploads) ; rien hors de ce dossier. */
+    private function removeUpload(string $rel): void
+    {
+        $root = realpath(dirname(__DIR__, 2) . '/storage/uploads');
+        if ($root === false || $rel === '' || str_contains($rel, '..')) {
+            return;
+        }
+        $full = realpath($root . '/' . ltrim($rel, '/'));
+        if ($full !== false && str_starts_with($full, $root . DIRECTORY_SEPARATOR) && is_file($full)) {
+            @unlink($full);
+        }
     }
 }

@@ -15,7 +15,7 @@ use Keepnew\Core\View;
  * (voir DevResetService pour la liste de ce qu'il faut supprimer).
  *
  * GET  /admin/reinitialiser — état de la base et formulaire.
- * POST /admin/reinitialiser — supprime tous les rendez-vous.
+ * POST /admin/reinitialiser — supprime toute l'activité (voir DevResetService).
  */
 final class DevResetController
 {
@@ -48,13 +48,17 @@ final class DevResetController
         }
 
         $done = $this->reset->wipe($request->bool('with_customers'));
-        $msg = $done['bookings'] === 0
-            ? 'Il n\'y avait aucun rendez-vous à supprimer.'
-            : $done['bookings'] . ' commande(s) supprimée(s), avec leurs rendez-vous, '
-                . $done['notifications'] . ' notification(s) et ' . $done['invoices'] . ' facture(s).';
-        if ($done['customers'] > 0) {
-            $msg .= ' ' . $done['customers'] . ' client(s) supprimé(s).';
+        $parts = [];
+        foreach ([
+            'bookings' => 'commande(s) et leurs rendez-vous', 'requests' => 'demande(s) de devis',
+            'rug_orders' => 'demande(s) tapis', 'subscriptions' => 'abonnement(s)', 'time_entries' => 'pointage(s)',
+            'invoices' => 'facture(s) et note(s) de crédit', 'notifications' => 'message(s)', 'customers' => 'client(s)',
+        ] as $k => $label) {
+            if (($done[$k] ?? 0) > 0) {
+                $parts[] = $done[$k] . ' ' . $label;
+            }
         }
+        $msg = $parts === [] ? 'Il n\'y avait rien à supprimer.' : 'Supprimé : ' . implode(', ', $parts) . '.';
         $this->session->flash('reset_ok', $msg);
 
         return Response::redirect('/admin/reinitialiser');
