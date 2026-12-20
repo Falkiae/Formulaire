@@ -21,8 +21,22 @@ final class EmailComposer
     /** Relances commerciales : lien de désinscription obligatoire. */
     public const MARKETING = ['maintenance_reminder', 'winback'];
 
+    /** @var array{header?:string, button?:string, logo?:string, signature?:string, links?:list<array{label:string, url:string}>} */
+    private array $theme = [];
+
     public function __construct(private readonly TemplateRenderer $renderer)
     {
+    }
+
+    /**
+     * Apparence commune (EmailAppearance::theme()) : couleurs, logo,
+     * signature, liens du pied de page.
+     *
+     * @param array{header?:string, button?:string, logo?:string, signature?:string, links?:list<array{label:string, url:string}>} $theme
+     */
+    public function setTheme(array $theme): void
+    {
+        $this->theme = $theme;
     }
 
     /**
@@ -43,8 +57,9 @@ final class EmailComposer
             'overline' => self::e($this->overline($event, $ctx)),
             'headline' => self::e($headline),
             'intro' => $this->bodyHtml($body, $ctx),
-            'signature' => self::e('L\'équipe ' . $this->brand($ctx)),
+            'signature' => self::e(($this->theme['signature'] ?? '') !== '' ? (string) $this->theme['signature'] : 'L\'équipe ' . $this->brand($ctx)),
             'footer' => $this->footer($ctx),
+            'theme' => $this->theme,
         ];
         // Demandes, devis, tapis : blocs déjà composés par leur fournisseur.
         $parts = array_merge($parts, isset($ctx['_parts']) && is_array($ctx['_parts']) ? $ctx['_parts'] : $this->eventParts($event, $ctx));
@@ -346,6 +361,13 @@ final class EmailComposer
             $bits[] = 'Réservation ' . self::e((string) $ctx['booking']['reference']);
         }
         $lines[] = implode(' · ', $bits);
+        $links = array_map(
+            static fn (array $l): string => '<a href="' . EmailLayout::attr($l['url']) . '" style="color:' . EmailLayout::MUTED . ';">' . self::e($l['label']) . '</a>',
+            $this->theme['links'] ?? [],
+        );
+        if ($links !== []) {
+            $lines[] = implode(' · ', $links);
+        }
 
         return $lines;
     }
@@ -399,18 +421,33 @@ final class EmailComposer
     }
 
     /**
-     * Gras (**…**) et liens nus, sur du texte brut (échappé ici).
+     * Gras (**…**), italique (*…*), liens [texte](https://…) et liens nus,
+     * sur du texte brut (échappé ici).
      */
     private static function inline(string $text): string
     {
         $html = self::e($text);
-        $html = (string) preg_replace('/\*\*(.+?)\*\*/u', '<b>$1</b>', $html);
+        // Liens nommés d'abord, mis de côté pour ne pas être repris comme
+        // liens nus.
+        $named = [];
+        $html = (string) preg_replace_callback(
+            '#\[([^\]\n]+)\]\((https?://[^\s)]+)\)#i',
+            static function (array $m) use (&$named): string {
+                $named[] = '<a href="' . $m[2] . '" style="color:' . EmailLayout::ROYAL . ';">' . $m[1] . '</a>';
 
-        return (string) preg_replace_callback(
-            '#\bhttps?://[^\s<]+[^\s<.,;:!?)»]#i',
+                return "\x01" . (count($named) - 1) . "\x01";
+            },
+            $html,
+        );
+        $html = (string) preg_replace('/\*\*(.+?)\*\*/u', '<b>$1</b>', $html);
+        $html = (string) preg_replace('/(?<![\*\w])\*(?=\S)([^*\n]+?)(?<=\S)\*(?![\*\w])/u', '<i>$1</i>', $html);
+        $html = (string) preg_replace_callback(
+            '#\bhttps?://[^\s<\x01]+[^\s<.,;:!?)»\x01]#i',
             static fn (array $m): string => '<a href="' . $m[0] . '" style="color:' . EmailLayout::ROYAL . ';">' . $m[0] . '</a>',
             $html,
         );
+
+        return (string) preg_replace_callback('/\x01(\d+)\x01/', static fn (array $m): string => $named[(int) $m[1]] ?? '', $html);
     }
 
     /**

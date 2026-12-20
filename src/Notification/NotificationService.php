@@ -680,7 +680,8 @@ final class NotificationService
         $maxLead = 0;
         foreach ($templates as $tpl) {
             $byTemplate[(int) $tpl['id']] = $tpl;
-            $maxLead = max($maxLead, -(int) $tpl['offset_minutes']);
+            // Heure fixe (« la veille à 18:00 ») : jusqu'à un jour de plus.
+            $maxLead = max($maxLead, -(int) $tpl['offset_minutes'] + (self::sendTime($tpl) !== null ? 1440 : 0));
         }
         // Les rappels sont créés quelques jours avant leur heure d'envoi, pas
         // des mois à l'avance : le journal reste lisible et un rendez-vous a
@@ -738,7 +739,7 @@ final class NotificationService
             $start = new \DateTimeImmutable((string) $row['start'], new \DateTimeZone('UTC'));
             foreach ($byTemplate as $tplId => $tpl) {
                 $key = $bid . '|' . $tplId . '|' . $start->format('Y-m-d H:i:s');
-                $expected = $start->modify(sprintf('%+d minutes', (int) $tpl['offset_minutes']));
+                $expected = self::reminderAt($start, $tpl);
                 $wanted[$key] = true;
 
                 if (isset($existing[$key])) {
@@ -793,6 +794,45 @@ final class NotificationService
         }
 
         return $stats;
+    }
+
+    /**
+     * Heure d'envoi d'un rappel pour un rendez-vous (UTC).
+     *
+     * Sans heure fixe : début − délai. Avec une heure fixe (send_time) : le
+     * jour du rendez-vous moins N jours (N = délai arrondi au jour), à cette
+     * heure-là, heure belge. « La veille à 18:00 » = délai −1440 + 18:00.
+     * Une heure qui tomberait après le début (rendez-vous à 8 h, « le jour
+     * même à 9:00 ») recule à une heure avant le rendez-vous.
+     *
+     * @param array<string, mixed> $tpl
+     */
+    public static function reminderAt(\DateTimeImmutable $startUtc, array $tpl): \DateTimeImmutable
+    {
+        $offset = (int) ($tpl['offset_minutes'] ?? 0);
+        $time = self::sendTime($tpl);
+        if ($time === null) {
+            return $startUtc->modify(sprintf('%+d minutes', $offset));
+        }
+        $days = max(0, (int) round(-$offset / 1440));
+        $local = Clock::toDisplay($startUtc)->setTime((int) $time[0], (int) $time[1])->modify('-' . $days . ' days');
+        $at = Clock::toUtc($local);
+
+        return $at < $startUtc ? $at : $startUtc->modify('-60 minutes');
+    }
+
+    /**
+     * @param array<string, mixed> $tpl
+     * @return array{0:int, 1:int}|null heure, minute
+     */
+    public static function sendTime(array $tpl): ?array
+    {
+        $raw = trim((string) ($tpl['send_time'] ?? ''));
+        if (preg_match('/^(\d{1,2}):(\d{2})/', $raw, $m) !== 1 || (int) $m[1] > 23 || (int) $m[2] > 59) {
+            return null;
+        }
+
+        return [(int) $m[1], (int) $m[2]];
     }
 
     /**
@@ -930,6 +970,7 @@ final class NotificationService
                 if ($ref === null) {
                     // Gabarit commun : titre, texte, récapitulatif, bouton.
                     $context = $this->withSlots((string) $log['event_key'], $log['booking_id'] !== null ? (int) $log['booking_id'] : null, $context);
+                    $this->applyTheme();
                     $mail = $this->composer->compose((string) $log['event_key'], $tpl, $context);
                     $subject = $mail['subject'];
                     $body = $mail['html'];
@@ -1875,12 +1916,15 @@ final class NotificationService
     }
 
     /**
-     * Aperçu d'un modèle (Messages aux clients) avec la commande la plus
-     * récente qui s'y prête, sans rien envoyer.
+     * Aperçu d'un modèle (Messages aux clients) avec une vraie commande
+     * d'exemple, sans rien envoyer.
      *
-     * @return array{subject:string, html:string, text:string, booking:string}|null
+     * @param array<string, mixed> $override champs en cours de saisie (subject, headline, preheader, body)
+     * @param int $sample exemple choisi (id de la commande, du panier, de la demande…), 0 = le plus récent
+     * @param array<string, string>|null $appearance apparence à essayer (Apparence des e-mails)
+     * @return array{subject:string, html:string, text:string, booking:string, samples:list<array{id:int, label:string}>, sample:int, values:array<string, string>}|null
      */
-    public function preview(int $templateId): ?array
+    public function preview(int $templateId, array $override = [], int $sample = 0, ?array $appearance = null): ?array
     {
         $tpl = $this->db->selectOne(
             'SELECT t.*, e.event_key FROM notification_templates t JOIN notification_events e ON e.id = t.event_id WHERE t.id = :id',
@@ -1889,45 +1933,222 @@ final class NotificationService
         if ($tpl === null) {
             return null;
         }
+        foreach (['subject', 'headline', 'preheader', 'body'] as $field) {
+            if (array_key_exists($field, $override)) {
+                $tpl[$field] = (string) $override[$field];
+            }
+        }
         $event = (string) $tpl['event_key'];
-        if ($event === self::CART_ABANDONED) {
-            $cartId = (int) $this->db->scalar("SELECT id FROM carts WHERE email IS NOT NULL AND EXISTS (SELECT 1 FROM cart_items ci WHERE ci.cart_id = carts.id) ORDER BY id DESC LIMIT 1");
-            $context = $cartId > 0 ? $this->cartContext($cartId) : null;
+        $found = $this->previewContext($event, $sample);
+        if ($found === null) {
+            return null;
+        }
+        [$context, $label, $samples, $sampleId, $bookingId] = $found;
+        $extra = ['booking' => $label, 'samples' => $samples, 'sample' => $sampleId, 'values' => self::flatValues($context)];
+        if ($tpl['channel'] === 'sms') {
+            $text = EmailComposer::tidy($this->renderer->render((string) $tpl['body'], $context, false));
+
+            return ['subject' => '', 'html' => '', 'text' => $text] + $extra;
+        }
+        if (!isset($context['_parts'])) {
+            $context = $this->withSlots($event, $bookingId, $context);
+        }
+        $this->applyTheme($appearance);
+        $mail = $this->composer->compose($event, $tpl, $context);
+
+        return $mail + ['text' => ''] + $extra;
+    }
+
+    /**
+     * Envoie le modèle (tel qu'en cours de saisie) à l'adresse ou au numéro
+     * donné, avec l'exemple choisi. Rien n'est journalisé chez le client.
+     *
+     * @param array<string, mixed> $override
+     * @return array{ok:bool, message:string}
+     */
+    public function sendTest(int $templateId, array $override, int $sample, string $recipient, ?array $appearance = null): array
+    {
+        $preview = $this->preview($templateId, $override, $sample, $appearance);
+        if ($preview === null) {
+            return ['ok' => false, 'message' => 'Aucun exemple pour composer ce message.'];
+        }
+        $recipient = trim($recipient);
+        if ($recipient === '') {
+            return ['ok' => false, 'message' => 'Aucune adresse sur votre compte (Réglages → Comptes et accès).'];
+        }
+        try {
+            if ($preview['html'] === '') {
+                if ($this->sms->name() === 'null') {
+                    return ['ok' => false, 'message' => 'SMS désactivés sur ce serveur (SMS_PROVIDER dans .env) : rien n\'est parti.'];
+                }
+                $this->sms->send($recipient, $preview['text']);
+            } else {
+                $this->mailer->send($recipient, '[Test] ' . $preview['subject'], $preview['html']);
+            }
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'message' => 'Envoi refusé : ' . substr($e->getMessage(), 0, 200)];
+        }
+
+        return ['ok' => true, 'message' => ($preview['html'] === '' ? 'SMS de test envoyé au ' : 'E-mail de test envoyé à ') . $recipient . '.'];
+    }
+
+    /**
+     * Apparence commune des e-mails, lue dans les réglages (ou essayée).
+     *
+     * @param array<string, string>|null $values
+     */
+    private function applyTheme(?array $values = null): void
+    {
+        $values = $values !== null ? $values + EmailAppearance::load($this->db) : EmailAppearance::load($this->db);
+        $this->composer->setTheme(EmailAppearance::theme($values, (string) $this->config->get('app.url', '')));
+    }
+
+    /**
+     * Contexte d'exemple d'un message, selon son type.
+     *
+     * @return array{0:array<string, mixed>, 1:string, 2:list<array{id:int, label:string}>, 3:int, 4:?int}|null
+     */
+    private function previewContext(string $event, int $sample): ?array
+    {
+        $scope = MessageCatalog::scope($event);
+        $pick = static function (array $rows, int $sample): int {
+            $ids = array_map(static fn (array $r): int => (int) $r['id'], $rows);
+
+            return in_array($sample, $ids, true) ? $sample : ($ids[0] ?? 0);
+        };
+        $short = static fn (string $s, int $n = 38): string => mb_strlen($s) > $n ? rtrim(mb_substr($s, 0, $n - 1)) . '…' : $s;
+
+        if ($scope === 'cart') {
+            $rows = $this->db->select(
+                "SELECT c.id, c.first_name FROM carts c WHERE c.email IS NOT NULL
+                    AND EXISTS (SELECT 1 FROM cart_items ci WHERE ci.cart_id = c.id) ORDER BY c.id DESC LIMIT 6",
+            );
+            $samples = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'label' => 'Panier n° ' . $r['id'] . (($r['first_name'] ?? '') !== '' ? ' · ' . $r['first_name'] : '')], $rows);
+            $id = $pick($rows, $sample);
+            $context = $id > 0 ? $this->cartContext($id) : null;
             $context ??= [
                 'customer' => ['first_name' => 'Julie', 'email' => '', 'phone' => ''],
                 'cart' => ['services' => 'Canapé 3 places', 'total' => '150,00 €', 'resume_url' => '#'],
                 'company' => $this->companyContext(),
             ];
-            $label = $cartId > 0 ? 'Panier n° ' . $cartId : 'Exemple';
-        } else {
-            $where = match ($event) {
-                self::INVOICE_ISSUED => "EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id AND i.status NOT IN ('draft','cancelled','credited') AND i.invoice_type <> 'credit_note')",
-                self::CREDIT_NOTE_ISSUED => "EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id AND i.invoice_type = 'credit_note')",
-                self::BOOKING_LINK, self::BOOKING_LINK_REMINDER => "b.status = 'pending'",
-                'review_request', 'job_completed', self::MAINTENANCE, self::WINBACK => "b.status = 'completed'",
-                'booking_cancelled' => "b.status = 'cancelled'",
-                default => "EXISTS (SELECT 1 FROM jobs j WHERE j.booking_id = b.id AND j.scheduled_start IS NOT NULL)",
-            };
-            $bookingId = (int) $this->db->scalar("SELECT b.id FROM bookings b WHERE {$where} ORDER BY b.id DESC LIMIT 1");
-            $bookingId = $bookingId > 0 ? $bookingId : (int) $this->db->scalar('SELECT id FROM bookings ORDER BY id DESC LIMIT 1');
-            $context = $bookingId > 0 ? $this->context($bookingId) : null;
+
+            return [$context, $id > 0 ? 'Panier n° ' . $id : 'Exemple', $samples, $id, null];
+        }
+
+        if ($scope === 'subscription') {
+            if ($this->subscriptions === null || !SchemaStatus::hasColumn($this->db, 'bookings', 'subscription_id')) {
+                return null;
+            }
+            $rows = $this->db->select(
+                'SELECT s.id, c.first_name, c.last_name FROM subscriptions s JOIN customers c ON c.id = s.customer_id ORDER BY s.id DESC LIMIT 6',
+            );
+            $samples = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'label' => 'Abonnement n° ' . $r['id'] . ' · ' . trim($r['first_name'] . ' ' . $r['last_name'])], $rows);
+            $id = $pick($rows, $sample);
+            if ($id === 0) {
+                return null;
+            }
+            $bookingId = $event === 'subscription_welcome' ? null : ((int) $this->db->scalar(
+                'SELECT id FROM bookings WHERE subscription_id = :s ORDER BY (status = \'completed\') DESC, id DESC LIMIT 1',
+                ['s' => $id],
+            ) ?: null);
+            $context = $this->subscriptionOnlyContext($id, $bookingId);
+
+            return $context === null ? null : [$context, 'Abonnement n° ' . $id, $samples, $id, $bookingId];
+        }
+
+        if ($scope === 'request' || $scope === 'rug') {
+            $notifier = $this->entityNotifiers[$scope] ?? null;
+            if ($notifier === null) {
+                return null;
+            }
+            if ($scope === 'request') {
+                $where = str_starts_with($event, 'quote_') ? 'WHERE EXISTS (SELECT 1 FROM quotes q WHERE q.request_id = r.id)' : '';
+                $rows = $this->db->select("SELECT r.id, r.title, c.first_name FROM requests r JOIN customers c ON c.id = r.customer_id {$where} ORDER BY r.id DESC LIMIT 6");
+                if ($rows === []) {
+                    $rows = $this->db->select('SELECT r.id, r.title, c.first_name FROM requests r JOIN customers c ON c.id = r.customer_id ORDER BY r.id DESC LIMIT 6');
+                }
+                $samples = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'label' => $short('Demande n° ' . $r['id'] . ' · ' . $r['title'] . ' · ' . $r['first_name'], 60)], $rows);
+                $noun = 'Demande n° ';
+            } else {
+                $rows = $this->db->select('SELECT o.id, c.first_name FROM rug_orders o JOIN customers c ON c.id = o.customer_id ORDER BY o.id DESC LIMIT 6');
+                $samples = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'label' => 'Tapis n° ' . $r['id'] . ' · ' . $r['first_name']], $rows);
+                $noun = 'Tapis n° ';
+            }
+            $id = $pick($rows, $sample);
+            $context = $id > 0 ? $notifier->context($id, $event) : null;
             if ($context === null) {
                 return null;
             }
-            if (in_array($event, EmailComposer::MARKETING, true)) {
-                $context = $this->withFollowup($context, $event === self::WINBACK ? 'winback' : 'maintenance', Clock::toDisplay(Clock::nowUtc())->modify('-12 months')->format('Y-m-d'), '', $bookingId);
+            $context['company'] ??= $this->companyContext();
+            if ($event === 'request_reply' && trim((string) ($context['reply']['body'] ?? '')) === '') {
+                $context['reply']['body'] = 'Bonjour, merci pour votre message. (Votre réponse s\'affichera ici.)';
             }
-            $label = 'Réservation ' . $context['booking']['reference'];
-        }
-        if ($tpl['channel'] === 'sms') {
-            $text = EmailComposer::tidy($this->renderer->render((string) $tpl['body'], $context, false));
 
-            return ['subject' => '', 'html' => '', 'text' => $text, 'booking' => $label];
+            return [$context, $noun . $id, $samples, $id, null];
         }
-        $context = $this->withSlots($event, $bookingId ?? null, $context);
-        $mail = $this->composer->compose($event, $tpl, $context);
 
-        return $mail + ['text' => '', 'booking' => $label];
+        $where = match ($event) {
+            self::INVOICE_ISSUED => "EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id AND i.status NOT IN ('draft','cancelled','credited') AND i.invoice_type <> 'credit_note')",
+            self::CREDIT_NOTE_ISSUED => "EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id AND i.invoice_type = 'credit_note')",
+            self::BOOKING_LINK, self::BOOKING_LINK_REMINDER => "b.status = 'pending'",
+            'review_request', 'job_completed', self::MAINTENANCE, self::WINBACK => "b.status = 'completed'",
+            'booking_cancelled' => "b.status = 'cancelled'",
+            default => "EXISTS (SELECT 1 FROM jobs j WHERE j.booking_id = b.id AND j.scheduled_start IS NOT NULL)",
+        };
+        $sql = 'SELECT b.id, b.reference, c.first_name FROM bookings b JOIN customers c ON c.id = b.customer_id WHERE %s ORDER BY b.id DESC LIMIT 6';
+        $rows = $this->db->select(sprintf($sql, $where));
+        if ($rows === []) {
+            $rows = $this->db->select(sprintf($sql, '1 = 1'));
+        }
+        $id = $pick($rows, $sample);
+        $context = $id > 0 ? $this->context($id) : null;
+        if ($context === null) {
+            return null;
+        }
+        $samples = [];
+        foreach ($rows as $r) {
+            $items = $this->db->select(
+                'SELECT bi.quantity, bi.label_snapshot, s.name AS service_name, v.label AS variant_name FROM booking_items bi
+                   LEFT JOIN services s ON s.id = bi.service_id LEFT JOIN service_variants v ON v.id = bi.variant_id
+                  WHERE bi.booking_id = :b ORDER BY bi.id LIMIT 3',
+                ['b' => (int) $r['id']],
+            );
+            $what = $this->servicesLabel($items);
+            $samples[] = ['id' => (int) $r['id'], 'label' => $short(($what !== '' ? $what : $r['reference']) . ' · ' . $r['first_name'], 60)];
+        }
+        if (in_array($event, EmailComposer::MARKETING, true)) {
+            $context = $this->withFollowup($context, $event === self::WINBACK ? 'winback' : 'maintenance', Clock::toDisplay(Clock::nowUtc())->modify('-12 months')->format('Y-m-d'), '', $id);
+        }
+
+        return [$context, 'Réservation ' . $context['booking']['reference'], $samples, $id, $id];
+    }
+
+    /**
+     * Valeurs des variables d'un contexte (« customer.first_name » => « Marc »),
+     * pour les exemples affichés au survol et le compteur des SMS.
+     *
+     * @param array<string, mixed> $context
+     * @return array<string, string>
+     */
+    public static function flatValues(array $context, string $prefix = ''): array
+    {
+        $out = [];
+        foreach ($context as $k => $v) {
+            if (str_starts_with((string) $k, '_')) {
+                continue;
+            }
+            if (is_array($v)) {
+                if (!array_is_list($v)) {
+                    $out += self::flatValues($v, $prefix . $k . '.');
+                }
+                continue;
+            }
+            if (is_scalar($v) || $v === null) {
+                $out[$prefix . $k] = is_bool($v) ? ($v ? 'oui' : '') : (string) $v;
+            }
+        }
+
+        return $out;
     }
 
     /**

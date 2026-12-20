@@ -71,4 +71,51 @@ final class ImageUpload
 
         return trim($subdir, '/') . '/' . $name;
     }
+
+    /**
+     * Logo d'e-mail : ré-encodé en PNG (la transparence est gardée), 600 px
+     * de large au plus. Renvoie le chemin relatif stocké.
+     *
+     * @param array{name:string, type:string, tmp_name:string, error:int, size:int} $file
+     * @throws \RuntimeException si le fichier est invalide
+     */
+    public function storeLogo(array $file, string $subdir = 'email'): string
+    {
+        if ($file['error'] !== UPLOAD_ERR_OK) {
+            throw new \RuntimeException('Échec de l\'envoi du fichier.');
+        }
+        if ($file['size'] > 2 * 1024 * 1024) {
+            throw new \RuntimeException('Logo trop lourd (2 Mo au plus).');
+        }
+        $mime = (string) (new \finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+        $image = match ($mime) {
+            'image/png' => imagecreatefrompng($file['tmp_name']),
+            'image/jpeg' => imagecreatefromjpeg($file['tmp_name']),
+            'image/webp' => imagecreatefromwebp($file['tmp_name']),
+            default => false,
+        };
+        if ($image === false) {
+            throw new \RuntimeException('Format non pris en charge : envoyez un PNG.');
+        }
+        $w = imagesx($image);
+        $h = imagesy($image);
+        $nw = min(600, $w);
+        $nh = max(1, (int) round($h * $nw / max(1, $w)));
+        $out = imagecreatetruecolor($nw, $nh);
+        imagealphablending($out, false);
+        imagesavealpha($out, true);
+        imagefill($out, 0, 0, imagecolorallocatealpha($out, 0, 0, 0, 127));
+        imagecopyresampled($out, $image, 0, 0, 0, 0, $nw, $nh, $w, $h);
+
+        $dir = rtrim($this->storageDir, '/') . '/' . trim($subdir, '/');
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0775, true);
+        }
+        $name = 'logo-' . bin2hex(random_bytes(8)) . '.png';
+        imagepng($out, $dir . '/' . $name, 9);
+        imagedestroy($image);
+        imagedestroy($out);
+
+        return trim($subdir, '/') . '/' . $name;
+    }
 }

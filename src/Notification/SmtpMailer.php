@@ -13,7 +13,7 @@ namespace Keepnew\Notification;
 final class SmtpMailer implements AttachmentMailerInterface
 {
     /**
-     * @param array{host:string, port:int, user:string, password:string, encryption:string, from_address:string, from_name:string} $config
+     * @param array{host:string, port:int, user:string, password:string, encryption:string, from_address:string, from_name:string, reply_to?:string} $config
      */
     public function __construct(private readonly array $config)
     {
@@ -48,6 +48,9 @@ final class SmtpMailer implements AttachmentMailerInterface
         $mail->CharSet = 'UTF-8';
         $mail->setFrom($fromAddress ?: $this->config['from_address'], $this->config['from_name']);
         $mail->addAddress($to);
+        if (($this->config['reply_to'] ?? '') !== '') {
+            $mail->addReplyTo((string) $this->config['reply_to']);
+        }
         $mail->isHTML(true);
         $mail->Subject = $subject;
         $mail->Body = $htmlBody;

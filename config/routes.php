@@ -226,12 +226,13 @@ return static function (Router $router, Container $container): void {
                 $on = false;
             }
             if ($on) {
+                $sender = \Keepnew\Notification\EmailAppearance::sender($c->get(Database::class), $cfg);
                 return new \Keepnew\Notification\FallbackMailer(
                     new \Keepnew\Brevo\BrevoMailer(
                         $brevo,
                         (string) $cfg->get('mail.from_address', 'hello@keepnew.be'),
-                        (string) $cfg->get('mail.from_name', 'Keepnew'),
-                        (string) $cfg->get('brevo.reply_to', ''),
+                        $sender['name'],
+                        $sender['reply_to'],
                     ),
                     $local,
                 );
@@ -251,7 +252,8 @@ return static function (Router $router, Container $container): void {
                 'password' => (string) $cfg->get('mail.password', ''),
                 'encryption' => (string) $cfg->get('mail.encryption', 'tls'),
                 'from_address' => (string) $cfg->get('mail.from_address', 'hello@keepnew.be'),
-                'from_name' => (string) $cfg->get('mail.from_name', 'Keepnew'),
+                'from_name' => \Keepnew\Notification\EmailAppearance::sender($c->get(Database::class), $cfg)['name'],
+                'reply_to' => \Keepnew\Notification\EmailAppearance::sender($c->get(Database::class), $cfg)['reply_to'],
             ]);
         }
 
@@ -659,6 +661,9 @@ return static function (Router $router, Container $container): void {
         $c->get(Csrf::class),
         $c->get(Database::class),
         $c->get(NotificationService::class),
+        new \Keepnew\Notification\MessageEditor($c->get(Database::class)),
+        $c->get(Config::class),
+        new ImageUpload(dirname(__DIR__) . '/public/uploads'),
     ));
     $container->singleton(DemoDataService::class, static fn (Container $c): DemoDataService => new DemoDataService(
         $c->get(Database::class),
@@ -882,8 +887,18 @@ return static function (Router $router, Container $container): void {
 
             // Notifications email/SMS (textes, délais, canaux)
             $r->get('/notifications', [NotificationController::class, 'index']);
+            $r->get('/notifications/apparence', [NotificationController::class, 'appearance']);
+            $r->post('/notifications/apparence', [NotificationController::class, 'saveAppearance'], [CsrfMiddleware::class]);
+            $r->post('/notifications/apparence/apercu', [NotificationController::class, 'appearancePreview'], [CsrfMiddleware::class]);
+            $r->post('/notifications/apparence/test', [NotificationController::class, 'appearanceTest'], [CsrfMiddleware::class]);
             $r->get('/notifications/apercu/{id}', [NotificationController::class, 'preview']);
+            $r->get('/notifications/version/{id}', [NotificationController::class, 'version']);
+            $r->post('/notifications/version/{id}/restaurer', [NotificationController::class, 'restore'], [CsrfMiddleware::class]);
+            $r->get('/notifications/{id}', [NotificationController::class, 'edit']);
             $r->post('/notifications/{id}', [NotificationController::class, 'update'], [CsrfMiddleware::class]);
+            $r->post('/notifications/{id}/actif', [NotificationController::class, 'toggle'], [CsrfMiddleware::class]);
+            $r->post('/notifications/{id}/apercu', [NotificationController::class, 'livePreview'], [CsrfMiddleware::class]);
+            $r->post('/notifications/{id}/test', [NotificationController::class, 'sendTest'], [CsrfMiddleware::class]);
 
             // Diagnostic (support) : état du serveur, routes, comptes tech.
             $r->get('/diagnostic', [DiagnosticController::class, 'index']);

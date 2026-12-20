@@ -111,6 +111,7 @@ $_knSections = [
             ['group' => 'Facturation', 'label' => 'Comptabilité',            'href' => '/admin/reglages/comptabilite', 'match' => '/admin/reglages/comptabilite', 'roles' => ['admin']],
             ['group' => 'Équipe',      'label' => 'Pointage',                'href' => '/admin/reglages/pointage',    'match' => '/admin/reglages/pointage',    'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Messages aux clients',    'href' => '/admin/notifications',        'match' => '/admin/notifications',        'roles' => ['admin']],
+            ['group' => 'Messages',    'label' => 'Apparence des e-mails',   'href' => '/admin/notifications/apparence', 'match' => '/admin/notifications/apparence', 'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Brevo',                   'href' => '/admin/brevo',                'match' => '/admin/brevo',                'roles' => ['admin']],
             ['group' => '',            'label' => 'Diagnostic technique',    'href' => '/admin/diagnostic',           'match' => '/admin/diagnostic',           'roles' => ['admin']],
         ]],
@@ -162,7 +163,8 @@ $_knRoleLabel = ['admin' => 'Administrateur', 'dispatcher' => 'Planification', '
 
 // Les onglets n'ont de sens qu'à partir de deux pages dans la rubrique.
 $_knSub = $_knActiveGroup !== null ? $_knMenu[$_knActiveGroup]['children'] : [];
-$_knShowSub = count($_knSub) > 1;
+// Une page plein écran (éditeur) peut s'en passer : $_knNoSub = true avant l'include.
+$_knShowSub = count($_knSub) > 1 && empty($_knNoSub);
 
 /**
  * Cibles contextuelles (optionnel). Une vue peut, AVANT d'inclure ce partial,

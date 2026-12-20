@@ -1104,6 +1104,7 @@ CREATE TABLE notification_events (
     event_key      VARCHAR(80)     NOT NULL,   -- booking_created, reminder_48h…
     label          VARCHAR(190)    NOT NULL,
     is_active      TINYINT(1)      NOT NULL DEFAULT 1,
+    updated_at     DATETIME        NULL,
     PRIMARY KEY (id),
     UNIQUE KEY uq_notifevent_key (event_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -1114,15 +1115,37 @@ CREATE TABLE notification_templates (
     channel        ENUM('email','sms') NOT NULL,
     -- délai relatif à l'événement en minutes (ex. -2880 = 48h avant le RDV).
     offset_minutes INT             NOT NULL DEFAULT 0,
+    send_time      TIME            NULL,       -- heure fixe d'un rappel (« la veille à 18:00 »)
     subject        VARCHAR(255)    NULL,       -- email uniquement
     headline       VARCHAR(190)    NULL,       -- titre de l'e-mail (gabarit commun)
     preheader      VARCHAR(190)    NULL,       -- aperçu affiché après l'objet
     body           TEXT            NOT NULL,   -- variables {{...}}
     brevo_template_id INT UNSIGNED NULL,       -- modèle conçu dans Brevo (facultatif)
     is_active      TINYINT(1)      NOT NULL DEFAULT 1,
+    updated_at     DATETIME        NULL,
     PRIMARY KEY (id),
     KEY idx_notiftpl_event (event_id),
     CONSTRAINT fk_notiftpl_event FOREIGN KEY (event_id) REFERENCES notification_events(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Historique des messages (20 dernières versions + texte d'origine).
+CREATE TABLE notification_template_versions (
+    id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    template_id    BIGINT UNSIGNED NOT NULL,
+    subject        VARCHAR(255)    NULL,
+    headline       VARCHAR(190)    NULL,
+    preheader      VARCHAR(190)    NULL,
+    body           TEXT            NOT NULL,
+    offset_minutes INT             NOT NULL DEFAULT 0,
+    send_time      TIME            NULL,
+    is_active      TINYINT(1)      NOT NULL DEFAULT 1,
+    is_original    TINYINT(1)      NOT NULL DEFAULT 0,
+    note           VARCHAR(190)    NULL,
+    user_id        BIGINT UNSIGNED NULL,
+    created_at     DATETIME        NOT NULL,
+    PRIMARY KEY (id),
+    KEY idx_ntv_template (template_id, created_at),
+    CONSTRAINT fk_ntv_template FOREIGN KEY (template_id) REFERENCES notification_templates(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE notifications_log (

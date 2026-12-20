@@ -36,6 +36,7 @@ final class SchemaStatus
         '022_pointage.sql' => ['technicians', 'weekly_hours'],
         '023_tapis_demandes.sql' => ['rug_orders', null],
         '024_demandes_messages.sql' => ['requests', 'last_reply'],
+        '025_messages_editeur.sql' => ['notification_templates', 'send_time'],
     ];
 
     /** @var array<string, bool> */

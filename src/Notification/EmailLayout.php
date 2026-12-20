@@ -34,12 +34,20 @@ final class EmailLayout
      *   brand?: string, preheader?: string, overline?: string, headline?: string,
      *   intro?: string, blocks?: list<string>,
      *   button?: array{label:string, url:string}|null, secondary?: array{label:string, url:string}|null,
-     *   note?: string, signature?: string, footer?: list<string>, unsubscribe?: string
-     * } $p Textes en HTML déjà échappé (sauf les URL, échappées ici).
+     *   note?: string, signature?: string, footer?: list<string>, unsubscribe?: string,
+     *   theme?: array{header?:string, button?:string, logo?:string}
+     * } $p Textes en HTML déjà échappé (sauf les URL, échappées ici). `theme` :
+     *   couleurs du bandeau et du bouton, logo (URL) à la place du nom.
      */
     public static function render(array $p): string
     {
         $brand = $p['brand'] ?? 'KEEPNEW';
+        $headerBg = $p['theme']['header'] ?? self::NAVY;
+        $buttonBg = $p['theme']['button'] ?? self::ROYAL;
+        $logo = (string) ($p['theme']['logo'] ?? '');
+        $brandCell = $logo !== ''
+            ? '<img src="' . self::attr($logo) . '" alt="' . self::attr(strip_tags($brand)) . '" height="34" style="display:block;height:34px;width:auto;max-width:300px;border:0;">'
+            : $brand;
         $pre = $p['preheader'] ?? '';
         $out = '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
             . '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -56,9 +64,9 @@ final class EmailLayout
             . '<tr><td align="center" style="padding:24px 12px 32px;">'
             . '<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background:#ffffff;border-radius:6px;overflow:hidden;">'
             // Bandeau
-            . '<tr><td style="background:' . self::NAVY . ';padding:22px 36px;">'
+            . '<tr><td style="background:' . $headerBg . ';padding:22px 36px;">'
             . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
-            . '<td style="font-family:' . self::SERIF . ';font-size:20px;font-weight:700;letter-spacing:.22em;color:#ffffff;">' . $brand . '</td>'
+            . '<td style="font-family:' . self::SERIF . ';font-size:20px;font-weight:700;letter-spacing:.22em;color:#ffffff;">' . $brandCell . '</td>'
             . '<td align="right" style="font-size:16px;color:' . self::ROSE . ';">&#10022;</td>'
             . '</tr></table></td></tr>'
             // Contenu
@@ -75,7 +83,7 @@ final class EmailLayout
         }
         if (!empty($p['button'])) {
             $out .= '<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:26px 0 0;"><tr>'
-                . '<td style="background:' . self::ROYAL . ';border-radius:4px;">'
+                . '<td style="background:' . $buttonBg . ';border-radius:4px;">'
                 . '<a href="' . self::attr($p['button']['url']) . '" style="display:inline-block;padding:14px 26px;font-family:' . self::SANS . ';font-size:16px;font-weight:600;color:#ffffff;text-decoration:none;">' . $p['button']['label'] . '</a>'
                 . '</td></tr></table>';
         }
