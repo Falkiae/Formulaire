@@ -102,8 +102,8 @@ final class SettingsController
             'help' => 'Dans Statistiques, « Au-dessus » ou « En dessous » au-delà de cet écart. Les heures par semaine (37 h) se changent sur la fiche de chaque technicien.'],
 
         // ===== Prix et facturation =====
-        ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_percent_bp', 'name' => 'discount_multi_item_percent', 'label' => 'Remise', 'type' => 'percent', 'suffix' => '%',
-            'help' => 'Exemple : canapé + matelas = 10 % sur le total. 0 pour aucune remise.'],
+        ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_percent_bp', 'name' => 'discount_multi_item_percent', 'label' => 'Remise sur les prestations suivantes', 'type' => 'percent', 'suffix' => '%',
+            'help' => 'La 1ʳᵉ prestation reste au plein tarif ; la remise s\'applique à chaque prestation suivante (chaque tapis ou canapé compte). Exemple : canapé 150 € + matelas 100 € = 150 + 90 €. 0 pour aucune remise.'],
         ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_min_items', 'name' => 'discount_multi_item_min_items', 'label' => 'À partir de', 'type' => 'int', 'min' => 2, 'max' => 20, 'suffix' => 'services dans le panier'],
         ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'finance.vat_rate_bp', 'name' => 'finance_vat_rate', 'label' => 'Taux de TVA', 'type' => 'percent', 'suffix' => '%',
             'help' => 'Appliqué à tout le catalogue. 21 % en Belgique pour ces prestations.'],
