@@ -396,6 +396,21 @@ final class RugFlowTest extends TestCase
         ], $key);
         self::assertSame(201, $status);
         self::assertSame('terrace', $this->db->scalar('SELECT kind FROM requests WHERE id = :id', ['id' => $json['request_id']]));
+        $sid = (int) $this->db->scalar("SELECT id FROM services WHERE is_active = 1 ORDER BY id LIMIT 1");
+        $slug = (string) $this->db->scalar('SELECT slug FROM services WHERE id = :id', ['id' => $sid]);
+        [$status, $json] = $call('POST', '/api/site/demandes', [], [
+            'kind' => 'quote', 'service_slug' => ['slug-inconnu', $slug], 'title' => 'Camping-car · 7 à 8 m',
+            'customer' => ['first_name' => 'Cc', 'phone' => '0470 00 00 00'],
+        ], $key);
+        self::assertSame(201, $status);
+        self::assertSame($sid, (int) $this->db->scalar('SELECT service_id FROM requests WHERE id = :id', ['id' => $json['request_id']]));
+        self::assertSame('Camping-car · 7 à 8 m', $this->db->scalar('SELECT title FROM requests WHERE id = :id', ['id' => $json['request_id']]));
+        [$status, $json] = $call('POST', '/api/site/demandes', [], [
+            'kind' => 'quote', 'service_slug' => 'absent', 'service_hint' => ['zzz-introuvable'],
+            'customer' => ['first_name' => 'Cc', 'phone' => '0470 00 00 00'],
+        ], $key);
+        self::assertSame(201, $status);
+        self::assertNull($this->db->scalar('SELECT service_id FROM requests WHERE id = :id', ['id' => $json['request_id']]));
         self::assertSame([[300, 200], [150, 100]], SiteApiController::parseSizes('200x300 ; 150×100, abc'));
     }
 }

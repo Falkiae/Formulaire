@@ -205,7 +205,7 @@ final class SiteApiController
 
     /**
      * POST /api/site/demandes
-     * {kind: quote|terrace|callback, service_id, title, message,
+     * {kind: quote|terrace|callback, service_id | service_slug | service_hint, title, message,
      *  details[[libellé, valeur]], estimate_cents, customer{first_name,
      *  last_name, company_name, vat_number, email, phone},
      *  address{street,number,postal_code,city}, city, source_page,
@@ -238,7 +238,7 @@ final class SiteApiController
             }
             $data = [
                 'kind' => (string) ($in['kind'] ?? 'quote'),
-                'service_id' => (int) ($in['service_id'] ?? 0),
+                'service_id' => $this->resolveService($in),
                 'title' => (string) ($in['title'] ?? ''),
                 'message' => (string) ($in['message'] ?? ''),
                 'details' => (array) ($in['details'] ?? []),
@@ -286,6 +286,46 @@ final class SiteApiController
         }
 
         return $out;
+    }
+
+    /**
+     * Service visé par une demande du site : service_id, sinon service_slug
+     * (un slug ou une liste, le premier service actif trouvé), sinon
+     * service_hint (mots cherchés dans le nom ou le slug, ex. « camping »).
+     * 0 si rien ne correspond : la demande est créée sans service.
+     */
+    private function resolveService(array $in): int
+    {
+        $id = (int) ($in['service_id'] ?? 0);
+        if ($id > 0) {
+            return $id;
+        }
+        foreach ((array) ($in['service_slug'] ?? []) as $slug) {
+            $slug = trim((string) $slug);
+            if ($slug === '') {
+                continue;
+            }
+            $found = (int) ($this->db->scalar('SELECT id FROM services WHERE slug = :s AND is_active = 1 ORDER BY id LIMIT 1', ['s' => $slug]) ?? 0);
+            if ($found > 0) {
+                return $found;
+            }
+        }
+        foreach ((array) ($in['service_hint'] ?? []) as $hint) {
+            $hint = trim((string) $hint);
+            if (mb_strlen($hint) < 3) {
+                continue;
+            }
+            $like = '%' . addcslashes($hint, '%_\\') . '%';
+            $found = (int) ($this->db->scalar(
+                'SELECT id FROM services WHERE is_active = 1 AND (name LIKE :n OR slug LIKE :s) ORDER BY sort_order, id LIMIT 1',
+                ['n' => $like, 's' => $like]
+            ) ?? 0);
+            if ($found > 0) {
+                return $found;
+            }
+        }
+
+        return 0;
     }
 
     private function point(string $street, string $number, string $postal, string $city): GeoPoint
