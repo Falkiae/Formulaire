@@ -213,7 +213,13 @@ return static function (Router $router, Container $container): void {
             rtrim((string) $cfg->get('app.url', ''), '/') . '/webhooks/brevo/' . \Keepnew\Brevo\BrevoWebhook::key((string) $cfg->get('app.key', '')),
         );
     });
-    $container->singleton(MailerInterface::class, static function (Container $c): MailerInterface {
+    // Mode test : tous les e-mails vers l'adresse de test, aucun SMS. Le
+    // filtre enveloppe l'expéditeur réel : aucun chemin d'envoi n'y échappe.
+    $container->singleton(MailerInterface::class, static fn (Container $c): MailerInterface => new \Keepnew\Notification\TestModeMailer(
+        $c->get('mailer.real'),
+        $c->get(Database::class),
+    ));
+    $container->singleton('mailer.real', static function (Container $c): MailerInterface {
         $cfg = $c->get(Config::class);
         $local = $c->get('mailer.local');
         // Brevo expédie les e-mails si c'est activé dans Admin → Brevo ; le
@@ -259,7 +265,11 @@ return static function (Router $router, Container $container): void {
 
         return new LogMailer(dirname(__DIR__) . '/storage/logs');
     });
-    $container->singleton(SmsProviderInterface::class, static function (Container $c): SmsProviderInterface {
+    $container->singleton(SmsProviderInterface::class, static fn (Container $c): SmsProviderInterface => new \Keepnew\Notification\TestModeSms(
+        $c->get('sms.real'),
+        $c->get(Database::class),
+    ));
+    $container->singleton('sms.real', static function (Container $c): SmsProviderInterface {
         $cfg = $c->get(Config::class);
         return match ((string) $cfg->get('sms.provider', 'none')) {
             'twilio' => new TwilioSmsProvider((string) $cfg->get('sms.twilio_sid', ''), (string) $cfg->get('sms.twilio_token', ''), (string) $cfg->get('sms.twilio_from', '')),

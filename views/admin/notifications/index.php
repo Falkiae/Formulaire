@@ -10,6 +10,7 @@
 $cron = $data['cron'];
 $counts = $data['counts'];
 $pause = $data['pause'];
+$test = $data['test'];
 ?>
 <!doctype html>
 <html lang="fr">
@@ -36,12 +37,39 @@ $pause = $data['pause'];
         </div>
 
         <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
+        <?php if (!empty($data['flash_error'])): ?><p class="kn-alert kn-alert-error" role="alert"><?= $e($data['flash_error']) ?></p><?php endif; ?>
+
+        <section class="kn-ml-pause<?= $test['on'] ? ' is-test' : '' ?>" id="mode-test" aria-labelledby="kn-ml-test-t">
+            <div class="kn-ml-pause-txt">
+                <h2 id="kn-ml-test-t"><?= $test['on'] ? 'Mode test : activé' : 'Mode test : désactivé' ?></h2>
+                <?php if ($test['on']): ?>
+                    <p>Aucun message ne part vers les clients. Tous les e-mails arrivent chez <strong><?= $e($test['email'] ?: 'adresse manquante') ?></strong>, avec en tête le nom du destinataire réel ; les SMS ne partent pas (notés « écartés » dans l'historique) ; rien n'est envoyé à Brevo. Les envois automatiques sont en pause.</p>
+                <?php else: ?>
+                    <p>Pour tester la plateforme sans rien envoyer aux clients : tous les e-mails sont redirigés vers votre adresse, aucun SMS ne part, rien vers Brevo. À désactiver à la mise en production.</p>
+                <?php endif; ?>
+            </div>
+            <form method="post" action="/admin/notifications/envois"
+                  onsubmit="return confirm(<?= $e(json_encode($test['on']
+                      ? 'Désactiver le mode test ? Les messages liés à une action (confirmation, déplacement, facture…) repartiront vers les vrais clients. Les envois automatiques restent en pause.'
+                      : 'Activer le mode test ? Plus aucun message ne partira vers les clients.', JSON_UNESCAPED_UNICODE)) ?>);">
+                <?= $data['csrf'] ?>
+                <input type="hidden" name="etat" value="<?= $test['on'] ? 'test_off' : 'test_on' ?>">
+                <?php if (!$test['on']): ?>
+                    <label class="kn-ml-test-mail">Adresse qui reçoit les e-mails
+                        <input type="email" name="test_email" required value="<?= $e($test['email']) ?>" autocomplete="email">
+                    </label>
+                <?php endif; ?>
+                <button type="submit" class="kn-btn <?= $test['on'] ? 'kn-btn-ghost' : 'kn-btn-primary' ?>"><?= $test['on'] ? 'Désactiver le mode test' : 'Activer le mode test' ?></button>
+            </form>
+        </section>
         <section class="kn-ml-pause<?= $pause['paused'] ? ' is-paused' : '' ?>" id="envois" aria-labelledby="kn-ml-pause-t">
             <div class="kn-ml-pause-txt">
                 <h2 id="kn-ml-pause-t"><?= $pause['paused'] ? 'Envois aux clients : en pause' : 'Envois aux clients : actifs' ?></h2>
                 <?php if ($pause['paused']): ?>
                     <p>Depuis le <?= $e((string) $pause['since']) ?>. Les rappels, relances (panier, devis, entretien, 18 mois, tapis) et les événements Brevo ne partent pas.
-                        Les e-mails liés à une action (réservation, devis envoyé, « M'envoyer un test ») partent toujours.</p>
+                        <?= $test['on']
+                            ? 'Les e-mails liés à une action (réservation, devis envoyé…) partent vers l\'adresse de test (mode test).'
+                            : 'Les e-mails liés à une action (réservation, devis envoyé, « M\'envoyer un test ») partent toujours.' ?></p>
                     <?php if ($pause['queued'] > 0): ?><p class="kn-ml-pause-q"><?= (int) $pause['queued'] ?> message<?= $pause['queued'] > 1 ? 's' : '' ?> en attente <?= $pause['queued'] > 1 ? 'seront écartés' : 'sera écarté' ?> à la reprise.</p><?php endif; ?>
                 <?php else: ?>
                     <p>Rappels et relances partent normalement<?= $pause['since'] !== null ? ' depuis le ' . $e((string) $pause['since']) : '' ?>. Mettez en pause tant que la plateforme n'est pas en service.</p>
@@ -66,7 +94,10 @@ $pause = $data['pause'];
                             <input type="number" name="par_jour" value="<?= \Keepnew\Notification\SendingPause::CATCHUP_DEFAULT ?>" min="<?= \Keepnew\Notification\SendingPause::CATCHUP_MIN ?>" max="<?= \Keepnew\Notification\SendingPause::CATCHUP_MAX ?>" aria-label="Clients relancés par jour"> par jour.</span>
                     </label>
                 <?php endif; ?>
-                <button type="submit" class="kn-btn <?= $pause['paused'] ? 'kn-btn-primary' : 'kn-btn-ghost' ?>"><?= $pause['paused'] ? 'Réactiver les envois' : 'Mettre en pause' ?></button>
+                <?php if ($pause['paused'] && $test['on']): ?>
+                    <p class="kn-ml-catchup">Désactivez d'abord le mode test pour réactiver les envois.</p>
+                <?php endif; ?>
+                <button type="submit" class="kn-btn <?= $pause['paused'] ? 'kn-btn-primary' : 'kn-btn-ghost' ?>"<?= $pause['paused'] && $test['on'] ? ' disabled' : '' ?>><?= $pause['paused'] ? 'Réactiver les envois' : 'Mettre en pause' ?></button>
             </form>
             <?php if (!$pause['paused'] && $pause['catchup']['per_day'] > 0): ?>
                 <form method="post" action="/admin/notifications/envois" onsubmit="return confirm('Arrêter le rattrapage ? Les anciens clients pas encore relancés ne le seront pas.');">

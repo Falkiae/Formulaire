@@ -337,6 +337,20 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (data) {
                 if (!data) return;
+                if (data.mode_test !== null && data.mode_test !== undefined && !document.querySelector('.kn-pause-band') && !document.getElementById('envois')) {
+                    // Mode test : prioritaire sur le bandeau « en pause » (qu'il inclut).
+                    var tb = document.createElement('a');
+                    tb.className = 'kn-pause-band kn-test-band';
+                    tb.href = '/admin/notifications#mode-test';
+                    var who = document.createElement('b');
+                    who.textContent = data.mode_test || 'adresse manquante';
+                    tb.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/></svg>'
+                        + '<span><b>Mode test.</b> Aucun message ne part vers les clients : les e-mails arrivent chez </span><span class="kn-pause-band-go">Réglages</span>';
+                    tb.children[1].appendChild(who);
+                    tb.children[1].appendChild(document.createTextNode(', aucun SMS.'));
+                    var m = document.querySelector('main');
+                    if (m) m.insertBefore(tb, m.firstChild); else document.body.appendChild(tb);
+                }
                 if (data.envois_en_pause && !document.querySelector('.kn-pause-band') && !document.getElementById('envois')) {
                     var band = document.createElement('a');
                     band.className = 'kn-pause-band';

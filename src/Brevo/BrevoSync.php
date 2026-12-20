@@ -90,6 +90,9 @@ final class BrevoSync implements NotificationListener
         if (self::isDemoEmail($email)) {
             return; // adresse de démonstration : jamais de fiche chez Brevo
         }
+        if (\Keepnew\Notification\TestMode::isActive($this->db)) {
+            return; // mode test : un événement Brevo peut déclencher un e-mail au client
+        }
         $this->db->insert('brevo_sync_queue', [
             'kind' => 'event',
             'customer_id' => $customerId,
@@ -308,6 +311,9 @@ final class BrevoSync implements NotificationListener
      */
     public function process(int $limit = 100): array
     {
+        if (\Keepnew\Notification\TestMode::isActive($this->db)) {
+            return [0, 0]; // mode test : rien ne part vers Brevo, la file attend
+        }
         $rows = $this->db->select(
             "SELECT * FROM brevo_sync_queue WHERE status = 'queued' AND next_attempt_at <= UTC_TIMESTAMP()
               ORDER BY FIELD(kind, 'contact', 'event', 'delete'), id LIMIT {$limit}",

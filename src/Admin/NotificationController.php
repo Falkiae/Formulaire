@@ -16,6 +16,7 @@ use Keepnew\Notification\MessageCatalog;
 use Keepnew\Notification\MessageEditor;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Notification\SendingPause;
+use Keepnew\Notification\TestMode;
 use Keepnew\Support\Clock;
 use Keepnew\Support\ImageUpload;
 
@@ -94,7 +95,9 @@ final class NotificationController
             'counts' => $counts,
             'cron' => $this->cronState(),
             'pause' => $this->pauseState(),
+            'test' => ['on' => TestMode::isActive($this->db), 'email' => TestMode::email($this->db) ?: (string) ($this->currentUser()['email'] ?? '')],
             'flash' => $this->session->pullFlash('notif_ok'),
+            'flash_error' => $this->session->pullFlash('notif_error'),
             'user_name' => $this->session->get('user_name'),
         ]);
     }
@@ -105,6 +108,24 @@ final class NotificationController
      */
     public function sending(Request $request): Response
     {
+        if ($request->string('etat') === 'test_on') {
+            try {
+                TestMode::enable($this->db, $request->string('test_email'));
+            } catch (\InvalidArgumentException $e) {
+                $this->session->flash('notif_error', 'Indiquez une adresse e-mail valable pour recevoir les e-mails de test.');
+
+                return Response::redirect('/admin/notifications#mode-test');
+            }
+            $this->session->flash('notif_ok', 'Mode test activé : tous les e-mails partent vers ' . TestMode::email($this->db) . ', aucun SMS ne part, rien n\'est envoyé à Brevo. Les envois automatiques sont en pause.');
+
+            return Response::redirect('/admin/notifications#mode-test');
+        }
+        if ($request->string('etat') === 'test_off') {
+            TestMode::disable($this->db);
+            $this->session->flash('notif_ok', 'Mode test désactivé : les messages liés à une action partent de nouveau vers les clients. Les envois automatiques restent en pause jusqu\'à leur réactivation.');
+
+            return Response::redirect('/admin/notifications#envois');
+        }
         if ($request->string('etat') === 'stop_rattrapage') {
             SendingPause::setCatchup($this->db, 0);
             $this->session->flash('notif_ok', 'Rattrapage de la relance « entretien » arrêté. Les relances normales continuent.');
@@ -114,6 +135,11 @@ final class NotificationController
         if ($request->string('etat') === 'pause') {
             SendingPause::pause($this->db);
             $message = 'Envois aux clients en pause : rappels, relances et Brevo ne partent plus. Les e-mails liés à une action (réservation, devis, test) partent toujours.';
+        } elseif (TestMode::isActive($this->db)) {
+            // Un rappel « envoyé » vers l'adresse de test serait perdu pour le client.
+            $this->session->flash('notif_error', 'Désactivez d\'abord le mode test : en mode test, les envois automatiques restent en pause.');
+
+            return Response::redirect('/admin/notifications#mode-test');
         } else {
             $wasPaused = SendingPause::isPaused($this->db);
             $skipped = SendingPause::resume($this->db);

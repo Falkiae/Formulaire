@@ -51,7 +51,10 @@ final class CronTasks
             // Envois en pause (avant la mise en production) : aucun message
             // automatique n'est programmé ni expédié, Brevo compris. Les
             // tâches internes (tournées, holds, factures) tournent quand même.
-            $paused = \Keepnew\Notification\SendingPause::isPaused($container->get(Database::class));
+            // Le mode test vaut pause : un rappel « envoyé » vers l'adresse de
+            // test serait perdu pour le vrai client.
+            $paused = \Keepnew\Notification\SendingPause::isPaused($container->get(Database::class))
+                || \Keepnew\Notification\TestMode::isActive($container->get(Database::class));
             if ($paused) {
                 $log('Envois aux clients EN PAUSE : rappels, relances et Brevo ne tournent pas');
             }

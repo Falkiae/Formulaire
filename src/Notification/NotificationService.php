@@ -921,6 +921,16 @@ final class NotificationService
             return false;
         }
 
+        // Mode test : aucun SMS ne part, l'historique le dit.
+        if ($log['channel'] === 'sms' && TestMode::isActive($this->db)) {
+            $this->db->run(
+                "UPDATE notifications_log SET status = 'skipped', recipient = :r, error = :e WHERE id = :id",
+                ['r' => $recipient, 'e' => TestMode::SMS_REASON, 'id' => $logId],
+            );
+
+            return false;
+        }
+
         // Sans fournisseur SMS, rien ne part : le dire, au lieu de noter
         // « envoyé » un SMS que personne ne recevra.
         if ($log['channel'] === 'sms' && $this->sms->name() === 'null') {

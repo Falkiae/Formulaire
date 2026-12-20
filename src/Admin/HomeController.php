@@ -37,6 +37,7 @@ final class HomeController
             'demandes' => $this->home->requestsCount(),
             'tapis' => $this->home->rugsCount(),
             'envois_en_pause' => $this->home->sendingPaused(),
+            'mode_test' => $this->home->testMode(),
         ]);
     }
 }

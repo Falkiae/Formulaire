@@ -3182,6 +3182,12 @@ a.kn-rq-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-pause-band svg { flex: none; }
 .kn-pause-band span:nth-child(2) { flex: 1; }
 .kn-pause-band-go { font-weight: 700; text-decoration: underline; white-space: nowrap; }
+/* Mode test : aucun message vers les clients. */
+.kn-test-band { background: #FFF4D6; color: #5A4500; border-color: #E8C766; }
+.kn-ml-pause.is-test { background: #FFF4D6; border-color: #E8C766; }
+.kn-ml-pause.is-test h2, .kn-ml-pause.is-test p { color: #5A4500; }
+.kn-ml-test-mail { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; color: var(--kn-ink); }
+.kn-ml-test-mail input { min-width: 260px; }
 .kn-ml-pause form { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
 .kn-ml-catchup { display: flex; gap: 8px; align-items: flex-start; max-width: 46ch; font-size: 14px; font-weight: 400; line-height: 1.5; color: var(--kn-ink); }
 .kn-ml-catchup input[type="checkbox"] { margin-top: 3px; }
