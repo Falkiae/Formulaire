@@ -26,10 +26,10 @@ $toCollect = array_values(array_filter($active, static fn (array $r): bool => $r
 $allReady = $active !== [] && array_filter($active, static fn (array $r): bool => $r['status'] !== 'ready') === [];
 $detail = $data['detail'];
 $dt = static fn (?string $utc, string $f = 'j/m/Y à G:i'): string => $utc === null ? '' : Clock::toDisplay(new \DateTimeImmutable($utc . ' UTC'))->format($f);
-$steps = ['to_collect' => 'À collecter', 'atelier' => 'Atelier', 'partner' => 'Partenaire', 'control' => 'Contrôle', 'ready' => 'Prêt', 'returned' => 'Rendu'];
+$steps = ['to_collect' => 'À collecter'] + (!empty($o['visit_booking_id']) ? ['taken' => 'Emporté'] : []) + ['atelier' => 'Atelier', 'partner' => 'Partenaire', 'control' => 'Contrôle', 'ready' => 'Prêt', 'returned' => 'Rendu'];
 $stepKeys = array_keys($steps);
 $stClass = static fn (string $s): string => match ($s) {
-    'to_collect' => 'kn-st-todo', 'atelier', 'control' => 'kn-st-wait', 'partner' => 'kn-st-route',
+    'to_collect' => 'kn-st-todo', 'atelier', 'control' => 'kn-st-wait', 'partner', 'taken' => 'kn-st-route',
     'ready' => 'kn-st-live', 'returned' => 'kn-st-done', default => 'kn-st-off',
 };
 [$ordLabel, $ordClass] = match ($o['status']) {
@@ -170,6 +170,12 @@ include __DIR__ . '/_top.php';
                                 <?php endif; ?>
                                 <?php if ($canEdit && $st !== 'cancelled' && $st !== 'to_collect'): ?>
                                     <div class="kn-rug-actions">
+                                        <?php if ($st === 'taken'): ?>
+                                            <form method="post" action="/admin/tapis/tapis/<?= $rid ?>/deposer" class="kn-rug-inline">
+                                                <?= $csrf ?>
+                                                <button type="submit" class="kn-btn kn-btn-sm kn-btn-primary">Déposé à l'atelier</button>
+                                            </form>
+                                        <?php endif; ?>
                                         <?php if (in_array($st, ['control', 'partner', 'atelier'], true) && trim((string) $r['anomaly']) === ''): ?>
                                             <form method="post" action="/admin/tapis/tapis/<?= $rid ?>/controle" enctype="multipart/form-data" class="kn-rug-inline">
                                                 <?= $csrf ?>
@@ -209,7 +215,7 @@ include __DIR__ . '/_top.php';
                                                 <p class="kn-ab-pophead">Corriger l'étape</p>
                                                 <label class="kn-field"><span>Étape</span>
                                                     <select name="status">
-                                                        <?php foreach ($data['statuses'] as $k => $label): if ($k === 'cancelled' || $k === 'to_collect') { continue; } ?>
+                                                        <?php foreach ($data['statuses'] as $k => $label): if ($k === 'cancelled' || $k === 'to_collect' || ($k === 'taken' && $k !== $st)) { continue; } ?>
                                                             <option value="<?= $e($k) ?>"<?= $k === $st ? ' selected' : '' ?>><?= $e($label) ?></option>
                                                         <?php endforeach; ?>
                                                     </select>

@@ -45,6 +45,7 @@ final class CartPricer
         $units = []; // ['address_key' => ..., 'price' => unit, 'duration' => unit]
         $linesSubtotal = 0;
         $rawDuration = 0;
+        $mainParts = [];
 
         foreach ($lines as $line) {
             $addressKey = $line['address_key'] ?? 'default';
@@ -52,12 +53,24 @@ final class CartPricer
             $lineQuotes[] = ['line' => $quote, 'address_key' => $addressKey];
             $linesSubtotal += $quote->linePriceCents;
             $rawDuration += $quote->lineDurationMin;
+            // « deferred » : ligne réglée plus tard (tapis, payés au retour au
+            // prix mesuré). Elle compte pour la remise des prestations
+            // suivantes, mais pas dans ce qui est dû au passage.
+            $deferred = !empty($line['deferred']);
+            if (!$deferred) {
+                $mainParts[] = $quote->linePriceCents;
+            }
+            $categoryId = isset($line['category_id']) ? (int) $line['category_id'] : null;
 
             for ($i = 0; $i < $quote->quantity; $i++) {
                 $units[] = [
                     'address_key' => $addressKey,
                     'price' => $quote->unitPriceCents,
                     'duration' => $quote->unitDurationMin,
+                    'deferred' => $deferred,
+                    'category_id' => $categoryId,
+                    'cumul' => 0,
+                    'coupon' => 0,
                 ];
             }
         }
@@ -65,9 +78,20 @@ final class CartPricer
         // 2 & 3. Remise cumul (prix) et décote de cumul (durée), par groupe d'adresse.
         [$cumulDiscount, $durationDiscount] = $this->computeCumul($units, $rules);
 
-        // 4. Coupon, sur le sous-total après remise cumul.
+        // 4. Coupon, sur le sous-total après remise cumul (ou sur les seules
+        // lignes des catégories du code quand il est limité à certains services).
         $afterCumul = $linesSubtotal - $cumulDiscount;
-        $couponDiscount = $this->computeCoupon($coupon, $afterCumul);
+        $couponDiscount = $this->computeCoupon($coupon, $afterCumul, $units, $rules->vatRateBp);
+
+        // Part réglée plus tard (tapis) : prix, remise cumul et part du coupon.
+        $deferredParts = ['subtotal' => 0, 'cumul' => 0, 'coupon' => 0];
+        foreach ($units as $u) {
+            if ($u['deferred']) {
+                $deferredParts['subtotal'] += $u['price'];
+                $deferredParts['cumul'] += $u['cumul'];
+                $deferredParts['coupon'] += $u['coupon'];
+            }
+        }
 
         // 5 & 6. Total TVAC = somme de ce que le client voit (prix TVAC de
         // chaque ligne, remises, déplacement) ; base nette et TVA en découlent.
@@ -92,6 +116,10 @@ final class CartPricer
             vatCents: $vat,
             totalTvacCents: $netHtva + $vat,
             totalActiveDurationMin: $totalDuration,
+            deferredSubtotalCents: $deferredParts['subtotal'],
+            deferredCumulCents: $deferredParts['cumul'],
+            deferredCouponCents: $deferredParts['coupon'],
+            dueNow: $deferredParts['subtotal'] > 0 ? $this->dueNow($mainParts, $linesSubtotal, $cumulDiscount, $couponDiscount, $deferredParts, $travelSurchargeCents, $rules->vatRateBp) : null,
         );
     }
 
@@ -105,12 +133,32 @@ final class CartPricer
      * @param list<array{address_key:string, price:int, duration:int}> $units
      * @return array{0:int, 1:int} [remise prix, décote durée]
      */
-    private function computeCumul(array $units, PricingRules $rules): array
+    /**
+     * Ce qui est dû au passage quand une partie se règle plus tard (tapis).
+     *
+     * @param list<int> $mainParts prix des lignes réglées au passage
+     * @param array{subtotal:int, cumul:int, coupon:int} $deferred
+     * @return array{subtotal:int, discount:int, coupon:int, vat:int, total:int}
+     */
+    private function dueNow(array $mainParts, int $linesSubtotal, int $cumul, int $coupon, array $deferred, int $travel, int $vatBp): array
     {
-        // Regroupe en préservant l'ordre d'apparition.
+        $subtotal = $linesSubtotal - $deferred['subtotal'];
+        $couponNow = $coupon - $deferred['coupon'];
+        $discount = $cumul - $deferred['cumul'] + $couponNow;
+        if ($mainParts === []) {
+            return ['subtotal' => 0, 'discount' => 0, 'coupon' => 0, 'vat' => 0, 'total' => 0];
+        }
+        $t = Money::totalsFromTvacLines([...$mainParts, -$discount, max(0, $travel)], $vatBp);
+
+        return ['subtotal' => $subtotal, 'discount' => $discount, 'coupon' => $couponNow, 'vat' => $t['vat'], 'total' => $t['total']];
+    }
+
+    private function computeCumul(array &$units, PricingRules $rules): array
+    {
+        // Regroupe en préservant l'ordre d'apparition (par index d'unité).
         $groups = [];
-        foreach ($units as $unit) {
-            $groups[$unit['address_key']][] = $unit;
+        foreach ($units as $idx => $unit) {
+            $groups[$unit['address_key']][] = $idx;
         }
 
         $priceDiscount = 0;
@@ -121,14 +169,16 @@ final class CartPricer
                 continue;
             }
 
-            foreach ($groupUnits as $index => $unit) {
+            foreach ($groupUnits as $index => $idx) {
                 // La 1ʳᵉ prestation (index 0) reste plein tarif ; on remise à
                 // partir de la position configurée (appliesFromItem, base 1).
                 if ($index + 1 < $rules->multiItemAppliesFromItem) {
                     continue;
                 }
-                $priceDiscount += Money::percentOf($unit['price'], $rules->multiItemPercentBp);
-                $durationDiscount += Money::percentOf($unit['duration'], $rules->durationCumulPercentBp);
+                $d = Money::percentOf($units[$idx]['price'], $rules->multiItemPercentBp);
+                $units[$idx]['cumul'] = $d;
+                $priceDiscount += $d;
+                $durationDiscount += Money::percentOf($units[$idx]['duration'], $rules->durationCumulPercentBp);
             }
         }
 
@@ -138,22 +188,55 @@ final class CartPricer
     /**
      * @param array{type:string, value:int, min_order_cents?:int}|null $coupon
      */
-    private function computeCoupon(?array $coupon, int $base): int
+    private function computeCoupon(?array $coupon, int $orderBase, array &$units = [], int $vatBp = 0): int
     {
-        if ($coupon === null || $base <= 0) {
+        if ($coupon === null || $orderBase <= 0) {
             return 0;
         }
-        if ($base < ($coupon['min_order_cents'] ?? 0)) {
+        // Commande minimum (saisie TVAC) : sur toute la commande, après
+        // remise cumul ; la base est HTVA, on la compare donc TVAC.
+        if (Money::addVat($orderBase, $vatBp) < ($coupon['min_order_cents'] ?? 0)) {
+            return 0;
+        }
+
+        // Code limité à certaines catégories : seules leurs lignes comptent.
+        $categories = array_map('intval', (array) ($coupon['category_ids'] ?? []));
+        $eligible = [];
+        $base = 0;
+        foreach ($units as $idx => $u) {
+            if ($categories === [] || in_array((int) ($u['category_id'] ?? 0), $categories, true)) {
+                $net = max(0, $u['price'] - $u['cumul']);
+                $eligible[$idx] = $net;
+                $base += $net;
+            }
+        }
+        if ($units === []) {
+            $base = $orderBase;
+        }
+        if ($base <= 0) {
             return 0;
         }
 
         $discount = match ($coupon['type']) {
             'percent' => Money::percentOf($base, $coupon['value']),
-            'fixed' => $coupon['value'],
+            // Montant fixe saisi TVAC (« −20 € ») : les prix ici sont HTVA.
+            'fixed' => Money::removeVat((int) $coupon['value'], $vatBp),
             default => 0,
         };
 
         // Le coupon ne peut pas dépasser la base.
-        return max(0, min($discount, $base));
+        $discount = max(0, min($discount, $base));
+
+        // Répartition sur les lignes concernées (au prorata, le reste sur la
+        // dernière) : sert à séparer la part des tapis, payés au retour.
+        $left = $discount;
+        $keys = array_keys($eligible);
+        foreach ($keys as $n => $idx) {
+            $share = $n === count($keys) - 1 ? $left : intdiv($discount * $eligible[$idx], $base);
+            $units[$idx]['coupon'] = $share;
+            $left -= $share;
+        }
+
+        return $discount;
     }
 }

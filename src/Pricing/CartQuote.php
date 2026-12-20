@@ -26,12 +26,52 @@ final readonly class CartQuote
         public int $vatCents,
         public int $totalTvacCents,
         public int $totalActiveDurationMin,
+        // Part réglée plus tard (tapis, payés au retour au prix mesuré), TVAC.
+        public int $deferredSubtotalCents = 0,
+        public int $deferredCumulCents = 0,
+        public int $deferredCouponCents = 0,
+        private ?array $dueNow = null,
     ) {
     }
 
     public function totalDiscountCents(): int
     {
         return $this->cumulDiscountCents + $this->couponDiscountCents;
+    }
+
+    public function hasDeferred(): bool
+    {
+        return $this->deferredSubtotalCents > 0;
+    }
+
+    /** Estimation TVAC de la part réglée plus tard (tapis). */
+    public function deferredTvacCents(): int
+    {
+        if (!$this->hasDeferred()) {
+            return 0;
+        }
+
+        return \Keepnew\Support\Money::totalsFromTvacLines(
+            [$this->deferredSubtotalCents, -$this->deferredCumulCents, -$this->deferredCouponCents],
+            $this->vatRateBp,
+        )['total'];
+    }
+
+    /**
+     * Ce qui est dû au passage (sans les tapis) : sous-total, remise, part du
+     * code promo, TVA et total, au format des colonnes de `bookings`.
+     *
+     * @return array{subtotal:int, discount:int, coupon:int, vat:int, total:int}
+     */
+    public function dueNow(): array
+    {
+        return $this->dueNow ?? [
+            'subtotal' => $this->linesSubtotalCents,
+            'discount' => $this->totalDiscountCents(),
+            'coupon' => $this->couponDiscountCents,
+            'vat' => $this->vatCents,
+            'total' => $this->totalTvacCents,
+        ];
     }
 
     /**
@@ -54,6 +94,10 @@ final readonly class CartQuote
             'vat_cents' => $this->vatCents,
             'total_tvac_cents' => $this->totalTvacCents,
             'total_active_duration_min' => $this->totalActiveDurationMin,
+            'deferred_tvac_cents' => $this->deferredTvacCents(),
+            'due_now_tvac_cents' => $this->dueNow()['total'],
+            // Remise « prestations suivantes » sur ce qui est payé au passage (sans les tapis).
+            'due_now_cumul_cents' => $this->cumulDiscountCents - $this->deferredCumulCents,
         ];
     }
 }

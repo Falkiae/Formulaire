@@ -53,6 +53,7 @@ final class RugController
         return $this->render('admin/rugs/index', [
             'board' => $this->rugs->board($q),
             'alerts' => $this->rugs->alerts(),
+            'taken_alert_hours' => max(1, (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'rug.taken_alert_hours'") ?? 24)),
             'q' => $q,
         ]);
     }
@@ -330,6 +331,10 @@ final class RugController
                     $this->rugs->setAnomaly($rid, $request->string('anomaly'), $uid);
 
                     return $request->string('anomaly') !== '' ? 'Anomalie signalée.' : 'Anomalie réglée.';
+                case 'deposer':
+                    $this->rugs->deposit([$rid], $uid, null, true);
+
+                    return ($rug['number'] ?: 'Tapis') . ' est à l\'atelier.';
                 case 'etape':
                     $this->rugs->setStatus($rid, $request->string('status'), $uid);
 

@@ -63,6 +63,14 @@ final class AvailabilityService
         $skillIds = [];
 
         foreach ($lines as $line) {
+            // Tapis emportés pendant le passage : quelques minutes pour les
+            // mesurer et les charger, sans compétence particulière.
+            if (isset($line['rug_sizes'])) {
+                $extra = max(0, (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'rug.visit_extra_min'") ?? 10));
+                $activeDuration += $extra;
+                $occupancy += $extra;
+                continue;
+            }
             $serviceId = (int) $line['service_id'];
             $input = $this->resolver->resolve(
                 $serviceId,

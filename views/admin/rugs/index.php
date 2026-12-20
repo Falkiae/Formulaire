@@ -12,6 +12,7 @@ use Keepnew\Support\Money;
 $_rugTitle = 'Tapis';
 include __DIR__ . '/_top.php';
 $name = static fn (array $r): string => RS::customerName($r);
+$local = static fn (string $utc, string $fmt): string => \Keepnew\Support\Clock::format(new \DateTimeImmutable($utc, new \DateTimeZone('UTC')), $fmt);
 ?>
 <?php if (!empty($data['missing'])): ?>
     <h1><?= $e($data['title'] ?? 'Tapis') ?></h1>
@@ -41,6 +42,12 @@ $name = static fn (array $r): string => RS::customerName($r);
     }
     foreach ($a['to_call'] as $o) {
         $alerts[] = ['info', ($o['customer'] ?: $o['company_name']) . ($o['reason'] === 'return' ? ' n\'a pas choisi son retour malgré la relance' : ' n\'a pas de date d\'enlèvement') . ' : à appeler' . ($o['phone'] ? ' au ' . $o['phone'] : '') . '.', '/admin/tapis/commande/' . (int) $o['id'], 'Ouvrir'];
+    }
+    foreach ($a['taken_late'] ?? [] as $t) {
+        $alerts[] = ['warn', (int) $t['count'] . ' tapis emporté' . ((int) $t['count'] > 1 ? 's' : '') . ' depuis plus de ' . (int) ($data['taken_alert_hours'] ?? 24) . ' h' . ($t['technician'] ? ' par ' . $t['technician'] : '') . ' (' . $t['numbers'] . ') : pas encore déposé' . ((int) $t['count'] > 1 ? 's' : '') . ' à l\'atelier.', '/admin/tapis#col-taken', 'Voir'];
+    }
+    foreach ($a['not_taken'] ?? [] as $o) {
+        $alerts[] = ['warn', ($o['customer'] ?: $o['company_name']) . ' : ' . (int) $o['count'] . ' tapis pas emporté' . ((int) $o['count'] > 1 ? 's' : '') . ' lors du RDV' . ($o['not_taken_reason'] ? ' · « ' . $o['not_taken_reason'] . ' »' : ' (rien noté par le technicien)') . ' · à placer dans une tournée.', '/admin/tapis/commande/' . (int) $o['id'], 'Ouvrir'];
     }
     foreach ($a['presence'] as $p) {
         $alerts[] = ['warn', 'Personne à l\'atelier ' . $p['label'] . ' alors que ' . (int) $p['expected'] . ' client' . ((int) $p['expected'] > 1 ? 's sont attendus' : ' est attendu') . '.', '/admin/tapis/tournees#atelier', 'Voir la présence'];
@@ -83,6 +90,7 @@ $name = static fn (array $r): string => RS::customerName($r);
     <?php
     $cols = [
         'to_collect' => ['À collecter', 'Commandes en attente d\'enlèvement ou de dépôt'],
+        'taken' => ['Emporté', 'Dans la camionnette, à déposer à l\'atelier'],
         'atelier' => ['À l\'atelier', 'Collectés, prêts à partir chez le partenaire'],
         'partner' => ['Chez le partenaire', 'En nettoyage'],
         'control' => ['Contrôle', 'Revenus : à vérifier'],
@@ -104,13 +112,23 @@ $name = static fn (array $r): string => RS::customerName($r);
                     <a class="kn-rug-card<?= trim((string) $r['anomaly']) !== '' ? ' has-anomaly' : '' ?>" href="/admin/tapis/commande/<?= (int) $r['order_id'] ?>">
                         <?php if ($key === 'to_collect'): ?>
                             <b><?= $e($name($r)) ?></b>
-                            <span><?= (int) $r['count'] ?> tapis · <?= $e($r['mode'] === 'atelier' ? 'dépôt atelier' : ($r['city'] ?? '')) ?></span>
+                            <span><?= (int) $r['count'] ?> tapis · <?= $e($r['mode'] === 'atelier' ? 'dépôt atelier' : ($r['city'] ?? '')) ?><?= !empty($r['visit_booking_id']) ? ' · avec le RDV' : '' ?></span>
+                            <?php if (!empty($r['visit_booking_id']) && $r['dropoff_on'] === null && empty($r['not_taken_at']) && ($r['visit_status'] ?? '') !== 'completed'): ?>
+                                <span class="kn-rug-when"><?= $r['visit_start'] !== null ? 'RDV ' . $e(RT::dayLabel($local((string) $r['visit_start'], 'Y-m-d'), true)) . ($r['visit_tech'] ? ' · ' . $e($r['visit_tech']) : '') : 'RDV à planifier' ?></span>
+                            <?php elseif (!empty($r['not_taken_at'])): ?>
+                                <span class="kn-rug-when"><em>Pas emporté · <?= $e((string) $r['not_taken_reason']) ?></em></span>
+                            <?php else: ?>
                             <span class="kn-rug-when"><?= $r['dropoff_on'] !== null ? $e(RT::dayLabel((string) $r['dropoff_on'], true) . ' · ' . substr((string) $r['dropoff_from'], 0, 5)) : '<em>Date à fixer</em>' ?></span>
+                            <?php endif; ?>
                         <?php else: ?>
                             <b class="kn-rug-num"><?= $e($r['number'] ?: '—') ?></b>
                             <span><?= $e($name($r)) ?></span>
                             <span class="kn-rug-size"><?= $e(RS::size($r)) ?></span>
-                            <?php if ($key === 'partner' && $r['expected_return'] !== null): ?>
+                            <?php if ($key === 'taken'): ?>
+                                <?php $late = $r['taken_at'] !== null && strtotime((string) $r['taken_at'] . ' UTC') < time() - 3600 * (int) ($data['taken_alert_hours'] ?? 24); ?>
+                                <span class="kn-rug-when">Emporté<?= $r['taken_by_name'] ? ' par ' . $e($r['taken_by_name']) : '' ?> · <?= $e($local((string) $r['taken_at'], 'd/m H:i')) ?></span>
+                                <span class="kn-st <?= $late ? 'kn-st-late' : 'kn-st-route' ?>"><?= $late ? 'Plus de ' . (int) ($data['taken_alert_hours'] ?? 24) . ' h' : 'Pendant le RDV' ?></span>
+                            <?php elseif ($key === 'partner' && $r['expected_return'] !== null): ?>
                                 <span class="kn-rug-when">Retour prévu <?= $e(RT::dayLabel((string) $r['expected_return'], true)) ?></span>
                             <?php elseif ($key === 'ready'): ?>
                                 <span class="kn-rug-when"><?= $r['return_on'] !== null ? 'Retour ' . $e(RT::dayLabel((string) $r['return_on'], true)) : ($r['ready_notified_at'] !== null ? 'Client prévenu · retour à choisir' : 'Autres tapis pas encore prêts') ?></span>

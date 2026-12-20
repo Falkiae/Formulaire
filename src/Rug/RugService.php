@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Rug;
 
 use Keepnew\Core\Database;
+use Keepnew\Coupon\CouponService;
 use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Core\Exception\ValidationException;
 use Keepnew\Geo\GeoPoint;
@@ -29,6 +30,7 @@ final class RugService
 {
     public const STATUSES = [
         'to_collect' => 'À collecter',
+        'taken' => 'Emporté',
         'atelier' => 'À l\'atelier',
         'partner' => 'Chez le partenaire',
         'control' => 'Contrôle',
@@ -169,22 +171,32 @@ final class RugService
      */
     public function board(string $q = ''): array
     {
-        $cols = ['to_collect' => [], 'atelier' => [], 'partner' => [], 'control' => [], 'ready' => [], 'returned' => []];
+        $cols = ['to_collect' => [], 'taken' => [], 'atelier' => [], 'partner' => [], 'control' => [], 'ready' => [], 'returned' => []];
         $where = '';
         $params = [];
         if ($q !== '') {
             $where = ' AND (r.number LIKE :q OR c.last_name LIKE :q OR c.first_name LIKE :q OR c.company_name LIKE :q OR c.phone LIKE :q OR a.city LIKE :q)';
             $params['q'] = '%' . $q . '%';
         }
+        $visitCols = '';
+        $visitJoin = '';
+        if ($this->hasCouponColumns()) {
+            $visitCols = ", o.visit_booking_id, o.not_taken_reason, o.not_taken_at, vb.status AS visit_status,
+                    (SELECT MIN(vj.scheduled_start) FROM jobs vj WHERE vj.booking_id = o.visit_booking_id AND vj.status <> 'cancelled') AS visit_start,
+                    (SELECT TRIM(CONCAT(vt.first_name, ' ', vt.last_name)) FROM jobs vj2 JOIN technicians vt ON vt.id = vj2.technician_id
+                      WHERE vj2.booking_id = o.visit_booking_id AND vj2.status <> 'cancelled' ORDER BY vj2.id LIMIT 1) AS visit_tech,
+                    (SELECT TRIM(CONCAT(tt.first_name, ' ', tt.last_name)) FROM technicians tt WHERE tt.id = r.taken_by) AS taken_by_name";
+            $visitJoin = "\n               LEFT JOIN bookings vb ON vb.id = o.visit_booking_id";
+        }
         $rows = $this->db->select(
             "SELECT r.*, o.mode, o.customer_id, o.dropoff_on, o.dropoff_from, o.return_on, o.return_from, o.ready_notified_at,
                     o.return_reminded_at, o.absent_status, o.total_cents AS order_total,
-                    c.first_name, c.last_name, c.company_name, a.city, l.expected_return
+                    c.first_name, c.last_name, c.company_name, a.city, l.expected_return{$visitCols}
                FROM rugs r
                JOIN rug_orders o ON o.id = r.order_id
                JOIN customers c ON c.id = o.customer_id
                LEFT JOIN addresses a ON a.id = o.address_id
-               LEFT JOIN rug_lots l ON l.id = r.lot_id
+               LEFT JOIN rug_lots l ON l.id = r.lot_id{$visitJoin}
               WHERE r.status <> 'cancelled' AND o.status <> 'cancelled'
                 AND (r.status <> 'returned' OR r.returned_at >= :since){$where}
               ORDER BY COALESCE(o.dropoff_on, DATE(o.created_at)), o.id, r.position",
@@ -219,6 +231,7 @@ final class RugService
         $days = max(1, $this->settings->int('rug.return_reminder_days', 3));
         $limit = Clock::nowUtc()->modify('-' . $days . ' days')->format('Y-m-d H:i:s');
         $customer = "TRIM(CONCAT(COALESCE(c.first_name, ''), ' ', COALESCE(c.last_name, ''))) AS customer, c.company_name, c.phone";
+        $notVisit = $this->hasCouponColumns() ? ' AND o.visit_booking_id IS NULL' : '';
 
         return [
             'tours' => $this->db->select(
@@ -242,12 +255,48 @@ final class RugService
                    FROM rug_orders o JOIN customers c ON c.id = o.customer_id
                   WHERE o.status = 'open' AND (
                         (o.ready_notified_at IS NOT NULL AND o.return_on IS NULL AND o.return_reminded_at IS NOT NULL AND o.return_reminded_at <= :lim)
-                     OR (o.mode = 'home' AND o.dropoff_on IS NULL
+                     OR (o.mode = 'home' AND o.dropoff_on IS NULL{$notVisit}
                          AND EXISTS (SELECT 1 FROM rugs r WHERE r.order_id = o.id AND r.status = 'to_collect'))
                   ) ORDER BY o.id",
                 ['lim' => $limit],
             ),
             'presence' => $this->tours->uncoveredExpected(14),
+        ] + $this->visitAlerts($customer);
+    }
+
+    /**
+     * Tapis emportés pendant un rendez-vous et pas encore déposés après X h ;
+     * tapis pas emportés (signalé, ou rendez-vous terminé sans rien noter).
+     *
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function visitAlerts(string $customer): array
+    {
+        if (!$this->hasCouponColumns()) {
+            return ['taken_late' => [], 'not_taken' => []];
+        }
+        $hours = max(1, $this->settings->int('rug.taken_alert_hours', 24));
+
+        return [
+            'taken_late' => $this->db->select(
+                "SELECT r.taken_by, MIN(r.taken_at) AS taken_at, COUNT(*) AS count, GROUP_CONCAT(r.number ORDER BY r.number SEPARATOR ', ') AS numbers,
+                        TRIM(CONCAT(t.first_name, ' ', t.last_name)) AS technician
+                   FROM rugs r LEFT JOIN technicians t ON t.id = r.taken_by
+                  WHERE r.status = 'taken' AND r.taken_at <= :lim
+                  GROUP BY r.taken_by, t.first_name, t.last_name ORDER BY MIN(r.taken_at)",
+                ['lim' => Clock::nowUtc()->modify('-' . $hours . ' hours')->format('Y-m-d H:i:s')],
+            ),
+            'not_taken' => $this->db->select(
+                "SELECT o.id, o.not_taken_reason, o.not_taken_at, o.visit_booking_id, {$customer},
+                        (SELECT COUNT(*) FROM rugs r WHERE r.order_id = o.id AND r.status = 'to_collect') AS count
+                   FROM rug_orders o JOIN customers c ON c.id = o.customer_id
+                   JOIN bookings b ON b.id = o.visit_booking_id
+                  WHERE o.status = 'open' AND o.dropoff_on IS NULL
+                    AND (o.not_taken_at IS NOT NULL OR b.status = 'completed')
+                    AND EXISTS (SELECT 1 FROM rugs r WHERE r.order_id = o.id AND r.status = 'to_collect')
+                    AND NOT EXISTS (SELECT 1 FROM rug_tour_stops s WHERE s.order_id = o.id AND s.kind = 'pickup' AND s.status = 'planned')
+                  ORDER BY COALESCE(o.not_taken_at, o.id)",
+            ),
         ];
     }
 
@@ -255,7 +304,8 @@ final class RugService
     {
         $a = $this->alerts();
 
-        return count($a['tours']) + count($a['absent']) + count($a['anomalies']) + count($a['to_call']) + count($a['presence']);
+        return count($a['tours']) + count($a['absent']) + count($a['anomalies']) + count($a['to_call']) + count($a['presence'])
+            + count($a['taken_late']) + count($a['not_taken']);
     }
 
     // --- Création ----------------------------------------------------------------
@@ -267,6 +317,10 @@ final class RugService
      *       address{street,number,postal_code,city}, mode home|atelier,
      *       rugs[[length,width,note]], tour_id (home), slot{date,from,to} (atelier),
      *       notes, source, source_page. $force : l'admin passe outre la capacité.
+     *       visit_booking_id : tapis emportés pendant ce rendez-vous à domicile
+     *       (pas de tournée, pas d'e-mail séparé : la confirmation du RDV suffit).
+     *       multi_skip_first : 0 quand une autre prestation passe en premier
+     *       (tous les tapis ont la remise). coupon{id,type,value,email} : code promo.
      */
     public function create(array $in, ?int $userId = null, bool $force = false): int
     {
@@ -336,9 +390,23 @@ final class RugService
             throw new ValidationException($errors, (string) reset($errors));
         }
 
-        $quote = $this->pricing()->order($sizes, $mode);
+        $visitId = (int) ($in['visit_booking_id'] ?? 0) ?: null;
+        $params = [
+            'mode' => $mode,
+            'multi_bp' => $this->hasCouponColumns() ? $this->multiBp() : 0,
+            'multi_skip_first' => array_key_exists('multi_skip_first', $in) ? ((int) $in['multi_skip_first'] === 0 ? 0 : 1) : 1,
+            'coupon_type' => null,
+            'coupon_value' => 0,
+            'visit_booking_id' => $visitId,
+        ];
+        $coupon = (array) ($in['coupon'] ?? []);
+        if ($this->hasCouponColumns() && (int) ($coupon['id'] ?? 0) > 0) {
+            $params['coupon_type'] = (string) $coupon['type'];
+            $params['coupon_value'] = (int) $coupon['value'];
+        }
+        $quote = $this->quoteFor($params, $sizes);
 
-        $orderId = (int) $this->db->transaction(function (Database $db) use ($in, $mode, $customerId, $c, $addr, $addressId, $rugsIn, $quote, $slot, $userId): int {
+        $orderId = (int) $this->db->transaction(function (Database $db) use ($in, $mode, $customerId, $c, $addr, $addressId, $rugsIn, $quote, $slot, $userId, $params, $coupon, $visitId): int {
             if ($customerId <= 0) {
                 $customerId = $this->requests->findOrCreateCustomer($db, $c);
             }
@@ -359,6 +427,16 @@ final class RugService
                 'announced_cents' => $quote['total'],
                 'total_cents' => $quote['total'],
                 'discount_cents' => $quote['discount'],
+            ] + ($this->hasCouponColumns() ? [
+                'multi_bp' => $params['multi_bp'],
+                'multi_skip_first' => $params['multi_skip_first'],
+                'multi_discount_cents' => $quote['multi'],
+                'coupon_id' => $params['coupon_type'] !== null ? (int) $coupon['id'] : null,
+                'coupon_type' => $params['coupon_type'],
+                'coupon_value' => $params['coupon_value'],
+                'coupon_discount_cents' => $quote['coupon'],
+                'visit_booking_id' => $visitId,
+            ] : []) + [
                 'notes' => trim((string) ($in['notes'] ?? '')) ?: null,
                 'source' => $source,
                 'source_page' => mb_substr(trim((string) ($in['source_page'] ?? '')), 0, 255) ?: null,
@@ -377,12 +455,26 @@ final class RugService
                 ]);
             }
             $label = count($rugsIn) . ' tapis · ' . Money::format($quote['total'])
-                . ($mode === 'atelier' ? ' · dépôt à l\'atelier' : ' · enlèvement à domicile');
-            $this->addEvent($id, null, 'received', ($source === 'site' ? 'Demande reçue depuis le site : ' : 'Demande notée : ') . $label, $userId);
+                . ($visitId !== null ? ' · emportés pendant le rendez-vous' : ($mode === 'atelier' ? ' · dépôt à l\'atelier' : ' · enlèvement à domicile'));
+            if ($quote['multi'] > 0) {
+                $label .= ' · remise prestations suivantes ' . Money::format($quote['multi']);
+            }
+            if ($quote['coupon'] > 0) {
+                $label .= ' · code promo ' . Money::format($quote['coupon']);
+            }
+            $this->addEvent($id, null, 'received', ($visitId !== null ? 'Réservés avec le rendez-vous : ' : ($source === 'site' ? 'Demande reçue depuis le site : ' : 'Demande notée : ')) . $label, $userId);
 
             return $id;
         });
 
+        if ($params['coupon_type'] !== null && $visitId === null) {
+            $email = (string) ($coupon['email'] ?? ($c['email'] ?? ''));
+            $cid = (int) $this->db->scalar('SELECT customer_id FROM rug_orders WHERE id = :id', ['id' => $orderId]);
+            (new CouponService($this->db))->redeem((int) $coupon['id'], null, $orderId, $cid, $email, $quote['coupon'], (string) ($coupon['source'] ?? 'form'), false, $userId);
+        }
+        if ($visitId !== null) {
+            return $orderId;
+        }
         if ($mode === 'home' && $tourId !== null) {
             $this->schedulePickup($orderId, $tourId, $userId, $force);
         }
@@ -577,7 +669,7 @@ final class RugService
      *
      * @return array{numbers: list<string>, old_total:int, new_total:int}
      */
-    public function collect(int $orderId, array $rugs, array $extra = [], array $photos = [], ?int $userId = null, ?int $techId = null): array
+    public function collect(int $orderId, array $rugs, array $extra = [], array $photos = [], ?int $userId = null, ?int $techId = null, bool $duringVisit = false): array
     {
         $order = $this->find($orderId);
         if ($order === null) {
@@ -632,7 +724,12 @@ final class RugService
         $now = Clock::nowUtc()->format('Y-m-d H:i:s');
         $oldTotal = (int) $order['total_cents'];
         $numbers = [];
-        $this->db->transaction(function (Database $db) use ($orderId, $existing, $updates, $newRugs, $pricing, $now, $userId, $techId, $photos, &$numbers): void {
+        // Pendant un rendez-vous à domicile, les tapis restent dans la
+        // camionnette (« Emporté ») jusqu'au dépôt à l'atelier.
+        $visit = $duringVisit && !empty($order['visit_booking_id']);
+        $status = $visit ? 'taken' : 'atelier';
+        $takenBy = $visit ? $techId : null;
+        $this->db->transaction(function (Database $db) use ($orderId, $existing, $updates, $newRugs, $pricing, $now, $userId, $techId, $photos, &$numbers, $status, $takenBy, $visit): void {
             foreach ($updates as $id => $u) {
                 if (!empty($u['cancel'])) {
                     $db->run("UPDATE rugs SET status = 'cancelled' WHERE id = :id", ['id' => $id]);
@@ -643,15 +740,16 @@ final class RugService
                 $price = $pricing->rugPrice($u['l'], $u['w']);
                 $db->run(
                     "UPDATE rugs SET number = :n, length_cm = :l, width_cm = :w, material = :m, defects = :d, price_cents = :p,
-                            status = 'atelier', collected_at = :now WHERE id = :id",
-                    ['n' => $number, 'l' => $u['l'], 'w' => $u['w'], 'm' => $u['material'] ?: null, 'd' => $u['defects'] ?: null, 'p' => $price, 'now' => $now, 'id' => $id],
+                            status = :st, collected_at = :now" . ($visit ? ', taken_at = :now2, taken_by = :tb' : '') . ' WHERE id = :id',
+                    ['n' => $number, 'l' => $u['l'], 'w' => $u['w'], 'm' => $u['material'] ?: null, 'd' => $u['defects'] ?: null, 'p' => $price, 'now' => $now, 'st' => $status, 'id' => $id]
+                        + ($visit ? ['now2' => $now, 'tb' => $takenBy] : []),
                 );
                 $numbers[] = $number;
                 $note = $number . ' · ' . $u['l'] . ' × ' . $u['w'] . ' cm';
                 if ((int) $existing[$id]['announced_length_cm'] !== $u['l'] || (int) $existing[$id]['announced_width_cm'] !== $u['w']) {
                     $note .= ' (annoncé ' . (int) $existing[$id]['announced_length_cm'] . ' × ' . (int) $existing[$id]['announced_width_cm'] . ' cm, ' . Money::format((int) $existing[$id]['announced_cents']) . ' → ' . Money::format($price) . ')';
                 }
-                $this->addEvent($orderId, $id, 'collected', 'Collecté : ' . $note, $userId, $techId);
+                $this->addEvent($orderId, $id, 'collected', ($visit ? 'Emporté pendant le rendez-vous : ' : 'Collecté : ') . $note, $userId, $techId);
                 foreach ((array) ($photos[$id] ?? []) as $tmp) {
                     $this->attachPhoto($id, (string) $tmp, 'pickup');
                 }
@@ -663,8 +761,8 @@ final class RugService
                 $rid = $db->insert('rugs', [
                     'order_id' => $orderId, 'number' => $number, 'position' => ++$pos,
                     'length_cm' => $u['l'], 'width_cm' => $u['w'], 'material' => $u['material'] ?: null, 'defects' => $u['defects'] ?: null,
-                    'announced_cents' => 0, 'price_cents' => $price, 'status' => 'atelier', 'collected_at' => $now,
-                ]);
+                    'announced_cents' => 0, 'price_cents' => $price, 'status' => $status, 'collected_at' => $now,
+                ] + ($visit ? ['taken_at' => $now, 'taken_by' => $takenBy] : []));
                 $numbers[] = $number;
                 $this->addEvent($orderId, $rid, 'collected', 'Tapis ajouté sur place : ' . $number . ' · ' . $u['l'] . ' × ' . $u['w'] . ' cm · ' . Money::format($price), $userId, $techId);
                 foreach ((array) ($photos['new' . $k] ?? []) as $tmp) {
@@ -682,9 +780,53 @@ final class RugService
             $this->tours->markDoneIfFinished((int) $stop['tour_id']);
         }
         $this->db->run("UPDATE rug_orders SET absent_status = IF(absent_status = 'pending', 'waived', absent_status) WHERE id = :id AND absent_status = 'pending'", ['id' => $orderId]);
+        if ($visit && $this->hasCouponColumns()) {
+            $this->db->run('UPDATE rug_orders SET not_taken_reason = NULL, not_taken_at = NULL WHERE id = :id', ['id' => $orderId]);
+        }
         $this->notify('rug_collected', $orderId);
 
         return ['numbers' => $numbers, 'old_total' => $oldTotal, 'new_total' => $newTotal];
+    }
+
+    /**
+     * Prix d'une commande avec ses paramètres enregistrés : remise
+     * « prestations suivantes » et code promo (figés à la commande), minimum
+     * (pas pour des tapis emportés pendant un rendez-vous).
+     *
+     * @param list<array{0:int, 1:int}> $sizes
+     */
+    private function quoteFor(array $order, array $sizes): array
+    {
+        $coupon = null;
+        if (($order['coupon_type'] ?? null) !== null && (int) ($order['coupon_value'] ?? 0) > 0) {
+            $coupon = ['type' => (string) $order['coupon_type'], 'value' => (int) $order['coupon_value']];
+        }
+
+        return $this->pricing()->order(
+            $sizes,
+            (string) ($order['mode'] ?? 'home'),
+            (int) ($order['multi_bp'] ?? 0),
+            (int) ($order['multi_skip_first'] ?? 1) === 1,
+            $coupon,
+            empty($order['visit_booking_id']),
+        );
+    }
+
+    /** Remise « prestations suivantes » des tapis (points de base), selon les réglages. */
+    public function isEnabled(): bool
+    {
+        return self::enabled($this->db);
+    }
+
+    public function multiBp(): int
+    {
+        if (!$this->hasCouponColumns()) {
+            return 0;
+        }
+        $bp = (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'discount.multi_item_percent_bp'") ?? 1000);
+        $min = (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'discount.multi_item_min_items'") ?? 2);
+
+        return $min <= 2 ? max(0, $bp) : 0;
     }
 
     /** Recalcule le total de la commande (prix des tapis, minimum, remise). */
@@ -698,8 +840,12 @@ final class RugService
         foreach ($this->rugs($orderId) as $r) {
             $sizes[] = [(int) ($r['length_cm'] ?? $r['announced_length_cm']), (int) ($r['width_cm'] ?? $r['announced_width_cm'])];
         }
-        $q = $this->pricing()->order($sizes, (string) $order['mode']);
-        $this->db->run('UPDATE rug_orders SET total_cents = :t, discount_cents = :d WHERE id = :id', ['t' => $q['total'], 'd' => $q['discount'], 'id' => $orderId]);
+        $q = $this->quoteFor($order, $sizes);
+        $this->db->run('UPDATE rug_orders SET total_cents = :t, discount_cents = :d' . ($this->hasCouponColumns() ? ', multi_discount_cents = :m, coupon_discount_cents = :c' : '') . ' WHERE id = :id',
+            ['t' => $q['total'], 'd' => $q['discount'], 'id' => $orderId] + ($this->hasCouponColumns() ? ['m' => $q['multi'], 'c' => $q['coupon']] : []));
+        if ($q['coupon'] > 0 || !empty($order['coupon_id'])) {
+            (new CouponService($this->db))->updateDiscount(null, $orderId, $q['coupon']);
+        }
 
         return $q['total'];
     }
@@ -713,10 +859,17 @@ final class RugService
         foreach ($rugs as $r) {
             $sizes[] = [(int) ($r['length_cm'] ?? $r['announced_length_cm']), (int) ($r['width_cm'] ?? $r['announced_width_cm'])];
         }
-        $q = $this->pricing()->order($sizes, (string) ($order['mode'] ?? 'home'));
+        $q = $this->quoteFor($order ?? [], $sizes);
         $fee = (int) ($order['fee_cents'] ?? 0);
 
         return $q + ['fee' => $fee, 'due' => $q['total'] + $fee];
+    }
+
+    private ?bool $couponColumns = null;
+
+    private function hasCouponColumns(): bool
+    {
+        return $this->couponColumns ??= SchemaStatus::hasColumn($this->db, 'rug_orders', 'visit_booking_id');
     }
 
     private function nextNumber(Database $db): string
@@ -1169,6 +1322,108 @@ final class RugService
             $this->tours->optimize((int) $s['tour_id'], false);
         }
         $this->addEvent($orderId, null, 'cancelled', 'Commande annulée' . (trim($reason) !== '' ? ' : ' . trim($reason) : ''), $userId);
+        if ($this->hasCouponColumns()) {
+            (new CouponService($this->db))->releaseForRugOrder($orderId);
+        }
+    }
+
+    /**
+     * Rendez-vous annulé : les tapis qui devaient partir avec lui sont annulés
+     * aussi (tant qu'aucun n'a été emporté).
+     */
+    public function cancelForVisit(int $bookingId, ?int $userId = null): void
+    {
+        if (!$this->hasCouponColumns()) {
+            return;
+        }
+        $orders = $this->db->select(
+            "SELECT o.id FROM rug_orders o
+              WHERE o.visit_booking_id = :b AND o.status = 'open'
+                AND NOT EXISTS (SELECT 1 FROM rugs r WHERE r.order_id = o.id AND r.status NOT IN ('to_collect','cancelled'))",
+            ['b' => $bookingId],
+        );
+        foreach ($orders as $o) {
+            $this->cancel((int) $o['id'], 'rendez-vous annulé', $userId);
+        }
+    }
+
+    /** Commande de tapis liée à un rendez-vous (emportés pendant le passage). */
+    public function forVisit(int $bookingId): ?array
+    {
+        if (!$this->hasCouponColumns()) {
+            return null;
+        }
+        $o = $this->db->selectOne("SELECT * FROM rug_orders WHERE visit_booking_id = :b AND status <> 'cancelled' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
+        if ($o === null) {
+            return null;
+        }
+        $o['rugs'] = array_values(array_filter($this->rugs((int) $o['id']), static fn (array $r): bool => $r['status'] !== 'cancelled'));
+
+        return $o;
+    }
+
+    /** Raisons proposées au technicien quand il n'emporte pas les tapis. */
+    public const NOT_TAKEN_REASONS = ['Pas de place', 'Tapis pas prêt', 'Le client a changé d\'avis', 'Autre'];
+
+    /**
+     * « Pas emporté » pendant le rendez-vous : la commande reste « À collecter »
+     * et remonte dans les alertes, pour la placer dans une tournée.
+     */
+    public function notTaken(int $orderId, string $reason, string $detail = '', ?int $userId = null, ?int $techId = null): void
+    {
+        $reason = in_array($reason, self::NOT_TAKEN_REASONS, true) ? $reason : 'Autre';
+        $detail = mb_substr(trim($detail), 0, 80);
+        $label = $reason === 'Autre' && $detail !== '' ? $detail : $reason . ($detail !== '' ? ' · ' . $detail : '');
+        $this->db->run(
+            "UPDATE rug_orders SET not_taken_reason = :r, not_taken_at = :n WHERE id = :id AND status = 'open'",
+            ['r' => mb_substr($label, 0, 120), 'n' => Clock::nowUtc()->format('Y-m-d H:i:s'), 'id' => $orderId],
+        );
+        $this->addEvent($orderId, null, 'not_taken', 'Pas emporté lors du rendez-vous : « ' . $label . ' ». À placer dans une tournée.', $userId, $techId);
+    }
+
+    /**
+     * Tapis dans la camionnette d'un technicien (emportés, pas encore déposés).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function takenBy(int $techId): array
+    {
+        if (!$this->hasCouponColumns()) {
+            return [];
+        }
+
+        return $this->db->select(
+            "SELECT r.*, c.first_name, c.last_name, c.company_name
+               FROM rugs r JOIN rug_orders o ON o.id = r.order_id JOIN customers c ON c.id = o.customer_id
+              WHERE r.status = 'taken' AND r.taken_by = :t ORDER BY r.taken_at, r.id",
+            ['t' => $techId],
+        );
+    }
+
+    /**
+     * « J'ai déposé » : les tapis emportés passent « À l'atelier ».
+     *
+     * @param list<int> $rugIds
+     */
+    public function deposit(array $rugIds, ?int $userId = null, ?int $techId = null, bool $admin = false): int
+    {
+        $count = 0;
+        $who = '';
+        if ($techId !== null) {
+            $t = $this->db->selectOne('SELECT first_name, last_name FROM technicians WHERE id = :id', ['id' => $techId]);
+            $who = $t !== null ? trim($t['first_name'] . ' ' . $t['last_name']) : '';
+        }
+        foreach (array_unique(array_map('intval', $rugIds)) as $rid) {
+            $r = $this->rug($rid);
+            if ($r === null || $r['status'] !== 'taken' || (!$admin && $techId !== null && (int) $r['taken_by'] !== $techId)) {
+                continue;
+            }
+            $this->db->run("UPDATE rugs SET status = 'atelier' WHERE id = :id AND status = 'taken'", ['id' => $rid]);
+            $this->addEvent((int) $r['order_id'], $rid, 'deposited', 'Déposé à l\'atelier' . ($who !== '' ? ' par ' . $who : '') . ' : ' . $r['number'], $userId, $techId);
+            $count++;
+        }
+
+        return $count;
     }
 
     public function setNote(int $orderId, string $note): void

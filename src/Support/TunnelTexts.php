@@ -70,6 +70,7 @@ final class TunnelTexts
             'discount_label' => 'Remise groupée',
             'total_label' => 'Total TVAC',
             'add_another_button' => 'Ajouter une autre prestation',
+            'multi_hint' => '−{percent} % sur la 2ᵉ prestation et les suivantes',
             'checkout_button' => 'Choisir mon rendez-vous',
             'checkout_quote_button' => 'Demander mon devis',
             'quote_notice' => 'Votre sélection contient une prestation sur devis : nous confirmons le prix et la date avec vous, avant toute intervention.',

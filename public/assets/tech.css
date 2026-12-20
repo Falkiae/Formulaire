@@ -374,3 +374,14 @@ form.tk-inline { margin: 0; }
 .tk-rug-num span { color: var(--kn-muted); font-size: 14px; }
 .tk-rug-item .tk-addphoto, .tk-rug-extra .tk-addphoto { position: relative; aspect-ratio: auto; min-height: 52px; }
 .tk-addphoto.is-set { border-style: solid; border-color: var(--kn-success, #1E6B43); color: var(--kn-success, #1E6B43); }
+
+/* Tapis emportés pendant un rendez-vous */
+.tk-rugvisit { border-left: 4px solid var(--kn-accent); }
+.tk-rugvisit h2 small { font-size: 13px; font-weight: 500; }
+.tk-btn.tk-btn-primary { background: var(--kn-navy); border-color: var(--kn-navy); color: #fff; }
+.tk-rug-nottaken summary { cursor: pointer; color: var(--kn-muted); font-weight: 600; padding: 6px 0; }
+.tk-rug-nottaken form { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.tk-rugvan { border-left: 4px solid var(--kn-accent); background: #FBF7EE; }
+.tk-rugvan summary { list-style: none; text-align: center; margin-top: 6px; }
+.tk-rugvan summary::-webkit-details-marker { display: none; }
+.tk-rugvan form { display: flex; flex-direction: column; gap: 8px; }

@@ -184,6 +184,7 @@ CREATE TABLE services (
     -- photo avant/après spécifique à ce service (réassurance étape « choix du service »)
     before_after_path   VARCHAR(255)    NULL,
     booking_mode        ENUM('instant','request','hybrid') NOT NULL DEFAULT 'instant',
+    kind                VARCHAR(20)     NOT NULL DEFAULT 'standard', -- 'rug' : prix selon les mesures (Tapis)
     -- seuils du mode hybride (au-delà → passage en 'request')
     hybrid_max_price_cents INT          NULL,
     hybrid_max_duration_min SMALLINT UNSIGNED NULL,
@@ -348,11 +349,45 @@ CREATE TABLE coupons (
     starts_at          DATETIME        NULL,
     ends_at            DATETIME        NULL,
     is_active          TINYINT(1)      NOT NULL DEFAULT 1,
+    channel            ENUM('all','admin') NOT NULL DEFAULT 'all',  -- admin = code utilisable seulement depuis l'admin
     created_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_coupons_code (code),
     KEY idx_coupons_active (is_active)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Code limité à certaines catégories (aucune ligne = tous les services).
+CREATE TABLE coupon_categories (
+    coupon_id    BIGINT UNSIGNED NOT NULL,
+    category_id  BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (coupon_id, category_id),
+    KEY idx_couponcat_category (category_id),
+    CONSTRAINT fk_couponcat_coupon FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE CASCADE,
+    CONSTRAINT fk_couponcat_category FOREIGN KEY (category_id) REFERENCES service_categories(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Utilisations d'un code (réservation ou commande de tapis), libérées à l'annulation.
+CREATE TABLE coupon_redemptions (
+    id              BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    coupon_id       BIGINT UNSIGNED NOT NULL,
+    booking_id      BIGINT UNSIGNED NULL,
+    rug_order_id    BIGINT UNSIGNED NULL,
+    customer_id     BIGINT UNSIGNED NULL,
+    email           VARCHAR(190)    NULL,
+    discount_cents  INT             NOT NULL DEFAULT 0,
+    source          ENUM('form','admin') NOT NULL DEFAULT 'form',
+    forced          TINYINT(1)      NOT NULL DEFAULT 0,
+    new_customer    TINYINT(1)      NOT NULL DEFAULT 0,
+    user_id         BIGINT UNSIGNED NULL,
+    released_at     DATETIME        NULL,
+    created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_redemptions_coupon (coupon_id, released_at),
+    KEY idx_redemptions_email (email),
+    KEY idx_redemptions_booking (booking_id),
+    KEY idx_redemptions_rug (rug_order_id),
+    CONSTRAINT fk_redemptions_coupon FOREIGN KEY (coupon_id) REFERENCES coupons(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Historisation des prix (pour ne pas fausser les commandes passées lors d'un
@@ -665,6 +700,7 @@ CREATE TABLE bookings (
     -- Totaux figés (centimes). Détail : sous-total, remises, supplément, TVA.
     subtotal_cents     INT             NOT NULL DEFAULT 0,
     discount_cents     INT             NOT NULL DEFAULT 0,   -- remises cumul + coupon
+    coupon_discount_cents INT          NOT NULL DEFAULT 0,   -- dont code promo
     travel_surcharge_cents INT         NOT NULL DEFAULT 0,
     vat_cents          INT             NOT NULL DEFAULT 0,
     total_cents        INT             NOT NULL DEFAULT 0,   -- TVAC
@@ -1517,10 +1553,19 @@ CREATE TABLE rug_orders (
     announced_cents   INT             NOT NULL DEFAULT 0,   -- prix annoncé à la demande
     total_cents       INT             NOT NULL DEFAULT 0,   -- prix actuel (après mesure)
     discount_cents    INT             NOT NULL DEFAULT 0,   -- remise atelier
+    multi_bp          INT             NOT NULL DEFAULT 0,   -- remise prestations suivantes (points de base)
+    multi_skip_first  TINYINT(1)      NOT NULL DEFAULT 1,   -- 0 : tous les tapis remisés (une autre prestation passe en 1er)
+    multi_discount_cents INT          NOT NULL DEFAULT 0,
+    coupon_id         BIGINT UNSIGNED NULL,
+    coupon_type       ENUM('fixed','percent') NULL,
+    coupon_value      INT             NOT NULL DEFAULT 0,
+    coupon_discount_cents INT         NOT NULL DEFAULT 0,
     fee_cents         INT             NOT NULL DEFAULT 0,   -- frais d'absence facturés
     -- Client absent : pending (à décider), billed (ajouté), waived (pas facturé)
     absent_status     ENUM('pending','billed','waived') NULL,
     absent_at         DATETIME        NULL,
+    not_taken_reason  VARCHAR(120)    NULL,     -- « Pas emporté » pendant le rendez-vous
+    not_taken_at      DATETIME        NULL,
     notes             TEXT            NULL,
     source            VARCHAR(20)     NOT NULL DEFAULT 'site',
     source_page       VARCHAR(255)    NULL,
@@ -1528,6 +1573,7 @@ CREATE TABLE rug_orders (
     ready_notified_at DATETIME        NULL,
     return_reminded_at DATETIME       NULL,
     booking_id        BIGINT UNSIGNED NULL,     -- créée au paiement (ticket ou facture)
+    visit_booking_id  BIGINT UNSIGNED NULL,     -- rendez-vous à domicile où le technicien les emporte
     returned_at       DATETIME        NULL,
     created_by        BIGINT UNSIGNED NULL,
     created_at        DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -1535,7 +1581,8 @@ CREATE TABLE rug_orders (
     PRIMARY KEY (id),
     UNIQUE KEY uq_rugorders_token (manage_token),
     KEY idx_rugorders_customer (customer_id),
-    KEY idx_rugorders_status (status)
+    KEY idx_rugorders_status (status),
+    KEY idx_rugorders_visit (visit_booking_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE rugs (
@@ -1552,10 +1599,12 @@ CREATE TABLE rugs (
     client_note          VARCHAR(500)    NULL,
     announced_cents      INT             NOT NULL DEFAULT 0,
     price_cents          INT             NOT NULL DEFAULT 0,
-    status               ENUM('to_collect','atelier','partner','control','ready','returned','cancelled') NOT NULL DEFAULT 'to_collect',
+    status               ENUM('to_collect','taken','atelier','partner','control','ready','returned','cancelled') NOT NULL DEFAULT 'to_collect',
     lot_id               BIGINT UNSIGNED NULL,
     anomaly              VARCHAR(500)    NULL,      -- bloque le retour tant qu'elle est ouverte
     collected_at         DATETIME        NULL,
+    taken_at             DATETIME        NULL,      -- emporté pendant un rendez-vous
+    taken_by             BIGINT UNSIGNED NULL,      -- technicien
     returned_at          DATETIME        NULL,
     created_at           DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at           DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

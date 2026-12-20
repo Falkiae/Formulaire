@@ -159,16 +159,23 @@ return static function (Router $router, Container $container): void {
     ));
     $container->singleton(HoldService::class, static fn (Container $c): HoldService => new HoldService($c->get(Database::class)));
     $container->singleton(NominatimGeocoder::class, static fn (): NominatimGeocoder => new NominatimGeocoder());
-    $container->singleton(BookingService::class, static fn (Container $c): BookingService => new BookingService(
-        $c->get(Database::class),
-        $c->get(CartService::class),
-        $c->get(CatalogRepository::class),
-        $c->get(\Keepnew\Catalog\CartPricingService::class),
-        $c->get(HoldService::class),
-        $c->get(FormRepository::class),
-        $c->get(NominatimGeocoder::class),
-        $c->get(NotificationService::class),
-    ));
+    $container->singleton(BookingService::class, static function (Container $c): BookingService {
+        $service = new BookingService(
+            $c->get(Database::class),
+            $c->get(CartService::class),
+            $c->get(CatalogRepository::class),
+            $c->get(\Keepnew\Catalog\CartPricingService::class),
+            $c->get(HoldService::class),
+            $c->get(FormRepository::class),
+            $c->get(NominatimGeocoder::class),
+            $c->get(NotificationService::class),
+        );
+        // Tapis emportés pendant un rendez-vous : résolus à l'usage (les tapis
+        // dépendent eux-mêmes des réservations, via les demandes).
+        $service->setRugs(static fn (): \Keepnew\Rug\RugService => $c->get(\Keepnew\Rug\RugService::class));
+
+        return $service;
+    });
 
     // --- Contrôleurs API ---------------------------------------------------
     $container->singleton(CatalogApiController::class, static fn (Container $c): CatalogApiController => new CatalogApiController(
@@ -512,6 +519,7 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Invoice\AccountableBridge::class),
         $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
+        $c->get(\Keepnew\Coupon\BookingCouponService::class),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -587,6 +595,13 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Rug\RugSettings::class),
         $c->get(GeoProviderInterface::class),
     ));
+    $container->singleton(\Keepnew\Http\Api\RugCartApiController::class, static fn (Container $c): \Keepnew\Http\Api\RugCartApiController => new \Keepnew\Http\Api\RugCartApiController(
+        $c->get(\Keepnew\Booking\CartService::class),
+        $c->get(\Keepnew\Rug\RugService::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Rug\RugSettings::class),
+        $c->get(NominatimGeocoder::class),
+    ));
     $container->singleton(\Keepnew\Http\Api\SiteApiController::class, static fn (Container $c): \Keepnew\Http\Api\SiteApiController => new \Keepnew\Http\Api\SiteApiController(
         $c->get(Database::class),
         $c->get(\Keepnew\Rug\RugSettings::class),
@@ -643,6 +658,20 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Rug\RugSettings::class),
     ));
     $container->singleton(\Keepnew\Customer\CustomerDirectory::class, static fn (Container $c): \Keepnew\Customer\CustomerDirectory => new \Keepnew\Customer\CustomerDirectory($c->get(Database::class)));
+    $container->singleton(\Keepnew\Coupon\BookingCouponService::class, static fn (Container $c): \Keepnew\Coupon\BookingCouponService => new \Keepnew\Coupon\BookingCouponService(
+        $c->get(Database::class),
+        new \Keepnew\Coupon\CouponService($c->get(Database::class)),
+        $c->get(\Keepnew\Booking\BookingEditService::class),
+        $c->get(\Keepnew\Rug\RugService::class),
+    ));
+    $container->singleton(\Keepnew\Admin\CouponController::class, static fn (Container $c): \Keepnew\Admin\CouponController => new \Keepnew\Admin\CouponController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        new \Keepnew\Coupon\CouponService($c->get(Database::class)),
+        $c->get(\Keepnew\Coupon\BookingCouponService::class),
+        $c->get(NotificationService::class),
+    ));
     $container->singleton(LocationController::class, static fn (Container $c): LocationController => new LocationController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -819,6 +848,15 @@ return static function (Router $router, Container $container): void {
 
         // ===== Sections réservées à l'administrateur =====
         $r->group('', [$adminOnly], static function (Router $r): void {
+            // Codes promo (Réglages → Facturation)
+            $r->get('/codes-promo', [\Keepnew\Admin\CouponController::class, 'index']);
+            $r->get('/codes-promo/nouveau', [\Keepnew\Admin\CouponController::class, 'createForm']);
+            $r->post('/codes-promo', [\Keepnew\Admin\CouponController::class, 'save'], [CsrfMiddleware::class]);
+            $r->get('/codes-promo/{id}', [\Keepnew\Admin\CouponController::class, 'show']);
+            $r->get('/codes-promo/{id}/modifier', [\Keepnew\Admin\CouponController::class, 'edit']);
+            $r->get('/codes-promo/{id}/export', [\Keepnew\Admin\CouponController::class, 'export']);
+            $r->post('/codes-promo/{id}', [\Keepnew\Admin\CouponController::class, 'save'], [CsrfMiddleware::class]);
+            $r->post('/codes-promo/{id}/activer', [\Keepnew\Admin\CouponController::class, 'toggle'], [CsrfMiddleware::class]);
             // Statistiques d'équipe (pointage, chrono, productivité)
             $r->get('/statistiques', [\Keepnew\Admin\TimeClockController::class, 'statistics']);
             $r->post('/statistiques/ajuster', [\Keepnew\Admin\TimeClockController::class, 'adjust'], [CsrfMiddleware::class]);
@@ -1020,6 +1058,8 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/ligne/{itemId}/extra', [JobController::class, 'addExtra'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}/extra/{extraRowId}/supprimer', [JobController::class, 'removeExtra'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/remise', [JobController::class, 'setDiscount'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/code-promo/apercu', [\Keepnew\Admin\CouponController::class, 'preview'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/code-promo', [\Keepnew\Admin\CouponController::class, 'apply'], [CsrfMiddleware::class]);
             $r->get('/job/{id}/creneaux/mois', [JobController::class, 'slotDates']);
             $r->get('/job/{id}/creneaux', [JobController::class, 'slotsForDate']);
 
@@ -1136,6 +1176,10 @@ return static function (Router $router, Container $container): void {
         $r->post('/tapis/arret/{id}/collecter', [\Keepnew\Tech\TechRugController::class, 'collect'], [CsrfMiddleware::class]);
         $r->post('/tapis/arret/{id}/rendre', [\Keepnew\Tech\TechRugController::class, 'giveBack'], [CsrfMiddleware::class]);
         $r->post('/tapis/arret/{id}/absent', [\Keepnew\Tech\TechRugController::class, 'absent'], [CsrfMiddleware::class]);
+        $r->get('/tapis/rdv/{job}', [\Keepnew\Tech\TechRugController::class, 'visit']);
+        $r->post('/tapis/rdv/{job}/emporter', [\Keepnew\Tech\TechRugController::class, 'visitCollect'], [CsrfMiddleware::class]);
+        $r->post('/tapis/rdv/{job}/pas-emporte', [\Keepnew\Tech\TechRugController::class, 'visitNotTaken'], [CsrfMiddleware::class]);
+        $r->post('/tapis/deposer', [\Keepnew\Tech\TechRugController::class, 'deposit'], [CsrfMiddleware::class]);
     });
 
     // --- API REST publique (widget) ----------------------------------------
@@ -1181,6 +1225,8 @@ return static function (Router $router, Container $container): void {
         $r->patch('/cart/{token}/items/{itemId}', [CartApiController::class, 'updateItem'], [$cartLimit]);
         $r->delete('/cart/{token}/items/{itemId}', [CartApiController::class, 'removeItem'], [$cartLimit]);
         $r->post('/cart/{token}/coupon', [CartApiController::class, 'setCoupon'], [$cartLimit]);
+        $r->post('/cart/{token}/rugs', [CartApiController::class, 'setRugs'], [$cartLimit]);
+        $r->get('/cart/{token}/rug-slots', [\Keepnew\Http\Api\RugCartApiController::class, 'slots'], [$cartLimit]);
         $r->post('/cart/{token}/contact', [CartApiController::class, 'contact'], [$cartLimit]);
         $r->get('/cart/{token}/resume', [CartApiController::class, 'resume'], [$cartLimit]);
 

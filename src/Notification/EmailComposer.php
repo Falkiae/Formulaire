@@ -104,6 +104,15 @@ final class EmailComposer
                 . (int) $sub['balance'] . ' &rarr; ' . (int) $sub['balance_after'] . ' après ce passage.')
             : '';
         $portal = ['label' => 'Ouvrir mon espace abonnement', 'url' => (string) ($sub['manage_url'] ?? '')];
+        $rugCtx = $ctx['rugs'] ?? [];
+        $rugBlock = (int) ($rugCtx['count'] ?? 0) > 0
+            ? EmailLayout::rugBox(
+                'Vos tapis partent avec nous',
+                array_map(static fn (array $l): array => [self::e((string) $l['label']), self::e((string) $l['price'])], (array) ($rugCtx['lines'] ?? [])),
+                self::e('Le technicien les mesure et les emporte pendant le passage (environ 10 minutes de plus). Vous les payez au retour, au prix mesuré.'
+                    . ((int) ($rugCtx['multi'] ?? 0) > 0 ? ' Remise de ' . $rugCtx['multi_percent'] . ' % incluse dès la 2e prestation, recalculée sur les mesures.' : '')),
+            )
+            : '';
 
         switch ($event) {
             case 'booking_created':
@@ -124,6 +133,7 @@ final class EmailComposer
                 return [
                     'blocks' => [
                         EmailLayout::recap([['Quand', $when], ['Où', $where], ['Prestation', $services], ['Total', $pay]]),
+                        $rugBlock,
                         EmailLayout::tips('Pour que tout se passe bien', $tips, false),
                     ],
                     'button' => $manage,
@@ -156,6 +166,7 @@ final class EmailComposer
                     'blocks' => [
                         $card,
                         EmailLayout::recap([['Où', $where], ['Prestation', $services], ['À régler', $pay]]),
+                        $rugBlock,
                         EmailLayout::tips(
                             ($job['is_workshop'] ?? false) ? 'À préparer avant le rendez-vous' : self::e('À préparer avant l\'arrivée de ' . $who),
                             $tips,

@@ -84,6 +84,7 @@
     s.extraIds = [];
     s.quantity = 1;
     s._serviceConfig = null;
+    s._rugDraft = null;
   }
 
   // --- État -----------------------------------------------------------------
@@ -320,6 +321,7 @@
       discount_label: "Remise groupée",
       total_label: "Total TVAC",
       add_another_button: "Ajouter une autre prestation",
+      multi_hint: "−{percent} % sur la 2ᵉ prestation et les suivantes",
       checkout_button: "Choisir mon rendez-vous",
       checkout_quote_button: "Demander mon devis",
       quote_notice: "Votre sélection contient une prestation sur devis : nous confirmons le prix et la date avec vous, avant toute intervention.",
@@ -753,7 +755,10 @@
   // Total du panier, tel que le client le paiera.
   function cartTotalLabel() {
     var p = state.cart && state.cart.pricing;
+    var R = state.cart && state.cart.rugs;
+    if (R && R.alone) return approx(state.rugHandover && state.rugHandover.mode === "atelier" && R.atelier_estimate_cents != null ? R.atelier_estimate_cents : R.estimate_cents);
     if (!p) return "";
+    if (R) return euroRound(p.due_now_tvac_cents);
     return isQuoteCart() && !p.total_tvac_cents ? t("shared.on_quote") : p.total_tvac_formatted;
   }
 
@@ -1244,6 +1249,16 @@
     return list.length === 1 ? list[0] : null;
   }
   function chooseService(svc) {
+    if (isRugService(svc)) {
+      // Tapis : pas de taille ni d'option, les dimensions de chaque tapis.
+      state.serviceId = svc.id;
+      state.variantId = null;
+      state.extraIds = [];
+      state._serviceConfig = { id: svc.id, rug: true };
+      state._rugDraft = null;
+      goto("details");
+      return;
+    }
     state.serviceId = svc.id;
     state.variantId = null;
     state.extraIds = [];
@@ -1288,9 +1303,336 @@
     return (catalog && catalog.services.filter(function (s) { return s.id === id; })[0]) || null;
   }
 
+
+  // --- Tapis -----------------------------------------------------------------
+  // Une prestation « tapis » (kind = rug) demande les dimensions de chaque
+  // tapis. Avec une prestation à domicile, le technicien les emporte pendant
+  // son passage ; seuls dans le panier, le client choisit une tournée tapis ou
+  // le dépôt à l'atelier (à l'étape Rendez-vous). Ils se paient à leur retour,
+  // au prix mesuré : tout ce qu'on affiche ici est une estimation (TVAC).
+  function isRugService(svc) {
+    return !!(svc && svc.kind === "rug");
+  }
+  function rugItem() {
+    var items = (state.cart && state.cart.items) || [];
+    return items.filter(function (it) { return it.kind === "rug"; })[0] || null;
+  }
+  function rugOnlyCart() {
+    return !!(state.cart && state.cart.rugs && state.cart.rugs.alone);
+  }
+  function hasOtherThanRugs() {
+    var items = (state.cart && state.cart.items) || [];
+    return items.some(function (it) { return it.kind !== "rug"; });
+  }
+  function euroRound(cents) {
+    return cents % 100 === 0 ? (cents / 100).toLocaleString("fr-BE") + " €" : euro(cents);
+  }
+  // Estimation tapis : arrondie à l'euro (le prix final dépend des mesures).
+  function approx(cents) {
+    return "± " + euroRound(Math.round((cents || 0) / 100) * 100);
+  }
+  function pctLabel(p) {
+    return String(Math.round(p * 10) / 10).replace(".", ",");
+  }
+  function multiPct() {
+    var rp = catalog && catalog.rug_pricing;
+    return rp && rp.multi_bp ? rp.multi_bp / 100 : 0;
+  }
+  function rugUnitPrice(l, w) {
+    var rp = catalog && catalog.rug_pricing;
+    if (!rp) return 0;
+    var m2 = (l * w) / 10000;
+    if (m2 <= 0) return 0;
+    var total = 0, from = 0;
+    for (var i = 0; i < rp.tiers.length; i++) {
+      if (m2 <= from) break;
+      var to = rp.tiers[i].to == null ? Infinity : rp.tiers[i].to;
+      total += (Math.min(m2, to) - from) * rp.tiers[i].rate;
+      from = to;
+    }
+    return Math.max(Math.round(total / 100) * 100, rp.min_rug_cents || 0);
+  }
+  // Même calcul que le serveur (RugPricing::order) : −X % sur chaque tapis
+  // quand le panier contient une autre prestation ; seuls, le plus cher reste
+  // plein tarif et le minimum de commande s'applique.
+  function rugEstimate(sizes, alone) {
+    var rp = (catalog && catalog.rug_pricing) || {};
+    var bp = rp.multi_bp || 0;
+    var lines = sizes.map(function (z) { return rugUnitPrice(z[0], z[1]); });
+    var full = alone && lines.length ? lines.indexOf(Math.max.apply(null, lines)) : -1;
+    var sum = 0, multi = 0, nets = [];
+    lines.forEach(function (pr, i) {
+      var d = bp > 0 && i !== full ? Math.round((pr * bp) / 10000) : 0;
+      sum += pr;
+      multi += d;
+      nets.push(pr - d);
+    });
+    var after = sum - multi;
+    var minimum = alone && after > 0 && after < (rp.min_order_cents || 0) ? rp.min_order_cents - after : 0;
+    return { lines: lines, nets: nets, multi: multi, minimum: minimum, total: after + minimum };
+  }
+  function rugPriceLabel() {
+    var rp = catalog && catalog.rug_pricing;
+    return rp && rp.min_rug_cents ? t("shared.from_prefix") + euroRound(rp.min_rug_cents) : null;
+  }
+  function rugsSummary(it) {
+    var rugs = (it && it.rugs) || [];
+    var m2 = rugs.reduce(function (a, r) { return a + (r.m2 || 0); }, 0);
+    return rugs.length + " tapis · " + m2.toLocaleString("fr-BE", { maximumFractionDigits: 1 }) + " m²";
+  }
+  function editRugs() {
+    var svc = catalog && catalog.services.filter(isRugService)[0];
+    closeCart();
+    if (svc) chooseService(svc);
+  }
+
+  function renderRugs(body) {
+    body.appendChild(contextChips(false));
+    var title = el('<div class="kn-title"><h1 class="kn-h">Vos tapis</h1><p class="kn-sub">Indiquez la longueur et la largeur de chaque tapis, à peu près.</p></div>');
+    body.appendChild(title);
+    if (!state._rugDraft || !state._rugDraft.length) {
+      var it = rugItem();
+      state._rugDraft = it && it.rugs && it.rugs.length
+        ? it.rugs.map(function (r) { return [String(r.length), String(r.width)]; })
+        : [["", ""]];
+    }
+    var other = hasOtherThanRugs();
+    var rp = (catalog && catalog.rug_pricing) || {};
+    var list = el('<div class="kn-rugs"></div>');
+    body.appendChild(list);
+    var addBtn = el('<button type="button" class="kn-addmore kn-rug-add">' + icon("plus", 18) + "<span>Ajouter un tapis</span></button>");
+    addBtn.addEventListener("click", function () {
+      state._rugDraft.push(["", ""]);
+      save();
+      draw();
+      var ins = list.querySelectorAll("input");
+      if (ins.length > 1) ins[ins.length - 2].focus();
+    });
+    body.appendChild(addBtn);
+    var info = el('<p class="kn-rug-info"></p>');
+    info.innerHTML = other
+      ? "Le technicien <strong>emporte vos tapis pendant son passage</strong> (environ " + (rp.visit_extra_min || 10) + " minutes de plus). Retour nettoyé en 10 jours environ, à la date de votre choix. Vous payez les tapis à leur retour."
+      : "Si vous réservez aussi une prestation à domicile (canapé, matelas, voiture…), le technicien <strong>emporte vos tapis pendant son passage</strong>. Sinon, nous passons lors d'une tournée tapis ou vous les déposez à l'atelier. Retour nettoyé en 10 jours environ. Vous payez les tapis à leur retour.";
+    body.appendChild(info);
+
+    var foot = setFooter(body, { label: "Estimation", amount: "—", button: "Ajouter mes tapis", icon: "plus", onClick: submit });
+
+    function parse(v) {
+      var n = parseInt(String(v).replace(/\D/g, ""), 10);
+      return isNaN(n) ? 0 : n;
+    }
+    function sizes() {
+      var out = [];
+      state._rugDraft.forEach(function (r) {
+        var l = parse(r[0]), w = parse(r[1]);
+        if (l >= 20 && w >= 20 && l <= 2000 && w <= 2000) out.push([Math.max(l, w), Math.min(l, w)]);
+      });
+      return out;
+    }
+    function draw() {
+      clear(list);
+      state._rugDraft.forEach(function (r, i) {
+        var idL = "kn-rug-l-" + ++fieldSeq, idW = "kn-rug-w-" + ++fieldSeq;
+        var row = el(
+          '<div class="kn-rug"><div class="kn-rug-head"><strong>Tapis ' + (i + 1) + "</strong>" +
+            (state._rugDraft.length > 1 ? '<button type="button" class="kn-link kn-rug-del">Retirer</button>' : "") + "</div>" +
+            '<div class="kn-rug-dims"><div class="kn-field"><label for="' + idL + '">Longueur (cm)</label><input id="' + idL + '" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="300"></div>' +
+            '<span class="kn-rug-x" aria-hidden="true">×</span>' +
+            '<div class="kn-field"><label for="' + idW + '">Largeur (cm)</label><input id="' + idW + '" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="200"></div></div>' +
+            '<p class="kn-rug-price" aria-live="polite"></p></div>'
+        );
+        var ins = row.querySelectorAll("input");
+        ins[0].value = r[0];
+        ins[1].value = r[1];
+        [0, 1].forEach(function (k) {
+          ins[k].addEventListener("input", function () {
+            state._rugDraft[i][k] = ins[k].value.replace(/\D/g, "");
+            if (ins[k].value !== state._rugDraft[i][k]) ins[k].value = state._rugDraft[i][k];
+            save();
+            update();
+          });
+        });
+        var del = row.querySelector(".kn-rug-del");
+        if (del) {
+          del.setAttribute("aria-label", "Retirer le tapis " + (i + 1));
+          del.addEventListener("click", function () {
+            state._rugDraft.splice(i, 1);
+            save();
+            draw();
+          });
+        }
+        list.appendChild(row);
+      });
+      update();
+    }
+    function update() {
+      var all = sizes();
+      var est = rugEstimate(all, !other);
+      var k = 0;
+      list.querySelectorAll(".kn-rug").forEach(function (row, i) {
+        var r = state._rugDraft[i];
+        var l = parse(r[0]), w = parse(r[1]);
+        var pEl = row.querySelector(".kn-rug-price");
+        if (!(l >= 20 && w >= 20 && l <= 2000 && w <= 2000)) {
+          pEl.textContent = l || w ? "Entre 20 et 2 000 cm" : "";
+          return;
+        }
+        var m2 = ((l * w) / 10000).toLocaleString("fr-BE", { maximumFractionDigits: 1 });
+        var full = est.lines[k], net = est.nets[k];
+        k++;
+        pEl.innerHTML = '<span class="kn-rug-m2">' + esc(m2) + " m²</span><span>" +
+          (net < full ? "<s>" + esc(euroRound(Math.round(full / 100) * 100)) + "</s> " : "") + "<strong>" + esc(approx(net)) + "</strong></span>";
+      });
+      var n = all.length;
+      foot.setAmount(n ? approx(est.total) : "—", "Estimation" + (est.multi > 0 ? ", −" + pctLabel(multiPct()) + " % inclus" : ""));
+      foot.setLabel(n ? "Ajouter " + n + " tapis" : "Ajouter mes tapis");
+      foot.setDisabled(n === 0);
+      foot.setHint(est.minimum > 0 ? "Minimum de commande : " + euroRound(rp.min_order_cents) + "." : "");
+    }
+    var sending = false;
+    function submit(retried) {
+      if (sending) return;
+      var all = sizes();
+      var partial = state._rugDraft.some(function (r) {
+        var l = parse(r[0]), w = parse(r[1]);
+        return (l || w) && !(l >= 20 && w >= 20 && l <= 2000 && w <= 2000);
+      });
+      if (!all.length || partial) {
+        flash("Indiquez la longueur et la largeur de chaque tapis, entre 20 et 2 000 cm.");
+        return;
+      }
+      sending = true;
+      ensureCart().then(function () {
+        api("/cart/" + state.token + "/rugs", {
+          method: "POST",
+          body: { replace: true, rugs: all.map(function (z) { return { length: z[0], width: z[1] }; }) },
+        })
+          .then(function (snap) {
+            sending = false;
+            state.cart = snap;
+            dl("add_to_cart", { currency: "EUR", items: cartItemsForTracking() });
+            forgetService(state);
+            if (state.categoryId && soleService(findCategory(state.categoryId))) state.categoryId = null;
+            goto("what");
+            openCart(all.length > 1 ? all.length + " tapis ajoutés" : "Tapis ajouté", true);
+          })
+          .catch(function (err) {
+            sending = false;
+            if (err && err.status === 404 && retried !== true && /panier/i.test((err.data && err.data.error) || "panier")) {
+              dropCart(true);
+              submit(true);
+              return;
+            }
+            flash((err && err.data && err.data.error) || t("details.add_to_cart_error"));
+          });
+      }, function () {
+        sending = false;
+      });
+    }
+    draw();
+  }
+
+  // Étape Rendez-vous d'un panier « tapis seuls » : une tournée tapis près de
+  // chez le client, ou un créneau de dépôt à l'atelier.
+  function renderRugHandover(body) {
+    var R = state.cart.rugs || {};
+    var h = state.rugHandover || (state.rugHandover = { mode: "home" });
+    var title = el('<div class="kn-title"><h1 class="kn-h">Comment nous confier vos tapis ?</h1><p class="kn-sub">Votre panier ne contient que des tapis : on passe lors d\'une tournée tapis, ou vous les déposez à l\'atelier.</p></div>');
+    body.appendChild(title);
+    var opts = el('<div class="kn-opts" role="radiogroup" aria-label="Comment nous confier vos tapis"></div>');
+    var discount = R.atelier_discount_cents ? " · −" + euroRound(R.atelier_discount_cents) : "";
+    [["home", "home", "On vient les chercher", "à domicile"], ["atelier", "workshop", "Je les dépose", "atelier" + discount]].forEach(function (o) {
+      var on = h.mode === o[0];
+      var card = el(
+        '<div class="kn-opt kn-opt-lg' + (on ? " on" : "") + '"><div class="kn-opt-row" role="radio" tabindex="0" aria-checked="' + on + '"><span class="kn-radio" aria-hidden="true"></span>' +
+          '<span class="kn-opt-ico">' + icon(o[1], 22) + '</span><span class="kn-opt-txt"><span class="kn-opt-title">' + esc(o[2]) + '</span><span class="kn-opt-sub">' + esc(o[3]) + "</span></span></div></div>"
+      );
+      function pick() {
+        if (h.mode === o[0]) return;
+        state.rugHandover = h = { mode: o[0] };
+        save();
+        renderStepInto(clear(body), "slot");
+      }
+      card.firstChild.addEventListener("click", pick);
+      card.firstChild.addEventListener("keydown", function (e) {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          pick();
+        }
+      });
+      opts.appendChild(card);
+    });
+    body.appendChild(opts);
+    var box = el('<div class="kn-rug-slots"></div>');
+    body.appendChild(box);
+    box.appendChild(loading());
+
+    var count = R.count || 0;
+    var footLabel = count + " tapis" + (R.multi_cents > 0 ? ", −" + pctLabel(multiPct()) + " % sur le 2ᵉ" : "");
+    var foot = setFooter(body, {
+      label: footLabel,
+      amount: approx(h.mode === "atelier" && R.atelier_estimate_cents != null ? R.atelier_estimate_cents : R.estimate_cents),
+      button: t("slot.continue_button"),
+      onClick: function () {
+        if (!(h.mode === "home" ? h.tour_id : h.slot)) {
+          flash(h.mode === "home" ? "Choisissez un passage." : "Choisissez un créneau de dépôt.");
+          return;
+        }
+        save();
+        goto("contact");
+      },
+    });
+
+    var a = state.address || {};
+    var q = "?mode=" + (h.mode === "atelier" ? "atelier" : "home") +
+      "&postal_code=" + encodeURIComponent(a.postal_code || state.postal || "") +
+      "&street=" + encodeURIComponent(a.street || "") + "&number=" + encodeURIComponent(a.number || "") + "&city=" + encodeURIComponent(a.city || "");
+    api("/cart/" + state.token + "/rug-slots" + q)
+      .then(function (res) {
+        if (!box.isConnected) return;
+        clear(box);
+        if (res.estimate_cents != null) foot.setAmount(approx(res.estimate_cents));
+        box.appendChild(sectionLabel(h.mode === "atelier" ? "Créneaux de dépôt à l'atelier" : "Prochaines tournées tapis près de chez vous"));
+        var slots = res.slots || [];
+        if (!slots.length) {
+          box.appendChild(el('<p class="kn-muted">' + esc(res.reason || "Aucun créneau pour le moment.") + "</p>"));
+          box.appendChild(helpLine());
+          return;
+        }
+        var g = el('<div class="kn-opts" role="radiogroup"></div>');
+        slots.forEach(function (sl) {
+          var on = h.mode === "home" ? h.tour_id === sl.tour_id : !!(h.slot && h.slot.date === sl.date && h.slot.from === sl.from);
+          g.appendChild(optionRow("radio", sl.label, "", on, function () {
+            if (h.mode === "home") h.tour_id = sl.tour_id;
+            else h.slot = { date: sl.date, from: sl.from, to: sl.to };
+            h.label = sl.label;
+            save();
+            g.querySelectorAll(".kn-opt").forEach(function (x, j) {
+              var sel = slots[j] === sl;
+              x.classList.toggle("on", sel);
+              x.firstChild.setAttribute("aria-checked", sel ? "true" : "false");
+            });
+          }));
+        });
+        box.appendChild(g);
+        box.appendChild(okLine(h.mode === "atelier"
+          ? "Dépôt à l'atelier : la réduction de " + euroRound(R.atelier_discount_cents || 0) + " s'applique si vous venez aussi les rechercher à l'atelier."
+          : "Vous recevez l'heure précise (1 h) par SMS la veille."));
+      })
+      .catch(function (err) {
+        if (!box.isConnected) return;
+        clear(box);
+        box.appendChild(el('<p class="kn-muted">' + esc((err && err.data && err.data.error) || t("shared.generic_error")) + "</p>"));
+      });
+  }
+
   // --- Étape 3 : CONFIGURATION (taille, options, prix en bas) -----------------
   function renderDetails(body) {
     if (!state.serviceId) return;
+    if (catalog && isRugService(findService(state.serviceId))) {
+      renderRugs(body);
+      return;
+    }
     body.appendChild(contextChips(false));
     var cfg = state._serviceConfig;
     if (!cfg || cfg.id !== state.serviceId) {
@@ -1447,8 +1789,8 @@
   // par-dessus l'étape en cours, au lieu d'être une étape de plus.
   var drawerOpen = false;
   var drawerReturnFocus = null;
-  function openCart(addedLabel) {
-    renderCartInto(drawerEl, addedLabel);
+  function openCart(addedLabel, rawLabel) {
+    renderCartInto(drawerEl, addedLabel, rawLabel);
     if (!drawerOpen) {
       drawerOpen = true;
       drawerReturnFocus = shadow.activeElement || document.activeElement;
@@ -1511,12 +1853,12 @@
       savedOverflow = null;
     }
   }
-  function renderCartInto(box, addedLabel) {
+  function renderCartInto(box, addedLabel, rawLabel) {
     clear(box);
     box.appendChild(el('<div class="kn-drawer-grip" aria-hidden="true"></div>'));
     if (addedLabel) {
       var ok = el('<p class="kn-added" role="status">' + icon("check") + "<span></span></p>");
-      ok.lastChild.textContent = addedLabel + t("cart.added_suffix");
+      ok.lastChild.textContent = addedLabel + (rawLabel ? "" : t("cart.added_suffix"));
       box.appendChild(ok);
     }
     var head = el('<div class="kn-drawer-head"><h2 class="kn-h2" id="kn-drawer-title"></h2><button type="button" class="kn-drawer-close">' + icon("close", 18) + "</button></div>");
@@ -1540,9 +1882,20 @@
         '<li><span class="kn-cart-txt"><span class="kn-cart-name"></span><span class="kn-cart-meta"></span></span>' +
           '<span class="kn-cart-price"></span><button type="button" class="kn-cart-del">' + icon("trash") + "</button></li>"
       );
-      li.querySelector(".kn-cart-name").textContent = it.label + (it.quantity > 1 ? " ×" + it.quantity : "");
-      li.querySelector(".kn-cart-meta").textContent = modeLabel(it.mode) + " · " + it.unit_duration_min * it.quantity + " min";
-      li.querySelector(".kn-cart-price").textContent = !it.unit_price_cents ? t("shared.on_quote") : tvacExact(it.unit_price_cents * it.quantity);
+      if (it.kind === "rug") {
+        var R0 = state.cart.rugs || {};
+        li.querySelector(".kn-cart-name").textContent = rugsSummary(it);
+        li.querySelector(".kn-cart-meta").textContent = (R0.alone ? "Tournée tapis ou dépôt à l'atelier" : "Emportés pendant le passage") +
+          " · payés au retour" + (R0.multi_cents > 0 ? " · −" + pctLabel(multiPct()) + " % inclus" : "");
+        li.querySelector(".kn-cart-price").textContent = approx(R0.estimate_cents);
+        var edit = el('<button type="button" class="kn-link kn-cart-edit">Modifier</button>');
+        edit.addEventListener("click", editRugs);
+        li.querySelector(".kn-cart-txt").appendChild(edit);
+      } else {
+        li.querySelector(".kn-cart-name").textContent = it.label + (it.quantity > 1 ? " ×" + it.quantity : "");
+        li.querySelector(".kn-cart-meta").textContent = modeLabel(it.mode) + " · " + it.unit_duration_min * it.quantity + " min";
+        li.querySelector(".kn-cart-price").textContent = !it.unit_price_cents ? t("shared.on_quote") : tvacExact(it.unit_price_cents * it.quantity);
+      }
       var del = li.querySelector(".kn-cart-del");
       del.setAttribute("aria-label", t("cart.remove_label") + " " + it.label);
       del.addEventListener("click", function () {
@@ -1581,17 +1934,22 @@
     box.appendChild(ul);
 
     var p = state.cart.pricing;
-    if (p && p.cumul_discount_cents > 0) {
-      box.appendChild(el('<p class="kn-cart-row kn-ok"><span>' + esc(t("cart.discount_label")) + "</span><span>−" + tvac(p.cumul_discount_cents) + "</span></p>"));
+    var R = state.cart.rugs;
+    var shownDiscount = p ? (R ? (R.alone ? 0 : p.due_now_cumul_cents || 0) : p.cumul_discount_cents) : 0;
+    if (shownDiscount > 0) {
+      box.appendChild(el('<p class="kn-cart-row kn-ok"><span>' + esc(t("cart.discount_label")) + "</span><span>−" + tvac(shownDiscount) + "</span></p>"));
     }
     var tot = el('<p class="kn-cart-total"><span></span><strong></strong></p>');
-    tot.firstChild.textContent = isQuoteCart() ? t("recap.quote_total_label") : t("cart.total_label");
+    tot.firstChild.textContent = R ? (R.alone ? "Estimation, payée au retour" : "À payer après le passage") : isQuoteCart() ? t("recap.quote_total_label") : t("cart.total_label");
     tot.lastChild.textContent = cartTotalLabel();
     box.appendChild(tot);
-    box.appendChild(el('<p class="kn-cart-foot">' + esc(isQuoteCart() ? t("cart.quote_notice") : t("cart.footnote")) + "</p>"));
+    if (R && !R.alone) {
+      box.appendChild(el('<p class="kn-cart-row"><span>Tapis, au retour (prix mesuré)</span><span>' + esc(approx(R.estimate_cents)) + "</span></p>"));
+    }
+    box.appendChild(el('<p class="kn-cart-foot">' + esc(R && R.alone ? "Vous choisissez ensuite le passage ou le dépôt à l'atelier." : isQuoteCart() ? t("cart.quote_notice") : t("cart.footnote")) + "</p>"));
 
     var go = el('<button class="kn-btn kn-btn-primary kn-btn-block" type="button"></button>');
-    go.innerHTML = "<span>" + esc(isQuoteCart() ? t("cart.checkout_quote_button") : t("cart.checkout_button")) + "</span>" + icon("arrow");
+    go.innerHTML = "<span>" + esc(rugOnlyCart() ? "Choisir le passage" : isQuoteCart() ? t("cart.checkout_quote_button") : t("cart.checkout_button")) + "</span>" + icon("arrow");
     go.addEventListener("click", function () {
       var pr = state.cart && state.cart.pricing ? state.cart.pricing : null;
       dl("begin_checkout", { currency: "EUR", value: pr ? pr.total_tvac_cents / 100 : undefined, items: cartItemsForTracking() });
@@ -1605,6 +1963,13 @@
     more.lastChild.textContent = t("cart.add_another_button");
     more.addEventListener("click", addAnother);
     box.appendChild(more);
+    // « −10 % sur la 2ᵉ prestation et les suivantes » sous le bouton.
+    var pct = state.cart.multi_percent;
+    if (pct > 0 && t("cart.multi_hint")) {
+      var mh = el('<p class="kn-multi-hint"></p>');
+      mh.textContent = t("cart.multi_hint").replace("{percent}", pctLabel(pct));
+      box.appendChild(mh);
+    }
   }
   function addAnother() {
     if (state.categoryId && soleService(findCategory(state.categoryId))) state.categoryId = null;
@@ -1811,7 +2176,7 @@
         });
       return;
     }
-    var hasOnsite = cartHasMode("onsite");
+    var hasOnsite = cartHasMode("onsite") && !(rugOnlyCart() && state.rugHandover && state.rugHandover.mode === "atelier");
 
     var who = el('<div class="kn-grid2"></div>');
     who.appendChild(textField("customer", "first_name", t("contact.first_name_label"), "given-name", "text", { required: true }));
@@ -2244,6 +2609,10 @@
   }
 
   function renderSlot(body) {
+    if (rugOnlyCart()) {
+      renderRugHandover(body);
+      return;
+    }
     var foot = setFooter(body, {
       label: t("cart.total_label"),
       amount: cartTotalLabel(),
@@ -2427,7 +2796,8 @@
   // Minutes de travail du panier (somme des prestations).
   function cartMinutes() {
     if (!state.cart || !state.cart.items) return 0;
-    return state.cart.items.reduce(function (sum, it) { return sum + it.unit_duration_min * it.quantity; }, 0);
+    var R = state.cart.rugs;
+    return state.cart.items.reduce(function (sum, it) { return sum + it.unit_duration_min * it.quantity; }, 0) + (R && !R.alone ? R.visit_extra_min || 0 : 0);
   }
   function durationLabel(min) {
     var h = Math.floor(min / 60), m = min % 60;
@@ -2627,12 +2997,23 @@
       var p = state.cart.pricing;
       body.appendChild(recapInfo());
       var ticket = el('<div class="kn-ticket"></div>');
+      var R = state.cart.rugs;
       state.cart.items.forEach(function (it) {
+        if (it.kind === "rug") {
+          ticket.appendChild(el('<div class="kn-line"><span>' + esc(rugsSummary(it)) + (R && R.multi_cents > 0 ? '<small class="kn-muted"> · −' + esc(pctLabel(multiPct())) + " % inclus</small>" : "") + "</span><span>" + esc(approx(R && R.estimate_cents)) + "</span></div>"));
+          return;
+        }
         ticket.appendChild(el('<div class="kn-line"><span>' + esc(it.label) + (it.quantity > 1 ? " ×" + it.quantity : "") + "</span><span>" + (!it.unit_price_cents ? t("shared.on_quote") : tvacExact(it.unit_price_cents * it.quantity)) + "</span></div>"));
       });
-      if (p.cumul_discount_cents > 0) ticket.appendChild(el('<div class="kn-line kn-ok"><span>' + esc(t("recap.discount_label")) + "</span><span>−" + tvac(p.cumul_discount_cents) + "</span></div>"));
-      ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(quote ? t("recap.quote_total_label") : t("recap.total_label")) + "</span><span>" + esc(cartTotalLabel()) + "</span></div>"));
+      var atelierRug = R && R.alone && state.rugHandover && state.rugHandover.mode === "atelier" && R.atelier_discount_cents > 0;
+      if (atelierRug) ticket.appendChild(el('<div class="kn-line kn-ok"><span>Dépôt et retrait à l\'atelier</span><span>−' + esc(euroRound(R.atelier_discount_cents)) + "</span></div>"));
+      var disc = R ? (R.alone ? 0 : p.due_now_cumul_cents || 0) : p.cumul_discount_cents;
+      if (disc > 0) ticket.appendChild(el('<div class="kn-line kn-ok"><span>' + esc(t("recap.discount_label")) + "</span><span>−" + tvac(disc) + "</span></div>"));
+      var totLabel = R ? (R.alone ? "Estimation, payée au retour" : "À payer après le passage") : quote ? t("recap.quote_total_label") : t("recap.total_label");
+      ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(totLabel) + "</span><span>" + esc(cartTotalLabel()) + "</span></div>"));
+      if (R && !R.alone) ticket.appendChild(el('<div class="kn-line"><span>Tapis, au retour (prix mesuré)</span><span>' + esc(approx(R.estimate_cents)) + "</span></div>"));
       body.appendChild(ticket);
+      if (R) body.appendChild(okLine(R.alone ? "Nous mesurons vos tapis " + (atelierRug ? "au dépôt" : "à l'enlèvement") + " : le prix final peut varier un peu. Vous payez à leur retour." : "Le technicien mesure et emporte vos tapis pendant son passage. Vous les payez à leur retour, au prix mesuré."));
 
       // Code promo REPLIÉ : un champ grand ouvert au moment de payer invite à
       // quitter la page pour aller chercher un code.
@@ -2647,6 +3028,7 @@
             goto("recap", { noHistory: true });
           })
           .catch(function (err) {
+            if (err && err.data && err.data.cart) state.cart = err.data.cart;
             flash((err && err.data && err.data.error) || t("shared.generic_error"));
           });
       });
@@ -2694,13 +3076,21 @@
       source: readSource() || {},
       hp: honeypotValue(),
     };
+    if (rugOnlyCart()) {
+      var rh = state.rugHandover || {};
+      payload.slots = {};
+      payload.rug_handover = { mode: rh.mode === "atelier" ? "atelier" : "home", tour_id: rh.tour_id || 0, slot: rh.slot || {} };
+    }
     api("/bookings", { method: "POST", body: payload })
       .then(function (res) {
+        if (res.rug_order) {
+          res = { rug_order: true, reference: "", manage_path: res.manage_path, label: (state.rugHandover || {}).label || "", atelier: (state.rugHandover || {}).mode === "atelier" };
+        }
         state.booking = res;
         // GA4 purchase (dataLayer de la page hôte) + Meta pixel dédupliqué serveur.
         var p = state.cart && state.cart.pricing ? state.cart.pricing : null;
         dl("purchase", {
-          transaction_id: res.reference,
+          transaction_id: res.reference || "tapis",
           event_id: eventId,
           value: p ? p.total_tvac_cents / 100 : undefined,
           currency: "EUR",
@@ -2713,6 +3103,11 @@
         if (opts.onFail) opts.onFail();
         if (e.status === 404 && e.data && /panier/i.test(e.data.error || "")) {
           dropCart();
+          return;
+        }
+        if (rugOnlyCart() && e.data && e.data.fields && (e.data.fields.tour_id || e.data.fields.slot)) {
+          goto("slot");
+          flash(e.data.error || t("shared.fix_fields"));
           return;
         }
         if (e.status === 409) {
@@ -2766,6 +3161,27 @@
     var phone = contact.phone || t("done.contact_fallback_phone");
     var phoneHref = telHref(phone);
     var quoteDone = state.booking && state.booking.is_quote;
+    if (state.booking && state.booking.rug_order) {
+      var b = state.booking;
+      var done = el('<div class="kn-done"><div class="kn-done-mark">' + icon("check", 34) + "</div>" +
+        '<h1 class="kn-h">C\'est noté !</h1>' +
+        "<p>" + esc(b.atelier ? "Nous vous attendons à l'atelier" : "Nous passons chercher vos tapis") + (b.label ? " : <strong>" + esc(b.label) + "</strong>" : "") + ".</p>" +
+        '<p class="kn-muted">' + esc(b.atelier ? "Vous recevez un e-mail de confirmation avec l'adresse de l'atelier." : "Vous recevez un e-mail de confirmation, puis l'heure précise par SMS la veille.") + "</p>" +
+        "<p>" + esc(t("done.contact_prefix")) + '<a href="' + esc(phoneHref) + '">' + esc(phone) + "</a>.</p></div>");
+      if (b.manage_path) {
+        var follow = el('<a class="kn-btn kn-btn-primary" target="_blank" rel="noopener">Suivre ma commande</a>');
+        follow.href = apiBase.replace(/\/$/, "") + b.manage_path;
+        done.appendChild(follow);
+      }
+      body.appendChild(done);
+      var again0 = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("done.restart_button")) + "</button>");
+      again0.addEventListener("click", function () {
+        reset();
+        window.location.reload();
+      });
+      body.appendChild(again0);
+      return;
+    }
     body.appendChild(el('<div class="kn-done"><div class="kn-done-mark">' + icon("check", 34) + "</div>" +
       '<h1 class="kn-h">' + esc(quoteDone ? t("done.quote_title") : t("done.title")) + "</h1>" +
       '<p>' + esc(t("done.message_prefix")) + '<strong>' + esc(ref) + '</strong>' + esc(t("done.message_suffix")) + '</p>' +
@@ -2905,7 +3321,11 @@
     var mode = state.mode || (state.cart && state.cart.items[0] && state.cart.items[0].mode) || "onsite";
     var when;
     var slot = state.slots && state.slots[mode];
-    if (isQuoteCart() || state._dateless || !slot) {
+    var rh = rugOnlyCart() ? state.rugHandover || {} : null;
+    if (rh && rh.mode === "atelier") mode = "workshop";
+    if (rh) {
+      when = "<strong>" + esc(rh.mode === "atelier" ? "Dépôt à l'atelier" : "Passage tapis") + "</strong><small>" + esc(rh.label || "") + "</small>";
+    } else if (isQuoteCart() || state._dateless || !slot) {
       when = '<strong>' + esc(t("recap.date_to_agree")) + "</strong>";
     } else {
       var hhmm = (slot.start_local || "").split(" ")[1] || "";
@@ -2954,6 +3374,7 @@
     return c % 100 === 0 ? (c / 100).toLocaleString("fr-BE") + " €" : euro(c);
   }
   function servicePriceLabel(svc) {
+    if (isRugService(svc)) return rugPriceLabel();
     var cents = svc.from_prices && svc.from_prices[state.mode] != null ? svc.from_prices[state.mode] : svc.from_price_cents;
     if (svc.booking_mode === "request" && !cents) return t("shared.on_quote");
     if (cents == null) return null;
@@ -2965,15 +3386,20 @@
       ids.push(c.id);
       (c.children || []).forEach(walk);
     })(cat);
-    var best = null, allQuote = true;
+    var best = null, allQuote = true, rugs = false;
     catalog.services.forEach(function (s) {
       if (ids.indexOf(s.category_id) < 0 || !serviceSupportsMode(s, state.mode)) return;
+      if (isRugService(s)) {
+        rugs = true;
+        return;
+      }
       var c = s.from_prices && s.from_prices[state.mode] != null ? s.from_prices[state.mode] : s.from_price_cents;
       if (c) {
         allQuote = false;
         best = best == null ? c : Math.min(best, c);
       }
     });
+    if (best == null && rugs) return rugPriceLabel();
     if (best == null) return allQuote ? t("shared.on_quote") : null;
     return t("shared.from_prefix") + tvacShort(best);
   }
@@ -3633,6 +4059,18 @@
       ".kn-cart-total{display:flex;align-items:baseline;justify-content:space-between;font-size:16px;font-weight:600}" +
       ".kn-cart-total strong{font-family:'Playfair Display',Georgia,serif;font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}" +
       ".kn-cart-foot{margin-top:-8px!important;font-size:13px;color:var(--muted)}" +
+      ".kn-multi-hint{margin:-6px 0 0!important;text-align:center;font-size:13px;color:var(--ok)}" +
+      ".kn-cart-edit{align-self:flex-start;font-size:13px;padding:2px 0}" +
+      ".kn-rugs{display:flex;flex-direction:column;gap:12px}" +
+      ".kn-rug{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px 16px;display:flex;flex-direction:column;gap:10px}" +
+      ".kn-rug-head{display:flex;justify-content:space-between;align-items:center;font-size:16px}" +
+      ".kn-rug-dims{display:grid;grid-template-columns:1fr auto 1fr;align-items:end;gap:10px}" +
+      ".kn-rug-x{padding-bottom:14px;color:var(--muted);font-size:18px}" +
+      ".kn-rug-price{margin:0!important;display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums;font-size:15px;min-height:1.4em}" +
+      ".kn-rug-price s{color:var(--muted);font-weight:400}.kn-rug-m2{color:var(--muted)}" +
+      ".kn-rug-add{align-self:flex-start}" +
+      ".kn-rug-info{font-size:14px;line-height:1.5;color:var(--text-2);background:var(--rose);border-radius:10px;padding:12px 14px}" +
+      ".kn-rug-slots{display:flex;flex-direction:column;gap:10px;margin-top:6px}" +
       ".kn-addmore{align-self:center;display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:var(--ai);font:inherit;font-size:16px;font-weight:600;cursor:pointer;padding:8px 4px;text-decoration:underline}" +
       ".kn-alert{background:#F7E4E2;color:var(--alert);padding:12px 14px;border-radius:10px;display:flex;flex-direction:column;gap:6px;font-size:15px}" +
       ".kn-alert p{margin:0}.kn-alert-title{font-weight:700}" +

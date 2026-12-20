@@ -117,9 +117,28 @@ final class CartApiController
     public function setCoupon(Request $request): Response
     {
         $token = (string) $request->attribute('token');
-        $this->cart->setCoupon($token, $request->string('code') ?: null);
+        $error = $this->cart->setCoupon($token, $request->string('code') ?: null);
+        if ($error !== null) {
+            return Response::json(['error' => $error, 'cart' => $this->cart->snapshot($token)], 422);
+        }
 
         return Response::json($this->cart->snapshot($token));
+    }
+
+    /**
+     * POST /api/cart/{token}/rugs — ajoute des tapis (rugs: [[longueur, largeur], …]
+     * en cm) ; replace=1 remplace ceux du panier.
+     */
+    public function setRugs(Request $request): Response
+    {
+        $token = (string) $request->attribute('token');
+        try {
+            $this->cart->setRugs($token, $request->array('rugs'), $request->bool('replace'));
+        } catch (\InvalidArgumentException $e) {
+            return Response::json(['error' => $e->getMessage()], 422);
+        }
+
+        return Response::json($this->cart->snapshot($token), 201);
     }
 
     /**

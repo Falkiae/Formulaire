@@ -85,6 +85,56 @@ include __DIR__ . '/_head.php';
             <?php endif; ?>
         </section>
 
+        <?php $rv = $data['rug_visit'] ?? null; ?>
+        <?php if ($rv !== null && $rv['rugs'] !== []): ?>
+            <?php
+            $rvTodo = array_values(array_filter($rv['rugs'], static fn (array $r): bool => $r['status'] === 'to_collect'));
+            $rvTaken = array_values(array_filter($rv['rugs'], static fn (array $r): bool => $r['status'] !== 'to_collect'));
+            $rvOpen = !in_array($s, ['cancelled', 'no_show'], true);
+            ?>
+            <section class="tk-card tk-rugvisit" aria-labelledby="h-rugs">
+                <h2 id="h-rugs"><?= count($rv['rugs']) ?> tapis à emporter <small class="tk-muted">+<?= (int) $rv['extra_min'] ?> min prévues</small></h2>
+                <?php if ($rvTaken !== []): ?>
+                    <?php foreach ($rvTaken as $r): ?>
+                        <div class="tk-line"><span><b><?= $e((string) $r['number']) ?></b> · <?= $e(\Keepnew\Rug\RugService::size($r)) ?></span><span class="tk-line-price">✓ emporté</span></div>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+                <?php if ($rvTodo !== []): ?>
+                    <?php foreach ($rvTodo as $r): ?>
+                        <div class="tk-line"><span>Tapis <?= (int) $r['position'] ?> · annoncé <?= (int) $r['announced_length_cm'] ?> × <?= (int) $r['announced_width_cm'] ?> cm</span><span class="tk-line-price">± <?= $e($eur((int) $r['price_cents'])) ?></span></div>
+                    <?php endforeach; ?>
+                    <?php if (!empty($rv['order']['not_taken_reason'])): ?>
+                        <span class="tk-note">Noté « pas emporté » : <?= $e((string) $rv['order']['not_taken_reason']) ?>. Le bureau les placera dans une tournée.</span>
+                    <?php endif; ?>
+                    <?php if ($rvOpen): ?>
+                        <div class="tk-btns">
+                            <a class="tk-btn tk-btn-primary" href="/tech/tapis/rdv/<?= $id ?>">Mesurer et emporter</a>
+                        </div>
+                        <?php if (empty($rv['order']['not_taken_reason'])): ?>
+                        <details class="tk-rug-nottaken">
+                            <summary>Pas emporté…</summary>
+                            <form method="post" action="/tech/tapis/rdv/<?= $id ?>/pas-emporte">
+                                <?= $data['csrf'] ?>
+                                <fieldset class="tk-pay">
+                                    <legend>Pourquoi ?</legend>
+                                    <div class="tk-pay-grid">
+                                        <?php foreach (\Keepnew\Rug\RugService::NOT_TAKEN_REASONS as $i => $reason): ?>
+                                            <label class="tk-choice"><input type="radio" name="reason" value="<?= $e($reason) ?>" required<?= $i === 0 ? '' : '' ?>> <?= $e($reason) ?></label>
+                                        <?php endforeach; ?>
+                                    </div>
+                                </fieldset>
+                                <label class="tk-field">Précision (facultatif)<input name="detail" maxlength="80"></label>
+                                <button class="tk-btn" type="submit">Enregistrer</button>
+                                <p class="tk-muted" style="margin:0;">Les tapis restent « À collecter » : le bureau les placera dans une tournée.</p>
+                            </form>
+                        </details>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                <?php endif; ?>
+                <span class="tk-muted">Payés au retour, au prix mesuré.</span>
+            </section>
+        <?php endif; ?>
+
         <?php if ($hasNote): ?>
             <section class="tk-card tk-clientnote" aria-labelledby="h-note">
                 <h2 id="h-note">Note du client</h2>
@@ -149,7 +199,7 @@ include __DIR__ . '/_head.php';
         <div class="tk-foot">
             <?php if ($s === 'in_progress'): ?>
                 <a class="tk-cta" href="/tech/job/<?= $id ?>/fin">J'ai terminé</a>
-                <span class="tk-foot-hint">Ensuite : paiement et signature</span>
+                <span class="tk-foot-hint"><?= ($rv ?? null) !== null && $rv['rugs'] !== [] ? 'Ensuite : signature et paiement. Les tapis se paient au retour.' : 'Ensuite : paiement et signature' ?></span>
             <?php else: ?>
                 <form class="tk-inline" method="post" action="/tech/job/<?= $id ?>/statut">
                     <?= $data['csrf'] ?>

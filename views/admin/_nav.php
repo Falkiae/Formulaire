@@ -108,6 +108,7 @@ $_knSections = [
             ['group' => 'Réservation', 'label' => 'Formulaire',              'href' => '/admin/formulaire',           'match' => '/admin/formulaire',           'roles' => ['admin']],
             ['group' => 'Réservation', 'label' => 'Textes du formulaire',    'href' => '/admin/formulaire/textes',    'match' => '/admin/formulaire/textes',    'roles' => ['admin']],
             ['group' => 'Facturation', 'label' => 'Prix et TVA',             'href' => '/admin/reglages/prix',        'match' => '/admin/reglages/prix',        'roles' => ['admin']],
+            ['group' => 'Facturation', 'label' => 'Codes promo',             'href' => '/admin/codes-promo',          'match' => '/admin/codes-promo',          'roles' => ['admin']],
             ['group' => 'Facturation', 'label' => 'Comptabilité',            'href' => '/admin/reglages/comptabilite', 'match' => '/admin/reglages/comptabilite', 'roles' => ['admin']],
             ['group' => 'Équipe',      'label' => 'Pointage',                'href' => '/admin/reglages/pointage',    'match' => '/admin/reglages/pointage',    'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Messages aux clients',    'href' => '/admin/notifications',        'match' => '/admin/notifications',        'roles' => ['admin']],

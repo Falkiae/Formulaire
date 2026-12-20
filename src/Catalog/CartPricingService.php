@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Keepnew\Catalog;
 
 use Keepnew\Core\Database;
+use Keepnew\Coupon\CouponService;
 use Keepnew\Pricing\CartPricer;
 use Keepnew\Pricing\CartQuote;
 use Keepnew\Pricing\PricingRules;
-use Keepnew\Support\Clock;
+use Keepnew\Rug\RugSettings;
 use Keepnew\Support\Money;
 
 /**
@@ -40,8 +41,35 @@ final class CartPricingService
         $rules = $this->loadRules();
 
         $resolved = [];
+        $rugLines = [];
         foreach ($lines as $line) {
             $mode = (string) ($line['mode'] ?? 'onsite');
+            // Tapis : un prix par tapis selon ses dimensions (tarif du
+            // simulateur), réglé au retour. Placés après les autres
+            // prestations : la prestation du passage reste plein tarif.
+            if (isset($line['rug_sizes'])) {
+                $pricing = (new RugSettings($this->db))->pricing();
+                $categoryId = $this->categoryId((int) $line['service_id']);
+                $sizes = array_map(static fn (array $sz): array => [(int) $sz[0], (int) $sz[1]], (array) $line['rug_sizes']);
+                usort($sizes, fn (array $a, array $b): int => $pricing->rugPrice($b[0], $b[1]) <=> $pricing->rugPrice($a[0], $a[1]));
+                foreach ($sizes as [$l, $w]) {
+                    $rugLines[] = [
+                        'input' => [
+                            // Le tarif tapis est TVAC ; le calcul du panier est HTVA.
+                            'base_price_cents' => Money::removeVat($pricing->rugPrice($l, $w), $rules->vatRateBp),
+                            'base_duration_min' => 0,
+                            'base_label' => 'Tapis ' . $l . ' × ' . $w . ' cm',
+                            'occupancy_duration_min' => 0,
+                            'extras' => [],
+                            'quantity' => 1,
+                        ],
+                        'address_key' => (string) ($line['address_key'] ?? $mode),
+                        'deferred' => true,
+                        'category_id' => $categoryId,
+                    ];
+                }
+                continue;
+            }
             $input = $this->resolver->resolve(
                 (int) $line['service_id'],
                 $mode,
@@ -52,12 +80,27 @@ final class CartPricingService
             $resolved[] = [
                 'input' => $input,
                 'address_key' => (string) ($line['address_key'] ?? $mode),
+                'category_id' => $this->categoryId((int) $line['service_id']),
             ];
         }
+        $resolved = [...$resolved, ...$rugLines];
 
         $coupon = $couponCode !== null && $couponCode !== '' ? $this->loadCoupon($couponCode) : null;
 
         return $this->pricer->price($resolved, $rules, $coupon, $travelSurchargeCents);
+    }
+
+    /** @var array<int, int|null> */
+    private array $categories = [];
+
+    private function categoryId(int $serviceId): ?int
+    {
+        if (!array_key_exists($serviceId, $this->categories)) {
+            $v = $this->db->scalar('SELECT category_id FROM services WHERE id = :id', ['id' => $serviceId]);
+            $this->categories[$serviceId] = $v !== null ? (int) $v : null;
+        }
+
+        return $this->categories[$serviceId];
     }
 
     /**
@@ -87,36 +130,21 @@ final class CartPricingService
     }
 
     /**
-     * Charge et valide un coupon (actif, dans sa fenêtre, quota non épuisé).
+     * Charge un coupon valable (actif, dans sa fenêtre, quota non épuisé). Le
+     * canal et la limite par client sont vérifiés à l'application du code et à
+     * la réservation (CouponService::refusal).
      *
-     * @return array{type:string, value:int, min_order_cents:int}|null
+     * @return array{id:int, type:string, value:int, min_order_cents:int, category_ids:list<int>}|null
      */
     private function loadCoupon(string $code): ?array
     {
-        $coupon = $this->db->selectOne(
-            'SELECT * FROM coupons WHERE code = :code AND is_active = 1',
-            ['code' => $code],
-        );
-        if ($coupon === null) {
+        $coupons = new CouponService($this->db);
+        $coupon = $coupons->findByCode($code);
+        if ($coupon === null || $coupons->refusal($coupon, 'admin') !== null) {
             return null;
         }
 
-        $now = Clock::nowUtc()->format('Y-m-d H:i:s');
-        if ($coupon['starts_at'] !== null && $coupon['starts_at'] > $now) {
-            return null;
-        }
-        if ($coupon['ends_at'] !== null && $coupon['ends_at'] < $now) {
-            return null;
-        }
-        if ($coupon['max_redemptions'] !== null && (int) $coupon['redeemed_count'] >= (int) $coupon['max_redemptions']) {
-            return null;
-        }
-
-        return [
-            'type' => (string) $coupon['discount_type'],
-            'value' => (int) $coupon['discount_value'],
-            'min_order_cents' => (int) $coupon['min_order_cents'],
-        ];
+        return $coupons->forPricing($coupon);
     }
 
     /**

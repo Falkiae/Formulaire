@@ -72,6 +72,9 @@ final class SiteApiController
             'min_rug_cents' => $p->minRugCents(),
             'min_order_cents' => $p->minOrderCents(),
             'atelier_discount_cents' => $p->atelierDiscountCents(),
+            // Remise « prestations suivantes » : −X % sur chaque tapis à partir
+            // du 2ᵉ (le plus cher reste plein tarif), avant le minimum.
+            'multi_bp' => $this->rugs->multiBp(),
             'zone' => $this->settings->string('rug.zone', ''),
             'enabled' => RugService::enabled($this->db),
         ]);
@@ -95,7 +98,7 @@ final class SiteApiController
         if ($sizes === []) {
             return Response::json(['error' => 'validation', 'errors' => ['rugs' => 'Indiquez les dimensions (ex. 300x200).']], 422);
         }
-        $quote = $this->rugs->pricing()->order($sizes, $mode);
+        $quote = $this->rugs->pricing()->order($sizes, $mode, $this->rugs->multiBp(), true);
         $out = ['mode' => $mode, 'quote' => $quote, 'in_zone' => true, 'slots' => []];
 
         if ($mode === 'atelier') {

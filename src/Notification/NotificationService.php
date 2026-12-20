@@ -1396,6 +1396,52 @@ final class NotificationService
             'review' => [
                 'url' => $this->setting('company.review_url'),
             ],
+            // Tapis emportés pendant ce rendez-vous ({{rugs.sms}} : « Nous emporterons vos 2 tapis. », avec l'espace devant).
+            'rugs' => $this->visitRugs($bookingId),
+        ];
+    }
+
+    /**
+     * Tapis liés au rendez-vous : nombre, lignes avec le prix estimé, remise,
+     * phrase pour le SMS.
+     *
+     * @return array<string, mixed>
+     */
+    private function visitRugs(int $bookingId): array
+    {
+        $empty = ['count' => 0, 'lines' => [], 'total' => '', 'multi' => 0, 'multi_percent' => '', 'sms' => ''];
+        if (!SchemaStatus::hasColumn($this->db, 'rug_orders', 'visit_booking_id')) {
+            return $empty;
+        }
+        $o = $this->db->selectOne("SELECT id, total_cents, multi_bp, multi_discount_cents FROM rug_orders WHERE visit_booking_id = :b AND status <> 'cancelled' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
+        if ($o === null) {
+            return $empty;
+        }
+        $rugs = $this->db->select("SELECT * FROM rugs WHERE order_id = :o AND status <> 'cancelled' ORDER BY position", ['o' => (int) $o['id']]);
+        if ($rugs === []) {
+            return $empty;
+        }
+        $lines = [];
+        foreach ($rugs as $r) {
+            $l = (int) ($r['length_cm'] ?: $r['announced_length_cm']);
+            $w = (int) ($r['width_cm'] ?: $r['announced_width_cm']);
+            $lines[] = ['label' => 'Tapis ' . (int) $r['position'] . ' · ' . $l . ' × ' . $w . ' cm', 'price' => '± ' . $this->money((int) $r['price_cents'])];
+        }
+        $n = count($rugs);
+        $multi = (int) $o['multi_discount_cents'];
+        if ($multi > 0) {
+            $lines[] = ['label' => 'Remise prestations suivantes', 'price' => '− ' . $this->money($multi)];
+        }
+        $lines[] = ['label' => 'Estimation, payée au retour', 'price' => '± ' . $this->money((int) $o['total_cents'])];
+        $bp = (int) $o['multi_bp'];
+
+        return [
+            'count' => $n,
+            'lines' => $lines,
+            'total' => $this->money((int) $o['total_cents']),
+            'multi' => $multi,
+            'multi_percent' => rtrim(rtrim(number_format($bp / 100, 1, ',', ''), '0'), ','),
+            'sms' => $n === 1 ? ' Nous emporterons votre tapis.' : ' Nous emporterons vos ' . $n . ' tapis.',
         ];
     }
 

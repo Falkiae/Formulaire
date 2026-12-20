@@ -88,6 +88,27 @@ include __DIR__ . '/_head.php';
             <p class="tk-flash is-error" role="alert"><?= $e($data['flash_error']) ?></p>
         <?php endif; ?>
 
+        <?php $taken = $data['rugs_taken'] ?? []; ?>
+        <?php if ($taken !== []): ?>
+            <section class="tk-card tk-rugvan" aria-labelledby="h-van">
+                <h2 id="h-van"><?= count($taken) ?> tapis dans la camionnette</h2>
+                <span class="tk-muted">À déposer à l'atelier</span>
+                <details>
+                    <summary class="tk-btn">J'ai déposé…</summary>
+                    <form method="post" action="/tech/tapis/deposer">
+                        <?= $data['csrf'] ?>
+                        <input type="hidden" name="back" value="/tech?date=<?= $e((string) $data['date']) ?>">
+                        <p class="tk-label" style="margin:8px 0 4px;">Cochez les tapis que vous déposez maintenant</p>
+                        <?php foreach ($taken as $r): ?>
+                            <label class="tk-rug-skip"><input type="checkbox" name="rug_ids[]" value="<?= (int) $r['id'] ?>" checked> <b><?= $e((string) $r['number']) ?></b> · <?= (int) $r['length_cm'] ?> × <?= (int) $r['width_cm'] ?> cm · <?= $e(trim(($r['company_name'] ?: '') !== '' ? (string) $r['company_name'] : $r['first_name'] . ' ' . $r['last_name'])) ?></label>
+                        <?php endforeach; ?>
+                        <button class="tk-cta" type="submit">J'ai déposé les tapis cochés</button>
+                        <p class="tk-muted" style="margin:4px 0 0;">Ils passent à « À l'atelier » avec l'heure et votre nom.</p>
+                    </form>
+                </details>
+            </section>
+        <?php endif; ?>
+
         <?php $wd = $data['work_day'] ?? null; ?>
         <?php if ($wd !== null): ?>
             <?php $hm = static fn (int $ts): string => \Keepnew\Support\Clock::format(new DateTimeImmutable('@' . $ts), 'G:i'); ?>

@@ -397,9 +397,9 @@ INSERT INTO notification_events (id, event_key, label, is_active) VALUES
 INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active) VALUES
 (1, 'email', 0, 'Demande reçue : nous revenons vers vous très vite', 'Merci {{customer.first_name}}, c''est bien reçu.', 'Nous revenons vers vous avec un prix et une date.', 'Nous regardons votre demande et revenons vers vous très vite avec un prix précis et une date.\n\nPour un devis plus juste, répondez à cet e-mail avec une ou deux photos.', 1),
 (2, 'email', 0, 'C''est confirmé : {{job.when_label}}', 'Merci {{customer.first_name}}, c''est confirmé.', 'Tout ce qu''il faut savoir avant notre passage.', 'Voici le récapitulatif de votre rendez-vous. Vous pouvez le déplacer ou l''annuler en ligne.', 1),
-(2, 'sms', 0, NULL, NULL, NULL, 'RDV Keepnew confirmé {{job.day_short}}, {{job.sms_slot}}. Détails ou modification : {{booking.short_link}}', 1),
+(2, 'sms', 0, NULL, NULL, NULL, 'RDV Keepnew confirmé {{job.day_short}}, {{job.sms_slot}}.{{rugs.sms}} Détails ou modification : {{booking.short_link}}', 1),
 (3, 'email', -2880, 'Rappel : votre rendez-vous Keepnew {{job.when_label}}', 'À {{job.weekday}}, {{customer.first_name}}.', 'Quelques petites choses à préparer pour gagner du temps.', 'Petit rappel de votre rendez-vous, avec ce qu''il faut préparer.', 1),
-(3, 'sms', -120, NULL, NULL, NULL, 'Rappel Keepnew : RDV {{job.sms_when}}{{subscription.sms_note}}. Un imprévu ? {{booking.short_link}}', 1),
+(3, 'sms', -120, NULL, NULL, NULL, 'Rappel Keepnew : RDV {{job.sms_when}}{{subscription.sms_note}}.{{rugs.sms}} Un imprévu ? {{booking.short_link}}', 1),
 (5, 'sms', 0, NULL, NULL, NULL, 'Keepnew : {{technician.who}} vient de partir et arrive chez vous d''ici peu. A tout de suite !', 1),
 (10, 'email', 10, 'Votre rendez-vous Keepnew est déplacé au {{job.when_label}}', 'Votre rendez-vous est déplacé.', 'Votre nouvelle date, et comment la changer si besoin.', 'Voici votre nouvelle date. Si elle ne vous convient pas, choisissez-en une autre en ligne ou répondez à cet e-mail.\n\nVous recevrez un rappel avant le rendez-vous.', 1),
 (10, 'sms', 10, NULL, NULL, NULL, 'Votre RDV Keepnew est déplacé au {{job.day_short}}, {{job.sms_slot}}. Détails : {{booking.short_link}}', 0),
@@ -446,7 +446,9 @@ INSERT IGNORE INTO settings (`key`, `value`, value_type, `group`, label, is_secr
 ('rug.partner_discount_pct', '35', 'int', 'rugs', 'Tapis : remise du partenaire (%)', 0),
 ('rug.absent_fee_cents', '2500', 'int', 'rugs', 'Tapis : frais si client absent (TVAC)', 0),
 ('rug.return_reminder_days', '3', 'int', 'rugs', 'Tapis : relance du choix de retour (jours)', 0),
-('rug.weeks_ahead', '4', 'int', 'rugs', 'Tapis : semaines proposées sur le site', 0);
+('rug.weeks_ahead', '4', 'int', 'rugs', 'Tapis : semaines proposées sur le site', 0),
+('rug.visit_extra_min', '10', 'int', 'rugs', 'Tapis : temps ajouté au rendez-vous quand le technicien emporte des tapis (min)', 0),
+('rug.taken_alert_hours', '24', 'int', 'rugs', 'Tapis : alerte si des tapis emportés ne sont pas déposés à l''atelier après (heures)', 0);
 
 -- ----------------------------------------------------------------------------
 -- Messages
@@ -553,6 +555,20 @@ INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, 
   SELECT e.id, 'sms', 0, NULL, NULL, NULL, 'Keepnew : retour de vos tapis {{rug.sms_when}}. {{rug.sms_amount}} Un imprévu ? {{rug.short_link}}', 1
     FROM notification_events e WHERE e.event_key = 'rug_return_time'
      AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'sms');
+
+-- ----------------------------------------------------------------------------
+-- Tapis dans le formulaire (prix selon les mesures, voir Réglages → Tapis)
+-- ----------------------------------------------------------------------------
+INSERT INTO service_categories (name, slug, crm_code, description, sort_order, is_visible)
+  SELECT 'Tapis', 'keepnew-tapis', 'TAPIS', 'Nettoyage de tapis : emportés lors de votre rendez-vous ou lors d''une tournée tapis.', 25, 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM service_categories WHERE slug = 'keepnew-tapis');
+INSERT INTO services (category_id, name, slug, short_description, variant_type, base_price_cents, base_duration_min, booking_mode, kind, is_active, sort_order)
+  SELECT c.id, 'Nettoyage de tapis', 'keepnew-tapis', 'Prix selon la taille, payé au retour', 'none', 0, 0, 'instant', 'rug', 1, 0
+    FROM service_categories c WHERE c.slug = 'keepnew-tapis'
+     AND NOT EXISTS (SELECT 1 FROM services WHERE slug = 'keepnew-tapis');
+INSERT INTO service_delivery_modes (service_id, mode, price_cents, active_duration_min, is_active)
+  SELECT s.id, 'onsite', 0, 0, 1 FROM services s WHERE s.slug = 'keepnew-tapis'
+     AND NOT EXISTS (SELECT 1 FROM service_delivery_modes m WHERE m.service_id = s.id AND m.mode = 'onsite');
 
 SET FOREIGN_KEY_CHECKS = 1;
 

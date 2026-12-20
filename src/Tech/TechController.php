@@ -136,6 +136,12 @@ final class TechController
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
             'user_name' => $this->session->get('user_name'),
+            'rugs_taken' => \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rugs', 'taken_by') ? $this->db->select(
+                "SELECT r.id, r.number, r.length_cm, r.width_cm, c.first_name, c.last_name, c.company_name
+                   FROM rugs r JOIN rug_orders o ON o.id = r.order_id JOIN customers c ON c.id = o.customer_id
+                  WHERE r.status = 'taken' AND r.taken_by = :t ORDER BY r.taken_at, r.id",
+                ['t' => (int) $tech['id']],
+            ) : [],
             'work_day' => $date === Clock::format(Clock::nowUtc(), 'Y-m-d') ? $this->workDays()?->day((int) $tech['id'], $date) : null,
             'now_ts' => Clock::nowUtc()->getTimestamp(),
             'rug_tours' => \Keepnew\Rug\RugService::enabled($this->db) ? $this->db->select(
@@ -250,8 +256,31 @@ final class TechController
                 ['c' => (int) $job['customer_id'], 's' => (string) ($job['scheduled_start'] ?? '9999-12-31'), 'id' => (int) $job['id']],
             ),
             'flash' => $this->session->pullFlash('tech_ok'),
+            'rug_visit' => $this->rugVisit($bookingId),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    /**
+     * Tapis à emporter pendant ce rendez-vous (null s'il n'y en a pas).
+     *
+     * @return array{order: array<string, mixed>, rugs: list<array<string, mixed>>, extra_min: int}|null
+     */
+    private function rugVisit(int $bookingId): ?array
+    {
+        if (!\Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rug_orders', 'visit_booking_id')) {
+            return null;
+        }
+        $order = $this->db->selectOne("SELECT * FROM rug_orders WHERE visit_booking_id = :b AND status <> 'cancelled' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
+        if ($order === null) {
+            return null;
+        }
+
+        return [
+            'order' => $order,
+            'rugs' => $this->db->select("SELECT * FROM rugs WHERE order_id = :o AND status <> 'cancelled' ORDER BY position", ['o' => (int) $order['id']]),
+            'extra_min' => (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'rug.visit_extra_min'") ?? 10),
+        ];
     }
 
     /**

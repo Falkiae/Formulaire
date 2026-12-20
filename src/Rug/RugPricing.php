@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Keepnew\Rug;
 
+use Keepnew\Support\Money;
+
 /**
  * Prix d'un nettoyage de tapis (montants TVAC, centimes), identique au
  * simulateur du site : tarif au m² par tranches successives (les premiers m²
@@ -49,10 +51,19 @@ final class RugPricing
     }
 
     /**
+     * Prix d'une commande.
+     *
+     * Ordre : prix de chaque tapis → remise « prestations suivantes » (−X % sur
+     * chaque tapis à partir du 2ᵉ, le plus cher restant plein tarif ; sur tous
+     * les tapis quand ils accompagnent une autre prestation) → minimum de
+     * commande (pas pour des tapis emportés pendant un rendez-vous : aucun
+     * déplacement en plus) → remise atelier → code promo.
+     *
      * @param list<array{0:int, 1:int}> $sizes [longueur, largeur] en cm
-     * @return array{lines:list<int>, sum:int, minimum:int, discount:int, total:int, m2:float}
+     * @param array{type:string, value:int}|null $coupon pourcentage (pb) ou montant fixe TVAC
+     * @return array{lines:list<int>, sum:int, multi:int, minimum:int, discount:int, coupon:int, total:int, m2:float}
      */
-    public function order(array $sizes, string $mode): array
+    public function order(array $sizes, string $mode, int $multiBp = 0, bool $skipFirst = true, ?array $coupon = null, bool $orderMinimum = true): array
     {
         $lines = [];
         $sum = 0;
@@ -63,11 +74,32 @@ final class RugPricing
             $sum += $p;
             $m2 += self::m2((int) $l, (int) $w);
         }
-        $minimum = $sum > 0 && $sum < $this->minOrderCents ? $this->minOrderCents - $sum : 0;
-        $gross = $sum + $minimum;
+        $multi = 0;
+        if ($multiBp > 0 && $lines !== []) {
+            $full = $skipFirst ? array_search(max($lines), $lines, true) : null;
+            foreach ($lines as $i => $p) {
+                if ($i !== $full) {
+                    $multi += Money::percentOf($p, $multiBp);
+                }
+            }
+        }
+        $afterMulti = $sum - $multi;
+        $minimum = $orderMinimum && $afterMulti > 0 && $afterMulti < $this->minOrderCents ? $this->minOrderCents - $afterMulti : 0;
+        $gross = $afterMulti + $minimum;
         $discount = $mode === 'atelier' && $gross > 0 ? min($this->atelierDiscountCents, $gross) : 0;
+        $base = $gross - $discount;
+        $couponCents = 0;
+        if ($coupon !== null && $base > 0) {
+            $couponCents = ($coupon['type'] ?? '') === 'percent'
+                ? Money::percentOf($base, (int) $coupon['value'])
+                : (int) $coupon['value'];
+            $couponCents = max(0, min($couponCents, $base));
+        }
 
-        return ['lines' => $lines, 'sum' => $sum, 'minimum' => $minimum, 'discount' => $discount, 'total' => $gross - $discount, 'm2' => round($m2, 2)];
+        return [
+            'lines' => $lines, 'sum' => $sum, 'multi' => $multi, 'minimum' => $minimum, 'discount' => $discount,
+            'coupon' => $couponCents, 'total' => $base - $couponCents, 'm2' => round($m2, 2),
+        ];
     }
 
     /** @return list<array{to:?float, rate:int}> */

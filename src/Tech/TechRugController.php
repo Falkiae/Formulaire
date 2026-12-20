@@ -163,6 +163,102 @@ final class TechRugController
         return Response::redirect('/tech/tapis/' . (int) $stop['tour_id']);
     }
 
+    /** GET /tech/tapis/rdv/{job} : mesurer et emporter les tapis du rendez-vous. */
+    public function visit(Request $request): Response
+    {
+        $tech = $this->technician();
+        [$job, $order] = $this->loadVisit((int) $request->attribute('job'), (int) $tech['id']);
+        $rugs = $this->rugs->rugs((int) $order['id']);
+
+        return $this->view->render('tech/rug-visit', [
+            'job' => $job,
+            'order' => $order,
+            'rugs' => $rugs,
+            'detail' => $this->rugs->priceDetail((int) $order['id']),
+            'csrf' => $this->csrf->field(),
+            'flash' => $this->session->pullFlash('tech_ok'),
+            'flash_error' => $this->session->pullFlash('tech_error'),
+        ]);
+    }
+
+    /** POST /tech/tapis/rdv/{job}/emporter */
+    public function visitCollect(Request $request): Response
+    {
+        $tech = $this->technician();
+        [$job, $order] = $this->loadVisit((int) $request->attribute('job'), (int) $tech['id']);
+        $rugs = [];
+        $photos = [];
+        foreach ((array) $request->array('rug', []) as $rid => $in) {
+            $rugs[(int) $rid] = (array) $in;
+            $f = $request->file('photo_' . (int) $rid);
+            if ($f !== null && ($f['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file((string) $f['tmp_name'])) {
+                $photos[(int) $rid] = [(string) $f['tmp_name']];
+            }
+        }
+        $extra = [];
+        foreach ((array) $request->array('extra', []) as $k => $in) {
+            $extra[(int) $k] = (array) $in;
+            $f = $request->file('photo_new' . (int) $k);
+            if ($f !== null && ($f['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file((string) $f['tmp_name'])) {
+                $photos['new' . (int) $k] = [(string) $f['tmp_name']];
+            }
+        }
+        try {
+            $r = $this->rugs->collect((int) $order['id'], $rugs, $extra, $photos, $this->session->userId(), (int) $tech['id'], true);
+        } catch (ValidationException $e) {
+            $this->session->flash('tech_error', $e->getMessage());
+
+            return Response::redirect('/tech/tapis/rdv/' . (int) $job['id']);
+        }
+        $this->session->flash('tech_ok', count($r['numbers']) . ' tapis emporté' . (count($r['numbers']) > 1 ? 's' : '') . ' : écrivez les numéros sur les étiquettes (' . implode(', ', $r['numbers']) . ').');
+
+        return Response::redirect('/tech/job/' . (int) $job['id']);
+    }
+
+    /** POST /tech/tapis/rdv/{job}/pas-emporte */
+    public function visitNotTaken(Request $request): Response
+    {
+        $tech = $this->technician();
+        [$job, $order] = $this->loadVisit((int) $request->attribute('job'), (int) $tech['id']);
+        $this->rugs->notTaken((int) $order['id'], $request->string('reason'), $request->string('detail'), $this->session->userId(), (int) $tech['id']);
+        $this->session->flash('tech_ok', 'Noté : le bureau placera les tapis dans une tournée.');
+
+        return Response::redirect('/tech/job/' . (int) $job['id']);
+    }
+
+    /** POST /tech/tapis/deposer : « J'ai déposé » les tapis cochés à l'atelier. */
+    public function deposit(Request $request): Response
+    {
+        $tech = $this->technician();
+        $ids = array_map('intval', (array) $request->array('rug_ids', []));
+        $n = $ids === [] ? 0 : $this->rugs->deposit($ids, $this->session->userId(), (int) $tech['id']);
+        if ($n === 0) {
+            $this->session->flash('tech_error', 'Cochez les tapis que vous déposez.');
+        } else {
+            $this->session->flash('tech_ok', $n . ' tapis déposé' . ($n > 1 ? 's' : '') . ' à l\'atelier.');
+        }
+        $back = $request->string('back');
+
+        return Response::redirect(str_starts_with($back, '/tech') && !str_starts_with($back, '//') ? $back : '/tech');
+    }
+
+    /** @return array{0: array<string, mixed>, 1: array<string, mixed>} */
+    private function loadVisit(int $jobId, int $techId): array
+    {
+        $job = $this->db->selectOne(
+            'SELECT j.*, c.first_name, c.last_name, c.company_name FROM jobs j
+               JOIN bookings b ON b.id = j.booking_id JOIN customers c ON c.id = b.customer_id
+              WHERE j.id = :id AND j.technician_id = :t',
+            ['id' => $jobId, 't' => $techId],
+        );
+        $order = $job !== null ? $this->rugs->forVisit((int) $job['booking_id']) : null;
+        if ($job === null || $order === null) {
+            throw new NotFoundException('Rendez-vous introuvable.');
+        }
+
+        return [$job, $order];
+    }
+
     /** @return array<string, mixed> */
     private function technician(): array
     {

@@ -147,6 +147,7 @@ final class MessageCatalog
         'offer.until' => ['Offre valable jusqu\'au', 'Relance'],
 
         'cart.services' => ['Prestations du panier', 'Panier'],
+        'rugs.sms' => ['Tapis emportés (SMS)', 'Rendez-vous', true],
         'cart.total' => ['Total du panier', 'Panier'],
         'cart.resume_url' => ['Reprendre ma réservation', 'Panier'],
 
@@ -196,7 +197,7 @@ final class MessageCatalog
     public const SMS_WORST = [
         'customer.first_name' => 12, 'job.weekday' => 8, 'job.day_short' => 14, 'job.sms_slot' => 28,
         'job.sms_when' => 44, 'technician.who' => 16, 'subscription.sms_note' => 44, 'rug.sms_when' => 40,
-        'rug.sms_amount' => 12,
+        'rug.sms_amount' => 12, 'rugs.sms' => 30,
     ];
 
     /** booking | cart | subscription | request | rug */

@@ -51,6 +51,7 @@ final class JobController
         private readonly AccountableBridge $accountable,
         private readonly InvoiceDispatcher $dispatcher,
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
+        private readonly ?\Keepnew\Coupon\BookingCouponService $bookingCoupons = null,
     ) {
     }
 
@@ -206,8 +207,9 @@ final class JobController
             ),
             // Totaux de la commande : c'est eux que la retouche fait bouger.
             'booking' => $this->db->selectOne(
-                'SELECT subtotal_cents, discount_cents, travel_surcharge_cents, vat_cents, total_cents, vat_rate_bp
-                   FROM bookings WHERE id = :b',
+                'SELECT b.subtotal_cents, b.discount_cents, b.travel_surcharge_cents, b.vat_cents, b.total_cents, b.vat_rate_bp,
+                        (SELECT c.code FROM coupons c WHERE c.id = b.coupon_id) AS coupon_code
+                   FROM bookings b WHERE b.id = :b',
                 ['b' => $bookingId],
             ),
             // Prestations proposables : seulement celles servies dans le mode du
@@ -820,6 +822,12 @@ final class JobController
 
         try {
             $bookingId = $this->bookingIdOf($id);
+            // La remise saisie remplace tout, code promo compris : on retire
+            // d'abord le code pour que l'utilisation soit rendue.
+            $coupon = $this->bookingCoupons?->current($bookingId);
+            if ($coupon !== null) {
+                $this->bookingCoupons->remove($bookingId, $this->session->userId());
+            }
             if ($request->string('unit') === 'percent') {
                 $percent = (float) str_replace(',', '.', $request->string('value'));
                 $this->edits->setDiscountPercent($bookingId, (int) round($percent * 100));
@@ -828,7 +836,7 @@ final class JobController
                 // elle se convertit comme un prix.
                 $this->edits->setDiscount($bookingId, $this->tvacToHtCents($bookingId, $request->string('value')));
             }
-            $this->session->flash('job_ok', 'Remise appliquée.');
+            $this->session->flash('job_ok', $coupon !== null ? 'Remise appliquée. Le code ' . $coupon['code'] . ' est retiré.' : 'Remise appliquée.');
         } catch (HttpException | NotFoundException $e) {
             $this->session->flash('job_ok', $e->getMessage());
         }

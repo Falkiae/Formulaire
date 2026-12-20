@@ -192,6 +192,19 @@ final class EmailLayout
             . '<td valign="top" style="padding:' . ($numbered ? '6px' : '4px') . ' 0;font-family:' . self::SANS . ';font-size:15px;line-height:1.45;color:' . self::NAVY . ';">' . $item . '</td></tr>';
     }
 
+    public static function rugBox(string $title, array $lines, string $note): string
+    {
+        // « Vos tapis partent avec nous » : un tapis par ligne et son prix estimé.
+        $html = '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0 0;border:1px solid ' . self::LINE . ';border-left:4px solid ' . self::ROYAL . ';border-radius:8px;">'
+            . '<tr><td colspan="2" style="padding:14px 20px 6px;font-family:' . self::SANS . ';font-size:15px;font-weight:700;color:' . self::NAVY . ';">' . $title . '</td></tr>';
+        foreach ($lines as [$label, $price]) {
+            $html .= '<tr><td style="padding:4px 0 4px 20px;font-family:' . self::SANS . ';font-size:14px;color:' . self::NAVY . ';">' . $label . '</td>'
+                . '<td align="right" style="padding:4px 20px 4px 8px;font-family:' . self::SANS . ';font-size:14px;font-weight:600;color:' . self::NAVY . ';white-space:nowrap;">' . $price . '</td></tr>';
+        }
+
+        return $html . '<tr><td colspan="2" style="padding:8px 20px 14px;font-family:' . self::SANS . ';font-size:13px;line-height:1.5;color:' . self::MUTED . ';">' . $note . '</td></tr></table>';
+    }
+
     /** Encadré pointillé ✦ (astuce). */
     public static function tipBox(string $html): string
     {

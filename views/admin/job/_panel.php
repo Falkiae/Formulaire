@@ -707,6 +707,89 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 Tous les montants sont <strong>TVA comprise</strong>, comme dans le catalogue.
                 La remise saisie remplace la précédente (elle ne s'y ajoute pas).
             </p>
+
+            <div class="kn-cp-job">
+                <?php if (!empty($bk['coupon_code'])): ?>
+                    <p class="kn-cp-job-on">Code promo <strong class="kn-cp-mono"><?= $e($bk['coupon_code']) ?></strong> appliqué (compris dans la remise).</p>
+                    <form method="post" action="/admin/job/<?= $jobId ?>/code-promo" onsubmit="return confirm('Retirer le code promo ? Le montant et le brouillon de facture seront recalculés.');">
+                        <?= $data['csrf'] ?>
+                        <input type="hidden" name="action" value="retirer">
+                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Retirer le code</button>
+                    </form>
+                <?php endif; ?>
+                <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-cp-open><?= empty($bk['coupon_code']) ? 'Appliquer un code promo' : 'Changer de code' ?></button>
+            </div>
+
+            <dialog class="kn-svc-dialog kn-cp-dialog" id="cp-dialog" aria-labelledby="cp-dialog-t">
+                <form method="post" action="/admin/job/<?= $jobId ?>/code-promo" data-cp-form data-preview="/admin/job/<?= $jobId ?>/code-promo/apercu">
+                    <?= $data['csrf'] ?>
+                    <input type="hidden" name="force" value="0">
+                    <h2 id="cp-dialog-t">Appliquer un code promo</h2>
+                    <p class="kn-muted kn-cp-small">Prestation <?= $e((string) ($j['reference'] ?? '')) ?><?= !empty($j['last_name']) || !empty($j['first_name']) ? ' · ' . $e(trim((string) $j['first_name'] . ' ' . (string) $j['last_name'])) : '' ?></p>
+                    <div class="kn-cp-check-row">
+                        <div class="kn-field">
+                            <label for="cp-code">Code</label>
+                            <input type="text" id="cp-code" name="code" class="kn-cp-mono" autocomplete="off" required style="text-transform:uppercase">
+                        </div>
+                        <button type="button" class="kn-btn kn-btn-ghost" data-cp-check>Vérifier</button>
+                    </div>
+                    <div data-cp-result aria-live="polite"></div>
+                    <div data-cp-after hidden>
+                        <p class="kn-muted kn-cp-small">Le montant de la prestation et le brouillon de facture sont mis à jour. Le client n'est pas prévenu (cochez ci-dessous pour lui renvoyer la confirmation).</p>
+                        <label class="kn-check"><input type="checkbox" name="resend" value="1"> Renvoyer la confirmation au client avec le nouveau prix</label>
+                    </div>
+                    <div class="kn-svc-dialog-actions">
+                        <button type="button" class="kn-btn kn-btn-ghost" data-cp-close>Annuler</button>
+                        <button type="submit" class="kn-btn kn-btn-primary" data-cp-submit disabled>Appliquer le code</button>
+                    </div>
+                </form>
+            </dialog>
+            <script>
+            (function () {
+                var dlg = document.getElementById('cp-dialog');
+                if (!dlg || dlg.dataset.ready) return;
+                dlg.dataset.ready = '1';
+                var form = dlg.querySelector('[data-cp-form]');
+                var out = dlg.querySelector('[data-cp-result]');
+                var after = dlg.querySelector('[data-cp-after]');
+                var submit = dlg.querySelector('[data-cp-submit]');
+                var force = form.querySelector('[name="force"]');
+                var token = (form.querySelector('[name="_csrf"]') || {}).value || '';
+                function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+                function reset() { out.textContent = ''; after.hidden = true; submit.disabled = true; force.value = '0'; submit.textContent = 'Appliquer le code'; }
+                document.querySelectorAll('[data-cp-open]').forEach(function (b) { b.addEventListener('click', function () { reset(); dlg.showModal(); form.code.focus(); }); });
+                dlg.querySelector('[data-cp-close]').addEventListener('click', function () { dlg.close(); });
+                form.code.addEventListener('input', reset);
+                form.code.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' && submit.disabled) { ev.preventDefault(); check(); } });
+                dlg.querySelector('[data-cp-check]').addEventListener('click', check);
+                function check() {
+                    var code = form.code.value.trim();
+                    if (!code) return;
+                    reset();
+                    out.appendChild(el('p', 'kn-muted', 'Vérification…'));
+                    var body = new URLSearchParams(); body.set('code', code); body.set('_csrf', token);
+                    fetch(form.dataset.preview, { method: 'POST', headers: { 'X-CSRF-Token': token, 'Accept': 'application/json' }, body: body, credentials: 'same-origin' })
+                        .then(function (r) { return r.json(); })
+                        .then(function (d) {
+                            out.textContent = '';
+                            if (d.reason) out.appendChild(el('p', d.ok ? 'kn-cp-okline' : 'kn-cp-noline', (d.ok ? '' : '✕ ') + d.reason));
+                            if (d.ok && d.info) out.appendChild(el('p', 'kn-cp-okline', '✓ ' + d.info));
+                            if (d.lines && d.lines.length && (d.ok || d.forceable)) {
+                                var t = el('table', 'kn-cp-lines'), tb = el('tbody');
+                                d.lines.forEach(function (l) {
+                                    var tr = el('tr', l.kind === 'coupon' ? 'is-coupon' : '');
+                                    tr.appendChild(el('td', '', l.label)); tr.appendChild(el('td', 'kn-num', String(l.amount).replace(/^-/, '\u2212'))); tb.appendChild(tr);
+                                });
+                                var tr = el('tr', 'is-total'); tr.appendChild(el('td', '', 'Nouveau total')); tr.appendChild(el('td', 'kn-num', d.new_total)); tb.appendChild(tr);
+                                t.appendChild(tb); out.appendChild(t);
+                                after.hidden = false; submit.disabled = false;
+                                if (!d.ok) { force.value = '1'; submit.textContent = 'Appliquer quand même'; }
+                            }
+                        })
+                        .catch(function () { out.textContent = ''; out.appendChild(el('p', 'kn-cp-noline', 'La vérification n\u2019a pas abouti. Réessayez.')); });
+                }
+            })();
+            </script>
             </div>
         <?php endif; ?>
     </section>

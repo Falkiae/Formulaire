@@ -171,8 +171,13 @@ final class RugFlowTest extends TestCase
         self::assertContains('rug_ready', $this->events($id));
 
         // Le client choisit une tournée de retour.
+        // Tournée neuve à une heure tirée au hasard : celles des lancements
+        // précédents se remplissent.
         $date = (new \DateTimeImmutable('+10 days'))->format('Y-m-d');
-        $tour = $this->tours->addExtra($date, '09:00', '12:30', null);
+        do {
+            $from = sprintf('%02d:%02d', random_int(5, 8), random_int(0, 59));
+        } while ($this->db->scalar('SELECT id FROM rug_tours WHERE tour_date = :d AND window_from = :f', ['d' => $date, 'f' => $from . ':00']) !== null);
+        $tour = $this->tours->addExtra($date, $from, '12:30', null);
         $this->rugs->chooseReturn($id, $tour, null);
         self::assertSame($date, $this->rugs->find($id)['return_on']);
         self::assertSame('planned', $this->rugs->stop($id, 'return')['status']);
@@ -361,7 +366,7 @@ final class RugFlowTest extends TestCase
 
         [$status, $json] = $call('GET', '/api/site/tapis/creneaux', ['mode' => 'atelier', 'rugs' => '300x200, 60x40'], null, $key);
         self::assertSame(200, $status);
-        self::assertSame(14800 + 3900 - 2000, $json['quote']['total']);
+        self::assertSame(14800 + 3900 - 390 - 2000, $json['quote']['total']); // −10 % sur le 2e tapis, −20 € atelier
         if ($json['slots'] === []) {
             self::assertContains($json['reason'], ['no_atelier_rules', 'no_presence']);
         }

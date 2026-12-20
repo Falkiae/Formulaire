@@ -11,11 +11,15 @@ use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
 use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Core\Exception\ValidationException;
+use Keepnew\Coupon\CouponService;
 use Keepnew\Form\FormRepository;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Pricing\CartQuote;
+use Keepnew\Rug\RugService;
 use Keepnew\Support\Clock;
+use Keepnew\Support\Money;
+use Keepnew\Support\SchemaStatus;
 
 /**
  * Logique de commande : transforme un panier en réservation, découpe en jobs
@@ -36,6 +40,164 @@ final class BookingService
         private readonly NominatimGeocoder $geocoder,
         private readonly NotificationService $notifications,
     ) {
+    }
+
+    private ?RugService $rugService = null;
+
+    /** @var (callable(): RugService)|null */
+    private $rugResolver = null;
+
+    /**
+     * Tapis emportés pendant le rendez-vous (commande de tapis liée). Un
+     * service ou une fonction qui le donne (résolu à l'usage : les tapis
+     * dépendent eux-mêmes des réservations).
+     *
+     * @param RugService|(callable(): RugService) $rugs
+     */
+    public function setRugs(RugService|callable $rugs): void
+    {
+        if ($rugs instanceof RugService) {
+            $this->rugService = $rugs;
+        } else {
+            $this->rugResolver = $rugs;
+        }
+    }
+
+    private function rugs(): ?RugService
+    {
+        if ($this->rugService === null && $this->rugResolver !== null) {
+            $this->rugService = ($this->rugResolver)();
+        }
+
+        return $this->rugService;
+    }
+
+    /**
+     * Ligne « tapis » du panier (null s'il n'y en a pas) et autres lignes.
+     *
+     * @param list<array<string, mixed>> $lines
+     * @return array{0: array<string, mixed>|null, 1: list<array<string, mixed>>}
+     */
+    private static function splitRugs(array $lines): array
+    {
+        $rug = null;
+        $main = [];
+        foreach ($lines as $l) {
+            if (isset($l['rug_sizes'])) {
+                $rug = $l;
+            } else {
+                $main[] = $l;
+            }
+        }
+
+        return [$rug, $main];
+    }
+
+    /**
+     * Code du panier encore valable pour ce client ? Sinon 422 avec la raison.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function cartCoupon(array $cart, string $email, array $lines): ?array
+    {
+        if ($cart['coupon_id'] === null) {
+            return null;
+        }
+        $coupons = new CouponService($this->db);
+        $coupon = $coupons->find((int) $cart['coupon_id']);
+        $categories = [];
+        foreach ($lines as $l) {
+            $c = $this->db->scalar('SELECT category_id FROM services WHERE id = :id', ['id' => (int) $l['service_id']]);
+            if ($c !== null) {
+                $categories[] = (int) $c;
+            }
+        }
+        $reason = $coupons->refusal($coupon, 'form', $email, $categories);
+        if ($reason !== null) {
+            throw new HttpException(422, $reason . ' Retirez le code pour continuer.');
+        }
+
+        return $coupon;
+    }
+
+    /**
+     * Panier « tapis seuls » : crée la commande de tapis (enlèvement sur une
+     * tournée ou dépôt à l'atelier) au lieu d'un rendez-vous.
+     *
+     * @param array<string, mixed> $customer
+     * @param array<string, mixed> $address
+     * @param array<string, mixed> $handover {mode: home|atelier, tour_id?, slot?{date,from,to}}
+     * @return array{rug_order_id:int, manage_token:string, total_cents:int}
+     */
+    public function createRugOrderFromCart(string $token, array $customer, array $address, array $handover, string $sourcePage = ''): array
+    {
+        $rugs = $this->rugs();
+        if ($rugs === null || !RugService::enabled($this->db)) {
+            throw new HttpException(503, 'Les demandes de tapis ne sont pas encore ouvertes.');
+        }
+        $cart = $this->cart->getOrFail($token);
+        $lines = $this->cart->lines($token);
+        [$rugLine, $mainLines] = self::splitRugs($lines);
+        if ($rugLine === null || $mainLines !== []) {
+            throw new HttpException(422, 'Ce panier ne contient pas que des tapis.');
+        }
+        $mode = ($handover['mode'] ?? 'home') === 'atelier' ? 'atelier' : 'home';
+        $homeLines = $mode === 'home' ? [['mode' => 'onsite']] : [];
+        self::assertCustomerAndAddress($customer, $address, $homeLines);
+        $tourId = (int) ($handover['tour_id'] ?? 0);
+        $slot = (array) ($handover['slot'] ?? []);
+        if ($mode === 'home' && $tourId <= 0) {
+            throw new ValidationException(['tour_id' => 'Choisissez un passage.'], 'Choisissez un passage.');
+        }
+        if ($mode === 'atelier' && ($slot['date'] ?? '') === '') {
+            throw new ValidationException(['slot' => 'Choisissez un créneau de dépôt.'], 'Choisissez un créneau de dépôt.');
+        }
+        $email = trim((string) ($customer['email'] ?? ''));
+        $coupon = $this->cartCoupon($cart, $email, $lines);
+        $couponIn = [];
+        if ($coupon !== null) {
+            $sizes = array_map(static fn (array $r): array => [(int) $r[0], (int) $r[1]], (array) $rugLine['rug_sizes']);
+            $base = $rugs->pricing()->order($sizes, $mode, $rugs->multiBp(), true);
+            $min = (new CouponService($this->db))->minimumRefusal($coupon, (int) $base['total']);
+            if ($min !== null) {
+                throw new HttpException(422, $min . ' Retirez le code pour continuer.');
+            }
+            $couponIn = [
+                'id' => (int) $coupon['id'],
+                'type' => $coupon['discount_type'] === 'percent' ? 'percent' : 'fixed',
+                'value' => (int) $coupon['discount_value'], // tapis seuls : tout le code porte sur eux (montant fixe TVAC)
+                'email' => $email,
+                'source' => 'form',
+            ];
+        }
+        $rugList = array_map(static fn (array $r): array => ['length' => (int) $r[0], 'width' => (int) $r[1]], (array) $rugLine['rug_sizes']);
+        $orderId = $rugs->create([
+            'mode' => $mode,
+            'customer' => [
+                'first_name' => (string) ($customer['first_name'] ?? ''),
+                'last_name' => (string) ($customer['last_name'] ?? ''),
+                'email' => $email,
+                'phone' => (string) ($customer['phone'] ?? ''),
+                'company_name' => (string) ($customer['company_name'] ?? ''),
+            ],
+            'address' => $address,
+            'rugs' => $rugList,
+            'tour_id' => $mode === 'home' ? $tourId : 0,
+            'slot' => $mode === 'atelier' ? $slot : [],
+            'multi_skip_first' => 1,
+            'coupon' => $couponIn,
+            'notes' => (string) ($handover['notes'] ?? ''),
+            'source' => 'site',
+            'source_page' => $sourcePage !== '' ? $sourcePage : 'Formulaire de réservation',
+        ]);
+        $this->db->run("UPDATE carts SET status = 'converted' WHERE id = :id", ['id' => (int) $cart['id']]);
+        $o = $rugs->find($orderId) ?? [];
+
+        return [
+            'rug_order_id' => $orderId,
+            'manage_token' => (string) ($o['manage_token'] ?? ''),
+            'total_cents' => (int) ($o['total_cents'] ?? 0),
+        ];
     }
 
     /**
@@ -74,15 +236,31 @@ final class BookingService
             $slots = [];
         }
 
-        $couponCode = $cart['coupon_id'] !== null
-            ? $this->db->scalar('SELECT code FROM coupons WHERE id = :id', ['id' => (int) $cart['coupon_id']])
-            : null;
+        // Tapis : emportés pendant le passage (commande de tapis liée, payée au
+        // retour). Seuls dans le panier, ils passent par createRugOrderFromCart().
+        [$rugLine, $mainLines] = self::splitRugs($lines);
+        if ($rugLine !== null && $mainLines === []) {
+            throw new HttpException(422, 'Choisissez comment nous confier vos tapis.');
+        }
+        if ($rugLine !== null && $isQuote) {
+            throw new HttpException(422, 'Les tapis ne peuvent pas accompagner une demande de devis : réservez-les séparément.');
+        }
+
+        $coupon = $this->cartCoupon($cart, (string) ($customer['email'] ?? ''), $lines);
+        $couponCode = $coupon !== null ? (string) $coupon['code'] : null;
 
         // Recalcul autoritatif à la soumission (revalidation).
-        $quote = $this->pricing->price($lines, $couponCode !== null ? (string) $couponCode : null);
+        $quote = $this->pricing->price($lines, $couponCode);
 
-        // Durées des jobs par mode (pour scheduled_end).
-        $jobDurations = $this->jobDurations($lines);
+        // Durées des jobs par mode (pour scheduled_end) : le technicien prend
+        // quelques minutes de plus pour mesurer et charger les tapis.
+        $jobDurations = $this->jobDurations($mainLines);
+        if ($rugLine !== null && isset($jobDurations['onsite'])) {
+            $extra = max(0, (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'rug.visit_extra_min'") ?? 10));
+            $jobDurations['onsite']['active'] += $extra;
+            $jobDurations['onsite']['occupancy'] += $extra;
+        }
+        $lines = $mainLines;
 
         // Géocodage de l'adresse (pour la carte admin) — hors transaction :
         // appel réseau, ne doit jamais retenir un verrou DB. Jamais bloquant
@@ -110,7 +288,7 @@ final class BookingService
             $fieldIdByKey[$f['field_key']] = $f['id'];
         }
 
-        return $this->db->transaction(function (Database $db) use ($cart, $lines, $customer, $address, $slots, $answers, $quote, $jobDurations, $fieldIdByKey, $isQuote): array {
+        return $this->db->transaction(function (Database $db) use ($cart, $lines, $customer, $address, $slots, $answers, $quote, $jobDurations, $fieldIdByKey, $isQuote, $coupon, $rugLine): array {
             // 1. Verrou : vérifier que les créneaux choisis sont toujours libres.
             foreach (['onsite', 'workshop'] as $mode) {
                 if (!isset($slots[$mode], $jobDurations[$mode])) {
@@ -146,10 +324,34 @@ final class BookingService
             // pas une confirmation : les jobs sont créés `unscheduled` et le
             // client posera sa date via son lien de gestion.
             $initialStatus = $slots === [] ? 'pending' : 'confirmed';
-            $bookingId = $this->insertBooking($db, $customerId, $addressId, (int) $cart['id'], $quote, $initialStatus);
+            $bookingId = $this->insertBooking($db, $customerId, $addressId, (int) $cart['id'], $quote, $initialStatus, $coupon !== null ? (int) $coupon['id'] : null);
 
             // 4. Lignes + jobs.
             $this->insertItemsAndJobs($db, $bookingId, $addressId, $lines, $slots, $jobDurations);
+
+            // 4 bis. Tapis emportés pendant le passage, payés au retour au prix
+            // mesuré (remise et part du code promo figées sur la commande).
+            $rugOrderId = null;
+            if ($rugLine !== null && $this->rugs() !== null) {
+                $rugCoupon = null;
+                if ($coupon !== null && $quote->deferredCouponCents > 0) {
+                    $rugCoupon = ['id' => (int) $coupon['id'], 'type' => (string) $coupon['discount_type'],
+                        'value' => (string) $coupon['discount_type'] === 'percent' ? (int) $coupon['discount_value'] : Money::addVat($quote->deferredCouponCents, $quote->vatRateBp)];
+                }
+                $rugOrderId = $this->rugs()->create([
+                    'customer_id' => $customerId,
+                    'address_id' => $addressId,
+                    'mode' => 'home',
+                    'rugs' => array_map(static fn (array $sz): array => ['length' => $sz[0], 'width' => $sz[1]], (array) $rugLine['rug_sizes']),
+                    'visit_booking_id' => $bookingId,
+                    'multi_skip_first' => 0,
+                    'coupon' => $rugCoupon,
+                    'source' => 'site',
+                ], null, true);
+            }
+            if ($coupon !== null && $quote->couponDiscountCents > 0) {
+                (new CouponService($db))->redeem((int) $coupon['id'], $bookingId, $rugOrderId, $customerId, (string) ($customer['email'] ?? ''), Money::addVat($quote->couponDiscountCents, $quote->vatRateBp));
+            }
 
             // 5. Réponses au formulaire + historique.
             $this->insertAnswers($db, $bookingId, $answers, $fieldIdByKey);
@@ -704,6 +906,12 @@ final class BookingService
         // cas. Après la transaction : un envoi ne doit jamais retenir un
         // verrou. NotificationService::trigger() n'échoue pas bruyamment (un
         // envoi raté est journalisé en 'failed'), l'annulation reste acquise.
+        // « RDV annulé, on annule tout » : tapis qui devaient partir avec lui,
+        // utilisation du code promo.
+        if (RugService::enabled($this->db) && $this->rugs() !== null) {
+            $this->rugs()->cancelForVisit((int) $booking['id'], $userId);
+        }
+        (new CouponService($this->db))->releaseForBooking((int) $booking['id']);
         $this->notifications->trigger('booking_cancelled', (int) $booking['id']);
         // Les rappels déjà programmés sont écartés tout de suite (le cron le
         // ferait aussi, et l'envoi lui-même revérifie, mais autant ne rien
@@ -1021,11 +1229,16 @@ final class BookingService
         ]);
     }
 
-    private function insertBooking(Database $db, int $customerId, ?int $addressId, ?int $cartId, CartQuote $quote, string $status): int
+    private function insertBooking(Database $db, int $customerId, ?int $addressId, ?int $cartId, CartQuote $quote, string $status, ?int $couponId = null): int
     {
         $terms = $db->scalar('SELECT id FROM terms_versions WHERE is_current = 1 LIMIT 1');
+        // Montants dus au passage : sans les tapis, payés au retour.
+        $due = $quote->dueNow();
+        $couponCols = SchemaStatus::hasColumn($db, 'bookings', 'coupon_discount_cents')
+            ? ['coupon_id' => $couponId, 'coupon_discount_cents' => $due['coupon']]
+            : [];
 
-        return $db->insert('bookings', [
+        return $db->insert('bookings', $couponCols + [
             'reference' => 'TMP-' . bin2hex(random_bytes(6)),
             'customer_id' => $customerId,
             'address_id' => $addressId,
@@ -1033,11 +1246,11 @@ final class BookingService
             'booking_mode' => 'instant',
             'status' => $status,
             'payment_status' => 'not_required',
-            'subtotal_cents' => $quote->linesSubtotalCents,
-            'discount_cents' => $quote->totalDiscountCents(),
+            'subtotal_cents' => $due['subtotal'],
+            'discount_cents' => $due['discount'],
             'travel_surcharge_cents' => $quote->travelSurchargeCents,
-            'vat_cents' => $quote->vatCents,
-            'total_cents' => $quote->totalTvacCents,
+            'vat_cents' => $due['vat'],
+            'total_cents' => $due['total'],
             'vat_rate_bp' => $quote->vatRateBp,
             'terms_version_id' => $terms !== null ? (int) $terms : null,
             'total_duration_min' => $quote->totalActiveDurationMin,

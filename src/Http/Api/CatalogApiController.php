@@ -8,6 +8,9 @@ use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Core\Database;
 use Keepnew\Core\Request;
 use Keepnew\Core\Response;
+use Keepnew\Rug\RugService;
+use Keepnew\Rug\RugSettings;
+use Keepnew\Support\SchemaStatus;
 use Keepnew\Support\TunnelTexts;
 
 /**
@@ -50,6 +53,9 @@ final class CatalogApiController
                 // La colonne existait en base, mais n'était jamais exposée : une
                 // prestation sur devis se réservait comme les autres.
                 'booking_mode' => $s['booking_mode'] ?? 'instant',
+                // 'rug' : le formulaire demande les dimensions de chaque tapis
+                // au lieu d'une taille ou d'options.
+                'kind' => (string) ($s['kind'] ?? 'standard'),
                 // Prix d'appel HTVA (« dès … ») : le moins cher, tous lieux et
                 // variantes confondus. Le prix de base seul affichait 80 € pour
                 // une formule qui en coûte 65 en atelier — l'argument
@@ -72,6 +78,7 @@ final class CatalogApiController
             $contactByKey[$row['key']] = $row['value'];
         }
 
+        $rugPricing = $this->rugPricing();
         // Le réglage « masquée » de l'admin n'était lu nulle part côté
         // public : une catégorie masquée restait proposée au client.
         $tree = $this->catalog->categoryTree(onlyVisible: true);
@@ -85,7 +92,8 @@ final class CatalogApiController
         $collect($tree);
         $services = array_values(array_filter(
             $services,
-            static fn (array $s): bool => isset($visibleIds[(int) $s['category_id']]),
+            static fn (array $s): bool => isset($visibleIds[(int) $s['category_id']])
+                && ($s['kind'] !== 'rug' || $rugPricing !== null),
         ));
 
         return Response::json([
@@ -115,7 +123,32 @@ final class CatalogApiController
             'texts' => TunnelTexts::resolve($this->db),
             // Photo du premier écran, modifiable dans Admin → Textes du formulaire.
             'hero_image' => TunnelTexts::heroImageUrl($this->db),
+            // Tarif des tapis (TVAC) pour l'estimation en direct : paliers au m²,
+            // minimum par tapis et par commande, remise atelier, remise
+            // « prestations suivantes » (points de base). Null si les tapis ne
+            // sont pas encore installés.
+            'rug_pricing' => $rugPricing,
         ]);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function rugPricing(): ?array
+    {
+        if (!RugService::enabled($this->db) || !SchemaStatus::hasColumn($this->db, 'services', 'kind')) {
+            return null;
+        }
+        $p = (new RugSettings($this->db))->pricing();
+        $bp = (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'discount.multi_item_percent_bp'") ?? 1000);
+        $min = (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'discount.multi_item_min_items'") ?? 2);
+
+        return [
+            'tiers' => $p->tiers(),
+            'min_rug_cents' => $p->minRugCents(),
+            'min_order_cents' => $p->minOrderCents(),
+            'atelier_discount_cents' => $p->atelierDiscountCents(),
+            'multi_bp' => $min <= 2 ? max(0, $bp) : 0,
+            'visit_extra_min' => (int) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'rug.visit_extra_min'") ?? 10),
+        ];
     }
 
     /**

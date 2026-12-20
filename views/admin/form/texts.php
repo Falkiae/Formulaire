@@ -72,6 +72,7 @@ $fieldMeta = [
         'discount_label' => ['Libellé de la remise groupée', 'text'],
         'total_label' => ['Libellé du total', 'text'],
         'add_another_button' => ['Bouton Ajouter une autre prestation', 'text'],
+        'multi_hint' => ['Mention de la remise sous ce bouton ({percent} = le pourcentage)', 'text'],
         'checkout_button' => ['Bouton principal du panier', 'text'],
         'footnote' => ['Phrase sous le total', 'text'],
     ],

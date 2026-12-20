@@ -46,6 +46,25 @@ final class BookingApiController
             throw new HttpException(422, 'Les conditions générales doivent être acceptées.');
         }
 
+        // Panier « tapis seuls » : pas de rendez-vous, une commande de tapis
+        // (enlèvement sur une tournée ou dépôt à l'atelier).
+        $handover = $request->array('rug_handover');
+        if ($handover !== []) {
+            $rug = $this->bookings->createRugOrderFromCart(
+                $request->string('token'),
+                $request->array('customer'),
+                $request->array('address'),
+                $handover,
+            );
+
+            return Response::json([
+                'rug_order' => true,
+                'rug_order_id' => $rug['rug_order_id'],
+                'total_cents' => $rug['total_cents'],
+                'manage_path' => '/tapis/' . $rug['manage_token'],
+            ], 201);
+        }
+
         // Revalidation serveur des réponses au formulaire (jamais de confiance au front),
         // filtrée aux prestations du panier : elle doit exiger exactement ce que le
         // client a vu, ni plus (champ non pertinent) ni moins.
