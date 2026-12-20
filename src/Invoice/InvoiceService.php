@@ -47,12 +47,19 @@ final class InvoiceService
      */
     public static function billableSql(Database $db): string
     {
+        // Les prestations reprises de l'ancien outil (référence ZH-…) ont déjà été
+        // facturées là-bas : jamais de brouillon de facture pour elles.
+        $history = "b.reference NOT LIKE '" . self::HISTORY_PREFIX . "%'";
+
         return \Keepnew\Support\SchemaStatus::hasColumn($db, 'bookings', 'subscription_id')
-            ? '(b.subscription_id IS NULL OR b.total_cents > 0)'
-            : '1 = 1';
+            ? '(' . $history . ' AND (b.subscription_id IS NULL OR b.total_cents > 0))'
+            : $history;
     }
 
     public const ROUNDING_LABEL = 'Arrondi TVA';
+
+    /** Préfixe des prestations passées importées de Zenbooker (déjà facturées). */
+    public const HISTORY_PREFIX = 'ZH-';
 
     public function __construct(private readonly Database $db)
     {
