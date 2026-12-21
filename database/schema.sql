@@ -236,6 +236,7 @@ CREATE TABLE service_variants (
     service_id          BIGINT UNSIGNED NOT NULL,
     code                VARCHAR(80)     NOT NULL,  -- ex. 'suv', 'places_3', 'dim_160'
     label               VARCHAR(160)    NOT NULL,  -- ex. 'SUV', '3 places', '160 cm'
+    description         VARCHAR(255)    NULL,      -- texte court sous la taille dans le formulaire
     image_path          VARCHAR(255)    NULL,
     -- Modificateurs appliqués sur le prix/durée du service pour cette variante.
     price_delta_cents   INT             NOT NULL DEFAULT 0,

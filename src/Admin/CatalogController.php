@@ -232,6 +232,7 @@ final class CatalogController
         $defaultKey = $request->string('size_default');
         $removed = 0;
         $kept = [];
+        $sizeImageErrors = [];
         foreach ($request->array('sizes') as $key => $row) {
             if (!is_array($row)) {
                 continue;
@@ -258,6 +259,7 @@ final class CatalogController
             $durDelta = $durRaw === '' ? 0 : (int) $durRaw - $baseDuration;
             $data = [
                 'label' => $label,
+                'description' => mb_substr(trim((string) ($row['description'] ?? '')), 0, 255),
                 'price_delta_cents' => $delta,
                 'duration_delta_min' => $durDelta,
                 'is_active' => empty($row['hidden']) ? 1 : 0,
@@ -273,6 +275,19 @@ final class CatalogController
                     $this->catalog->updateVariant($newId, $id, $data);
                 }
                 $kept[] = $newId;
+                $variantId = $newId;
+            }
+
+            // Photo de la taille (champ fichier à plat : size_image_<clé>).
+            $sizeFile = $request->file('size_image_' . $key);
+            if ($sizeFile !== null) {
+                try {
+                    $this->catalog->setVariantImage($variantId, $this->images->store($sizeFile, 'catalog'));
+                } catch (\RuntimeException $e) {
+                    $sizeImageErrors[] = $label . ' : ' . $e->getMessage();
+                }
+            } elseif (!empty($row['remove_image'])) {
+                $this->catalog->setVariantImage($variantId, null);
             }
         }
         if ($kept !== []) {
@@ -329,7 +344,10 @@ final class CatalogController
 
         $this->session->flash('catalog_ok', 'Service enregistré.' . ($removed > 0 ? ' Les tailles déjà commandées sont masquées plutôt que supprimées.' : ''));
         if ($imageError !== null) {
-            $this->session->flash('catalog_error', 'La photo n\'a pas été prise : ' . $imageError);
+            $sizeImageErrors[] = 'Photo du service : ' . $imageError;
+        }
+        if ($sizeImageErrors !== []) {
+            $this->session->flash('catalog_error', 'Photo non prise. ' . implode(' · ', $sizeImageErrors));
         }
 
         return Response::redirect($back);

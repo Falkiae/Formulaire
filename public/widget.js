@@ -1668,7 +1668,7 @@
             state.variantId = v.id;
             save();
             renderStepInto(clear(body), body.dataset.step);
-          })
+          }, imgUrl(v.image_path), v.description)
         );
       });
       body.appendChild(vgroup);
@@ -1685,7 +1685,7 @@
             toggleExtra(x, state.extraIds.indexOf(x.id) < 0, cfg);
             save();
             renderStepInto(clear(body), body.dataset.step);
-          }, imgUrl(x.image_path))
+          }, imgUrl(x.image_path), x.description)
         );
       });
       body.appendChild(xgroup);
@@ -3237,16 +3237,17 @@
   }
   // Option à choisir : rond (choix unique) ou case (choix multiple), le prix
   // à droite. Jamais de flèche : choisir n'est pas avancer.
-  function optionRow(kind, label, price, on, onClick, imageUrl) {
+  function optionRow(kind, label, price, on, onClick, imageUrl, description) {
     var r = el(
       '<div class="kn-opt' + (on ? " on" : "") + '"><div class="kn-opt-row" role="' + (kind === "radio" ? "radio" : "checkbox") + '" tabindex="0" aria-checked="' + (on ? "true" : "false") + '">' +
         '<span class="' + (kind === "radio" ? "kn-radio" : "kn-checkbox") + '" aria-hidden="true">' + (kind === "radio" ? "" : icon("check", 14)) + "</span>" +
         (imageUrl ? '<img class="kn-opt-img" src="' + esc(imageUrl) + '" alt="" loading="lazy">' : "") +
-        '<span class="kn-opt-label"></span>' +
+        '<span class="kn-opt-label"><span class="kn-opt-name"></span>' + (description ? '<small class="kn-opt-desc"></small>' : "") + "</span>" +
         (price ? '<span class="kn-opt-price"></span>' : "") +
         "</div></div>"
     );
-    r.querySelector(".kn-opt-label").textContent = label;
+    r.querySelector(".kn-opt-name").textContent = label;
+    if (description) r.querySelector(".kn-opt-desc").textContent = description;
     if (price) r.querySelector(".kn-opt-price").textContent = price;
     var row = r.firstChild;
     row.addEventListener("click", onClick);
@@ -3976,6 +3977,8 @@
       ".kn-checkbox{width:22px;height:22px;border-radius:5px;border:2px solid #8B93A7;flex:0 0 auto;display:flex;align-items:center;justify-content:center;color:transparent}" +
       ".kn-opt.on .kn-checkbox{background:var(--navy);border-color:var(--navy);color:#fff}" +
       ".kn-opt-label{flex:1;min-width:0;font-size:16px;font-weight:500}" +
+      ".kn-opt-name{display:block}" +
+      ".kn-opt-desc{display:block;margin-top:2px;font-size:13.5px;font-weight:400;line-height:1.35;color:var(--muted)}" +
       ".kn-opt.on .kn-opt-label,.kn-opt.on .kn-opt-price{font-weight:700;color:var(--navy-deep)}" +
       ".kn-opt-price{font-size:16px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}" +
       ".kn-opt-img{width:44px;height:44px;border-radius:6px;object-fit:cover;flex:0 0 auto}" +

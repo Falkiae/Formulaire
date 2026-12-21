@@ -1976,7 +1976,7 @@ a.kn-cf-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
     .kn-sv-photo { max-width: 260px; }
     .kn-sv-places { grid-template-columns: 1fr; }
     .kn-sv-size.kn-jl-th { display: none; }
-    .kn-sv-size { grid-template-columns: 28px 28px minmax(0, 1fr) auto; grid-template-areas: "grip def label label" "grip def price dur" "grip def act act"; gap: 6px 10px; padding: 12px 12px 12px 6px; }
+    .kn-sv-size { grid-template-columns: 28px 28px minmax(0, 1fr) auto; grid-template-areas: "grip def label label" "grip def price dur" "grip def more more" "grip def act act"; gap: 6px 10px; padding: 12px 12px 12px 6px; }
     .kn-sv-size > :nth-child(2), .kn-sv-size > span:nth-of-type(1) { grid-area: def; }
     .kn-sv-size > span:nth-of-type(2) { grid-area: label; }
     .kn-sv-size > span:nth-of-type(3) { grid-area: price; }
@@ -3256,3 +3256,10 @@ a.kn-rq-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-cp-uses .kn-cp-h2 { margin: 0; }
 .kn-cp-uses .kn-jl-empty { margin: 16px 18px; }
 .kn-cp-uses .kn-table-wrap { border: 0; border-radius: 0; }
+
+/* Fiche service : description et photo sous chaque taille. */
+.kn-sv-size-more { grid-column: 3 / -1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: -2px; }
+.kn-sv-size-more input[type=text] { flex: 1 1 240px; min-height: 34px; padding: 0 10px; border: 1px solid var(--kn-line); border-radius: 8px; font: inherit; font-size: 13.5px; color: var(--kn-ink); background: #fff; }
+.kn-sv-size-photo { display: inline-flex; align-items: center; gap: 6px; }
+.kn-sv-size-photo img { width: 36px; height: 36px; object-fit: cover; border-radius: 6px; border: 1px solid var(--kn-line); }
+@media (max-width: 760px) { .kn-sv-size-more { grid-column: auto; grid-area: more; margin-top: 0; } }

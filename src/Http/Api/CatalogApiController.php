@@ -183,6 +183,8 @@ final class CatalogApiController
                 static fn (array $v): array => [
                     'id' => (int) $v['id'],
                     'label' => $v['label'],
+                    'description' => ($v['description'] ?? '') !== '' ? $v['description'] : null,
+                    'image_path' => ($v['image_path'] ?? '') !== '' ? $v['image_path'] : null,
                     'is_default' => (bool) $v['is_default'],
                     // Prix HTVA de la variante pour chaque lieu. Les cartes de
                     // variantes n'affichaient aucun prix : pour savoir ce que
@@ -201,6 +203,7 @@ final class CatalogApiController
                 static fn (array $e): array => [
                     'id' => (int) $e['extra_id'],
                     'label' => $e['label'],
+                    'description' => ($e['description'] ?? '') !== '' ? $e['description'] : null,
                     'price_cents' => (int) $e['eff_price_cents'],
                     'selection_type' => $e['selection_type'],
                     'exclusive_group' => $e['exclusive_group'],

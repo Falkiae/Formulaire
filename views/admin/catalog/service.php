@@ -191,6 +191,18 @@ $on = (int) $s['is_active'] === 1;
                                     <label class="kn-sv-mini" title="Masquer cette taille du formulaire sans la supprimer"><input type="checkbox" name="sizes[<?= $k ?>][hidden]" value="1"<?= $hidden ? ' checked' : '' ?>> Masquée</label>
                                     <label class="kn-sv-mini is-danger"><input type="checkbox" name="sizes[<?= $k ?>][remove]" value="1" data-kn-remove> Retirer</label>
                                 </span>
+                                <div class="kn-sv-size-more">
+                                    <input type="text" name="sizes[<?= $k ?>][description]" value="<?= $e($v['description'] ?? '') ?>" maxlength="255" aria-label="Description de la taille « <?= $e($v['label']) ?> »" placeholder="Description (facultatif)">
+                                    <span class="kn-sv-size-photo">
+                                        <?php if (($v['image_path'] ?? '') !== ''): ?>
+                                            <img src="/uploads/<?= $e($v['image_path']) ?>" alt="">
+                                        <?php endif; ?>
+                                        <label class="kn-sv-mini kn-sv-photo-btn"><?= ($v['image_path'] ?? '') !== '' ? 'Changer la photo' : '+ Photo' ?><input type="file" name="size_image_<?= $k ?>" accept="image/jpeg,image/png,image/webp" class="kn-visually-hidden" data-kn-size-photo></label>
+                                        <?php if (($v['image_path'] ?? '') !== ''): ?>
+                                            <label class="kn-sv-mini"><input type="checkbox" name="sizes[<?= $k ?>][remove_image]" value="1"> Retirer la photo</label>
+                                        <?php endif; ?>
+                                    </span>
+                                </div>
                             </div>
                         <?php endforeach; ?>
                     </div>
@@ -202,6 +214,12 @@ $on = (int) $s['is_active'] === 1;
                             <span role="cell" class="kn-sv-money"><input type="text" name="sizes[__K__][price]" inputmode="decimal" aria-label="Prix TVAC"> €</span>
                             <span role="cell" class="kn-sv-money"><input type="number" name="sizes[__K__][duration]" min="0" step="5" aria-label="Durée en minutes"> min</span>
                             <span role="cell" class="kn-sv-size-act"><button type="button" class="kn-sv-mini is-danger" data-kn-drop>Retirer</button></span>
+                            <div class="kn-sv-size-more">
+                                <input type="text" name="sizes[__K__][description]" maxlength="255" aria-label="Description de la taille" placeholder="Description (facultatif)">
+                                <span class="kn-sv-size-photo">
+                                    <label class="kn-sv-mini kn-sv-photo-btn">+ Photo<input type="file" name="size_image___K__" accept="image/jpeg,image/png,image/webp" class="kn-visually-hidden" data-kn-size-photo></label>
+                                </span>
+                            </div>
                         </div>
                     </template>
                     <p class="kn-cf-hint kn-sv-order-hint">Glissez la poignée ⠿ pour changer l'ordre dans le formulaire client, puis enregistrez.</p>
@@ -454,6 +472,19 @@ $on = (int) $s['is_active'] === 1;
             img.src = URL.createObjectURL(input.files[0]);
             box.innerHTML = "";
             box.appendChild(img);
+        });
+        // Photo d'une taille : aperçu immédiat (lignes existantes et ajoutées).
+        document.getElementById("sv-sizes").addEventListener("change", function (ev) {
+            var f = ev.target;
+            if (!f.matches("[data-kn-size-photo]") || !f.files || !f.files[0]) return;
+            var wrap = f.closest(".kn-sv-size-photo");
+            var img = wrap.querySelector("img");
+            if (!img) {
+                img = document.createElement("img");
+                wrap.insertBefore(img, wrap.firstChild);
+            }
+            img.alt = "Nouvelle photo (pas encore enregistrée)";
+            img.src = URL.createObjectURL(f.files[0]);
         });
     })();
     </script>

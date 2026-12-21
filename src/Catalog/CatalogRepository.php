@@ -175,6 +175,7 @@ final class CatalogRepository
                 e.id             AS extra_id,
                 e.code,
                 e.label,
+                e.description,
                 e.image_path,
                 COALESCE(se.price_cents, e.default_price_cents)   AS eff_price_cents,
                 COALESCE(se.duration_min, e.default_duration_min) AS eff_duration_min,
@@ -332,6 +333,11 @@ final class CatalogRepository
     public function setServiceImage(int $serviceId, ?string $path): void
     {
         $this->db->run('UPDATE services SET image_path = :p WHERE id = :id', ['p' => $path, 'id' => $serviceId]);
+    }
+
+    public function setVariantImage(int $variantId, ?string $path): void
+    {
+        $this->db->run('UPDATE service_variants SET image_path = :p WHERE id = :id', ['p' => $path, 'id' => $variantId]);
     }
 
     public function updateServiceBase(int $serviceId, array $data, ?int $userId): void
@@ -629,6 +635,8 @@ final class CatalogRepository
                     'service_id' => $newId,
                     'code' => $v['code'],
                     'label' => $v['label'],
+                    'description' => $v['description'] ?? null,
+                    'image_path' => $v['image_path'] ?? null,
                     'price_delta_cents' => $v['price_delta_cents'],
                     'duration_delta_min' => $v['duration_delta_min'],
                     'price_override_cents' => $v['price_override_cents'],
@@ -690,7 +698,7 @@ final class CatalogRepository
     // =========================================================================
 
     /**
-     * @param array{label:string, price_delta_cents:int, duration_delta_min:int, is_active:int} $data
+     * @param array{label:string, description?:?string, price_delta_cents:int, duration_delta_min:int, is_active:int} $data
      */
     public function createVariant(int $serviceId, array $data): int
     {
@@ -703,6 +711,7 @@ final class CatalogRepository
             'service_id' => $serviceId,
             'code' => $this->uniqueVariantCode($serviceId, Slug::make($data['label'])),
             'label' => $data['label'],
+            'description' => ($data['description'] ?? '') !== '' ? $data['description'] : null,
             'price_delta_cents' => $data['price_delta_cents'],
             'duration_delta_min' => $data['duration_delta_min'],
             'is_active' => $data['is_active'],
@@ -711,7 +720,7 @@ final class CatalogRepository
     }
 
     /**
-     * @param array{label:string, price_delta_cents:int, duration_delta_min:int, is_active:int, is_default:bool} $data
+     * @param array{label:string, description?:?string, price_delta_cents:int, duration_delta_min:int, is_active:int, is_default:bool} $data
      */
     public function updateVariant(int $variantId, int $serviceId, array $data): void
     {
@@ -726,10 +735,13 @@ final class CatalogRepository
 
             $db->run(
                 'UPDATE service_variants
-                 SET label = :label, price_delta_cents = :pd, duration_delta_min = :dd, is_active = :a, is_default = :def
+                 SET label = :label, description = IF(:keep = 1, description, :descr), price_delta_cents = :pd, duration_delta_min = :dd, is_active = :a, is_default = :def
                  WHERE id = :id',
                 [
                     'label' => $data['label'],
+                    // Sans clé « description » (ancienne route), on garde l'existante.
+                    'keep' => array_key_exists('description', $data) ? 0 : 1,
+                    'descr' => ($data['description'] ?? '') !== '' ? $data['description'] : null,
                     'pd' => $data['price_delta_cents'],
                     'dd' => $data['duration_delta_min'],
                     'a' => $data['is_active'],
