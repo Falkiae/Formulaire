@@ -214,7 +214,7 @@ $on = (int) $s['is_active'] === 1;
                 <h2 id="t-opt">Options proposées</h2>
                 <p class="kn-cf-hint">Cochez les options que le client peut ajouter à ce service. Laissez le prix vide pour garder le prix habituel de l'option.</p>
                 <?php if ($data['extras'] === []): ?>
-                    <p class="kn-muted">Aucune option pour l'instant. <a href="/admin/extras">Créer une option</a>.</p>
+                    <p class="kn-muted">Aucune option active pour l'instant. <a href="/admin/extras">Créer ou activer une option</a>.</p>
                 <?php else: ?>
                     <ul class="kn-sv-opts">
                         <?php foreach ($data['extras'] as $x): ?>
@@ -230,7 +230,7 @@ $on = (int) $s['is_active'] === 1;
                                     <input type="checkbox" name="extras[<?= $xid ?>][on]" value="1"<?= $checked ? ' checked' : '' ?>>
                                     <span>
                                         <b><?= $e($x['label']) ?></b>
-                                        <small>Habituellement + <?= $e($money($defPrice)) ?> €<?= (int) $x['default_duration_min'] > 0 ? ' · + ' . (int) $x['default_duration_min'] . ' min' : '' ?><?= (int) $x['is_active'] !== 1 ? ' · option désactivée' : '' ?></small>
+                                        <small>Habituellement + <?= $e($money($defPrice)) ?> €<?= (int) $x['default_duration_min'] > 0 ? ' · + ' . (int) $x['default_duration_min'] . ' min' : '' ?></small>
                                     </span>
                                 </label>
                                 <span class="kn-sv-money kn-sv-opt-price">+ <input type="text" name="extras[<?= $xid ?>][price]" inputmode="decimal" value="<?= $raw !== null && $raw['price_cents'] !== null ? $e($money((int) $raw['price_cents'])) : '' ?>" placeholder="<?= $e($money($defPrice)) ?>" aria-label="Prix pour ce service, TVAC"> €</span>

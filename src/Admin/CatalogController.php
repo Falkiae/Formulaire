@@ -127,7 +127,9 @@ final class CatalogController
             'categories' => $this->catalog->allCategories(),
             'modes' => $this->catalog->serviceModes($id),
             'variants' => $this->catalog->serviceVariants($id, false),
-            'extras' => $this->extras->all(false),
+            // Seules les options actives sont proposées ; les liaisons des options
+            // désactivées restent intactes (l'enregistrement ne traite que les lignes affichées).
+            'extras' => $this->extras->all(true),
             'attached' => $attached,
             'attached_raw' => $raw,
             'skills' => $this->catalog->allSkills(),
