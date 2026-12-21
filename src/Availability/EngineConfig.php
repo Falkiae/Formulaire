@@ -18,7 +18,8 @@ final readonly class EngineConfig
         public int $arrivalWindowMin = 120,  // fenêtre d'arrivée domicile (ex. 9h–11h)
         public int $maxSlotsPerJob = 60,      // limite anti-énumération
         // Tunnel client : un seul créneau par heure de départ, confié au
-        // technicien le moins chargé du jour. Sans ça, chaque heure comptait
+        // technicien qui ajoute le moins de route (le moins chargé du jour
+        // à 10 minutes près). Sans ça, chaque heure comptait
         // une fois PAR technicien libre et la limite ci-dessus était atteinte
         // dès le premier jour ouvert : le reste du mois paraissait complet.
         // L'admin (replanification) garde le détail par technicien.

@@ -267,4 +267,74 @@ final class AvailabilityEngineTest extends TestCase
 
         self::assertSame(['2026-08-03'], $this->days($slots));
     }
+    /** Le technicien déjà sur place à Verviers passe devant le collègue libre parti de Huy. */
+    public function testHourGoesToNearestTechnicianBeforeLeastLoaded(): void
+    {
+        $huy = new GeoPoint(50.519, 5.239, '4500');
+        $geo = $this->stubGeo([
+            '50.6326,5.5797>50.59,5.86' => 25, '50.59,5.86>50.6326,5.5797' => 25,
+            '50.519,5.239>50.59,5.86' => 45, '50.59,5.86>50.519,5.239' => 45,
+        ]);
+        $day = [self::DATE => [$this->win('08:00', '17:00')]];
+        $near = new TechnicianContext(1, [1], $this->home, $day, [self::DATE => [new BusyBlock($this->win('08:00', '09:00'), $this->far)]]);
+        $idle = new TechnicianContext(2, [1], $huy, $day, [self::DATE => []]);
+        $engine = new AvailabilityEngine(new EngineConfig(30, 24, 90, 15, 360, 120, 1500, true), $geo);
+        [$from, $to] = $this->range();
+
+        $slots = $engine->onsiteSlots(new JobDraft('onsite', 60, 0, [1], $this->far), [$idle, $near], $from, $to, $this->now);
+
+        self::assertNotEmpty($slots);
+        $nineUtc = $this->win('09:00', '10:00')->start;
+        foreach ($slots as $s) {
+            // Avant 9 h, seul le collègue est libre ; ensuite, le plus proche.
+            self::assertSame($s->start < $nineUtc ? 2 : 1, $s->technicianId, $s->start->format('H:i'));
+        }
+        $starts = array_map(static fn ($s): int => $s->start->getTimestamp(), $slots);
+        self::assertSame(count($starts), count(array_unique($starts)), 'une seule proposition par heure');
+    }
+
+    /** À 10 minutes de route près, le moins chargé du jour garde la main. */
+    public function testSmallDetourDifferenceFallsBackToLoad(): void
+    {
+        $other = new GeoPoint(50.62, 5.59, '4020');
+        $geo = $this->stubGeo([
+            '50.6326,5.5797>50.64,5.57' => 5, '50.64,5.57>50.6326,5.5797' => 5,
+            '50.62,5.59>50.64,5.57' => 9, '50.64,5.57>50.62,5.59' => 9,
+        ]);
+        $day = [self::DATE => [$this->win('08:00', '17:00')]];
+        // Le n° 1 a un rendez-vous tôt, loin (le stub met 0 min) : il est plus chargé.
+        $loaded = new TechnicianContext(1, [1], $this->home, $day, [self::DATE => [new BusyBlock($this->win('16:00', '17:00'), null)]]);
+        $free = new TechnicianContext(2, [1], $other, $day, [self::DATE => []]);
+        $engine = new AvailabilityEngine(new EngineConfig(30, 24, 90, 15, 360, 120, 1500, true), $geo);
+        [$from, $to] = $this->range();
+
+        $slots = $engine->onsiteSlots(new JobDraft('onsite', 60, 0, [1], $this->jobA), [$loaded, $free], $from, $to, $this->now);
+
+        self::assertNotEmpty($slots);
+        foreach ($slots as $s) {
+            self::assertSame(2, $s->technicianId, 'détour 18 min contre 10 : écart ≤ 10, le moins chargé gagne');
+        }
+    }
+
+    /** Un technicien sans point de départ connu passe après ceux dont on connaît le trajet. */
+    public function testTechnicianWithoutStartingPointComesLast(): void
+    {
+        $geo = $this->stubGeo(['50.6326,5.5797>50.59,5.86' => 40, '50.59,5.86>50.6326,5.5797' => 40]);
+        $day = [self::DATE => [$this->win('08:00', '17:00')]];
+        $known = new TechnicianContext(1, [1], $this->home, $day, [self::DATE => [new BusyBlock($this->win('08:00', '09:00'), $this->jobA)]]);
+        $unknown = new TechnicianContext(2, [1], new GeoPoint(null, null, null), $day, [self::DATE => []]);
+        $engine = new AvailabilityEngine(new EngineConfig(30, 24, 90, 15, 360, 120, 1500, true), $geo);
+        [$from, $to] = $this->range();
+
+        $slots = $engine->onsiteSlots(new JobDraft('onsite', 60, 0, [1], $this->far), [$unknown, $known], $from, $to, $this->now);
+
+        $byTech = array_count_values(array_map(static fn ($s): int => $s->technicianId, $slots));
+        self::assertGreaterThan(0, $byTech[1] ?? 0);
+        foreach ($slots as $s) {
+            if ($s->technicianId === 2) {
+                // Seulement quand l'autre est pris (8 h – 9 h et le trajet qui suit).
+                self::assertLessThan($this->win('10:00', '11:00')->start, $s->start);
+            }
+        }
+    }
 }

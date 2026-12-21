@@ -27,6 +27,12 @@ use Keepnew\Support\Clock;
  */
 final class AvailabilityEngine
 {
+    /** Écart de route en dessous duquel on préfère le technicien le moins chargé. */
+    private const DETOUR_TOLERANCE_MIN = 10;
+
+    /** @var array<string, ?int> */
+    private array $routeMemo = [];
+
     public function __construct(
         private readonly EngineConfig $config,
         private readonly GeoProviderInterface $geo,
@@ -57,8 +63,13 @@ final class AvailabilityEngine
         $slots = [];
 
         foreach ($this->eachLocalDate($fromDate, $toDate) as $dateStr) {
-            $seen = [];
+            // Une heure de départ = un seul créneau, confié au technicien qui
+            // ajoute le moins de route (voir better()). Clé : timestamp.
+            /** @var array<int, array{slot: TimeSlot, detour: ?int, load: int, rank: int}> $best */
+            $best = [];
+            $rank = 0;
             foreach ($this->techniciansForDate($technicians, $dateStr) as $tech) {
+                $rank++;
                 if (!$tech->hasSkills($job->requiredSkillIds)) {
                     continue;
                 }
@@ -95,14 +106,7 @@ final class AvailabilityEngine
                             continue;
                         }
 
-                        if ($this->config->oneSlotPerStart) {
-                            if (isset($seen[$start->getTimestamp()])) {
-                                continue;
-                            }
-                            $seen[$start->getTimestamp()] = true;
-                        }
-
-                        $slots[] = new TimeSlot(
+                        $slot = new TimeSlot(
                             start: $start,
                             end: $start->modify("+{$job->activeDurationMin} minutes"),
                             technicianId: $tech->technicianId,
@@ -111,15 +115,102 @@ final class AvailabilityEngine
                             travelOutMin: $next !== null ? $travelOut : null,
                         );
 
+                        if ($this->config->oneSlotPerStart) {
+                            $entry = [
+                                'slot' => $slot,
+                                'detour' => $this->detourMinutes($tech, $job, $prev, $next),
+                                'load' => count($busy),
+                                'rank' => $rank,
+                            ];
+                            $ts = $start->getTimestamp();
+                            if (!isset($best[$ts]) || $this->better($entry, $best[$ts])) {
+                                $best[$ts] = $entry;
+                            }
+                            continue;
+                        }
+
+                        $slots[] = $slot;
                         if (count($slots) >= $this->config->maxSlotsPerJob) {
                             return $this->sortSlots($slots);
                         }
                     }
                 }
             }
+
+            if ($best !== []) {
+                ksort($best);
+                foreach ($best as $winner) {
+                    $slots[] = $winner['slot'];
+                    if (count($slots) >= $this->config->maxSlotsPerJob) {
+                        return $this->sortSlots($slots);
+                    }
+                }
+            }
         }
 
         return $this->sortSlots($slots);
+    }
+
+    /**
+     * Minutes de route qu'ajoute ce rendez-vous à la journée du technicien :
+     * départ (rendez-vous précédent, sinon son point de départ) → client →
+     * arrivée (rendez-vous suivant, sinon son point de départ), moins le
+     * trajet direct départ → arrivée. Null si on ne peut pas le savoir
+     * (adresse du client ou point de départ inconnus).
+     */
+    private function detourMinutes(TechnicianContext $tech, JobDraft $job, ?BusyBlock $prev, ?BusyBlock $next): ?int
+    {
+        $from = $prev?->point ?? $tech->homePoint;
+        $to = $next?->point ?? $tech->homePoint;
+        if ($job->point === null || !$this->locatable($job->point) || !$this->locatable($from) || !$this->locatable($to)) {
+            return null;
+        }
+        $in = $this->routeMinutes($from, $job->point);
+        $out = $this->routeMinutes($job->point, $to);
+        if ($in === null || $out === null) {
+            return null;
+        }
+        $direct = $prev === null && $next === null ? 0 : ($this->routeMinutes($from, $to) ?? 0);
+
+        return max(0, $in + $out - $direct);
+    }
+
+    /**
+     * Le candidat $a passe-t-il devant $b pour la même heure ? D'abord le
+     * moins de route ajoutée ; à 10 minutes près, le moins chargé du jour ;
+     * puis le moins de route ; enfin l'ordre d'origine. Un technicien dont on
+     * ne connaît pas le trajet passe après ceux dont on le connaît.
+     *
+     * @param array{detour: ?int, load: int, rank: int} $a
+     * @param array{detour: ?int, load: int, rank: int} $b
+     */
+    private function better(array $a, array $b): bool
+    {
+        if (($a['detour'] === null) !== ($b['detour'] === null)) {
+            return $a['detour'] !== null;
+        }
+        if ($a['detour'] !== null && abs($a['detour'] - $b['detour']) > self::DETOUR_TOLERANCE_MIN) {
+            return $a['detour'] < $b['detour'];
+        }
+
+        return [$a['load'], $a['detour'] ?? 0, $a['rank']] < [$b['load'], $b['detour'] ?? 0, $b['rank']];
+    }
+
+    private function locatable(GeoPoint $p): bool
+    {
+        return $p->hasCoordinates() || ($p->postal !== null && $p->postal !== '');
+    }
+
+    /** Trajet en minutes, mémorisé le temps de la recherche ; null si inconnu. */
+    private function routeMinutes(GeoPoint $from, GeoPoint $to): ?int
+    {
+        $key = $from->lat . ',' . $from->lng . ',' . $from->postal . '>' . $to->lat . ',' . $to->lng . ',' . $to->postal;
+        if (!array_key_exists($key, $this->routeMemo)) {
+            $seconds = $this->geo->travelSeconds($from, $to);
+            $this->routeMemo[$key] = $seconds === null ? null : (int) ceil($seconds / 60);
+        }
+
+        return $this->routeMemo[$key];
     }
 
     /**
@@ -322,8 +413,8 @@ final class AvailabilityEngine
      */
     /**
      * En mode « un créneau par heure », les techniciens les moins chargés ce
-     * jour-là passent en premier : c'est à eux que revient l'heure. Sinon,
-     * ordre d'origine.
+     * jour-là passent en premier : ils gagnent les égalités (voir better()).
+     * Sinon, ordre d'origine.
      *
      * @param list<TechnicianContext> $technicians
      * @return list<TechnicianContext>
