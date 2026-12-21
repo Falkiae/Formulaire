@@ -436,6 +436,7 @@
       phone_invalid: "Ce numéro semble incomplet.",
       fix_fields: "Merci de corriger les champs signalés.",
       generic_error: "Une erreur est survenue.",
+      cart_start_error: "Impossible de continuer pour le moment. Réessayez dans un instant ou appelez-nous au +32 (0)4 55 13 84 19.",
       out_of_zone_message: "Nous n'intervenons pas encore automatiquement à cette adresse. Contactez-nous pour un devis sur mesure :",
       out_of_zone_fallback: "Contactez-nous depuis notre site.",
       step_prefix: "Étape",
@@ -1118,7 +1119,7 @@
     state.mode = mode;
     ensureCart().then(function () {
       goto("what");
-    });
+    }, cartStartError);
   }
   // Panne réseau : ne bloque pas une saisie potentiellement valide.
   function checkPostalZone(postal) {
@@ -1525,8 +1526,9 @@
             }
             flash((err && err.data && err.data.error) || t("details.add_to_cart_error"));
           });
-      }, function () {
+      }, function (err) {
         sending = false;
+        cartStartError(err);
       });
     }
     draw();
@@ -1779,8 +1781,9 @@
           }
           flash((err && err.data && err.data.error) || t("details.add_to_cart_error"));
         });
-    }, function () {
+    }, function (err) {
       adding = false;
+      cartStartError(err);
     });
   }
 
@@ -3471,6 +3474,12 @@
   }
 
   // --- Helpers d'état --------------------------------------------------------
+  // Le panier n'a pas pu être créé (serveur en erreur, réseau coupé) : on le
+  // dit au client au lieu de laisser un bouton qui ne fait rien.
+  function cartStartError(err) {
+    if (window.console && console.error) console.error("Keepnew : création du panier impossible", err && err.status, err && err.message);
+    flash((err && err.data && err.data.error) || t("shared.cart_start_error"));
+  }
   function ensureCart() {
     if (state.token) return Promise.resolve(state.token);
     return api("/cart", { method: "POST" }).then(function (d) {
@@ -4123,7 +4132,7 @@
       ".kn-slot.on{border:2px solid var(--navy);background:var(--rose);color:var(--navy-deep);font-weight:700}" +
       ".kn-slot-confirm:empty{display:none}.kn-slot-confirm{display:flex;flex-direction:column;gap:6px}" +
       ".kn-callback{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding-top:6px;border-top:1px solid var(--line)}" +
-      ".kn-flash{position:fixed;left:50%;bottom:calc(var(--kn-foot-h,0px) + 16px);transform:translateX(-50%);background:var(--navy-deep);color:#fff;padding:12px 20px;border-radius:999px;z-index:60;box-shadow:var(--shadow);max-width:calc(100% - 32px);text-align:center}" +
+      ".kn-flash{position:fixed;left:50%;bottom:calc(var(--kn-foot-h,0px) + 16px);transform:translateX(-50%);background:var(--navy-deep);color:#fff;padding:12px 20px;border-radius:14px;z-index:60;box-shadow:var(--shadow);width:max-content;max-width:min(480px,calc(100% - 32px));text-align:center;line-height:1.4}" +
       ".kn-done{text-align:center;padding:24px 0;display:flex;flex-direction:column;gap:10px;align-items:center}" +
       ".kn-done-mark{width:72px;height:72px;border-radius:50%;background:var(--navy);color:var(--blush);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;box-shadow:0 0 0 8px var(--rose)}" +
       ".kn-done p{margin:0}" +

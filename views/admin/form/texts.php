@@ -150,6 +150,7 @@ $fieldMeta = [
     'shared' => [
         'loading' => ['Texte de chargement', 'text'],
         'generic_error' => ['Message d\'erreur générique', 'text'],
+        'cart_start_error' => ['Erreur au passage à l\'étape « Prestation »', 'text'],
         'out_of_zone_message' => ['Message hors zone de service', 'textarea'],
         'out_of_zone_fallback' => ['Repli si aucun contact configuré', 'text'],
     ],

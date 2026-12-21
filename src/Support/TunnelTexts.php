@@ -181,6 +181,7 @@ final class TunnelTexts
             'resume_welcome' => 'Bon retour ! Votre panier :',
             'resume_view' => 'Voir',
             'generic_error' => 'Une erreur est survenue.',
+            'cart_start_error' => 'Impossible de continuer pour le moment. Réessayez dans un instant ou appelez-nous au +32 (0)4 55 13 84 19.',
             'field_required' => 'Ce champ est nécessaire.',
             'email_invalid' => 'Cette adresse e-mail semble incorrecte.',
             'phone_invalid' => 'Ce numéro semble incomplet.',
