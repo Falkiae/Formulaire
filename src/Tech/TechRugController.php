@@ -44,6 +44,8 @@ final class TechRugController
         return $this->view->render('tech/rug-tour', [
             'tour' => $tour,
             'stops' => $this->tours->stops((int) $tour['id']),
+            'locked' => self::lockReason((string) $tour['status'], (string) $tour['tour_date']),
+            'rugs_taken' => $this->rugs->takenBy((int) $tech['id']),
             'csrf' => $this->csrf->field(),
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
@@ -65,6 +67,7 @@ final class TechRugController
 
         return $this->view->render('tech/rug-stop', [
             'stop' => $stop,
+            'locked' => $stop['status'] === 'planned' ? self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']) : null,
             'order' => $order,
             'rugs' => $rugs,
             'photos' => $photos,
@@ -101,6 +104,9 @@ final class TechRugController
         if ($stop['kind'] !== 'pickup') {
             throw new NotFoundException('Arrêt introuvable.');
         }
+        if (($blocked = $this->guard($stop)) !== null) {
+            return $blocked;
+        }
         $rugs = [];
         $photos = [];
         foreach ((array) $request->array('rug', []) as $rid => $in) {
@@ -125,9 +131,10 @@ final class TechRugController
 
             return Response::redirect('/tech/tapis/arret/' . (int) $stop['id']);
         }
-        $this->session->flash('tech_ok', $r['old_total'] !== $r['new_total']
-            ? 'Collecté. Le nouveau prix est envoyé au client par e-mail.'
-            : 'Collecté. Écrivez les numéros sur les étiquettes.');
+        $this->session->flash('tech_ok', ($r['old_total'] !== $r['new_total']
+            ? 'Tapis pris. Le nouveau prix est envoyé au client par e-mail.'
+            : 'Tapis pris. Écrivez les numéros sur les étiquettes.')
+            . ' Ils sont dans votre camionnette : cochez « J\'ai déposé » en rentrant à l\'atelier.');
 
         return Response::redirect('/tech/tapis/arret/' . (int) $stop['id'] . '?ok=' . rawurlencode(implode(',', $r['numbers'])));
     }
@@ -139,6 +146,9 @@ final class TechRugController
         $stop = $this->loadStop((int) $request->attribute('id'), (int) $tech['id']);
         if ($stop['kind'] !== 'return') {
             throw new NotFoundException('Arrêt introuvable.');
+        }
+        if (($blocked = $this->guard($stop)) !== null) {
+            return $blocked;
         }
         try {
             $this->rugs->completeReturn((int) $stop['order_id'], $request->string('method'), $this->session->userId(), (int) $tech['id']);
@@ -157,7 +167,16 @@ final class TechRugController
     {
         $tech = $this->technician();
         $stop = $this->loadStop((int) $request->attribute('id'), (int) $tech['id']);
-        $this->rugs->markAbsent((int) $stop['id'], $this->session->userId(), (int) $tech['id']);
+        if (($blocked = $this->guard($stop)) !== null) {
+            return $blocked;
+        }
+        try {
+            $this->rugs->markAbsent((int) $stop['id'], $this->session->userId(), (int) $tech['id']);
+        } catch (ValidationException $e) {
+            $this->session->flash('tech_error', $e->getMessage());
+
+            return Response::redirect('/tech/tapis/arret/' . (int) $stop['id']);
+        }
         $this->session->flash('tech_ok', 'Client absent noté. Le bureau va le rappeler.');
 
         return Response::redirect('/tech/tapis/' . (int) $stop['tour_id']);
@@ -242,6 +261,39 @@ final class TechRugController
         return Response::redirect(str_starts_with($back, '/tech') && !str_starts_with($back, '//') ? $back : '/tech');
     }
 
+    /**
+     * Pourquoi le technicien ne peut pas encore agir sur une tournée : pas
+     * validée par le bureau (les clients n'ont pas reçu leur heure) ou
+     * prévue un autre jour. null : il peut agir.
+     */
+    public static function lockReason(string $tourStatus, string $tourDate, ?string $today = null): ?string
+    {
+        if (!in_array($tourStatus, ['validated', 'done'], true)) {
+            return 'Tournée pas encore validée par le bureau : les clients n\'ont pas encore reçu leur heure de passage. '
+                . 'Vous pourrez prendre et rendre les tapis dès qu\'elle sera validée.';
+        }
+        $today ??= \Keepnew\Support\Clock::toDisplay(\Keepnew\Support\Clock::nowUtc())->format('Y-m-d');
+        if ($tourDate > $today) {
+            return 'Cette tournée est prévue le ' . lcfirst(RugTourService::dayLabel($tourDate)) . ' : rien à noter avant ce jour-là.';
+        }
+
+        return null;
+    }
+
+    /** Action refusée (arrêt fait ou retiré, tournée pas validée) : retour à l'arrêt avec le motif. */
+    private function guard(array $stop): ?Response
+    {
+        $why = $stop['status'] !== 'planned'
+            ? ($stop['status'] === 'cancelled' ? 'Ce client a été retiré de la tournée : ne passez pas chez lui.' : 'Cet arrêt est déjà terminé.')
+            : self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']);
+        if ($why === null) {
+            return null;
+        }
+        $this->session->flash('tech_error', $why);
+
+        return Response::redirect('/tech/tapis/arret/' . (int) $stop['id']);
+    }
+
     /** @return array{0: array<string, mixed>, 1: array<string, mixed>} */
     private function loadVisit(int $jobId, int $techId): array
     {
@@ -275,7 +327,7 @@ final class TechRugController
     private function loadStop(int $stopId, int $techId): array
     {
         $stop = $this->db->selectOne(
-            'SELECT s.*, t.tour_date, t.window_from, t.window_to, t.technician_id AS tour_technician_id,
+            'SELECT s.*, t.tour_date, t.window_from, t.window_to, t.status AS tour_status, t.technician_id AS tour_technician_id,
                     c.first_name, c.last_name, c.company_name, c.phone,
                     a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes
                FROM rug_tour_stops s

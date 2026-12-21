@@ -155,7 +155,7 @@ include __DIR__ . '/_head.php';
                 <?php if ((int) $rt['pickups'] + (int) $rt['returns_n'] === 0): ?>
                     <span>Aucun client pour l'instant · plage réservée<?= $rt['status'] === 'open' ? ', réservations ouvertes' : '' ?></span>
                 <?php else: ?>
-                    <span><?= (int) $rt['pickups'] ?> enlèvement<?= (int) $rt['pickups'] > 1 ? 's' : '' ?> · <?= (int) $rt['returns_n'] ?> retour<?= (int) $rt['returns_n'] > 1 ? 's' : '' ?><?= (int) $rt['done_n'] > 0 ? ' · ' . (int) $rt['done_n'] . ' fait' . ((int) $rt['done_n'] > 1 ? 's' : '') : '' ?><?= in_array($rt['status'], ['open', 'closed'], true) ? ' · pas encore validée' : '' ?></span>
+                    <span><?= (int) $rt['pickups'] ?> enlèvement<?= (int) $rt['pickups'] > 1 ? 's' : '' ?> · <?= (int) $rt['returns_n'] ?> retour<?= (int) $rt['returns_n'] > 1 ? 's' : '' ?><?= (int) $rt['done_n'] > 0 ? ' · ' . (int) $rt['done_n'] . ' fait' . ((int) $rt['done_n'] > 1 ? 's' : '') : '' ?><?= in_array($rt['status'], ['open', 'closed'], true) ? ' · à valider par le bureau' : '' ?></span>
                 <?php endif; ?>
             </a>
         <?php endforeach; ?>

@@ -506,7 +506,13 @@ final class RugController
 
                 return Response::redirect('/admin/tapis/tournees');
             case 'retirer':
-                $this->rugs->removeStop($request->int('stop_id'), $this->session->userId());
+                try {
+                    $this->rugs->removeStop($request->int('stop_id'), $this->session->userId());
+                } catch (ValidationException $ex) {
+                    $this->session->flash('rug_error', $ex->getMessage());
+
+                    return Response::redirect($back);
+                }
                 $msg = 'Client retiré : il apparaît dans « à rappeler ».';
                 break;
             default:

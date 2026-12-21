@@ -127,7 +127,7 @@ $local = static fn (string $utc, string $fmt): string => \Keepnew\Support\Clock:
                             <?php if ($key === 'taken'): ?>
                                 <?php $late = $r['taken_at'] !== null && strtotime((string) $r['taken_at'] . ' UTC') < time() - 3600 * (int) ($data['taken_alert_hours'] ?? 24); ?>
                                 <span class="kn-rug-when">Emporté<?= $r['taken_by_name'] ? ' par ' . $e($r['taken_by_name']) : '' ?> · <?= $e($local((string) $r['taken_at'], 'd/m H:i')) ?></span>
-                                <span class="kn-st <?= $late ? 'kn-st-late' : 'kn-st-route' ?>"><?= $late ? 'Plus de ' . (int) ($data['taken_alert_hours'] ?? 24) . ' h' : 'Pendant le RDV' ?></span>
+                                <span class="kn-st <?= $late ? 'kn-st-late' : 'kn-st-route' ?>"><?= $late ? 'Plus de ' . (int) ($data['taken_alert_hours'] ?? 24) . ' h' : (!empty($r['visit_booking_id']) ? 'Pendant le RDV' : 'Tournée') ?></span>
                             <?php elseif ($key === 'partner' && $r['expected_return'] !== null): ?>
                                 <span class="kn-rug-when">Retour prévu <?= $e(RT::dayLabel((string) $r['expected_return'], true)) ?></span>
                             <?php elseif ($key === 'ready'): ?>

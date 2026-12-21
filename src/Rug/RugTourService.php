@@ -672,7 +672,7 @@ final class RugTourService
     public function validate(int $tourId, ?int $userId): array
     {
         $this->db->run(
-            "UPDATE rug_tours SET status = 'validated', validated_at = :now, validated_by = :u WHERE id = :id",
+            "UPDATE rug_tours SET status = 'validated', validated_at = :now, validated_by = :u WHERE id = :id AND status IN ('open', 'closed', 'validated')",
             ['now' => Clock::nowUtc()->format('Y-m-d H:i:s'), 'u' => $userId, 'id' => $tourId],
         );
 

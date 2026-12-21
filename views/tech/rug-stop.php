@@ -14,13 +14,15 @@ $o = $data['order'];
 $rugs = $data['rugs'];
 $detail = $data['detail'];
 $isPickup = $s['kind'] === 'pickup';
-$open = $s['status'] === 'planned';
+$locked = $data['locked'] ?? null;
+// Actions possibles : arrêt prévu, dans une tournée validée du jour.
+$open = $s['status'] === 'planned' && $locked === null;
 $eur = static fn (int $c): string => str_replace(',00', '', number_format($c / 100, 2, ',', ' ')) . ' €';
 $tel = 'tel:' . preg_replace('/[^\d+]/', '', (string) ($s['phone'] ?? ''));
 $name = trim(($s['company_name'] ?: '') !== '' ? (string) $s['company_name'] : $s['first_name'] . ' ' . $s['last_name']);
 $address = trim(($s['street'] ?? '') . ' ' . ($s['number'] ?? '') . ', ' . ($s['postal_code'] ?? '') . ' ' . ($s['city'] ?? ''), ' ,');
 $toCollect = array_values(array_filter($rugs, static fn (array $r): bool => $r['status'] === 'to_collect'));
-$collected = array_values(array_filter($rugs, static fn (array $r): bool => $r['status'] !== 'to_collect' && (string) $r['number'] !== ''));
+$collected = array_values(array_filter($rugs, static fn (array $r): bool => !in_array($r['status'], ['to_collect', 'cancelled'], true) && (string) $r['number'] !== ''));
 $materials = ['Laine', 'Soie', 'Coton', 'Synthétique', 'Jute / sisal', 'Viscose', 'Cuir / peau'];
 
 $title = $isPickup ? 'Enlèvement' : 'Retour';
@@ -33,12 +35,14 @@ include __DIR__ . '/_head.php';
             <b><?= $e($name) ?></b>
             <span><?= $isPickup ? 'Enlèvement' : 'Retour' ?> · <?= $e((string) ($s['city'] ?? '')) ?></span>
         </span>
-        <?php if (!$open): ?><span class="tk-st <?= $s['status'] === 'done' ? 'completed' : 'no_show' ?>"><?= $s['status'] === 'done' ? 'Fait' : ($s['status'] === 'absent' ? 'Absent' : 'Annulé') ?></span><?php endif; ?>
+        <?php if ($s['status'] !== 'planned'): ?><span class="tk-st <?= $s['status'] === 'done' ? 'completed' : 'no_show' ?>"><?= $s['status'] === 'done' ? 'Fait' : ($s['status'] === 'absent' ? 'Absent' : 'Annulé') ?></span><?php endif; ?>
     </header>
 
     <main class="tk-main<?= $open ? ' has-foot' : '' ?>">
         <?php if (!empty($data['flash'])): ?><p class="tk-flash" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
         <?php if (!empty($data['flash_error'])): ?><p class="tk-flash is-error" role="alert"><?= $e($data['flash_error']) ?></p><?php endif; ?>
+        <?php if ($locked !== null && empty($data['flash_error'])): ?><p class="tk-flash is-error" role="status"><?= $e($locked) ?></p><?php endif; ?>
+        <?php if ($s['status'] === 'cancelled'): ?><p class="tk-flash is-error" role="status">Ce client a été retiré de la tournée : ne passez pas chez lui.</p><?php endif; ?>
 
         <section class="tk-card">
             <span><?= $e($address) ?></span>
@@ -98,7 +102,7 @@ include __DIR__ . '/_head.php';
         <?php if (!$isPickup): ?>
             <section class="tk-card" aria-labelledby="h-rugs">
                 <h2 id="h-rugs">Tapis à rendre</h2>
-                <?php foreach ($rugs as $r): ?>
+                <?php foreach ($rugs as $r): if ($r['status'] === 'cancelled') { continue; } ?>
                     <div class="tk-line"><span><b><?= $e((string) $r['number']) ?></b> · <?= $e(RugService::size($r)) ?></span><span class="tk-line-price"><?= $e($eur((int) $r['price_cents'])) ?></span></div>
                 <?php endforeach; ?>
                 <?php if ((int) $detail['minimum'] > 0): ?><div class="tk-line"><span>Minimum de commande</span><span class="tk-line-price">+ <?= $e($eur((int) $detail['minimum'])) ?></span></div><?php endif; ?>

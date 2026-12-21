@@ -552,6 +552,15 @@ final class RugService
         if ($order['mode'] !== 'home') {
             throw new ValidationException(['tour' => 'Dépôt à l\'atelier : pas de tournée.'], 'Cette commande est en dépôt à l\'atelier : pas de tournée.');
         }
+        if ($order['status'] !== 'open') {
+            throw new ValidationException(['tour' => 'Commande close.'], 'Cette commande est annulée ou déjà rendue.');
+        }
+        if ($kind === 'pickup' && (int) $this->db->scalar("SELECT COUNT(*) FROM rugs WHERE order_id = :o AND status = 'to_collect'", ['o' => $orderId]) === 0) {
+            throw new ValidationException(['tour' => 'Rien à enlever.'], 'Tous les tapis de cette commande sont déjà pris en charge : pas d\'enlèvement à prévoir.');
+        }
+        if ($tour['status'] === 'done' || ($tour['tour_date'] < Clock::toDisplay(Clock::nowUtc())->format('Y-m-d'))) {
+            throw new ValidationException(['tour' => 'Tournée passée.'], 'Cette tournée est passée ou terminée : choisissez-en une autre.');
+        }
         if (!$force) {
             $load = $this->loadOf($orderId);
             if ($tour['status'] !== 'open' || !$this->tours->fits($tourId, $load['point'], $load['rugs'], $load['m2'], $kind)) {
@@ -581,8 +590,11 @@ final class RugService
     public function removeStop(int $stopId, ?int $userId): void
     {
         $s = $this->db->selectOne('SELECT * FROM rug_tour_stops WHERE id = :id', ['id' => $stopId]);
-        if ($s === null) {
+        if ($s === null || $s['status'] === 'cancelled') {
             return;
+        }
+        if ($s['status'] !== 'planned') {
+            throw new ValidationException(['stop' => 'Arrêt terminé.'], 'Cet arrêt est déjà fait : il ne peut plus être retiré.');
         }
         $this->db->run("UPDATE rug_tour_stops SET status = 'cancelled' WHERE id = :id", ['id' => $stopId]);
         $col = $s['kind'] === 'return' ? 'return' : 'dropoff';
@@ -675,6 +687,11 @@ final class RugService
         if ($order === null) {
             throw new NotFoundException('Commande introuvable.');
         }
+        if ($order['status'] !== 'open') {
+            throw new ValidationException(['order' => 'Commande close.'], $order['status'] === 'cancelled'
+                ? 'Cette commande a été annulée : ne prenez pas les tapis.'
+                : 'Cette commande est déjà terminée.');
+        }
         $existing = [];
         foreach ($this->rugs($orderId) as $r) {
             $existing[(int) $r['id']] = $r;
@@ -724,12 +741,16 @@ final class RugService
         $now = Clock::nowUtc()->format('Y-m-d H:i:s');
         $oldTotal = (int) $order['total_cents'];
         $numbers = [];
-        // Pendant un rendez-vous à domicile, les tapis restent dans la
-        // camionnette (« Emporté ») jusqu'au dépôt à l'atelier.
+        // Pris par un technicien (tournée ou rendez-vous à domicile) : les
+        // tapis restent dans sa camionnette (« Emporté ») jusqu'à ce qu'il
+        // les dépose à l'atelier. Reçus au bureau (dépôt du client) : ils
+        // sont directement à l'atelier.
         $visit = $duringVisit && !empty($order['visit_booking_id']);
-        $status = $visit ? 'taken' : 'atelier';
-        $takenBy = $visit ? $techId : null;
-        $this->db->transaction(function (Database $db) use ($orderId, $existing, $updates, $newRugs, $pricing, $now, $userId, $techId, $photos, &$numbers, $status, $takenBy, $visit): void {
+        $inVan = $techId !== null && $this->hasCouponColumns();
+        $status = $inVan ? 'taken' : 'atelier';
+        $takenBy = $inVan ? $techId : null;
+        $how = $visit ? 'Emporté pendant le rendez-vous : ' : ($inVan ? 'Emporté (tournée) : ' : 'Reçu à l\'atelier : ');
+        $this->db->transaction(function (Database $db) use ($orderId, $existing, $updates, $newRugs, $pricing, $now, $userId, $techId, $photos, &$numbers, $status, $takenBy, $inVan, $how): void {
             foreach ($updates as $id => $u) {
                 if (!empty($u['cancel'])) {
                     $db->run("UPDATE rugs SET status = 'cancelled' WHERE id = :id", ['id' => $id]);
@@ -740,16 +761,16 @@ final class RugService
                 $price = $pricing->rugPrice($u['l'], $u['w']);
                 $db->run(
                     "UPDATE rugs SET number = :n, length_cm = :l, width_cm = :w, material = :m, defects = :d, price_cents = :p,
-                            status = :st, collected_at = :now" . ($visit ? ', taken_at = :now2, taken_by = :tb' : '') . ' WHERE id = :id',
+                            status = :st, collected_at = :now" . ($inVan ? ', taken_at = :now2, taken_by = :tb' : '') . ' WHERE id = :id',
                     ['n' => $number, 'l' => $u['l'], 'w' => $u['w'], 'm' => $u['material'] ?: null, 'd' => $u['defects'] ?: null, 'p' => $price, 'now' => $now, 'st' => $status, 'id' => $id]
-                        + ($visit ? ['now2' => $now, 'tb' => $takenBy] : []),
+                        + ($inVan ? ['now2' => $now, 'tb' => $takenBy] : []),
                 );
                 $numbers[] = $number;
                 $note = $number . ' · ' . $u['l'] . ' × ' . $u['w'] . ' cm';
                 if ((int) $existing[$id]['announced_length_cm'] !== $u['l'] || (int) $existing[$id]['announced_width_cm'] !== $u['w']) {
                     $note .= ' (annoncé ' . (int) $existing[$id]['announced_length_cm'] . ' × ' . (int) $existing[$id]['announced_width_cm'] . ' cm, ' . Money::format((int) $existing[$id]['announced_cents']) . ' → ' . Money::format($price) . ')';
                 }
-                $this->addEvent($orderId, $id, 'collected', ($visit ? 'Emporté pendant le rendez-vous : ' : 'Collecté : ') . $note, $userId, $techId);
+                $this->addEvent($orderId, $id, 'collected', $how . $note, $userId, $techId);
                 foreach ((array) ($photos[$id] ?? []) as $tmp) {
                     $this->attachPhoto($id, (string) $tmp, 'pickup');
                 }
@@ -762,7 +783,7 @@ final class RugService
                     'order_id' => $orderId, 'number' => $number, 'position' => ++$pos,
                     'length_cm' => $u['l'], 'width_cm' => $u['w'], 'material' => $u['material'] ?: null, 'defects' => $u['defects'] ?: null,
                     'announced_cents' => 0, 'price_cents' => $price, 'status' => $status, 'collected_at' => $now,
-                ] + ($visit ? ['taken_at' => $now, 'taken_by' => $takenBy] : []));
+                ] + ($inVan ? ['taken_at' => $now, 'taken_by' => $takenBy] : []));
                 $numbers[] = $number;
                 $this->addEvent($orderId, $rid, 'collected', 'Tapis ajouté sur place : ' . $number . ' · ' . $u['l'] . ' × ' . $u['w'] . ' cm · ' . Money::format($price), $userId, $techId);
                 foreach ((array) ($photos['new' . $k] ?? []) as $tmp) {
@@ -1154,8 +1175,15 @@ final class RugService
         if (!isset(self::METHODS[$method])) {
             throw new ValidationException(['method' => 'Choisissez comment le client a payé.'], 'Choisissez comment le client a payé.');
         }
-        $now = Clock::nowUtc()->format('Y-m-d H:i:s');
         $rugs = $this->rugs($orderId);
+        $notReady = array_values(array_filter($rugs, static fn (array $r): bool => !in_array($r['status'], ['ready', 'returned', 'cancelled'], true)));
+        if ($notReady !== [] || array_filter($rugs, static fn (array $r): bool => $r['status'] !== 'cancelled') === []) {
+            $list = implode(', ', array_map(static fn (array $r): string => ($r['number'] ?: 'n° ' . (int) $r['position']) . ' (' . (self::STATUSES[$r['status']] ?? $r['status']) . ')', $notReady));
+            throw new ValidationException(['rugs' => 'Tapis pas prêts.'], $notReady === []
+                ? 'Aucun tapis à rendre dans cette commande.'
+                : 'Tous les tapis ne sont pas prêts : ' . $list . '. Passez-les au contrôle d\'abord.');
+        }
+        $now = Clock::nowUtc()->format('Y-m-d H:i:s');
         foreach ($rugs as $r) {
             foreach ((array) ($photos[(int) $r['id']] ?? []) as $tmp) {
                 $this->attachPhoto((int) $r['id'], (string) $tmp, 'return');
@@ -1291,6 +1319,9 @@ final class RugService
         if ($s === null) {
             throw new NotFoundException('Arrêt introuvable.');
         }
+        if ($s['status'] !== 'planned') {
+            throw new ValidationException(['stop' => 'Arrêt terminé.'], 'Cet arrêt est déjà terminé ou a été retiré de la tournée.');
+        }
         $now = Clock::nowUtc()->format('Y-m-d H:i:s');
         $this->db->run("UPDATE rug_tour_stops SET status = 'absent', done_at = :n WHERE id = :id", ['n' => $now, 'id' => $stopId]);
         $col = $s['kind'] === 'return' ? 'return' : 'dropoff';
@@ -1315,6 +1346,15 @@ final class RugService
 
     public function cancel(int $orderId, string $reason, ?int $userId): void
     {
+        $held = $this->db->select(
+            "SELECT number, status FROM rugs WHERE order_id = :o AND status IN ('taken', 'atelier', 'partner', 'control', 'ready') ORDER BY position",
+            ['o' => $orderId],
+        );
+        if ($held !== []) {
+            throw new ValidationException(['order' => 'Tapis déjà pris.'], 'Impossible d\'annuler : ' . count($held) . ' tapis déjà pris en charge ('
+                . implode(', ', array_map(static fn (array $r): string => $r['number'] . ' · ' . (self::STATUSES[$r['status']] ?? $r['status']), $held))
+                . '). Rendez-les au client d\'abord.');
+        }
         $this->db->run("UPDATE rug_orders SET status = 'cancelled' WHERE id = :id AND status = 'open'", ['id' => $orderId]);
         $this->db->run("UPDATE rugs SET status = 'cancelled' WHERE order_id = :id AND status = 'to_collect'", ['id' => $orderId]);
         foreach ($this->db->select("SELECT id, tour_id FROM rug_tour_stops WHERE order_id = :o AND status = 'planned'", ['o' => $orderId]) as $s) {

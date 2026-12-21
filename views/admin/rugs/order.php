@@ -23,10 +23,12 @@ $open = $o['status'] === 'open';
 $rugs = $data['rugs'];
 $active = array_values(array_filter($rugs, static fn (array $r): bool => $r['status'] !== 'cancelled'));
 $toCollect = array_values(array_filter($active, static fn (array $r): bool => $r['status'] === 'to_collect'));
+// Tapis déjà entre nos mains : la commande ne s'annule plus (il faut les rendre).
+$held = array_values(array_filter($active, static fn (array $r): bool => in_array($r['status'], ['taken', 'atelier', 'partner', 'control', 'ready'], true)));
 $allReady = $active !== [] && array_filter($active, static fn (array $r): bool => $r['status'] !== 'ready') === [];
 $detail = $data['detail'];
 $dt = static fn (?string $utc, string $f = 'j/m/Y à G:i'): string => $utc === null ? '' : Clock::toDisplay(new \DateTimeImmutable($utc . ' UTC'))->format($f);
-$steps = ['to_collect' => 'À collecter'] + (!empty($o['visit_booking_id']) ? ['taken' => 'Emporté'] : []) + ['atelier' => 'Atelier', 'partner' => 'Partenaire', 'control' => 'Contrôle', 'ready' => 'Prêt', 'returned' => 'Rendu'];
+$steps = ['to_collect' => 'À collecter'] + ($o['mode'] === 'home' ? ['taken' => 'Emporté'] : []) + ['atelier' => 'Atelier', 'partner' => 'Partenaire', 'control' => 'Contrôle', 'ready' => 'Prêt', 'returned' => 'Rendu'];
 $stepKeys = array_keys($steps);
 $stClass = static fn (string $s): string => match ($s) {
     'to_collect' => 'kn-st-todo', 'atelier', 'control' => 'kn-st-wait', 'partner', 'taken' => 'kn-st-route',
@@ -76,7 +78,7 @@ include __DIR__ . '/_top.php';
             <div class="kn-ab-actions">
                 <?php if ($phone !== ''): ?><a class="kn-btn kn-btn-ghost" href="tel:<?= $e($tel) ?>">Appeler <?= $e($phone) ?></a><?php endif; ?>
                 <a class="kn-btn kn-btn-ghost" href="/tapis/<?= $e($o['manage_token']) ?>" target="_blank" rel="noopener">Page du client</a>
-                <?php if ($canEdit && $open): ?>
+                <?php if ($canEdit && $open && $held === []): ?>
                     <details class="kn-ab-pop">
                         <summary class="kn-btn kn-btn-ghost">Annuler</summary>
                         <form method="post" action="/admin/tapis/commande/<?= $id ?>/annuler" class="kn-ab-popbox">
