@@ -515,6 +515,14 @@ final class ReminderLifecycleTest extends TestCase
 
         self::assertCount(1, $sms);
         self::assertLessThanOrEqual(160, mb_strlen($sms[0]['body']), $sms[0]['body']);
+        // À domicile : l'heure choisie, sans fourchette d'arrivée, et l'annonce
+        // du SMS de départ du technicien dans l'e-mail.
+        $local = \Keepnew\Support\Clock::toDisplay($start);
+        $smsHour = 'à ' . (int) $local->format('G') . 'h' . ((int) $local->format('i') > 0 ? $local->format('i') : '');
+        self::assertStringContainsString(', ' . $smsHour . '.', $sms[0]['body']);
+        self::assertStringNotContainsString('entre', $sms[0]['body']);
+        self::assertStringNotContainsString(' entre ', $mails[0]['subject']);
+        self::assertStringContainsString('Vous recevrez un SMS quand le technicien partira chez vous.', $mails[0]['body']);
         self::assertSame(1, preg_match('#booking\.test/r/([A-Z0-9]{5})#', $sms[0]['body'], $m), $sms[0]['body']);
         $link = $this->notifications->links()->find($m[1]);
         self::assertNotNull($link);

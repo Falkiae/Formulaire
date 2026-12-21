@@ -93,6 +93,10 @@ final class EmailComposer
         $where = self::e((string) ($job['address'] ?? ''));
         $services = self::e((string) ($job['services'] ?? ''));
         $when = self::e(self::ucfirst((string) ($job['when_label'] ?? '')));
+        // À domicile, plus de fourchette d'arrivée : l'heure choisie, et un
+        // SMS prévient quand le technicien part chez le client.
+        $enRoute = ($job['en_route_sms'] ?? false) ? 'Vous recevrez un SMS quand le technicien partira chez vous.' : '';
+        $whenRow = $when . ($enRoute !== '' ? '<br><span style="font-weight:400;">' . $enRoute . '</span>' : '');
         $pay = self::e((string) ($booking['total'] ?? '')) . '<br><span style="font-weight:400;">À régler après l\'intervention : cash, QR code ou virement</span>';
         $manage = ['label' => 'Gérer ma réservation', 'url' => (string) ($booking['manage_url'] ?? '')];
         $calendar = ($booking['calendar_url'] ?? '') !== '' ? ['label' => 'Ajouter à mon agenda', 'url' => (string) $booking['calendar_url']] : null;
@@ -109,8 +113,8 @@ final class EmailComposer
             ? EmailLayout::rugBox(
                 'Vos tapis partent avec nous',
                 array_map(static fn (array $l): array => [self::e((string) $l['label']), self::e((string) $l['price'])], (array) ($rugCtx['lines'] ?? [])),
-                self::e('Le technicien les mesure et les emporte pendant le passage (environ 10 minutes de plus). Vous les payez au retour, au prix mesuré.'
-                    . ((int) ($rugCtx['multi'] ?? 0) > 0 ? ' Remise de ' . $rugCtx['multi_percent'] . ' % incluse dès la 2e prestation, recalculée sur les mesures.' : '')),
+                self::e('Le technicien les emporte pendant le passage (environ 10 minutes de plus). Vous les payez au retour, au prix annoncé (ajusté seulement si un tapis est plus grand).'
+                    . ((int) ($rugCtx['multi'] ?? 0) > 0 ? ' Remise de ' . $rugCtx['multi_percent'] . ' % incluse dès la 2e prestation.' : '')),
             )
             : '';
 
@@ -132,7 +136,7 @@ final class EmailComposer
 
                 return [
                     'blocks' => [
-                        EmailLayout::recap([['Quand', $when], ['Où', $where], ['Prestation', $services], ['Total', $pay]]),
+                        EmailLayout::recap([['Quand', $whenRow], ['Où', $where], ['Prestation', $services], ['Total', $pay]]),
                         $rugBlock,
                         EmailLayout::tips('Pour que tout se passe bien', $tips, false),
                     ],
@@ -146,7 +150,7 @@ final class EmailComposer
                     : EmailLayout::personCard(
                         self::e(mb_strtoupper(mb_substr($who, 0, 1))),
                         self::e(self::ucfirst($who) . ' viendra chez vous'),
-                        $when . '.',
+                        $when . '.' . ($enRoute !== '' && !$isPassage ? '<br>' . $enRoute : ''),
                     );
 
                 if ($isPassage) {
@@ -179,7 +183,7 @@ final class EmailComposer
 
             case 'booking_rescheduled':
                 return [
-                    'blocks' => [EmailLayout::recap([['Nouvelle date', $when], ['Où', $where], ['Prestation', $services]])],
+                    'blocks' => [EmailLayout::recap([['Nouvelle date', $whenRow], ['Où', $where], ['Prestation', $services]])],
                     'button' => ['label' => 'Voir ou changer la date', 'url' => (string) ($booking['manage_url'] ?? '')],
                     'secondary' => $calendar !== null ? ['label' => 'Mettre à jour mon agenda', 'url' => $calendar['url']] : null,
                 ];

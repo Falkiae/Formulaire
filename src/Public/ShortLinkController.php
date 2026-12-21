@@ -174,13 +174,19 @@ final class ShortLinkController
             throw new NotFoundException('Ce rendez-vous n\'a pas encore de date.');
         }
         $onsite = $job['mode'] !== 'workshop';
-        // Sur place : le créneau d'arrivée ; à l'atelier : l'heure du dépôt.
-        $from = (string) ($onsite && $job['arrival_from'] !== null ? $job['arrival_from'] : $job['scheduled_start']);
-        $to = (string) ($onsite && $job['arrival_to'] !== null ? $job['arrival_to'] : ($job['scheduled_end'] ?? $job['scheduled_start']));
+        // Passage d'abonnement : la plage d'arrivée ; sinon l'heure choisie
+        // jusqu'à la fin prévue de la prestation.
+        $window = $onsite && !($context['job']['en_route_sms'] ?? false);
+        $from = (string) ($window && $job['arrival_from'] !== null ? $job['arrival_from'] : $job['scheduled_start']);
+        $to = (string) ($window && $job['arrival_to'] !== null ? $job['arrival_to'] : ($job['scheduled_end'] ?? $job['scheduled_start']));
         $stamp = static fn (string $utc): string => (new \DateTimeImmutable($utc, new \DateTimeZone('UTC')))->format('Ymd\THis\Z');
         $company = (string) ($context['company']['name'] ?? 'Keepnew');
         $title = trim((string) preg_replace('/\s+(SRL|SPRL|SA)$/i', '', $company)) . ' : ' . ($context['job']['services'] ?: 'rendez-vous');
-        $desc = ($onsite ? 'Arrivée du technicien entre ' . $context['job']['arrival_from'] . ' et ' . $context['job']['arrival_to'] . '. ' : '')
+        // La plage reste dans l'agenda (le client bloque le temps utile) ; le
+        // texte annonce l'heure choisie et le SMS de départ, comme les messages.
+        $desc = ($onsite ? ($context['job']['en_route_sms'] ?? false
+                ? 'Arrivée du technicien à ' . Clock::format(new \DateTimeImmutable((string) $job['scheduled_start'], new \DateTimeZone('UTC')), 'H:i') . '. Vous recevrez un SMS quand il partira chez vous. '
+                : 'Arrivée du technicien entre ' . $context['job']['arrival_from'] . ' et ' . $context['job']['arrival_to'] . '. ') : '')
             . 'Gérer ma réservation : ' . $context['booking']['manage_url'];
         $esc = static fn (string $v): string => str_replace(["\\", ';', ',', "\n"], ['\\\\', '\\;', '\\,', '\\n'], $v);
         $ics = implode("\r\n", [

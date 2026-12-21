@@ -286,7 +286,7 @@
       locality_label: "Votre localité",
       out_of_zone_title: "Nous ne venons pas encore à cette adresse.",
       out_of_zone_workshop_button: "Choisir l'atelier de Visé",
-      trust_price: "Prix ferme, connu avant de réserver",
+      trust_price: "Prix ferme et sans surprise",
       trust_payment: "Vous payez seulement après l'intervention",
       zone_check_error: "Impossible de vérifier votre zone pour le moment.",
     },
@@ -363,7 +363,7 @@
       month_hint: "Utilisez les flèches pour voir les mois suivants.",
       kept_choice_prefix: "Créneau retenu : ",
       choice_expired: "Le créneau que vous aviez choisi n'est plus disponible. Choisissez-en un autre.",
-      callback_hint: "Vous préférez qu'on vous rappelle ? Nous vous proposons une date par e-mail, sans engagement.",
+      callback_hint: "Aucun créneau ne vous convient ? Laissez votre demande, nous vous appelons pour fixer une date ensemble.",
       callback_button: "Être rappelé",
       load_error: "Impossible de vérifier les disponibilités pour le moment.",
       retry_button: "Réessayer",
@@ -391,8 +391,7 @@
       where_label: "Où",
       who_label: "Vos coordonnées",
       date_to_agree: "Date à convenir avec vous",
-      arrival_window_prefix: "Arrivée entre ",
-      arrival_window_and: " et ",
+      en_route_sms: "Vous recevrez un SMS quand le technicien partira chez vous.",
       workshop_pickup_prefix: "Reprise vers ",
       promo_toggle: "J'ai un code promo",
       edit_link: "Modifier",
@@ -402,7 +401,7 @@
       message_prefix: "Votre demande ",
       message_suffix: " est bien enregistrée.",
       subtext: "Vous recevez un email de confirmation. Vous payez après l'intervention.",
-      pending_subtext: "Nous revenons vers vous très vite avec une proposition de date. Vous payez après l'intervention.",
+      pending_subtext: "Nous vous appelons très vite pour fixer une date ensemble. Vous payez après l'intervention.",
       contact_prefix: "Une question ? Appelez-nous au ",
       contact_fallback_phone: "+32 (0)4 55 13 84 19",
       restart_button: "Réserver une autre prestation",
@@ -442,6 +441,7 @@
       step_prefix: "Étape",
       trust_rating: "4,9/5 · 162 avis Google",
       back_label: "Étape précédente",
+      exit_label: "Quitter et revenir au site",
       step_of: "sur",
       from_prefix: "dès ",
       on_quote: "Sur devis",
@@ -466,7 +466,7 @@
   }
 
   // Éléments persistants du « chrome » (montés une fois par mountShell()).
-  var scroller, headEl, headBack, headCount, headLabel, headRating, headPill, headFill;
+  var scroller, headEl, headBack, headCount, headLabel, headRating, headPill, headFill, headExit;
   var footEl, footInner, drawerWrap, drawerEl;
 
   // Petites icônes (traits, couleur héritée). Jamais d'emoji : le rendu
@@ -532,6 +532,7 @@
         '<div class="kn-head-step"><span class="kn-head-count"></span><span class="kn-head-label"></span></div>' +
         '<span class="kn-head-rating"></span>' +
         '<button type="button" class="kn-cartpill">' + icon("bag") + '<span class="kn-cartpill-n"></span></button>' +
+        '<button type="button" class="kn-head-exit">' + icon("close") + "</button>" +
         '</div><div class="kn-head-track"><div class="kn-head-fill"></div></div></header>'
     );
     headBack = headEl.querySelector(".kn-head-back");
@@ -540,6 +541,15 @@
     headRating = headEl.querySelector(".kn-head-rating");
     headPill = headEl.querySelector(".kn-cartpill");
     headFill = headEl.querySelector(".kn-head-fill");
+    headExit = headEl.querySelector(".kn-head-exit");
+    headExit.setAttribute("aria-label", t("shared.exit_label"));
+    headExit.setAttribute("title", t("shared.exit_label"));
+    // Sortie du formulaire : le panier reste gardé dans ce navigateur, le
+    // client le retrouve s'il revient plus tard.
+    headExit.addEventListener("click", function () {
+      save();
+      window.location.href = exitUrl();
+    });
     headBack.addEventListener("click", function () {
       // Dans une catégorie : on remonte d'abord à la liste des catégories.
       var p = currentPanel();
@@ -668,6 +678,17 @@
     return null;
   }
 
+  // Page à rejoindre avec la croix : la page du site d'où vient le client,
+  // sinon l'accueil du site qui héberge le formulaire.
+  function exitUrl() {
+    try {
+      var ref = document.referrer ? new URL(document.referrer) : null;
+      var here = window.location;
+      if (ref && ref.origin === here.origin && ref.pathname !== here.pathname) return ref.href;
+    } catch (e) {}
+    return "/";
+  }
+
   function cartCount() {
     return state.cart && state.cart.item_count ? state.cart.item_count : 0;
   }
@@ -684,11 +705,21 @@
       headFill.style.width = "100%";
     } else {
       var i = idx < 0 ? 0 : idx;
-      headCount.textContent = t("shared.step_prefix") + " " + (i + 1) + " " + t("shared.step_of") + " " + path.length;
+      // La progression ne recule pas quand le client revient ajouter une
+      // prestation : le compteur garde l'étape la plus avancée tant que le
+      // panier n'est pas vide (l'intitulé reste celui de l'écran affiché).
+      var shown = i;
+      if (cartCount() > 0) {
+        state.navMax = Math.max(state.navMax || 0, i);
+        if (step === "what" || step === "details") shown = Math.min(state.navMax, path.length - 1);
+      } else {
+        state.navMax = i;
+      }
+      headCount.textContent = t("shared.step_prefix") + " " + (shown + 1) + " " + t("shared.step_of") + " " + path.length;
       headLabel.textContent = path[i].label;
       // Un peu de barre dès la première étape : une barre vide se lit comme
       // « rien n'a commencé », pas comme « c'est parti ».
-      headFill.style.width = Math.max(6, Math.round((i / path.length) * 100)) + "%";
+      headFill.style.width = Math.max(6, Math.round((shown / path.length) * 100)) + "%";
     }
     var n = cartCount();
     headPill.hidden = done || n === 0;
@@ -702,7 +733,7 @@
   // `panel` : l'écran qui la demande. Un écran qui n'est plus affiché (réponse
   // réseau arrivée après un changement d'étape) n'y touche plus.
   function setFooter(panel, opts) {
-    var dummy = { button: null, setAmount: function () {}, setDisabled: function () {}, setHint: function () {}, setLabel: function () {} };
+    var dummy = { button: null, setAmount: function () {}, setDisabled: function () {}, setHint: function () {}, setLabel: function () {}, setSub: function () {} };
     if (panel && !panel.isConnected) return dummy;
     footInner.innerHTML = "";
     if (!opts) {
@@ -713,10 +744,12 @@
     var hint = el('<p class="kn-foot-hint" hidden></p>');
     footInner.appendChild(hint);
     var price = null;
+    var sub = null;
     if (opts.amount !== undefined) {
-      price = el('<div class="kn-foot-price"><span class="kn-foot-label"></span><strong class="kn-foot-amount" aria-live="polite"></strong></div>');
+      price = el('<div class="kn-foot-price"><span class="kn-foot-label"></span><strong class="kn-foot-amount" aria-live="polite"></strong><span class="kn-foot-sub" hidden></span></div>');
       price.firstChild.textContent = opts.label || t("cart.total_label");
-      price.lastChild.textContent = opts.amount || "";
+      price.children[1].textContent = opts.amount || "";
+      sub = price.children[2];
       footInner.appendChild(price);
     }
     var btn = el('<button type="button" class="kn-btn kn-btn-primary kn-foot-btn"></button>');
@@ -734,8 +767,14 @@
       button: btn,
       setAmount: function (text, label) {
         if (!price) return;
-        price.lastChild.textContent = text;
+        price.children[1].textContent = text;
         if (label) price.firstChild.textContent = label;
+      },
+      setSub: function (text) {
+        if (!sub) return;
+        sub.textContent = text || "";
+        sub.hidden = !text;
+        syncFootHeight();
       },
       setDisabled: function (off) {
         btn.disabled = !!off;
@@ -749,6 +788,7 @@
     };
     api.setDisabled(opts.disabled);
     api.setHint(opts.hint);
+    api.setSub(opts.sub);
     syncFootHeight();
     return api;
   }
@@ -757,9 +797,10 @@
   function cartTotalLabel() {
     var p = state.cart && state.cart.pricing;
     var R = state.cart && state.cart.rugs;
-    if (R && R.alone) return approx(state.rugHandover && state.rugHandover.mode === "atelier" && R.atelier_estimate_cents != null ? R.atelier_estimate_cents : R.estimate_cents);
+    if (R && R.alone) return euroRound(rugDueCents(R));
     if (!p) return "";
-    if (R) return euroRound(p.due_now_tvac_cents);
+    // Total tapis compris : la part des tapis se paie à leur retour.
+    if (R) return euroRound((p.due_now_tvac_cents || 0) + rugDueCents(R));
     return isQuoteCart() && !p.total_tvac_cents ? t("shared.on_quote") : p.total_tvac_formatted;
   }
 
@@ -1210,7 +1251,7 @@
 
     // Panier déjà commencé : on peut le rouvrir et passer au rendez-vous.
     if (cartCount() > 0) {
-      setFooter(body, { label: t("cart.total_label"), amount: cartTotalLabel(), button: t("what.cart_button"), onClick: function () { openCart(); } });
+      setFooter(body, { label: t("cart.total_label"), amount: cartTotalLabel(), sub: rugSubLine(), button: t("what.cart_button"), onClick: function () { openCart(); } });
     }
   }
   // Changer de catégorie abandonne la prestation en cours de configuration.
@@ -1310,7 +1351,8 @@
   // tapis. Avec une prestation à domicile, le technicien les emporte pendant
   // son passage ; seuls dans le panier, le client choisit une tournée tapis ou
   // le dépôt à l'atelier (à l'étape Rendez-vous). Ils se paient à leur retour,
-  // au prix mesuré : tout ce qu'on affiche ici est une estimation (TVAC).
+  // au prix calculé sur les dimensions données (TVAC), ajusté seulement si un
+  // tapis est plus grand une fois mesuré.
   function isRugService(svc) {
     return !!(svc && svc.kind === "rug");
   }
@@ -1328,9 +1370,24 @@
   function euroRound(cents) {
     return cents % 100 === 0 ? (cents / 100).toLocaleString("fr-BE") + " €" : euro(cents);
   }
-  // Estimation tapis : arrondie à l'euro (le prix final dépend des mesures).
-  function approx(cents) {
-    return "± " + euroRound(Math.round((cents || 0) / 100) * 100);
+  // Prix des tapis, arrondi à l'euro. Prix ferme : il ne change que si un
+  // tapis se révèle plus grand une fois mesuré au retrait.
+  function rugPrice(cents) {
+    return euroRound(rugCents(cents));
+  }
+  function rugCents(cents) {
+    return Math.round((cents || 0) / 100) * 100;
+  }
+  // Montant des tapis du panier (moins la remise atelier s'ils sont déposés).
+  function rugDueCents(R) {
+    if (!R) return 0;
+    var atelier = R.alone && state.rugHandover && state.rugHandover.mode === "atelier" && R.atelier_estimate_cents != null;
+    return rugCents(atelier ? R.atelier_estimate_cents : R.estimate_cents);
+  }
+  // Sous le total : la part payée au retour des tapis.
+  function rugSubLine() {
+    var R = state.cart && state.cart.rugs;
+    return R && !R.alone ? "dont " + euroRound(rugDueCents(R)) + " au retour des tapis" : "";
   }
   function pctLabel(p) {
     return String(Math.round(p * 10) / 10).replace(".", ",");
@@ -1389,7 +1446,7 @@
 
   function renderRugs(body) {
     body.appendChild(contextChips(false));
-    var title = el('<div class="kn-title"><h1 class="kn-h">Vos tapis</h1><p class="kn-sub">Indiquez la longueur et la largeur de chaque tapis, à peu près.</p></div>');
+    var title = el('<div class="kn-title"><h1 class="kn-h">Vos tapis</h1><p class="kn-sub">Indiquez la longueur et la largeur de chaque tapis.</p></div>');
     body.appendChild(title);
     if (!state._rugDraft || !state._rugDraft.length) {
       var it = rugItem();
@@ -1410,13 +1467,14 @@
       if (ins.length > 1) ins[ins.length - 2].focus();
     });
     body.appendChild(addBtn);
+    body.appendChild(el('<p class="kn-rug-note">Prix calculé sur vos dimensions. Si un tapis est plus grand une fois mesuré, le prix est ajusté au moment du retrait.</p>'));
     var info = el('<p class="kn-rug-info"></p>');
     info.innerHTML = other
-      ? "Le technicien <strong>emporte vos tapis pendant son passage</strong> (environ " + (rp.visit_extra_min || 10) + " minutes de plus). Retour nettoyé en 10 jours environ, à la date de votre choix. Vous payez les tapis à leur retour."
-      : "Si vous réservez aussi une prestation à domicile (canapé, matelas, voiture…), le technicien <strong>emporte vos tapis pendant son passage</strong>. Sinon, nous passons lors d'une tournée tapis ou vous les déposez à l'atelier. Retour nettoyé en 10 jours environ. Vous payez les tapis à leur retour.";
+      ? "Le technicien <strong>emporte vos tapis pendant son passage</strong> (environ " + (rp.visit_extra_min || 10) + " minutes de plus). Prêts en 10 jours environ : vous choisirez la date de retour par e-mail. Vous payez les tapis à leur retour."
+      : "Si vous réservez aussi une prestation à domicile (canapé, matelas, voiture…), le technicien <strong>emporte vos tapis pendant son passage</strong>. Sinon, nous passons lors d'une tournée tapis ou vous les déposez à l'atelier. Prêts en 10 jours environ : vous choisirez la date de retour par e-mail. Vous payez les tapis à leur retour.";
     body.appendChild(info);
 
-    var foot = setFooter(body, { label: "Estimation", amount: "—", button: "Ajouter mes tapis", icon: "plus", onClick: submit });
+    var foot = setFooter(body, { label: "Tapis", amount: "—", button: "Ajouter mes tapis", icon: "plus", onClick: submit });
 
     function parse(v) {
       var n = parseInt(String(v).replace(/\D/g, ""), 10);
@@ -1437,9 +1495,9 @@
         var row = el(
           '<div class="kn-rug"><div class="kn-rug-head"><strong>Tapis ' + (i + 1) + "</strong>" +
             (state._rugDraft.length > 1 ? '<button type="button" class="kn-link kn-rug-del">Retirer</button>' : "") + "</div>" +
-            '<div class="kn-rug-dims"><div class="kn-field"><label for="' + idL + '">Longueur (cm)</label><input id="' + idL + '" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="300"></div>' +
+            '<div class="kn-rug-dims"><div class="kn-field"><label for="' + idL + '">Longueur (cm)</label><input id="' + idL + '" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="ex. 300"></div>' +
             '<span class="kn-rug-x" aria-hidden="true">×</span>' +
-            '<div class="kn-field"><label for="' + idW + '">Largeur (cm)</label><input id="' + idW + '" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="200"></div></div>' +
+            '<div class="kn-field"><label for="' + idW + '">Largeur (cm)</label><input id="' + idW + '" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="ex. 200"></div></div>' +
             '<p class="kn-rug-price" aria-live="polite"></p></div>'
         );
         var ins = row.querySelectorAll("input");
@@ -1482,10 +1540,10 @@
         var full = est.lines[k], net = est.nets[k];
         k++;
         pEl.innerHTML = '<span class="kn-rug-m2">' + esc(m2) + " m²</span><span>" +
-          (net < full ? "<s>" + esc(euroRound(Math.round(full / 100) * 100)) + "</s> " : "") + "<strong>" + esc(approx(net)) + "</strong></span>";
+          (net < full ? "<s>" + esc(euroRound(Math.round(full / 100) * 100)) + "</s> " : "") + "<strong>" + esc(rugPrice(net)) + "</strong></span>";
       });
       var n = all.length;
-      foot.setAmount(n ? approx(est.total) : "—", "Estimation" + (est.multi > 0 ? ", −" + pctLabel(multiPct()) + " % inclus" : ""));
+      foot.setAmount(n ? rugPrice(est.total) : "—", "Tapis" + (est.multi > 0 ? ", −" + pctLabel(multiPct()) + " % inclus" : ""));
       foot.setLabel(n ? "Ajouter " + n + " tapis" : "Ajouter mes tapis");
       foot.setDisabled(n === 0);
       foot.setHint(est.minimum > 0 ? "Minimum de commande : " + euroRound(rp.min_order_cents) + "." : "");
@@ -1573,7 +1631,7 @@
     var footLabel = count + " tapis" + (R.multi_cents > 0 ? ", −" + pctLabel(multiPct()) + " % sur le 2ᵉ" : "");
     var foot = setFooter(body, {
       label: footLabel,
-      amount: approx(h.mode === "atelier" && R.atelier_estimate_cents != null ? R.atelier_estimate_cents : R.estimate_cents),
+      amount: rugPrice(h.mode === "atelier" && R.atelier_estimate_cents != null ? R.atelier_estimate_cents : R.estimate_cents),
       button: t("slot.continue_button"),
       onClick: function () {
         if (!(h.mode === "home" ? h.tour_id : h.slot)) {
@@ -1593,7 +1651,7 @@
       .then(function (res) {
         if (!box.isConnected) return;
         clear(box);
-        if (res.estimate_cents != null) foot.setAmount(approx(res.estimate_cents));
+        if (res.estimate_cents != null) foot.setAmount(rugPrice(res.estimate_cents));
         box.appendChild(sectionLabel(h.mode === "atelier" ? "Créneaux de dépôt à l'atelier" : "Prochaines tournées tapis près de chez vous"));
         var slots = res.slots || [];
         if (!slots.length) {
@@ -1890,7 +1948,7 @@
         li.querySelector(".kn-cart-name").textContent = rugsSummary(it);
         li.querySelector(".kn-cart-meta").textContent = (R0.alone ? "Tournée tapis ou dépôt à l'atelier" : "Emportés pendant le passage") +
           " · payés au retour" + (R0.multi_cents > 0 ? " · −" + pctLabel(multiPct()) + " % inclus" : "");
-        li.querySelector(".kn-cart-price").textContent = approx(R0.estimate_cents);
+        li.querySelector(".kn-cart-price").textContent = rugPrice(R0.estimate_cents);
         var edit = el('<button type="button" class="kn-link kn-cart-edit">Modifier</button>');
         edit.addEventListener("click", editRugs);
         li.querySelector(".kn-cart-txt").appendChild(edit);
@@ -1943,11 +2001,12 @@
       box.appendChild(el('<p class="kn-cart-row kn-ok"><span>' + esc(t("cart.discount_label")) + "</span><span>−" + tvac(shownDiscount) + "</span></p>"));
     }
     var tot = el('<p class="kn-cart-total"><span></span><strong></strong></p>');
-    tot.firstChild.textContent = R ? (R.alone ? "Estimation, payée au retour" : "À payer après le passage") : isQuoteCart() ? t("recap.quote_total_label") : t("cart.total_label");
+    tot.firstChild.textContent = R && R.alone ? "Total TVAC, payé au retour" : isQuoteCart() ? t("recap.quote_total_label") : t("cart.total_label");
     tot.lastChild.textContent = cartTotalLabel();
     box.appendChild(tot);
     if (R && !R.alone) {
-      box.appendChild(el('<p class="kn-cart-row"><span>Tapis, au retour (prix mesuré)</span><span>' + esc(approx(R.estimate_cents)) + "</span></p>"));
+      box.appendChild(el('<p class="kn-cart-row kn-cart-split"><span>Le jour de la prestation</span><span>' + esc(euroRound(p.due_now_tvac_cents || 0)) + "</span></p>"));
+      box.appendChild(el('<p class="kn-cart-row kn-cart-split"><span>Au retour des tapis</span><span>' + esc(euroRound(rugDueCents(R))) + "</span></p>"));
     }
     box.appendChild(el('<p class="kn-cart-foot">' + esc(R && R.alone ? "Vous choisissez ensuite le passage ou le dépôt à l'atelier." : isQuoteCart() ? t("cart.quote_notice") : t("cart.footnote")) + "</p>"));
 
@@ -2195,8 +2254,21 @@
       var street = el('<div class="kn-grid-31"></div>');
       var streetField = textField("address", "street", t("contact.street_label"), "address-line1", "text", { required: true });
       street.appendChild(streetField);
-      street.appendChild(textField("address", "number", t("contact.number_label"), "address-line2", "text", { required: true }));
+      // Pas d'autocomplétion sur le numéro : le navigateur y recopiait la
+      // rue entière (« address-line2 » n'est pas un numéro de maison).
+      var numberField = textField("address", "number", t("contact.number_label"), "off", "text", { required: true });
+      street.appendChild(numberField);
       body.appendChild(street);
+      // « Rue de la Gare 12 » saisi d'un bloc : le numéro passe dans sa case.
+      streetField.querySelector("input").addEventListener("blur", function (e) {
+        var parts = splitStreet(e.target.value);
+        if (!parts || (state.address.number || "").trim() !== "") return;
+        state.address.street = e.target.value = parts[0];
+        state.address.number = numberField.querySelector("input").value = parts[1];
+        clearFieldError(numberField);
+        clearFieldError(streetField);
+        save();
+      });
       // Repris du premier écran, où il a été vérifié. Le client peut le
       // corriger ici.
       if (!state.address.postal_code) state.address.postal_code = state.postal;
@@ -2234,6 +2306,7 @@
     setFooter(body, {
       label: isQuoteCart() ? t("recap.quote_total_label") : t("cart.total_label"),
       amount: cartTotalLabel(),
+      sub: rugSubLine(),
       button: isQuoteCart() ? t("contact.continue_quote_button") : t("contact.continue_button"),
       onClick: function () {
         var errors = validateContact(hasOnsite);
@@ -2333,11 +2406,52 @@
         '<p class="kn-field-error" id="' + id + '-err" hidden></p>' +
         "</div>"
     );
-    f.querySelector("input").addEventListener("input", function (e) {
+    var input = f.querySelector("input");
+    input.addEventListener("input", function (e) {
       state[bag][key] = e.target.value;
-      clearFieldError(f); // l'erreur s'effacera dès la correction
+    });
+    // L'erreur reste affichée pendant la saisie (pas de saut de mise en page à
+    // chaque lettre) et disparaît en quittant le champ, une fois correct.
+    input.addEventListener("blur", function (e) {
+      if (bag === "customer" && key === "phone") {
+        var nice = formatPhone(e.target.value);
+        if (nice !== e.target.value) state[bag][key] = e.target.value = nice;
+      }
+      if (!f.classList.contains("has-error")) return;
+      var still = bag === "customer" || bag === "address"
+        ? validateContact(bag === "address")[bag + "." + key]
+        : (opts.required && !String(e.target.value).trim() ? t("shared.field_required") : null);
+      if (still) setFieldError(f.parentNode, bag + "." + key, still);
+      else clearFieldError(f);
     });
     return f;
+  }
+
+  // « Rue de la Gare 12 » → ["Rue de la Gare", "12"] ; « Avenue Blonden 3 bte 2 »
+  // → ["Avenue Blonden", "3 bte 2"]. Rien si aucun numéro n'est en fin de rue.
+  function splitStreet(value) {
+    var m = /^(.*?[^\d\s,])[\s,]+(\d+\s?[a-zA-Z]?(?:\s*(?:bte|bus|boîte|b)\.?\s*\w+)?)$/i.exec(String(value || "").trim());
+    return m ? [m[1].trim(), m[2].trim()] : null;
+  }
+
+  // Numéro belge lisible : « 0470 12 34 56 », « 04 123 45 67 »,
+  // « +32 470 12 34 56 ». Un autre format est laissé tel quel.
+  function formatPhone(value) {
+    var raw = String(value || "").trim();
+    var d = raw.replace(/[^\d+]/g, "");
+    if (/^(\+|00)32/.test(d)) {
+      var n = d.replace(/^(\+|00)32/, "").replace(/^0/, "");
+      if (/^4\d{8}$/.test(n)) return "+32 " + n.replace(/^(\d{3})(\d{2})(\d{2})(\d{2})$/, "$1 $2 $3 $4");
+      if (/^\d{8}$/.test(n)) return "+32 " + (/^[2349]/.test(n) ? n.replace(/^(\d)(\d{3})(\d{2})(\d{2})$/, "$1 $2 $3 $4") : n.replace(/^(\d{2})(\d{2})(\d{2})(\d{2})$/, "$1 $2 $3 $4"));
+      return raw;
+    }
+    if (/^04\d{8}$/.test(d)) return d.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})$/, "$1 $2 $3 $4");
+    if (/^0\d{8}$/.test(d)) {
+      return /^0[2349]/.test(d)
+        ? d.replace(/^(\d{2})(\d{3})(\d{2})(\d{2})$/, "$1 $2 $3 $4")
+        : d.replace(/^(\d{3})(\d{2})(\d{2})(\d{2})$/, "$1 $2 $3 $4");
+    }
+    return raw;
   }
 
   // Localités connues du code postal (premier écran) : proposées dans le
@@ -2619,6 +2733,7 @@
     var foot = setFooter(body, {
       label: t("cart.total_label"),
       amount: cartTotalLabel(),
+      sub: rugSubLine(),
       button: t("slot.continue_button"),
       onClick: function () {
         var need = body._knSlotModes || [];
@@ -2807,13 +2922,14 @@
     if (!h) return m + " min";
     return h + " h" + (m ? " " + pad2(m) : "");
   }
-  // « Vendredi 18 décembre, arrivée entre 09:00 et 11:00. »
+  // « Vendredi 18 décembre à 9 h. Vous recevrez un SMS… » : l'heure choisie,
+  // sans fourchette d'arrivée ; le SMS « en route » prévient du départ.
   function slotSentence(mode, s) {
     var day = longDate(s.start_local).replace(/ à \d{2}:\d{2}$/, "");
     day = day.charAt(0).toUpperCase() + day.slice(1);
     var hhmm = (s.start_local || "").split(" ")[1] || "";
     if (mode === "onsite") {
-      return day + " : " + t("recap.arrival_window_prefix").toLowerCase() + hhmm + t("recap.arrival_window_and") + addMinutes(hhmm, 120) + ".";
+      return day + " à " + hourFr(hhmm) + ". " + t("recap.en_route_sms");
     }
     return day + " : " + t("slot.workshop_slot_prefix").toLowerCase() + hhmm + (s.pickup_local ? t("slot.workshop_slot_reprise") + s.pickup_local : "") + ".";
   }
@@ -2985,6 +3101,7 @@
     var foot = setFooter(body, {
       label: quote ? t("recap.quote_total_label") : t("recap.total_label"),
       amount: cartTotalLabel(),
+      sub: rugSubLine(),
       button: quote ? t("recap.quote_button") : state._dateless ? t("recap.callback_button") : t("recap.confirm_button"),
       icon: "none",
       onClick: function () {
@@ -2997,13 +3114,14 @@
     refreshCart().then(function () {
       if (!body.isConnected) return;
       foot.setAmount(cartTotalLabel());
+      foot.setSub(rugSubLine());
       var p = state.cart.pricing;
       body.appendChild(recapInfo());
       var ticket = el('<div class="kn-ticket"></div>');
       var R = state.cart.rugs;
       state.cart.items.forEach(function (it) {
         if (it.kind === "rug") {
-          ticket.appendChild(el('<div class="kn-line"><span>' + esc(rugsSummary(it)) + (R && R.multi_cents > 0 ? '<small class="kn-muted"> · −' + esc(pctLabel(multiPct())) + " % inclus</small>" : "") + "</span><span>" + esc(approx(R && R.estimate_cents)) + "</span></div>"));
+          ticket.appendChild(el('<div class="kn-line"><span>' + esc(rugsSummary(it)) + (R && R.multi_cents > 0 ? '<small class="kn-muted"> · −' + esc(pctLabel(multiPct())) + " % inclus</small>" : "") + "</span><span>" + esc(rugPrice(R && R.estimate_cents)) + "</span></div>"));
           return;
         }
         ticket.appendChild(el('<div class="kn-line"><span>' + esc(it.label) + (it.quantity > 1 ? " ×" + it.quantity : "") + "</span><span>" + (!it.unit_price_cents ? t("shared.on_quote") : tvacExact(it.unit_price_cents * it.quantity)) + "</span></div>"));
@@ -3012,11 +3130,11 @@
       if (atelierRug) ticket.appendChild(el('<div class="kn-line kn-ok"><span>Dépôt et retrait à l\'atelier</span><span>−' + esc(euroRound(R.atelier_discount_cents)) + "</span></div>"));
       var disc = R ? (R.alone ? 0 : p.due_now_cumul_cents || 0) : p.cumul_discount_cents;
       if (disc > 0) ticket.appendChild(el('<div class="kn-line kn-ok"><span>' + esc(t("recap.discount_label")) + "</span><span>−" + tvac(disc) + "</span></div>"));
-      var totLabel = R ? (R.alone ? "Estimation, payée au retour" : "À payer après le passage") : quote ? t("recap.quote_total_label") : t("recap.total_label");
+      var totLabel = R && R.alone ? "Total TVAC, payé au retour" : quote ? t("recap.quote_total_label") : t("recap.total_label");
       ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(totLabel) + "</span><span>" + esc(cartTotalLabel()) + "</span></div>"));
-      if (R && !R.alone) ticket.appendChild(el('<div class="kn-line"><span>Tapis, au retour (prix mesuré)</span><span>' + esc(approx(R.estimate_cents)) + "</span></div>"));
+      if (R && !R.alone) ticket.appendChild(el('<p class="kn-line-sub">dont ' + esc(euroRound(rugDueCents(R))) + " payés au retour des tapis</p>"));
       body.appendChild(ticket);
-      if (R) body.appendChild(okLine(R.alone ? "Nous mesurons vos tapis " + (atelierRug ? "au dépôt" : "à l'enlèvement") + " : le prix final peut varier un peu. Vous payez à leur retour." : "Le technicien mesure et emporte vos tapis pendant son passage. Vous les payez à leur retour, au prix mesuré."));
+      if (R) body.appendChild(okLine(R.alone ? "Vous payez vos tapis à leur retour, au prix annoncé (ajusté seulement si un tapis est plus grand une fois mesuré " + (atelierRug ? "au dépôt" : "à l'enlèvement") + ")." : "Le technicien emporte vos tapis pendant son passage. Vous les payez à leur retour, au prix annoncé (ajusté seulement si un tapis est plus grand)."));
 
       // Code promo REPLIÉ : un champ grand ouvert au moment de payer invite à
       // quitter la page pour aller chercher un code.
@@ -3038,7 +3156,7 @@
       promo.appendChild(applyC);
       body.appendChild(promo);
 
-      body.appendChild(okLine(quote ? t("recap.quote_reassurance") : t("recap.cancellation_reassurance")));
+      if (quote) body.appendChild(okLine(t("recap.quote_reassurance")));
       // La preuve sociale au moment où l'on hésite : juste avant de confirmer.
       body.appendChild(reviewCard());
       body.appendChild(helpLine());
@@ -3313,9 +3431,11 @@
     var d = new Date(+m[3], +m[2] - 1, +m[1]);
     return DAYS_FR[d.getDay()] + " " + (+m[1]) + " " + MONTHS_FR[+m[2] - 1].toLowerCase() + " à " + m[4];
   }
-  function addMinutes(hhmm, min) {
-    var p = hhmm.split(":"), t0 = +p[0] * 60 + +p[1] + min;
-    return pad2(Math.floor(t0 / 60) % 24) + ":" + pad2(t0 % 60);
+  // « 09:00 » → « 9 h », « 12:30 » → « 12 h 30 ».
+  function hourFr(hhmm) {
+    var p = String(hhmm || "").split(":");
+    if (p.length < 2) return hhmm || "";
+    return +p[0] + " h" + (p[1] !== "00" ? " " + p[1] : "");
   }
   // Ce que le client vérifie avant de confirmer : QUAND, OÙ, et comment le
   // joindre. Le récapitulatif ne montrait que des lignes de prix — on
@@ -3334,9 +3454,10 @@
     } else {
       var hhmm = (slot.start_local || "").split(" ")[1] || "";
       var sub = mode === "onsite"
-        ? t("recap.arrival_window_prefix") + hhmm + t("recap.arrival_window_and") + addMinutes(hhmm, 120)
+        ? t("recap.en_route_sms")
         : (slot.pickup_local ? t("recap.workshop_pickup_prefix") + slot.pickup_local : "");
-      when = '<strong>' + esc(longDate(slot.start_local)) + "</strong>" + (sub ? "<small>" + esc(sub) + "</small>" : "");
+      var whenDay = longDate(slot.start_local).replace(/ à \d{2}:\d{2}$/, "");
+      when = '<strong>' + esc(whenDay.charAt(0).toUpperCase() + whenDay.slice(1) + " à " + hourFr(hhmm)) + "</strong>" + (sub ? "<small>" + esc(sub) + "</small>" : "");
     }
     var a = state.address || {};
     var where = mode === "onsite"
@@ -3344,7 +3465,7 @@
       : esc((catalog && catalog.contact && catalog.contact.workshop_address) || t("shared.mode_workshop"));
     var c = state.customer || {};
     var who = "<strong>" + esc([c.first_name, c.last_name].filter(Boolean).join(" ")) + "</strong>" +
-      "<small>" + esc([c.phone, c.email].filter(Boolean).join(" · ")) + "</small>";
+      "<small>" + esc([formatPhone(c.phone), c.email].filter(Boolean).join(" · ")) + "</small>";
     [[t("recap.when_label"), when, "slot"], [t("recap.where_label"), "<strong>" + modeLabel(mode) + "</strong><small>" + where + "</small>", "contact"], [t("recap.who_label"), who, "contact"]]
       .forEach(function (row) {
         var item = el('<div class="kn-recap-row"><dt>' + esc(row[0]) + "</dt><dd>" + row[1] + "</dd></div>");
@@ -3921,7 +4042,9 @@
       ".kn-head{position:relative;flex:0 0 auto;z-index:30;background:var(--navy);color:#fff;padding:max(10px,env(safe-area-inset-top)) 16px 0;box-shadow:0 2px 10px rgba(20,31,56,.18)}" +
       ".kn-head-inner{max-width:600px;margin:0 auto;display:flex;align-items:center;gap:8px;min-height:44px}" +
       ".kn-head-back{width:44px;height:44px;border-radius:22px;border:1px solid rgba(255,255,255,.35);background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:0}" +
-      ".kn-head-back:focus-visible,.kn-cartpill:focus-visible{outline:2px solid var(--blush);outline-offset:2px}" +
+      ".kn-head-exit{width:44px;height:44px;border-radius:22px;border:0;background:transparent;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:0;margin-right:-8px;opacity:.85}" +
+      ".kn-head-exit:hover{opacity:1}" +
+      ".kn-head-back:focus-visible,.kn-cartpill:focus-visible,.kn-head-exit:focus-visible{outline:2px solid var(--blush);outline-offset:2px}" +
       ".kn-head-step{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}" +
       ".kn-head-count{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--blush);font-weight:600}" +
       ".kn-head-label{font-size:16px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}" +
@@ -4044,6 +4167,7 @@
       ".kn-foot-hint{flex:1 0 100%;margin:0;font-size:14px;color:var(--muted);text-align:center}" +
       ".kn-foot-price{display:flex;flex-direction:column;line-height:1.15}" +
       ".kn-foot-label{font-size:13px;color:var(--muted)}" +
+      ".kn-foot-sub{font-size:12.5px;color:var(--muted);line-height:1.2;margin-top:1px}" +
       ".kn-foot-amount{font-family:'Playfair Display',Georgia,serif;font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--navy);white-space:nowrap}" +
       ".kn-foot-btn{flex:1 1 180px;white-space:nowrap;padding:0 18px;font-size:clamp(15px,4.3vw,17px)}" +
       "@media(max-width:380px){.kn-foot-amount{font-size:22px}}" +
@@ -4081,6 +4205,8 @@
       ".kn-rug-price{margin:0!important;display:flex;justify-content:space-between;gap:12px;font-variant-numeric:tabular-nums;font-size:15px;min-height:1.4em}" +
       ".kn-rug-price s{color:var(--muted);font-weight:400}.kn-rug-m2{color:var(--muted)}" +
       ".kn-rug-add{align-self:flex-start}" +
+      ".kn-rug-note{font-size:14px;line-height:1.5;color:var(--navy);border:1px solid var(--line);border-left:3px solid var(--navy);border-radius:10px;padding:10px 14px;margin:0 0 12px;background:#fff}" +
+      ".kn-line-sub{margin:4px 0 0;font-size:13.5px;color:var(--muted);text-align:right}" +
       ".kn-rug-info{font-size:14px;line-height:1.5;color:var(--text-2);background:var(--rose);border-radius:10px;padding:12px 14px}" +
       ".kn-rug-slots{display:flex;flex-direction:column;gap:10px;margin-top:6px}" +
       ".kn-addmore{align-self:center;display:inline-flex;align-items:center;gap:6px;background:none;border:0;color:var(--ai);font:inherit;font-size:16px;font-weight:600;cursor:pointer;padding:8px 4px;text-decoration:underline}" +
@@ -4132,7 +4258,7 @@
       ".kn-slot-heading{grid-column:1/-1;font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;margin-top:6px}" +
       ".kn-slot{min-height:46px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);color:var(--navy);font:inherit;font-size:16px;font-weight:500;cursor:pointer;font-variant-numeric:tabular-nums;padding:4px 6px;line-height:1.25}" +
       ".kn-slot:hover:not(.on){border-color:var(--navy)}" +
-      ".kn-slot.on{border:2px solid var(--navy);background:var(--rose);color:var(--navy-deep);font-weight:700}" +
+      ".kn-slot.on{border:2px solid var(--navy);background:var(--navy);color:#fff;font-weight:700}" +
       ".kn-slot-confirm:empty{display:none}.kn-slot-confirm{display:flex;flex-direction:column;gap:6px}" +
       ".kn-callback{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding-top:6px;border-top:1px solid var(--line)}" +
       ".kn-flash{position:fixed;left:50%;bottom:calc(var(--kn-foot-h,0px) + 16px);transform:translateX(-50%);background:var(--navy-deep);color:#fff;padding:12px 20px;border-radius:14px;z-index:60;box-shadow:var(--shadow);width:max-content;max-width:min(480px,calc(100% - 32px));text-align:center;line-height:1.4}" +

@@ -1236,6 +1236,10 @@ final class NotificationService
         $arrivalFrom = $job !== null && $job['arrival_from'] !== null ? new \DateTimeImmutable((string) $job['arrival_from'], $utc) : $start;
         $arrivalTo = $job !== null && $job['arrival_to'] !== null ? new \DateTimeImmutable((string) $job['arrival_to'], $utc) : null;
         $isWorkshop = $job !== null && $job['mode'] === 'workshop';
+        // Rendez-vous à domicile : l'heure choisie, sans fourchette (le client
+        // reçoit un SMS au départ du technicien). Les passages d'abonnement
+        // gardent leur plage d'arrivée.
+        $window = !$isWorkshop && !empty($booking['subscription_id']);
 
         $address = '';
         if ($job !== null && !$isWorkshop && $job['street'] !== null) {
@@ -1254,23 +1258,25 @@ final class NotificationService
         if ($start !== null) {
             $local = Clock::toDisplay($start);
             $sameYear = $local->format('Y') === Clock::toDisplay(Clock::nowUtc())->format('Y');
-            $day = 'le ' . DateFmt::long($local, !$sameYear) . ' à ' . $hour($isWorkshop ? $start : $arrivalFrom);
+            $day = 'le ' . DateFmt::long($local, !$sameYear) . ' à ' . $hour($window ? $arrivalFrom : $start);
         }
 
         $whereSentence = '';
         if ($start !== null) {
             $whereSentence = $isWorkshop
                 ? 'Rendez-vous à l\'atelier' . ($address !== '' ? ' : ' . $address : '') . ', à ' . $hour($start) . '.'
-                : 'Le technicien arrivera entre ' . $hour($arrivalFrom) . ' et ' . $hour($arrivalTo ?? $arrivalFrom?->modify('+120 minutes'))
+                : ($window
+                    ? 'Le technicien arrivera entre ' . $hour($arrivalFrom) . ' et ' . $hour($arrivalTo ?? $arrivalFrom?->modify('+120 minutes'))
+                    : 'Le technicien viendra à ' . $hour($start))
                     . ($address !== '' ? ', à l\'adresse ' . $address : '') . '.';
         }
 
         $appUrl = rtrim((string) $this->config->get('app.url', ''), '/');
         $manageUrl = $appUrl . '/rdv/' . $booking['manage_token'];
 
-        // Textes de date des nouveaux messages : « mardi 12 janvier, entre
-        // 9 h et 11 h » (e-mail), « mardi 12/01 », « arrivée entre 9h et 11h » (SMS).
-        $when = $this->whenTexts($start, $arrivalFrom, $arrivalTo ?? $arrivalFrom?->modify('+120 minutes'), $isWorkshop);
+        // Textes de date des messages : « mardi 12 janvier à 9 h » (e-mail),
+        // « mardi 12/01 », « à 9h » (SMS). Abonnement : « entre 9 h et 11 h ».
+        $when = $this->whenTexts($start, $arrivalFrom, $arrivalTo ?? $arrivalFrom?->modify('+120 minutes'), $isWorkshop, $window);
 
         // Liens courts (SMS) et reprise de rendez-vous. Sans la migration 020,
         // les messages partent avec les liens longs.
@@ -1355,11 +1361,16 @@ final class NotificationService
                 'mode' => $job === null ? '' : ($isWorkshop ? 'à l\'atelier' : 'à domicile'),
                 'address' => $address,
                 'where_sentence' => $whereSentence,
-                // Court, pour le SMS : « arrivée entre 09:00 et 11:00 » ou « dépôt à l'atelier ».
+                // Court, pour le SMS : « à 09:00 », « arrivée entre 09:00 et 11:00 »
+                // (abonnement) ou « dépôt à l'atelier ».
                 'slot_label' => $start === null ? '' : ($isWorkshop
                     ? 'dépôt à l\'atelier' . (!empty($job['loc_city']) ? ' de ' . $job['loc_city'] : '')
-                    : 'arrivée entre ' . $hour($arrivalFrom) . ' et ' . $hour($arrivalTo ?? $arrivalFrom?->modify('+120 minutes'))),
+                    : ($window
+                        ? 'arrivée entre ' . $hour($arrivalFrom) . ' et ' . $hour($arrivalTo ?? $arrivalFrom?->modify('+120 minutes'))
+                        : 'à ' . $hour($start))),
                 'is_workshop' => $isWorkshop,
+                // Pour l'e-mail : la phrase « SMS au départ du technicien ».
+                'en_route_sms' => $start !== null && !$isWorkshop && !$window,
             ] + $when,
             'technician' => [
                 'first_name' => $job['tech_first'] ?? '',
@@ -1632,7 +1643,7 @@ final class NotificationService
      *
      * @return array<string, mixed>
      */
-    private function whenTexts(?\DateTimeImmutable $start, ?\DateTimeImmutable $from, ?\DateTimeImmutable $to, bool $workshop): array
+    private function whenTexts(?\DateTimeImmutable $start, ?\DateTimeImmutable $from, ?\DateTimeImmutable $to, bool $workshop, bool $window = false): array
     {
         $empty = ['when_label' => '', 'weekday' => '', 'day_short' => '', 'sms_slot' => '', 'sms_when' => '', 'days_until' => null];
         if ($start === null) {
@@ -1658,9 +1669,12 @@ final class NotificationService
         if ($workshop) {
             $label = $long . ' à ' . trim($hour($start, ' h ')) . ', à l\'atelier';
             $slot = 'à ' . $hour($start, 'h') . ' à l\'atelier';
-        } else {
+        } elseif ($window) {
             $label = $long . ', entre ' . trim($hour($from, ' h ')) . ' et ' . trim($hour($to, ' h '));
             $slot = 'arrivée entre ' . $hour($from, 'h') . ' et ' . $hour($to, 'h');
+        } else {
+            $label = $long . ' à ' . trim($hour($start, ' h '));
+            $slot = 'à ' . $hour($start, 'h');
         }
         $rel = match ($daysUntil) {
             0 => 'aujourd\'hui',

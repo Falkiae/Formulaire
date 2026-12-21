@@ -166,7 +166,7 @@ final class ManageBookingController
                 && $job !== null && in_array($job['status'], ['unscheduled', 'scheduled'], true)
                 && $this->bookings->withinSelfServiceWindow($token),
             'day' => $start !== null ? $this->dayTitle($start) : '',
-            'hours' => $start !== null ? $this->hoursText($start, $job, $workshop) : '',
+            'hours' => $start !== null ? $this->hoursText($start, $job, $workshop, !empty($booking['subscription_id'])) : '',
             'current' => $start !== null ? $this->dayAndHour($start) : '',
             'current_date' => $start !== null ? Clock::format($start, 'Y-m-d') : '',
             'current_month' => $start !== null ? Clock::format($start, 'Y-m') : '',
@@ -199,10 +199,15 @@ final class ManageBookingController
     }
 
     /** @param array<string, mixed> $job */
-    private function hoursText(\DateTimeImmutable $start, array $job, bool $workshop): string
+    private function hoursText(\DateTimeImmutable $start, array $job, bool $workshop, bool $window = false): string
     {
         if ($workshop) {
             return 'Dépôt à ' . self::hour(Clock::toDisplay($start)) . ' à l\'atelier';
+        }
+        // À domicile : l'heure choisie ; un SMS prévient du départ du
+        // technicien. Les passages d'abonnement gardent leur plage d'arrivée.
+        if (!$window) {
+            return 'Arrivée du technicien à ' . self::hour(Clock::toDisplay($start)) . '. Vous recevrez un SMS quand il partira chez vous.';
         }
         $from = ($job['arrival_from'] ?? null) !== null ? new \DateTimeImmutable((string) $job['arrival_from'], new \DateTimeZone('UTC')) : $start;
         $to = ($job['arrival_to'] ?? null) !== null ? new \DateTimeImmutable((string) $job['arrival_to'], new \DateTimeZone('UTC')) : $from->modify('+120 minutes');
