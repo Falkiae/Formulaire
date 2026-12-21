@@ -57,6 +57,15 @@ final class ReminderLifecycleTest extends TestCase
         }
 
         $this->db = new Database($pdo);
+        // Libère les créneaux pris par les passages précédents de ce test
+        // (clients « Nina Rappel ») : sinon ils finissent par occuper les
+        // créneaux visés par les autres tests.
+        $this->db->run(
+            "UPDATE jobs j JOIN bookings b ON b.id = j.booking_id JOIN customers c ON c.id = b.customer_id
+                SET j.status = 'cancelled', b.status = 'cancelled'
+              WHERE c.first_name = 'Nina' AND c.last_name = 'Rappel' AND c.email LIKE 'rappel-%@keepnew.be'
+                AND j.status IN ('scheduled','en_route','in_progress')",
+        );
         $catalog = new CatalogRepository($this->db);
         $resolver = new LineResolver($catalog);
         $calc = new PriceCalculator();

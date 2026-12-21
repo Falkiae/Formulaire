@@ -115,14 +115,19 @@ final class CouponFlowTest extends TestCase
     /** Créneau libre : un jour et une heure tirés au hasard, loin des autres tests. */
     private function slot(): array
     {
-        static $n = 0;
-        $day = random_int(40, 900) + 3 * $n++;
-        $hour = random_int(7, 12);
+        // Tiré au hasard, puis vérifié : aucun rendez-vous actif du technicien
+        // 4 ce jour-là (les autres tests laissent des rendez-vous en base).
+        do {
+            $day = random_int(40, 900);
+            $hour = random_int(7, 12);
+            $start = (new \DateTimeImmutable("+{$day} days {$hour}:00", new \DateTimeZone('UTC')))->format('Y-m-d H:i:s');
+            $busy = $this->db->scalar(
+                "SELECT id FROM jobs WHERE technician_id = 4 AND DATE(scheduled_start) = DATE(:s) AND status NOT IN ('cancelled') LIMIT 1",
+                ['s' => $start],
+            );
+        } while ($busy !== null);
 
-        return ['onsite' => [
-            'start_utc' => (new \DateTimeImmutable("+{$day} days {$hour}:00", new \DateTimeZone('UTC')))->format('Y-m-d H:i:s'),
-            'technician_id' => 4,
-        ]];
+        return ['onsite' => ['start_utc' => $start, 'technician_id' => 4]];
     }
 
     /** @param array<string, string> $customer */
