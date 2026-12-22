@@ -126,6 +126,7 @@ final class BookingApiController
             $eventId,
             $request->ip(),
             $request->header('user-agent'),
+            (bool) ($result['is_quote'] ?? false),
         );
 
         return Response::json($result + ['event_id' => $eventId, 'scheduled' => $scheduled], 201);

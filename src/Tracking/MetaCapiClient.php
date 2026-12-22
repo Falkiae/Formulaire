@@ -29,12 +29,12 @@ final class MetaCapiClient
     }
 
     /**
-     * Envoie un événement Purchase dédupliqué.
+     * Envoie un événement dédupliqué : Purchase (réservation) ou Lead (demande de devis).
      *
      * @param array{email?:string, phone?:string, first_name?:string, last_name?:string, city?:string} $user
      * @param array{value:float, currency:string, contents?:array<int,mixed>} $custom
      */
-    public function purchase(string $eventId, array $user, array $custom, ?string $clientIp = null, ?string $userAgent = null): bool
+    public function purchase(string $eventId, array $user, array $custom, ?string $clientIp = null, ?string $userAgent = null, string $eventName = 'Purchase'): bool
     {
         if (!$this->isEnabled()) {
             return false;
@@ -52,7 +52,7 @@ final class MetaCapiClient
 
         $payload = [
             'data' => [[
-                'event_name' => 'Purchase',
+                'event_name' => $eventName,
                 'event_time' => time(),
                 'event_id' => $eventId, // clé de déduplication
                 'action_source' => 'website',

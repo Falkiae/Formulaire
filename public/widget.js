@@ -841,6 +841,7 @@
     var stale = shadow.querySelector(".kn-flash");
     if (stale) stale.remove();
     state.step = step;
+    trackStep(step);
     if (typing) {
       typing = false;
       root.classList.remove("kn-typing");
@@ -3207,19 +3208,42 @@
     }
     api("/bookings", { method: "POST", body: payload })
       .then(function (res) {
+        var rawRes = res;
         if (res.rug_order) {
           res = { rug_order: true, reference: "", manage_path: res.manage_path, label: (state.rugHandover || {}).label || "", atelier: (state.rugHandover || {}).mode === "atelier" };
         }
         state.booking = res;
-        // GA4 purchase (dataLayer de la page hôte) + Meta pixel dédupliqué serveur.
+        // GA4 (dataLayer de la page hôte) + Meta dédupliqué serveur (event_id).
+        // Une demande de devis n'est pas une vente : generate_lead, pas purchase.
         var p = state.cart && state.cart.pricing ? state.cart.pricing : null;
-        dl("purchase", {
-          transaction_id: res.reference || "tapis",
-          event_id: eventId,
-          value: p ? p.total_tvac_cents / 100 : undefined,
-          currency: "EUR",
-          items: cartItemsForTracking(),
-        });
+        if (rawRes.rug_order) {
+          dl("purchase", {
+            transaction_id: "TAPIS-" + rawRes.rug_order_id,
+            event_id: eventId,
+            value: rawRes.total_cents != null ? rawRes.total_cents / 100 : p ? p.total_tvac_cents / 100 : undefined,
+            currency: "EUR",
+            kn_kind: "tapis",
+            items: cartItemsForTracking(),
+          });
+        } else if (res.is_quote) {
+          dl("generate_lead", {
+            lead_type: "devis",
+            kn_reference: res.reference,
+            event_id: eventId,
+            value: p && p.total_tvac_cents ? p.total_tvac_cents / 100 : undefined,
+            currency: "EUR",
+            items: cartItemsForTracking(),
+          });
+        } else {
+          dl("purchase", {
+            transaction_id: res.reference,
+            event_id: eventId,
+            value: p ? p.total_tvac_cents / 100 : undefined,
+            currency: "EUR",
+            kn_kind: res.scheduled === false ? "rappel" : "rdv",
+            items: cartItemsForTracking(),
+          });
+        }
         goto("done");
         reset(); // panier consommé
       })
@@ -3263,6 +3287,31 @@
       window.dataLayer = window.dataLayer || [];
       window.dataLayer.push(Object.assign({ event: event }, data || {}));
     } catch (e) {}
+  }
+  // Une étape vue = un événement « kn_step » (entonnoir dans GA4 / GTM).
+  // Réafficher le même écran (retour réseau, rechargement) ne compte pas.
+  var lastTrackedStep = null;
+  function trackStep(step) {
+    if (step === lastTrackedStep) return;
+    lastTrackedStep = step;
+    var path = pathSteps();
+    var idx = path.map(function (s) { return s.key; }).indexOf(step);
+    var def = STEPS.filter(function (s) { return s.key === step; })[0];
+    var p = state.cart && state.cart.pricing ? state.cart.pricing : null;
+    dl("kn_step", {
+      kn_step: step,
+      kn_step_label: def ? def.label : step,
+      kn_step_number: step === "done" ? path.length + 1 : idx + 1,
+      kn_steps_total: path.length,
+      kn_quote: isQuoteCart(),
+      kn_cart_items: cartCount(),
+      value: p ? p.total_tvac_cents / 100 : undefined,
+      currency: "EUR",
+    });
+    if (step === "details" && state.serviceId) {
+      var svc = findService(state.serviceId);
+      if (svc) dl("view_item", { currency: "EUR", items: [{ item_id: String(svc.id), item_name: svc.name }] });
+    }
   }
   function cartItemsForTracking() {
     if (!state.cart || !state.cart.items) return [];

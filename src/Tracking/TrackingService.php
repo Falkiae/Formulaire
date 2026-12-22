@@ -23,9 +23,10 @@ final class TrackingService
     }
 
     /**
-     * Déclenche l'événement Purchase serveur pour une réservation.
+     * Déclenche l'événement serveur d'une réservation : Purchase, ou Lead
+     * pour une demande de devis (ce n'est pas encore une vente).
      */
-    public function purchaseFromBooking(int $bookingId, string $eventId, ?string $clientIp, ?string $userAgent): void
+    public function purchaseFromBooking(int $bookingId, string $eventId, ?string $clientIp, ?string $userAgent, bool $isQuote = false): void
     {
         $booking = $this->db->selectOne(
             'SELECT b.total_cents, c.email, c.phone, c.first_name, c.last_name
@@ -63,12 +64,13 @@ final class TrackingService
             ['value' => ((int) $booking['total_cents']) / 100, 'currency' => 'EUR', 'contents' => $contents],
             $clientIp,
             $userAgent,
+            $isQuote ? 'Lead' : 'Purchase',
         );
 
         // Journalise l'événement (déduplication + audit tracking).
         $this->db->insert('notifications_log', [
             'booking_id' => $bookingId,
-            'event_key' => 'tracking_purchase',
+            'event_key' => $isQuote ? 'tracking_lead' : 'tracking_purchase',
             'channel' => 'email', // réutilise l'enum ; canal technique
             'recipient' => 'meta_capi',
             'status' => $sent ? 'sent' : ($this->meta->isEnabled() ? 'failed' : 'skipped'),
