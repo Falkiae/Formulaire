@@ -21,6 +21,7 @@ final class CatalogApiController
     public function __construct(
         private readonly CatalogRepository $catalog,
         private readonly Database $db,
+        private readonly string $appUrl = '',
     ) {
     }
 
@@ -111,6 +112,9 @@ final class CatalogApiController
                 // Où déposer le véhicule : le récapitulatif d'un rendez-vous
                 // en atelier doit le dire, pas seulement « atelier ».
                 'workshop_address' => $this->workshopAddress(),
+                // Où ramène la croix du formulaire quand il est ouvert hors du
+                // site (lien d'e-mail vers l'application) : jamais la connexion admin.
+                'site_url' => \Keepnew\Support\PublicSite::url($this->db, $this->appUrl),
             ],
             // Taux de TVA (points de base, ex. 2100 = 21 %) — permet au widget
             // d'afficher des prix TVAC avant même qu'un devis serveur existe

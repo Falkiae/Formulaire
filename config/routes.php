@@ -181,6 +181,7 @@ return static function (Router $router, Container $container): void {
     $container->singleton(CatalogApiController::class, static fn (Container $c): CatalogApiController => new CatalogApiController(
         $c->get(CatalogRepository::class),
         $c->get(Database::class),
+        (string) $c->get(Config::class)->get('app.url', ''),
     ));
     $container->singleton(CartApiController::class, static fn (Container $c): CartApiController => new CartApiController(
         $c->get(CartService::class),
@@ -818,8 +819,22 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Catalog\CartPricingService::class),
     ));
 
-    // --- Racine → redirige vers le back-office ----------------------------
-    $router->get('/', static fn (): Response => Response::redirect('/admin/connexion'));
+    // --- Racine : l'équipe va au back-office, un client retourne sur le site.
+    // Un client arrive ici en fermant le formulaire ou en tapant l'adresse :
+    // la connexion admin ne lui sert à rien.
+    $router->get('/', static function () use ($container): Response {
+        if (!isset($_COOKIE['kn_session'])) {
+            $site = \Keepnew\Support\PublicSite::url(
+                $container->get(Database::class),
+                (string) $container->get(Config::class)->get('app.url', ''),
+            );
+            if ($site !== null) {
+                return Response::redirect($site);
+            }
+        }
+
+        return Response::redirect('/admin/connexion');
+    });
 
     // --- Santé / démonstration du noyau ------------------------------------
     $router->get('/health', [HealthController::class, 'index']);

@@ -679,13 +679,16 @@
   }
 
   // Page à rejoindre avec la croix : la page du site d'où vient le client,
-  // sinon l'accueil du site qui héberge le formulaire.
+  // sinon l'accueil du site public (réglage « Page de réservation ») : ouvert
+  // sur l'application, « / » mènerait à la connexion admin.
   function exitUrl() {
     try {
       var ref = document.referrer ? new URL(document.referrer) : null;
       var here = window.location;
       if (ref && ref.origin === here.origin && ref.pathname !== here.pathname) return ref.href;
     } catch (e) {}
+    var site = catalog && catalog.contact ? catalog.contact.site_url : null;
+    if (typeof site === "string" && /^https?:\/\//i.test(site)) return site;
     return "/";
   }
 
