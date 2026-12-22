@@ -1573,7 +1573,7 @@
           .then(function (snap) {
             sending = false;
             state.cart = snap;
-            dl("add_to_cart", { currency: "EUR", items: cartItemsForTracking() });
+            gaCartEvent("add_to_cart", snap, { only: (snap.items || []).filter(function (it) { return it.kind === "rug"; }).map(function (it) { return it.id; }) });
             forgetService(state);
             if (state.categoryId && soleService(findCategory(state.categoryId))) state.categoryId = null;
             goto("what");
@@ -1823,8 +1823,7 @@
           var before = (state.cart && state.cart.items ? state.cart.items : []).map(function (it) { return it.id; });
           var added = snap.items.filter(function (it) { return before.indexOf(it.id) < 0; })[0];
           state.cart = snap;
-          var p = snap.pricing;
-          dl("add_to_cart", { currency: "EUR", value: p ? p.total_tvac_cents / 100 : undefined, items: cartItemsForTracking() });
+          if (added) gaCartEvent("add_to_cart", snap, { only: [added.id] });
           state.serviceId = null;
           state.variantId = null;
           state.extraIds = [];
@@ -1856,6 +1855,7 @@
   var drawerReturnFocus = null;
   function openCart(addedLabel, rawLabel) {
     renderCartInto(drawerEl, addedLabel, rawLabel);
+    if (!drawerOpen && !addedLabel && cartCount() > 0) gaCartEvent("view_cart", state.cart);
     if (!drawerOpen) {
       drawerOpen = true;
       drawerReturnFocus = shadow.activeElement || document.activeElement;
@@ -1965,8 +1965,10 @@
       del.setAttribute("aria-label", t("cart.remove_label") + " " + it.label);
       del.addEventListener("click", function () {
         del.disabled = true;
+        var cartBefore = state.cart;
         api("/cart/" + state.token + "/items/" + it.id, { method: "DELETE" })
           .then(function (snap) {
+            gaCartEvent("remove_from_cart", cartBefore, { only: [it.id] });
             state.cart = snap;
             save();
             renderCartInto(box, null);
@@ -2017,8 +2019,7 @@
     var go = el('<button class="kn-btn kn-btn-primary kn-btn-block" type="button"></button>');
     go.innerHTML = "<span>" + esc(rugOnlyCart() ? "Choisir le passage" : isQuoteCart() ? t("cart.checkout_quote_button") : t("cart.checkout_button")) + "</span>" + icon("arrow");
     go.addEventListener("click", function () {
-      var pr = state.cart && state.cart.pricing ? state.cart.pricing : null;
-      dl("begin_checkout", { currency: "EUR", value: pr ? pr.total_tvac_cents / 100 : undefined, items: cartItemsForTracking() });
+      gaCartEvent("begin_checkout", state.cart);
       // Les questions dépendent du contenu du panier : rechargées à l'écran
       // des coordonnées.
       state._form = null;
@@ -3215,33 +3216,21 @@
         state.booking = res;
         // GA4 (dataLayer de la page hôte) + Meta dédupliqué serveur (event_id).
         // Une demande de devis n'est pas une vente : generate_lead, pas purchase.
-        var p = state.cart && state.cart.pricing ? state.cart.pricing : null;
+        // Panier lu AVANT reset() : c'est lui qui décrit la commande.
+        var paid = state.cart;
         if (rawRes.rug_order) {
-          dl("purchase", {
+          gaCartEvent("purchase", paid, {
             transaction_id: "TAPIS-" + rawRes.rug_order_id,
-            event_id: eventId,
-            value: rawRes.total_cents != null ? rawRes.total_cents / 100 : p ? p.total_tvac_cents / 100 : undefined,
-            currency: "EUR",
-            kn_kind: "tapis",
-            items: cartItemsForTracking(),
+            value_cents: rawRes.total_cents,
+            shipping_tier: (state.rugHandover || {}).mode === "atelier" ? "Dépôt à l'atelier" : "Enlèvement à domicile",
+            extra: { event_id: eventId, kn_kind: "tapis" },
           });
         } else if (res.is_quote) {
-          dl("generate_lead", {
-            lead_type: "devis",
-            kn_reference: res.reference,
-            event_id: eventId,
-            value: p && p.total_tvac_cents ? p.total_tvac_cents / 100 : undefined,
-            currency: "EUR",
-            items: cartItemsForTracking(),
-          });
+          gaCartEvent("generate_lead", paid, { extra: { lead_type: "devis", kn_reference: res.reference, event_id: eventId, kn_kind: "devis" } });
         } else {
-          dl("purchase", {
+          gaCartEvent("purchase", paid, {
             transaction_id: res.reference,
-            event_id: eventId,
-            value: p ? p.total_tvac_cents / 100 : undefined,
-            currency: "EUR",
-            kn_kind: res.scheduled === false ? "rappel" : "rdv",
-            items: cartItemsForTracking(),
+            extra: { event_id: eventId, kn_kind: res.scheduled === false ? "rappel" : "rdv" },
           });
         }
         goto("done");
@@ -3288,11 +3277,151 @@
       window.dataLayer.push(Object.assign({ event: event }, data || {}));
     } catch (e) {}
   }
+  // ===== Suivi GA4 / GTM (dataLayer de la page hôte) ========================
+  // Format e-commerce GA4 : chaque événement pousse un bloc « ecommerce »
+  // (vidé juste avant, comme le recommande Google). Prix TVAC, remises
+  // réparties sur les lignes pour que la somme des lignes = la valeur.
+  // Aucune donnée personnelle (ni nom, ni e-mail, ni code postal).
+  function vatBp() {
+    return (catalog && catalog.vat_rate_bp) || 2100;
+  }
+  function withVat(centsHt) {
+    return Math.round((centsHt * (10000 + vatBp())) / 10000);
+  }
+  function eur(cents) {
+    return Math.round(cents) / 100;
+  }
+  function modeName(mode) {
+    return mode === "workshop" ? "Atelier" : "Domicile";
+  }
+  function topCategoryName(svc) {
+    if (!svc || !catalog) return "";
+    var cat = findCategory(svc.category_id);
+    var guard = 0;
+    while (cat && cat.parent_id && guard++ < 5) {
+      var up = findCategory(cat.parent_id);
+      if (!up) break;
+      cat = up;
+    }
+    return cat ? cat.name : "";
+  }
+  // Prix unitaire TVAC d'une ligne : HTVA en base, sauf les tapis (déjà TVAC).
+  function lineUnitTvac(it) {
+    return it.kind === "rug" ? it.unit_price_cents || 0 : withVat(it.unit_price_cents || 0);
+  }
+  // Une ligne du panier → un article GA4 (prix TVAC unitaire avant remise).
+  function gaItem(it, index, coupon) {
+    var svc = catalog ? findService(it.service_id) : null;
+    var parts = String(it.label || "").split(" — ");
+    var variant = parts.length > 1 ? parts.slice(1).join(" — ") : "";
+    if (it.kind === "rug" && it.rugs) variant = it.rugs.length + " tapis";
+    var item = {
+      item_id: String(it.service_id),
+      item_name: svc ? svc.name : parts[0],
+      item_brand: "Keepnew",
+      item_category: it.kind === "rug" ? "Tapis" : topCategoryName(svc),
+      item_category2: modeName(it.mode),
+      item_category3: it.booking_mode === "request" ? "Sur devis" : "Prix fixe",
+      item_variant: variant || undefined,
+      item_options: (it.extras || []).map(function (e) { return e.label; }).join(", ") || undefined,
+      index: index,
+      quantity: it.quantity || 1,
+      price: eur(lineUnitTvac(it)),
+      coupon: coupon || undefined,
+    };
+    return item;
+  }
+  // Articles + totaux d'un panier. opts.only : ids de lignes à garder
+  // (ajout / retrait) ; sinon tout le panier, remises réparties.
+  function gaCartData(cart, opts) {
+    opts = opts || {};
+    var all = (cart && cart.items) || [];
+    var coupon = (cart && cart.coupon_code) || undefined;
+    var p = cart && cart.pricing ? cart.pricing : null;
+    if (opts.only) {
+      var picked = all.filter(function (it) { return opts.only.indexOf(it.id) >= 0; });
+      var items = picked.map(function (it, k) { return gaItem(it, k, coupon); });
+      var v = items.reduce(function (sum, x) { return sum + Math.round(x.price * 100) * x.quantity; }, 0);
+      return { items: items, value: eur(v), coupon: coupon };
+    }
+    var lines = all.map(function (it, k) {
+      var g = gaItem(it, k, coupon);
+      return { item: g, gross: lineUnitTvac(it) * (it.quantity || 1) };
+    });
+    var gross = lines.reduce(function (sum, l) { return sum + l.gross; }, 0);
+    var total = opts.value_cents != null ? opts.value_cents : p ? p.total_tvac_cents : gross;
+    var discount = Math.max(0, gross - total);
+    // Remise répartie au prorata, le reste d'arrondi sur la plus grosse ligne.
+    var given = 0, biggest = 0;
+    lines.forEach(function (l, k) {
+      l.disc = gross > 0 ? Math.floor((discount * l.gross) / gross) : 0;
+      given += l.disc;
+      if (l.gross > lines[biggest].gross) biggest = k;
+    });
+    if (lines.length) lines[biggest].disc += discount - given;
+    var items = lines.map(function (l) {
+      var q = l.item.quantity;
+      var unitDisc = l.disc / q;
+      if (l.disc > 0) {
+        l.item.discount = eur(unitDisc);
+        l.item.price = eur(l.gross / q - unitDisc);
+      }
+      return l.item;
+    });
+    var modes = {};
+    all.forEach(function (it) { modes[it.mode] = true; });
+    return {
+      items: items,
+      value: eur(total),
+      tax: p && opts.value_cents == null ? eur(p.total_tvac_cents - p.net_htva_cents) : undefined,
+      coupon: coupon,
+      discount: eur(discount),
+      tier: modes.onsite && modes.workshop ? "Domicile + atelier" : modes.workshop ? "Atelier" : "Domicile",
+      duration: p ? p.total_active_duration_min : undefined,
+    };
+  }
+  function gaPush(event, ecommerce, extra) {
+    try {
+      window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push({ ecommerce: null });
+      window.dataLayer.push(Object.assign({ event: event, ecommerce: ecommerce }, extra || {}));
+    } catch (e) {}
+  }
+  // Événement e-commerce sur un panier (ajout, retrait, panier, commande).
+  function gaCartEvent(event, cart, opts) {
+    opts = opts || {};
+    if (!cart || !cart.items || !cart.items.length) return;
+    var d = gaCartData(cart, opts);
+    var ec = { currency: "EUR", value: d.value, items: d.items };
+    if (d.coupon) ec.coupon = d.coupon;
+    if (opts.transaction_id) {
+      ec.transaction_id = opts.transaction_id;
+      ec.affiliation = "Réservation en ligne";
+      ec.shipping = 0;
+    }
+    if (d.tax !== undefined && (event === "purchase" || event === "begin_checkout")) ec.tax = d.tax;
+    if (event === "add_shipping_info" || event === "purchase") ec.shipping_tier = opts.shipping_tier || d.tier;
+    var extra = Object.assign({
+      kn_quote: !!cart.requires_quote,
+      kn_items_count: cart.items.length,
+    }, opts.only ? {} : {
+      kn_mode: opts.shipping_tier || d.tier,
+      kn_discount: d.discount,
+      kn_duration_min: d.duration || undefined,
+    }, opts.extra || {});
+    // generate_lead n'est pas un événement e-commerce : valeur aussi au premier niveau.
+    if (event === "generate_lead") {
+      extra.value = d.value;
+      extra.currency = "EUR";
+    }
+    gaPush(event, ec, extra);
+  }
   // Une étape vue = un événement « kn_step » (entonnoir dans GA4 / GTM).
   // Réafficher le même écran (retour réseau, rechargement) ne compte pas.
   var lastTrackedStep = null;
   function trackStep(step) {
     if (step === lastTrackedStep) return;
+    var prev = lastTrackedStep;
     lastTrackedStep = step;
     var path = pathSteps();
     var idx = path.map(function (s) { return s.key; }).indexOf(step);
@@ -3304,20 +3433,61 @@
       kn_step_number: step === "done" ? path.length + 1 : idx + 1,
       kn_steps_total: path.length,
       kn_quote: isQuoteCart(),
-      kn_cart_items: cartCount(),
-      value: p ? p.total_tvac_cents / 100 : undefined,
-      currency: "EUR",
+      kn_items_count: cartCount(),
+      kn_cart_value: p ? eur(p.total_tvac_cents) : 0,
     });
+    if (!catalog) return;
+    if (step === "what") {
+      // Prestations proposées pour le lieu choisi (prix « dès », TVAC).
+      var list = (catalog.services || []).filter(function (svc) {
+        return !state.mode || !svc.modes || svc.modes.indexOf(state.mode) >= 0;
+      });
+      gaPush("view_item_list", {
+        item_list_id: state.mode === "workshop" ? "atelier" : "domicile",
+        item_list_name: state.mode === "workshop" ? "Prestations à l'atelier" : "Prestations à domicile",
+        items: list.map(function (svc, k) {
+          return {
+            item_id: String(svc.id),
+            item_name: svc.name,
+            item_brand: "Keepnew",
+            item_category: isRugService(svc) ? "Tapis" : topCategoryName(svc),
+            item_category2: state.mode ? modeName(state.mode) : undefined,
+            item_category3: svc.booking_mode === "request" ? "Sur devis" : "Prix fixe",
+            index: k,
+            price: svc.from_price_cents ? eur(withVat(svc.from_price_cents)) : undefined,
+          };
+        }),
+      });
+    }
     if (step === "details" && state.serviceId) {
       var svc = findService(state.serviceId);
-      if (svc) dl("view_item", { currency: "EUR", items: [{ item_id: String(svc.id), item_name: svc.name }] });
+      if (svc) {
+        var from = svc.from_price_cents ? eur(withVat(svc.from_price_cents)) : undefined;
+        gaPush("view_item", {
+          currency: "EUR",
+          value: from,
+          items: [{
+            item_id: String(svc.id),
+            item_name: svc.name,
+            item_brand: "Keepnew",
+            item_category: isRugService(svc) ? "Tapis" : topCategoryName(svc),
+            item_category2: state.mode ? modeName(state.mode) : undefined,
+            item_category3: svc.booking_mode === "request" ? "Sur devis" : "Prix fixe",
+            price: from,
+            quantity: 1,
+          }],
+        });
+      }
     }
-  }
-  function cartItemsForTracking() {
-    if (!state.cart || !state.cart.items) return [];
-    return state.cart.items.map(function (it) {
-      return { item_name: it.label, quantity: it.quantity, price: it.unit_price_cents / 100 };
-    });
+    // Créneau (ou passage des tapis) choisi : équivalent de la « livraison ».
+    if (step === "contact" && prev === "slot" && state.cart) {
+      var rh = state.rugHandover;
+      var R = state.cart.rugs;
+      gaCartEvent("add_shipping_info", state.cart, rugOnlyCart() && rh ? {
+        shipping_tier: rh.mode === "atelier" ? "Dépôt à l'atelier" : "Enlèvement à domicile",
+        value_cents: R ? (rh.mode === "atelier" && R.atelier_estimate_cents != null ? R.atelier_estimate_cents : R.estimate_cents) : undefined,
+      } : {});
+    }
   }
   function uuid() {
     if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
