@@ -42,6 +42,7 @@ final class SiteApiController
         private readonly NotificationService $notifications,
         private readonly string $appUrl,
         private readonly ?NominatimGeocoder $geocoder = null,
+        private readonly ?\Keepnew\Request\RequestTeamNotifier $team = null,
     ) {
     }
 
@@ -246,6 +247,7 @@ final class SiteApiController
                 'message' => (string) ($in['message'] ?? ''),
                 'details' => (array) ($in['details'] ?? []),
                 'estimate_cents' => (int) ($in['estimate_cents'] ?? 0),
+                'pricing' => $in['pricing'] ?? null,
                 'customer' => (array) ($in['customer'] ?? []),
                 'address' => (array) ($in['address'] ?? []),
                 'city' => (string) ($in['city'] ?? ''),
@@ -266,6 +268,7 @@ final class SiteApiController
             }
         }
         $this->notifications->triggerEntity('request', 'request_received', $id);
+        $this->team?->notify($id);
 
         return Response::json(['ok' => true, 'request_id' => $id], 201);
     }

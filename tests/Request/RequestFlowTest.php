@@ -25,6 +25,7 @@ use Keepnew\Request\QuotePdf;
 use Keepnew\Request\QuoteService;
 use Keepnew\Request\RequestNotifier;
 use Keepnew\Request\RequestService;
+use Keepnew\Request\RequestTeamNotifier;
 use Keepnew\Support\ImageUpload;
 use PHPUnit\Framework\TestCase;
 
@@ -209,6 +210,113 @@ final class RequestFlowTest extends TestCase
         self::assertSame('scheduled', $this->requests->find($rid)['status']);
         // Deuxième clic : même prestation, pas de doublon.
         self::assertSame($res, $this->requests->schedule($rid, 1, $this->quotes->find($q['id']), 1));
+    }
+
+    /** Blocs et bouton de l'e-mail, tels que le gabarit les reçoit. */
+    private function mailParts(int $rid, string $event): string
+    {
+        $n = new RequestNotifier($this->requests, $this->quotes, new QuotePdf($this->db, $this->quotes, $this->requests, 'https://booking.test'));
+
+        return (string) json_encode($n->context($rid, $event)['_parts'], JSON_UNESCAPED_UNICODE);
+    }
+
+    public function testTwoFormulasTheCustomerPicksOne(): void
+    {
+        $rid = $this->newRequest();
+        $draft = $this->quotes->draftFor($rid, 1);
+        $this->quotes->saveDraft((int) $draft['id'], [
+            ['label' => 'Déplacement', 'quantity' => '1', 'price' => '0'],
+            ['label' => 'Polissage cire', 'quantity' => '1', 'price' => '650', 'option' => '1'],
+            ['label' => 'Polissage céramique', 'quantity' => '1', 'price' => '900', 'option' => '2'],
+            ['label' => 'Remise fidélité', 'quantity' => '1', 'price' => '-50', 'option' => '2'],
+        ], 300, '', null, ['options' => ['Cire', 'Céramique'], 'recommended' => 2]);
+        $q = $this->quotes->find((int) $draft['id']);
+        $sum = QuoteService::summary($q, 2100);
+        self::assertCount(2, $sum['options']);
+        self::assertSame([65000, 85000], array_column($sum['options'], 'total'));
+        self::assertTrue($sum['options'][1]['recommended']);
+        self::assertSame('650,00 € ou 850,00 €', str_replace("\u{00A0}", ' ', QuoteService::totalLabel($q, 2100, false)));
+
+        $this->quotes->send((int) $draft['id'], $this->notifications, 1);
+        $mail = $this->mailParts($rid, 'quote_sent');
+        self::assertStringContainsString('Choisir ma formule', $mail);
+        self::assertStringContainsString('Prix ferme et sans surprise', $mail);
+
+        // Sans formule choisie : refusé ; avec la formule 2 : total de la formule 2.
+        try {
+            $this->quotes->accept($this->quotes->find((int) $draft['id']), '127.0.0.1', $this->notifications);
+            self::fail('Une formule doit être choisie.');
+        } catch (ValidationException) {
+        }
+        $this->quotes->accept($this->quotes->find((int) $draft['id']), '127.0.0.1', $this->notifications, 2);
+        $q = $this->quotes->find((int) $draft['id']);
+        self::assertSame(2, (int) $q['accepted_option']);
+        self::assertSame(85000, (int) $q['total_cents']);
+        self::assertSame(['Déplacement', 'Polissage céramique', 'Remise fidélité'], array_column(QuoteService::chosenLines($q), 'label'));
+
+        // La prestation reprend la formule choisie, remise déduite (pas de ligne négative).
+        $res = $this->requests->schedule($rid, 1, $q, 1);
+        self::assertSame(85000, (int) $this->db->scalar('SELECT total_cents FROM bookings WHERE id = :b', ['b' => $res['booking_id']]));
+    }
+
+    public function testFleetQuoteInHtva(): void
+    {
+        $rid = $this->newRequest('quote', ['pricing' => ['type' => 'fleet', 'vehicles' => [['label' => 'Citadine', 'qty' => 5, 'unit_cents' => 7900]],
+            'per_month' => 2, 'freq_label' => '2 fois par mois', 'months' => 12, 'eng_label' => '12 mois', 'eng_pct' => 12, 'fleet_pct' => 5, 'fleet_threshold' => 5]]);
+        $p = RequestService::pricing($this->requests->find($rid));
+        self::assertSame(5, $p['vehicles'][0]['qty']);
+        $draft = $this->quotes->draftFor($rid, 1);
+        $this->quotes->saveDraft((int) $draft['id'], [
+            ['label' => 'Citadine', 'quantity' => '120', 'price' => '79'],
+            ['label' => 'Remise flotte', 'quantity' => '1', 'price' => '-474'],
+        ], 60, '', null, ['prices_ht' => true]);
+        $q = $this->quotes->find((int) $draft['id']);
+        self::assertSame(1, (int) $q['prices_ht']);
+        self::assertSame(900600, (int) $q['subtotal_cents']);
+        self::assertSame((int) round(900600 * 0.21), (int) $q['vat_cents']);
+        self::assertSame(900600 + (int) round(900600 * 0.21), (int) $q['total_cents']);
+        $this->quotes->send((int) $draft['id'], $this->notifications, 1);
+        self::assertStringContainsString('HTVA', $this->mailParts($rid, 'quote_sent'));
+    }
+
+    public function testTeamEmailShowsThePrefilledQuote(): void
+    {
+        $rid = $this->newRequest('quote', ['pricing' => ['type' => 'fleet', 'vehicles' => [['label' => 'SUV', 'qty' => 2, 'unit_cents' => 9100]],
+            'per_month' => 1, 'freq_label' => '1 fois par mois', 'months' => 6, 'eng_label' => '6 mois', 'eng_pct' => 10, 'fleet_pct' => 5, 'fleet_threshold' => 5]]);
+        $sent = [];
+        $mailer = new class ($sent) implements MailerInterface {
+            public function __construct(private array &$sent)
+            {
+            }
+
+            public function send(string $to, string $subject, string $htmlBody): string
+            {
+                $this->sent[] = [$to, $subject, $htmlBody];
+
+                return 'ok';
+            }
+
+            public function name(): string
+            {
+                return 'test';
+            }
+        };
+        $team = new RequestTeamNotifier($this->db, $this->requests, $mailer, 'https://booking.test');
+        $this->db->run("INSERT INTO settings (`key`, `value`) VALUES ('request.team_email', 'equipe@example.test') ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)");
+        $this->db->run("INSERT INTO settings (`key`, `value`) VALUES ('request.team_alert', '1') ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)");
+        try {
+            $team->notify($rid);
+            self::assertCount(1, $sent);
+            self::assertSame('equipe@example.test', $sent[0][0]);
+            self::assertStringContainsString('/admin/demande/' . $rid, $sent[0][2]);
+            // 2 SUV à 91 € sans remise flotte (sous 5 véhicules), −10 % : 163,80 € HTVA par mois.
+            self::assertStringContainsString('163,80', $sent[0][2]);
+            $this->db->run("UPDATE settings SET `value` = '0' WHERE `key` = 'request.team_alert'");
+            $team->notify($rid);
+            self::assertCount(1, $sent);
+        } finally {
+            $this->db->run("DELETE FROM settings WHERE `key` IN ('request.team_email', 'request.team_alert')");
+        }
     }
 
     public function testTerraceWithoutStreetAsksForTheAddress(): void

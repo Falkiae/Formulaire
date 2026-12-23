@@ -111,6 +111,9 @@ final class RequestController
             'booking' => $booking,
             'services' => $services,
             'valid_days' => $this->quotes->validDays(),
+            'helper' => \Keepnew\Request\QuoteHelper::build($this->db, $r),
+            'vat_bp' => $this->quotes->vatBp(),
+            'v2' => QuoteService::v2($this->db),
             'log' => $this->notifications->entityLog('request', $id),
             'can_edit' => $this->canEdit(),
             'csrf' => $this->csrf->field(),
@@ -217,14 +220,19 @@ final class RequestController
         $labels = $request->array('label');
         $qty = $request->array('qty');
         $price = $request->array('price');
+        $option = $request->array('option');
         $lines = [];
         foreach ($labels as $i => $label) {
             $lines[] = [
                 'label' => is_scalar($label) ? (string) $label : '',
                 'quantity' => is_scalar($qty[$i] ?? null) ? (string) $qty[$i] : '1',
                 'price' => is_scalar($price[$i] ?? null) ? (string) $price[$i] : '',
+                'option' => is_scalar($option[$i] ?? null) ? (int) $option[$i] : 0,
             ];
         }
+        $optLabels = $request->string('opt_on') === '1'
+            ? array_map(static fn ($v): string => is_scalar($v) ? (string) $v : '', array_slice($request->array('opt_label'), 0, 2))
+            : [];
         $action = $request->string('action', 'save');
         try {
             $this->quotes->saveDraft(
@@ -233,6 +241,7 @@ final class RequestController
                 $this->minutes($request->string('duration')),
                 $request->string('note'),
                 $request->string('valid_until') ?: null,
+                ['prices_ht' => $request->string('prices_ht') === '1', 'options' => $optLabels, 'recommended' => (int) $request->string('opt_rec')],
             );
             if ($action === 'send') {
                 $number = $this->quotes->send($quoteId, $this->notifications, $this->session->userId());

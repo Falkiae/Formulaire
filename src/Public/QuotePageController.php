@@ -87,8 +87,12 @@ final class QuotePageController
         if (!$request->bool('cgv')) {
             return $this->back($quote, 'cgv');
         }
+        $hasOptions = QuoteService::optionsOf($quote) !== [];
+        if ($hasOptions && !in_array($request->int('option'), [1, 2], true)) {
+            return $this->back($quote, 'option');
+        }
         try {
-            $this->quotes->accept($quote, $request->ip(), $this->notifications);
+            $this->quotes->accept($quote, $request->ip(), $this->notifications, $hasOptions ? $request->int('option') : null);
         } catch (ValidationException) {
             return $this->back($quote, 'expired');
         }

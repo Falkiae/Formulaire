@@ -160,6 +160,19 @@ $old = $data['old'] ?? [];
                             <?php endforeach; ?>
                         </div>
                     <?php endif; ?>
+                    <?php if (!$isMsg && $canEdit && !$closed && $r['booking_id'] === null && trim((string) $r['email']) !== ''): ?>
+                        <details class="kn-rq-ask">
+                            <summary>Il manque une info ? <b>Demander une précision</b></summary>
+                            <form method="post" action="/admin/demande/<?= $id ?>/repondre" class="kn-rq-reply">
+                                <?= $csrf ?>
+                                <label class="kn-field"><span class="kn-visually-hidden">Votre question</span>
+                                    <textarea name="reply" rows="4" maxlength="10000" required placeholder="Pouvez-vous nous envoyer une photo de… ?"></textarea>
+                                </label>
+                                <p class="kn-muted kn-rq-reply-hint">Envoyé par e-mail à <?= $e((string) $r['email']) ?>, avec « Bonjour <?= $e($first) ?>, » et la signature. Le client répond directement à l'e-mail.</p>
+                                <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Envoyer la question</button>
+                            </form>
+                        </details>
+                    <?php endif; ?>
                 </section>
 
                 <?php if ($isMsg && $canEdit): ?>
@@ -192,7 +205,7 @@ $old = $data['old'] ?? [];
                     </section>
                 <?php endif; ?>
 
-                <?php if (!$isMsg && ($r['kind'] !== 'terrace' || $data['quotes'] !== [])): ?>
+                <?php if (!$isMsg): ?>
                 <section class="kn-cf-card" id="devis">
                     <div class="kn-cf-card-head">
                         <h2>Devis</h2>
@@ -208,16 +221,27 @@ $old = $data['old'] ?? [];
                             default => ['Expiré', 'kn-st-off'],
                         };
                         ?>
-                        <p><span class="kn-st <?= $qClass ?>"><?= $e($qLabel) ?></span></p>
-                        <table class="kn-rq-lines">
-                            <thead><tr><th>Prestation</th><th>Qté</th><th>Prix TVAC</th><th>Total</th></tr></thead>
-                            <tbody>
-                            <?php foreach ($latest['lines'] as $l): ?>
-                                <tr><td><?= $e((string) $l['label']) ?></td><td><?= $e(QS::qty($l['quantity'])) ?></td><td><?= $e(Money::format((int) $l['unit_price_cents'])) ?></td><td><?= $e(Money::format((int) $l['total_cents'])) ?></td></tr>
-                            <?php endforeach; ?>
-                            </tbody>
-                            <tfoot><tr><td colspan="3">Total TVAC</td><td><b><?= $e(Money::format((int) $latest['total_cents'])) ?></b></td></tr></tfoot>
-                        </table>
+                        <?php $sum = QS::summary($latest, (int) ($data['vat_bp'] ?? 2100)); $tax = $sum['ht'] ? 'HTVA' : 'TVAC'; ?>
+                        <p><span class="kn-st <?= $qClass ?>"><?= $e($qLabel) ?></span><?php if ($sum['chosen'] !== null): ?> <span class="kn-muted">· formule choisie : <b><?= $e((string) (array_values(array_filter($sum['options'], static fn ($o) => $o['no'] === $sum['chosen']))[0]['label'] ?? '')) ?></b></span><?php endif; ?></p>
+                        <?php foreach ($sum['options'] as $o): ?>
+                            <?php if ($sum['chosen'] !== null && $o['no'] !== $sum['chosen']) { continue; } ?>
+                            <table class="kn-rq-lines">
+                                <?php if ($o['no'] !== null): ?><caption><?= $e($o['label']) ?><?= $o['recommended'] ? ' · conseillée' : '' ?></caption><?php endif; ?>
+                                <thead><tr><th>Prestation</th><th>Qté</th><th>Prix <?= $tax ?></th><th>Total</th></tr></thead>
+                                <tbody>
+                                <?php foreach ($o['lines'] as $l): ?>
+                                    <tr><td><?= $e((string) $l['label']) ?></td><td><?= $e(QS::qty($l['quantity'])) ?></td><td><?= (int) $l['total_cents'] === 0 ? 'Offert' : $e(Money::format((int) $l['unit_price_cents'])) ?></td><td><?= (int) $l['total_cents'] === 0 ? '—' : $e(Money::format((int) $l['total_cents'])) ?></td></tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                                <tfoot>
+                                    <?php if ($sum['ht']): ?>
+                                        <tr><td colspan="3">Total HTVA</td><td><b><?= $e(Money::format($o['subtotal'])) ?></b></td></tr>
+                                        <tr><td colspan="3">TVA 21 %</td><td><?= $e(Money::format($o['vat'])) ?></td></tr>
+                                    <?php endif; ?>
+                                    <tr><td colspan="3">Total TVAC</td><td><?= $sum['ht'] ? $e(Money::format($o['total'])) : '<b>' . $e(Money::format($o['total'])) . '</b>' ?></td></tr>
+                                </tfoot>
+                            </table>
+                        <?php endforeach; ?>
                         <ul class="kn-rq-facts">
                             <li>Envoyé le <?= $e($dt($latest['sent_at'])) ?> · valable jusqu'au <?= $e($day($latest['valid_until'])) ?></li>
                             <li><?= $latest['viewed_at'] !== null ? 'Ouvert le ' . $e($dt($latest['viewed_at'])) . ((int) $latest['views'] > 1 ? ' (' . (int) $latest['views'] . ' fois)' : '') : 'Pas encore ouvert par le client' ?></li>
@@ -234,61 +258,28 @@ $old = $data['old'] ?? [];
                         <?php endif; ?>
                         <div class="kn-ab-actions">
                             <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/demande/<?= $id ?>/devis/<?= (int) $latest['id'] ?>/pdf" target="_blank" rel="noopener">Voir le PDF</a>
+                            <?php if ($canEdit && $latest['status'] === 'accepted' && ($data['helper']['type'] ?? '') === 'fleet'): ?>
+                                <a class="kn-btn kn-btn-primary kn-btn-sm" href="/admin/abonnements/nouveau?client=<?= (int) $r['customer_id'] ?>&amp;demande=<?= $id ?>">Créer l'abonnement (<?= (int) ($data['helper']['count'] * $data['helper']['passages']) ?> nettoyages)</a>
+                            <?php endif; ?>
                             <?php if ($canEdit && in_array($latest['status'], ['sent', 'expired', 'refused'], true) && $r['booking_id'] === null): ?>
                                 <form method="post" action="/admin/demande/<?= $id ?>/devis/<?= (int) $latest['id'] ?>/reviser"><?= $csrf ?><button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Réviser le devis</button></form>
                             <?php endif; ?>
                         </div>
                     <?php elseif ($draft === null): ?>
-                        <p class="kn-muted">Aucun devis pour l'instant.</p>
+                        <?php if ($r['kind'] === 'terrace' && $r['estimate_cents'] !== null && $canSchedule): ?>
+                            <div class="kn-qh-callout">
+                                <p>Le prix du simulateur vous convient ? Pas besoin de devis : créez directement la prestation à <b><?= $e(Money::format((int) $r['estimate_cents'])) ?></b> TVAC.</p>
+                                <a class="kn-btn kn-btn-primary kn-btn-sm" href="#planifier">Planifier à ce prix</a>
+                            </div>
+                        <?php endif; ?>
+                        <p class="kn-muted">Aucun devis pour l'instant<?= $data['helper'] !== null ? ' : le devis s\'ouvre prérempli avec les réponses du client.' : '.' ?></p>
                         <?php if ($canEdit && !$closed): ?>
                             <form method="post" action="/admin/demande/<?= $id ?>/devis"><?= $csrf ?><button type="submit" class="kn-btn kn-btn-primary">Faire le devis</button></form>
                         <?php endif; ?>
                     <?php endif; ?>
 
                     <?php if ($draft !== null && $canEdit): ?>
-                        <form method="post" action="/admin/demande/<?= $id ?>/devis/<?= (int) $draft['id'] ?>" class="kn-rq-editor" data-kn-quote>
-                            <?= $csrf ?>
-                            <p class="kn-muted">Brouillon<?= $latest !== null ? ' (révision du devis ' . $e((string) $latest['number']) . ')' : '' ?> : les prix s'entendent TVA 21 % comprise. Le numéro est donné à l'envoi.</p>
-                            <div class="kn-rq-edit-head" aria-hidden="true"><span>Prestation</span><span>Qté</span><span>Prix TVAC</span><span>Total</span><span></span></div>
-                            <div data-kn-lines>
-                                <?php foreach ($lines as $l): ?>
-                                    <div class="kn-rq-edit-row" data-kn-line>
-                                        <input type="text" name="label[]" value="<?= $e((string) $l['label']) ?>" placeholder="Libellé de la prestation" aria-label="Libellé" maxlength="255">
-                                        <input type="text" name="qty[]" value="<?= $e(QS::qty($l['quantity'])) ?>" inputmode="decimal" aria-label="Quantité">
-                                        <input type="text" name="price[]" value="<?= (int) $l['unit_price_cents'] > 0 ? $e($euro((int) $l['unit_price_cents'])) : '' ?>" inputmode="decimal" placeholder="0,00" aria-label="Prix unitaire TVAC">
-                                        <output data-kn-total>—</output>
-                                        <button type="button" class="kn-rq-del" data-kn-del aria-label="Retirer la ligne">×</button>
-                                    </div>
-                                <?php endforeach; ?>
-                            </div>
-                            <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-kn-add>+ Ajouter une ligne</button>
-                            <dl class="kn-rq-totals">
-                                <dt>Total HTVA</dt><dd data-kn-ht>—</dd>
-                                <dt>TVA 21 %</dt><dd data-kn-vat>—</dd>
-                                <dt>Total TVAC</dt><dd data-kn-ttc><b>—</b></dd>
-                            </dl>
-                            <div class="kn-ab-grid2">
-                                <label class="kn-field"><span>Valable jusqu'au</span>
-                                    <input type="date" name="valid_until" value="<?= $e((string) ($draft['valid_until'] ?? '')) ?>">
-                                    <small class="kn-muted">Vide : <?= (int) $data['valid_days'] ?> jours à partir de l'envoi.</small>
-                                </label>
-                                <label class="kn-field"><span>Durée prévue</span>
-                                    <input type="text" name="duration" value="<?= (int) $draft['duration_min'] > 0 ? $e(QuotePdf::duration((int) $draft['duration_min'])) : '' ?>" placeholder="ex. 2 h 30">
-                                </label>
-                            </div>
-                            <label class="kn-field"><span>Mot pour le client (sur le devis)</span>
-                                <textarea name="note" rows="3" maxlength="2000" placeholder="Bonjour, voici notre proposition…"><?= $e((string) ($draft['note'] ?? '')) ?></textarea>
-                            </label>
-                            <div class="kn-ab-actions">
-                                <button type="submit" name="action" value="save" class="kn-btn kn-btn-ghost">Enregistrer</button>
-                                <button type="submit" name="action" value="preview" formtarget="_blank" class="kn-btn kn-btn-ghost">Aperçu du PDF</button>
-                                <?php if (trim((string) $r['email']) !== ''): ?>
-                                    <button type="submit" name="action" value="send" class="kn-btn kn-btn-primary" onclick="return confirm('Envoyer le devis à <?= $e(addslashes($first)) ?> (<?= $e(addslashes((string) $r['email'])) ?>) ?')">Envoyer le devis à <?= $e($first) ?></button>
-                                <?php else: ?>
-                                    <span class="kn-muted">Pas d'e-mail : <a href="/admin/client/<?= (int) $r['customer_id'] ?>">ajoutez-le sur la fiche client</a> pour envoyer le devis.</span>
-                                <?php endif; ?>
-                            </div>
-                        </form>
+                        <?php include __DIR__ . '/_quote_editor.php'; ?>
                     <?php endif; ?>
                 </section>
                 <?php endif; ?>
@@ -302,7 +293,7 @@ $old = $data['old'] ?? [];
                         <?php if ($b['job_id'] !== null): ?><a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/job/<?= (int) $b['job_id'] ?>">Ouvrir la prestation</a><?php endif; ?>
                     </section>
                 <?php elseif ($canSchedule): ?>
-                    <section class="kn-cf-card">
+                    <section class="kn-cf-card" id="planifier">
                         <h2>Planifier</h2>
                         <p class="kn-muted">Crée la prestation <?= $latest !== null && $latest['status'] === 'accepted' ? 'avec les lignes du devis accepté' : ($r['estimate_cents'] !== null ? 'au prix du simulateur' : 'au prix du catalogue') ?>. Vous fixez ensuite la date convenue au téléphone sur la fiche prestation.</p>
                         <form method="post" action="/admin/demande/<?= $id ?>/planifier" class="kn-ab-inline">

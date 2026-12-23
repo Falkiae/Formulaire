@@ -612,6 +612,12 @@ return static function (Router $router, Container $container): void {
         $c->get(NotificationService::class),
         rtrim((string) $c->get(Config::class)->get('app.url', ''), '/'),
         $c->get(NominatimGeocoder::class),
+        new \Keepnew\Request\RequestTeamNotifier(
+            $c->get(Database::class),
+            $c->get(\Keepnew\Request\RequestService::class),
+            $c->get(MailerInterface::class),
+            rtrim((string) $c->get(Config::class)->get('app.url', ''), '/'),
+        ),
     ));
     $container->singleton(\Keepnew\Rug\RugService::class, static function (Container $c): \Keepnew\Rug\RugService {
         $service = new \Keepnew\Rug\RugService(

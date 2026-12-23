@@ -20,6 +20,10 @@ use Keepnew\Support\Money;
  *    (30 jours par défaut), e-mail avec le PDF et le lien d'acceptation.
  *  - Le client accepte, refuse ou pose une question sur /d/{token}.
  *  - Relances automatiques à J+3 et J+10, « sans réponse » à J+17.
+ *  - Deux formules au choix possibles (lignes communes + lignes propres à la
+ *    formule 1 ou 2) : le client choisit la sienne en acceptant.
+ *  - Devis en HTVA pour les professionnels (prices_ht) : les prix des lignes
+ *    sont alors hors TVA, la TVA s'ajoute au total.
  */
 final class QuoteService
 {
@@ -35,6 +39,101 @@ final class QuoteService
         private readonly Database $db,
         private readonly RequestService $requests,
     ) {
+    }
+
+    /** @var array<string, bool> */
+    private static array $v2 = [];
+
+    /** Migration 029 importée (formules au choix, devis HTVA) ? */
+    public static function v2(Database $db): bool
+    {
+        $key = spl_object_hash($db);
+        if (!isset(self::$v2[$key])) {
+            try {
+                self::$v2[$key] = $db->selectOne("SHOW COLUMNS FROM quotes LIKE 'prices_ht'") !== null;
+            } catch (\Throwable) {
+                self::$v2[$key] = false;
+            }
+        }
+
+        return self::$v2[$key];
+    }
+
+    /**
+     * Formules au choix du devis : [] si une seule proposition.
+     *
+     * @return list<array{no:int, label:string, recommended:bool}>
+     */
+    public static function optionsOf(array $q): array
+    {
+        $raw = json_decode((string) ($q['options'] ?? ''), true);
+        $out = [];
+        foreach (is_array($raw) ? $raw : [] as $o) {
+            $no = (int) ($o['no'] ?? 0);
+            $label = trim((string) ($o['label'] ?? ''));
+            if (in_array($no, [1, 2], true) && $label !== '') {
+                $out[] = ['no' => $no, 'label' => $label, 'recommended' => !empty($o['recommended'])];
+            }
+        }
+
+        return count($out) === 2 ? $out : [];
+    }
+
+    /**
+     * Totaux du devis, par formule s'il y en a deux : lignes (communes + celles
+     * de la formule), HTVA, TVA, TVAC. `chosen` : formule acceptée.
+     *
+     * @return array{ht: bool, chosen: ?int, options: list<array{no: ?int, label: string, recommended: bool, lines: list<array<string, mixed>>, subtotal: int, vat: int, total: int}>}
+     */
+    public static function summary(array $q, int $vatBp = 2100): array
+    {
+        $ht = !empty($q['prices_ht']);
+        $opts = self::optionsOf($q);
+        $lines = $q['lines'] ?? [];
+        $sets = $opts === []
+            ? [['no' => null, 'label' => '', 'recommended' => false]]
+            : $opts;
+        $out = [];
+        foreach ($sets as $o) {
+            $mine = array_values(array_filter($lines, static fn (array $l): bool => ($l['option_no'] ?? null) === null || $o['no'] === null || (int) $l['option_no'] === $o['no']));
+            $sum = array_sum(array_map(static fn (array $l): int => (int) $l['total_cents'], $mine));
+            if ($ht) {
+                $sub = $sum;
+                $vat = (int) round($sum * $vatBp / 10000);
+                $total = $sub + $vat;
+            } else {
+                $total = $sum;
+                $sub = Money::removeVat($sum, $vatBp);
+                $vat = $total - $sub;
+            }
+            $out[] = $o + ['lines' => $mine, 'subtotal' => $sub, 'vat' => $vat, 'total' => $total];
+        }
+        $chosen = isset($q['accepted_option']) && $q['accepted_option'] !== null && $opts !== [] ? (int) $q['accepted_option'] : null;
+
+        return ['ht' => $ht, 'chosen' => $chosen, 'options' => $out];
+    }
+
+    /** « 690,00 € » ou « 690,00 € ou 940,00 € » (TVAC, ou HTVA si devis pro). */
+    public static function totalLabel(array $q, int $vatBp = 2100, bool $withTax = true): string
+    {
+        $s = self::summary($q, $vatBp);
+        $parts = [];
+        foreach ($s['options'] as $o) {
+            if ($s['chosen'] === null || $o['no'] === $s['chosen']) {
+                $parts[] = Money::format($s['ht'] ? $o['subtotal'] : $o['total']);
+            }
+        }
+
+        return implode(' ou ', $parts) . ($withTax ? ($s['ht'] ? ' HTVA' : ' TVAC') : '');
+    }
+
+    /** Lignes retenues pour la prestation : communes + formule acceptée. */
+    public static function chosenLines(array $q): array
+    {
+        $opts = self::optionsOf($q);
+        $chosen = $opts !== [] ? (int) ($q['accepted_option'] ?? 0) ?: $opts[0]['no'] : null;
+
+        return array_values(array_filter($q['lines'] ?? [], static fn (array $l): bool => $chosen === null || ($l['option_no'] ?? null) === null || (int) $l['option_no'] === $chosen));
     }
 
     // --- Lecture ---------------------------------------------------------------
@@ -149,9 +248,10 @@ final class QuoteService
      * Enregistre le brouillon : lignes (libellé, quantité, prix TVAC), durée,
      * mot pour le client, validité.
      *
-     * @param list<array{label?: string, quantity?: string|float, price?: string}> $lines
+     * @param list<array{label?: string, quantity?: string|float, price?: string, option?: int|string}> $lines
+     * @param array{prices_ht?: bool, options?: list<string>, recommended?: int} $opts devis HTVA, deux formules au choix
      */
-    public function saveDraft(int $quoteId, array $lines, int $durationMin, string $note, ?string $validUntil = null): void
+    public function saveDraft(int $quoteId, array $lines, int $durationMin, string $note, ?string $validUntil = null, array $opts = []): void
     {
         $q = $this->find($quoteId);
         if ($q === null) {
@@ -160,10 +260,13 @@ final class QuoteService
         if ($q['status'] !== 'draft') {
             throw new ValidationException(['quote' => 'Ce devis est déjà envoyé : faites-en un nouveau pour le modifier.'], 'Ce devis est déjà envoyé : faites-en un nouveau pour le modifier.');
         }
+        $v2 = self::v2($this->db);
+        $labels = array_values(array_map(static fn ($v): string => mb_substr(trim((string) $v), 0, 120), (array) ($opts['options'] ?? [])));
+        $withOptions = $v2 && count($labels) === 2 && $labels[0] !== '' && $labels[1] !== '';
         $clean = [];
         foreach ($lines as $l) {
             $label = trim((string) ($l['label'] ?? ''));
-            $price = self::parseEuros((string) ($l['price'] ?? ''));
+            $price = self::parseSignedEuros((string) ($l['price'] ?? ''));
             if ($label === '' && $price === 0) {
                 continue;
             }
@@ -172,28 +275,51 @@ final class QuoteService
             }
             $qty = (float) str_replace(',', '.', (string) ($l['quantity'] ?? '1'));
             $qty = $qty > 0 ? min(9999, round($qty, 2)) : 1.0;
-            $clean[] = ['label' => mb_substr($label, 0, 255), 'quantity' => $qty, 'unit' => $price, 'total' => (int) round($price * $qty)];
+            $option = $withOptions && in_array((int) ($l['option'] ?? 0), [1, 2], true) ? (int) $l['option'] : null;
+            $clean[] = ['label' => mb_substr($label, 0, 255), 'quantity' => $qty, 'unit' => $price, 'total' => (int) round($price * $qty), 'option' => $option];
         }
         if ($clean === []) {
             throw new ValidationException(['lines' => 'Ajoutez au moins une ligne.'], 'Ajoutez au moins une ligne.');
         }
+        $optionsJson = null;
+        if ($withOptions) {
+            $rec = (int) ($opts['recommended'] ?? 0);
+            foreach ([1, 2] as $no) {
+                $sum = array_sum(array_map(static fn (array $l): int => $l['option'] === null || $l['option'] === $no ? $l['total'] : 0, $clean));
+                if ($sum <= 0) {
+                    throw new ValidationException(['lines' => 'La formule « ' . $labels[$no - 1] . ' » est vide ou à 0 €.'], 'La formule « ' . $labels[$no - 1] . ' » est vide ou à 0 €.');
+                }
+            }
+            $optionsJson = json_encode([
+                ['no' => 1, 'label' => $labels[0], 'recommended' => $rec === 1],
+                ['no' => 2, 'label' => $labels[1], 'recommended' => $rec === 2],
+            ], JSON_UNESCAPED_UNICODE);
+        }
+        $sumAll = array_sum(array_map(static fn (array $l): int => $l['option'] === null || $l['option'] === 1 ? $l['total'] : 0, $clean));
+        if ($sumAll < 0) {
+            throw new ValidationException(['lines' => 'Le total du devis ne peut pas être négatif.'], 'Le total du devis ne peut pas être négatif.');
+        }
+        $pricesHt = $v2 && !empty($opts['prices_ht']);
         $valid = null;
         if ($validUntil !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $validUntil)) {
             $valid = $validUntil;
         }
 
-        $this->db->transaction(function (Database $db) use ($quoteId, $clean, $durationMin, $note, $valid): void {
+        $this->db->transaction(function (Database $db) use ($quoteId, $clean, $durationMin, $note, $valid, $v2, $pricesHt, $optionsJson): void {
             $db->run('DELETE FROM quote_lines WHERE quote_id = :q', ['q' => $quoteId]);
             foreach ($clean as $i => $l) {
                 $db->insert('quote_lines', [
                     'quote_id' => $quoteId, 'position' => $i + 1, 'label' => $l['label'],
                     'quantity' => $l['quantity'], 'unit_price_cents' => $l['unit'], 'total_cents' => $l['total'],
-                ]);
+                ] + ($v2 ? ['option_no' => $l['option']] : []));
             }
             $db->run(
                 'UPDATE quotes SET duration_min = :d, note = :n, valid_until = :v WHERE id = :id',
                 ['d' => max(0, min(65535, $durationMin)), 'n' => trim($note) ?: null, 'v' => $valid, 'id' => $quoteId],
             );
+            if ($v2) {
+                $db->run('UPDATE quotes SET prices_ht = :h, options = :o WHERE id = :id', ['h' => $pricesHt ? 1 : 0, 'o' => $optionsJson, 'id' => $quoteId]);
+            }
             $this->recompute($db, $quoteId);
         });
     }
@@ -213,6 +339,7 @@ final class QuoteService
             if (in_array($old['status'], ['sent'], true)) {
                 $db->run("UPDATE quotes SET status = 'expired' WHERE id = :id", ['id' => (int) $old['id']]);
             }
+            $v2 = self::v2($db);
             $id = $db->insert('quotes', [
                 'request_id' => (int) $old['request_id'],
                 'status' => 'draft',
@@ -220,12 +347,12 @@ final class QuoteService
                 'note' => $old['note'],
                 'token' => bin2hex(random_bytes(24)),
                 'created_by' => $userId,
-            ]);
+            ] + ($v2 ? ['prices_ht' => (int) ($old['prices_ht'] ?? 0), 'options' => $old['options'] ?? null] : []));
             foreach ($old['lines'] as $l) {
                 $db->insert('quote_lines', [
                     'quote_id' => $id, 'position' => (int) $l['position'], 'label' => $l['label'],
                     'quantity' => $l['quantity'], 'unit_price_cents' => (int) $l['unit_price_cents'], 'total_cents' => (int) $l['total_cents'],
-                ]);
+                ] + ($v2 ? ['option_no' => $l['option_no'] ?? null] : []));
             }
             $this->recompute($db, $id);
 
@@ -249,7 +376,8 @@ final class QuoteService
         if ($q['status'] !== 'draft') {
             throw new ValidationException(['quote' => 'Ce devis est déjà envoyé.'], 'Ce devis est déjà envoyé.');
         }
-        if ($q['lines'] === [] || (int) $q['total_cents'] <= 0) {
+        $min = min(array_map(static fn (array $o): int => $o['total'], self::summary($q, $this->vatBp())['options']));
+        if ($q['lines'] === [] || $min <= 0) {
             throw new ValidationException(['lines' => 'Le devis est vide ou à 0 €.'], 'Le devis est vide ou à 0 €.');
         }
         $req = $this->requests->find((int) $q['request_id']);
@@ -280,7 +408,7 @@ final class QuoteService
 
             return $number;
         });
-        $this->requests->addEvent((int) $q['request_id'], 'quote_sent', 'Devis ' . $number . ' envoyé (' . Money::format((int) $q['total_cents']) . ')', $userId);
+        $this->requests->addEvent((int) $q['request_id'], 'quote_sent', 'Devis ' . $number . ' envoyé (' . self::totalLabel($q, $this->vatBp()) . ')', $userId);
         $notifications->triggerEntity('request', 'quote_sent', (int) $q['request_id']);
 
         return $number;
@@ -307,19 +435,32 @@ final class QuoteService
             && ($quote['valid_until'] === null || (string) $quote['valid_until'] >= Clock::toDisplay(Clock::nowUtc())->format('Y-m-d'));
     }
 
-    public function accept(array $quote, string $ip, NotificationService $notifications): void
+    public function accept(array $quote, string $ip, NotificationService $notifications, ?int $option = null): void
     {
         if (!self::isOpen($quote)) {
             throw new ValidationException(['quote' => 'Ce devis n\'est plus valable. Contactez-nous pour en recevoir un nouveau.'], 'Ce devis n\'est plus valable.');
         }
-        $this->db->transaction(function (Database $db) use ($quote, $ip): void {
+        $opts = self::optionsOf($quote);
+        $label = '';
+        if ($opts !== []) {
+            $found = array_values(array_filter($opts, static fn (array $o): bool => $o['no'] === $option));
+            if ($found === []) {
+                throw new ValidationException(['option' => 'Choisissez votre formule.'], 'Choisissez votre formule.');
+            }
+            $label = $found[0]['label'];
+        }
+        $this->db->transaction(function (Database $db) use ($quote, $ip, $opts, $option): void {
             $db->run(
                 "UPDATE quotes SET status = 'accepted', accepted_at = UTC_TIMESTAMP(), accepted_ip = :ip WHERE id = :id AND status = 'sent'",
                 ['ip' => mb_substr($ip, 0, 45), 'id' => (int) $quote['id']],
             );
+            if ($opts !== []) {
+                $db->run('UPDATE quotes SET accepted_option = :o WHERE id = :id', ['o' => $option, 'id' => (int) $quote['id']]);
+                $this->recompute($db, (int) $quote['id']);
+            }
             $db->run("UPDATE requests SET status = 'accepted' WHERE id = :r AND status IN ('quote_sent','no_answer','new')", ['r' => (int) $quote['request_id']]);
         });
-        $this->requests->addEvent((int) $quote['request_id'], 'quote_accepted', 'Devis ' . $quote['number'] . ' accepté en ligne');
+        $this->requests->addEvent((int) $quote['request_id'], 'quote_accepted', 'Devis ' . $quote['number'] . ' accepté en ligne' . ($label !== '' ? ' · formule « ' . $label . ' »' : ''));
         $notifications->triggerEntity('request', 'quote_accepted', (int) $quote['request_id']);
     }
 
@@ -423,15 +564,42 @@ final class QuoteService
 
     // --- Outils ----------------------------------------------------------------------------
 
+    /**
+     * Totaux enregistrés : la formule acceptée, sinon la première (les écrans
+     * affichent les deux avec summary()).
+     */
     private function recompute(Database $db, int $quoteId): void
     {
-        $vatBp = (int) ($this->setting('finance.vat_rate_bp') ?: 2100);
-        $total = (int) $db->scalar('SELECT COALESCE(SUM(total_cents), 0) FROM quote_lines WHERE quote_id = :q', ['q' => $quoteId]);
-        $net = Money::removeVat($total, $vatBp);
+        $q = $db->selectOne('SELECT * FROM quotes WHERE id = :id', ['id' => $quoteId]);
+        if ($q === null) {
+            return;
+        }
+        $q['lines'] = $db->select('SELECT * FROM quote_lines WHERE quote_id = :q ORDER BY position, id', ['q' => $quoteId]);
+        $s = self::summary($q, $this->vatBp());
+        $pick = $s['options'][0];
+        foreach ($s['options'] as $o) {
+            if ($s['chosen'] !== null && $o['no'] === $s['chosen']) {
+                $pick = $o;
+            }
+        }
         $db->run(
             'UPDATE quotes SET total_cents = :t, subtotal_cents = :s, vat_cents = :v WHERE id = :id',
-            ['t' => $total, 's' => $net, 'v' => $total - $net, 'id' => $quoteId],
+            ['t' => $pick['total'], 's' => $pick['subtotal'], 'v' => $pick['vat'], 'id' => $quoteId],
         );
+    }
+
+    public function vatBp(): int
+    {
+        return (int) ($this->setting('finance.vat_rate_bp') ?: 2100);
+    }
+
+    /** Comme parseEuros, mais accepte un montant négatif (remise) : « -322,20 ». */
+    public static function parseSignedEuros(string $raw): int
+    {
+        $raw = str_replace(["\u{a0}", ' ', '€', '−'], ['', '', '', '-'], trim($raw));
+        $neg = str_starts_with($raw, '-');
+
+        return ($neg ? -1 : 1) * self::parseEuros(ltrim($raw, '-+'));
     }
 
     /** « 1 234,50 » ou « 1234.5 » → 123450 centimes. */

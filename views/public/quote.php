@@ -65,6 +65,7 @@ $flash = match ($msg) {
     'asked' => ['ok', 'Merci, votre question nous est bien parvenue. Nous vous répondons rapidement.'],
     'pref' => ['ok', 'Merci, nous en tenons compte en vous appelant.'],
     'cgv' => ['error', 'Pour accepter le devis, cochez la case des conditions générales.'],
+    'option' => ['error', 'Choisissez votre formule avant d\'accepter le devis.'],
     'expired' => ['error', 'Ce devis n\'est plus valable. Contactez-nous pour en recevoir un nouveau.'],
     'empty' => ['error', 'Écrivez votre question avant d\'envoyer.'],
     default => null,
@@ -106,17 +107,43 @@ $flash = match ($msg) {
         </div>
     <?php endif; ?>
 
-    <section class="rdv-card" aria-label="Détail du devis">
-        <div class="rdv-q-head"><span class="rdv-label">Devis <?= $e((string) $q['number']) ?></span><a href="/d/<?= $e($token) ?>/pdf"><?= $icDoc ?> PDF</a></div>
-        <?php foreach ($q['lines'] as $l): ?>
-            <div class="rdv-line">
-                <span><?= $e((string) $l['label']) ?><?= (float) $l['quantity'] !== 1.0 ? ' <span class="rdv-note">× ' . $e(QS::qty($l['quantity'])) . '</span>' : '' ?></span>
-                <b><?= $e(Money::format((int) $l['total_cents'])) ?></b>
-            </div>
-        <?php endforeach; ?>
-        <div class="rdv-total"><span>Total TVAC</span><strong><?= $e(Money::format((int) $q['total_cents'])) ?></strong></div>
-        <p class="rdv-note">Dont TVA <?= $e(Money::format((int) $q['vat_cents'])) ?> · paiement après la prestation</p>
-    </section>
+    <?php
+    $sum = QS::summary($q);
+    $sets = array_values(array_filter($sum['options'], static fn (array $o): bool => $sum['chosen'] === null || $o['no'] === $sum['chosen']));
+    $choose = $status === 'sent' && $data['open'] && count($sets) > 1;
+    ?>
+    <?php if ($choose): ?>
+        <p class="rdv-intro rdv-q-choose">Deux formules vous sont proposées : <b>choisissez la vôtre</b>, puis acceptez le devis.</p>
+    <?php endif; ?>
+    <?php foreach ($sets as $n => $o): ?>
+        <section class="rdv-card<?= $o['no'] !== null ? ' rdv-q-opt' . ($o['recommended'] && $sum['chosen'] === null ? ' is-rec' : '') : '' ?>" aria-label="<?= $o['no'] !== null ? $e($o['label']) : 'Détail du devis' ?>">
+            <?php if ($n === 0): ?>
+                <div class="rdv-q-head"><span class="rdv-label">Devis <?= $e((string) $q['number']) ?></span><a href="/d/<?= $e($token) ?>/pdf"><?= $icDoc ?> PDF</a></div>
+            <?php endif; ?>
+            <?php if ($o['no'] !== null): ?>
+                <?php if ($choose): ?>
+                    <label class="rdv-q-pick"><input type="radio" name="option" value="<?= (int) $o['no'] ?>" form="kn-accept" required<?= $o['recommended'] ? ' checked' : '' ?>>
+                        <span><b><?= $e($o['label']) ?></b><?= $o['recommended'] ? ' <em>conseillée</em>' : '' ?></span></label>
+                <?php else: ?>
+                    <p class="rdv-q-pick"><span><b><?= $sum['chosen'] !== null ? 'Votre formule : ' : '' ?><?= $e($o['label']) ?></b></span></p>
+                <?php endif; ?>
+            <?php endif; ?>
+            <?php foreach ($o['lines'] as $l): ?>
+                <div class="rdv-line">
+                    <span><?= $e((string) $l['label']) ?><?= (float) $l['quantity'] !== 1.0 ? ' <span class="rdv-note">× ' . $e(QS::qty($l['quantity'])) . '</span>' : '' ?></span>
+                    <b><?= (int) $l['total_cents'] === 0 ? 'Offert' : $e(Money::format((int) $l['total_cents'])) ?></b>
+                </div>
+            <?php endforeach; ?>
+            <?php if ($sum['ht']): ?>
+                <div class="rdv-total"><span>Total HTVA</span><strong><?= $e(Money::format($o['subtotal'])) ?></strong></div>
+                <p class="rdv-note">TVA 21 % <?= $e(Money::format($o['vat'])) ?> · total TVAC <?= $e(Money::format($o['total'])) ?></p>
+            <?php else: ?>
+                <div class="rdv-total"><span>Total TVAC</span><strong><?= $e(Money::format($o['total'])) ?></strong></div>
+                <p class="rdv-note">Dont TVA <?= $e(Money::format($o['vat'])) ?> · paiement après la prestation</p>
+            <?php endif; ?>
+        </section>
+    <?php endforeach; ?>
+    <p class="rdv-note rdv-q-trust">Prix ferme et sans surprise · déplacement offert</p>
 
     <?php if ($place !== '' || (int) $q['duration_min'] > 0): ?>
         <section class="rdv-card">
@@ -130,11 +157,11 @@ $flash = match ($msg) {
     <?php endif; ?>
 
     <?php if ($status === 'sent' && $data['open']): ?>
-        <form method="post" action="/d/<?= $e($token) ?>/accepter" class="rdv-q-accept">
+        <form method="post" action="/d/<?= $e($token) ?>/accepter" class="rdv-q-accept" id="kn-accept">
             <?= $csrf ?>
             <label class="rdv-q-check"><input type="checkbox" name="cgv" value="1" required>
                 <span>J'accepte ce devis et les <?= $data['cgv_url'] !== '' ? '<a href="' . $e((string) $data['cgv_url']) . '" target="_blank" rel="noopener">conditions générales</a>' : 'conditions générales' ?> de Keepnew.</span></label>
-            <button type="submit" class="rdv-btn rdv-btn-primary">Accepter le devis</button>
+            <button type="submit" class="rdv-btn rdv-btn-primary"><?= $choose ? 'Accepter le devis avec la formule choisie' : 'Accepter le devis' ?></button>
         </form>
         <p class="rdv-ref">Valable jusqu'au <?= $e($longDate($q['valid_until'])) ?></p>
 

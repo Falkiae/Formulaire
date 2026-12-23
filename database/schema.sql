@@ -1454,6 +1454,7 @@ CREATE TABLE requests (
     message         TEXT            NULL,
     details         TEXT            NULL,       -- JSON : [[libellé, valeur], …]
     estimate_cents  INT             NULL,       -- prix du simulateur (terrasse)
+    pricing         TEXT            NULL,       -- chiffrage du site (calculateur flotte, JSON)
     source          VARCHAR(20)     NOT NULL DEFAULT 'site',   -- site | phone
     source_page     VARCHAR(255)    NULL,
     booking_id      BIGINT UNSIGNED NULL,
@@ -1499,6 +1500,8 @@ CREATE TABLE quotes (
     status           ENUM('draft','sent','accepted','refused','expired') NOT NULL DEFAULT 'draft',
     valid_until      DATE            NULL,
     duration_min     SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    prices_ht        TINYINT(1)      NOT NULL DEFAULT 0,   -- 1 : prix des lignes en HTVA (pros)
+    options          TEXT            NULL,                 -- formules au choix (JSON)
     note             TEXT            NULL,       -- mot pour le client (e-mail et PDF)
     subtotal_cents   INT             NOT NULL DEFAULT 0,   -- HTVA
     vat_cents        INT             NOT NULL DEFAULT 0,
@@ -1511,6 +1514,7 @@ CREATE TABLE quotes (
     views            INT UNSIGNED    NOT NULL DEFAULT 0,
     accepted_at      DATETIME        NULL,
     accepted_ip      VARCHAR(45)     NULL,
+    accepted_option  TINYINT UNSIGNED NULL,                -- formule choisie par le client
     refused_at       DATETIME        NULL,
     refuse_reason    VARCHAR(500)    NULL,
     question         TEXT            NULL,
@@ -1529,9 +1533,10 @@ CREATE TABLE quote_lines (
     id               BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     quote_id         BIGINT UNSIGNED NOT NULL,
     position         SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+    option_no        TINYINT UNSIGNED NULL DEFAULT NULL,   -- NULL : ligne commune ; 1 / 2 : formule au choix
     label            VARCHAR(255)    NOT NULL,
     quantity         DECIMAL(8,2)    NOT NULL DEFAULT 1,
-    unit_price_cents INT             NOT NULL DEFAULT 0,   -- TVAC
+    unit_price_cents INT             NOT NULL DEFAULT 0,   -- TVAC (HTVA si quotes.prices_ht)
     vat_rate         DECIMAL(4,2)    NOT NULL DEFAULT 21.00,
     total_cents      INT             NOT NULL DEFAULT 0,   -- TVAC
     PRIMARY KEY (id),

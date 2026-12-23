@@ -313,7 +313,8 @@ final class RequestService
             $source = in_array($in['source'] ?? 'site', ['site', 'phone'], true) ? (string) ($in['source'] ?? 'site') : 'site';
             $estimate = isset($in['estimate_cents']) && (int) $in['estimate_cents'] > 0 ? (int) $in['estimate_cents'] : null;
 
-            $id = $db->insert('requests', [
+            $pricing = self::cleanPricing($in['pricing'] ?? null);
+            $id = $db->insert('requests', ($pricing !== null && QuoteService::v2($db) ? ['pricing' => $pricing] : []) + [
                 'kind' => $kind,
                 'service_id' => $serviceId,
                 'customer_id' => $customerId,
@@ -511,9 +512,18 @@ final class RequestService
         // Le prix convenu remplace celui du catalogue.
         $lines = [];
         if ($quote !== null) {
-            foreach ($quote['lines'] ?? [] as $l) {
-                $lines[] = [(string) $l['label'], (int) $l['unit_price_cents'], max(1, (int) round((float) $l['quantity']))];
+            $ht = !empty($quote['prices_ht']);
+            foreach (QuoteService::chosenLines($quote) as $l) {
+                // Les lignes sont en TVAC, sauf sur un devis HTVA (pros).
+                $unit = (int) $l['unit_price_cents'];
+                $unit = $ht ? Money::addVat($unit, $vatBp) : $unit;
+                $qty = (float) $l['quantity'];
+                // Une prestation compte des unités entières : 42,5 m² devient une ligne à son total.
+                $lines[] = floor($qty) === $qty && $qty >= 1
+                    ? [(string) $l['label'], $unit, (int) $qty]
+                    : [(string) $l['label'] . ' (' . QuoteService::qty($qty) . ')', (int) round($unit * $qty), 1];
             }
+            $lines = self::foldDiscounts($lines);
         } elseif ((int) ($req['estimate_cents'] ?? 0) > 0) {
             $lines[] = [(string) $req['title'], (int) $req['estimate_cents'], 1];
         }
@@ -546,6 +556,90 @@ final class RequestService
         ]);
 
         return ['booking_id' => $bookingId, 'job_id' => $jobId];
+    }
+
+    /**
+     * Une prestation n'a pas de ligne négative : les remises du devis sont
+     * déduites de la ligne la plus chère, qui passe à son total net.
+     *
+     * @param list<array{0:string, 1:int, 2:int}> $lines [libellé, prix TVAC, quantité]
+     * @return list<array{0:string, 1:int, 2:int}>
+     */
+    public static function foldDiscounts(array $lines): array
+    {
+        $minus = 0;
+        $kept = [];
+        foreach ($lines as $l) {
+            if ($l[1] < 0) {
+                $minus += $l[1] * $l[2];
+            } else {
+                $kept[] = $l;
+            }
+        }
+        if ($minus === 0 || $kept === []) {
+            return $kept;
+        }
+        $best = 0;
+        foreach ($kept as $i => $l) {
+            if ($l[1] * $l[2] > $kept[$best][1] * $kept[$best][2]) {
+                $best = $i;
+            }
+        }
+        [$label, $unit, $qty] = $kept[$best];
+        $kept[$best] = [$label . ($qty > 1 ? ' × ' . $qty : '') . ', remise déduite', max(0, $unit * $qty + $minus), 1];
+
+        return $kept;
+    }
+
+    /**
+     * Chiffrage envoyé par le site (calculateur flotte), nettoyé : véhicules
+     * (libellé, nombre, prix HTVA par passage), passages par mois, durée en
+     * mois, remises. JSON prêt à enregistrer, ou null.
+     */
+    public static function cleanPricing(mixed $raw): ?string
+    {
+        if (is_string($raw)) {
+            $raw = json_decode($raw, true);
+        }
+        if (!is_array($raw) || ($raw['type'] ?? '') !== 'fleet') {
+            return null;
+        }
+        $vehicles = [];
+        foreach (array_slice((array) ($raw['vehicles'] ?? []), 0, 12) as $v) {
+            if (!is_array($v)) {
+                continue;
+            }
+            $qty = max(0, min(500, (int) ($v['qty'] ?? 0)));
+            $unit = max(0, min(1_000_000, (int) ($v['unit_cents'] ?? 0)));
+            $label = mb_substr(trim((string) ($v['label'] ?? '')), 0, 80);
+            if ($qty > 0 && $label !== '') {
+                $vehicles[] = ['label' => $label, 'qty' => $qty, 'unit_cents' => $unit];
+            }
+        }
+        if ($vehicles === []) {
+            return null;
+        }
+        $pct = static fn ($v): float => max(0.0, min(90.0, round((float) $v, 2)));
+
+        return (string) json_encode([
+            'type' => 'fleet',
+            'vehicles' => $vehicles,
+            'per_month' => max(1, min(31, (int) ($raw['per_month'] ?? 1))),
+            'freq_label' => mb_substr(trim((string) ($raw['freq_label'] ?? '')), 0, 80),
+            'months' => max(1, min(60, (int) ($raw['months'] ?? 12))),
+            'eng_label' => mb_substr(trim((string) ($raw['eng_label'] ?? '')), 0, 80),
+            'eng_pct' => $pct($raw['eng_pct'] ?? 0),
+            'fleet_pct' => $pct($raw['fleet_pct'] ?? 0),
+            'fleet_threshold' => max(0, min(500, (int) ($raw['fleet_threshold'] ?? 0))),
+        ], JSON_UNESCAPED_UNICODE);
+    }
+
+    /** @return array<string, mixed>|null chiffrage du site décodé */
+    public static function pricing(array $r): ?array
+    {
+        $p = json_decode((string) ($r['pricing'] ?? ''), true);
+
+        return is_array($p) && ($p['type'] ?? '') === 'fleet' && !empty($p['vehicles']) ? $p : null;
     }
 
     // --- Libellés ----------------------------------------------------------------

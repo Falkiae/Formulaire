@@ -15,6 +15,7 @@ use Keepnew\Core\View;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Subscription\SubscriptionService;
 use Keepnew\Support\Clock;
+use Keepnew\Support\Money;
 
 /**
  * Abonnements auto prépayés : liste, création (avec aperçu des dates et des
@@ -98,9 +99,57 @@ final class SubscriptionController
             }
         } elseif ($request->int('client') > 0) {
             $old['customer_id'] = $request->int('client');
+            $old += $this->fromRequest($request->int('demande'), $request->int('client'));
         }
 
         return $this->renderForm($old, [], null, $renews);
+    }
+
+    /**
+     * Préremplissage depuis une demande d'abonnement (calculateur flotte du
+     * site) dont le devis est accepté : nombre de nettoyages, prix TVAC du
+     * devis, rythme et voitures par passage.
+     *
+     * @return array<string, mixed>
+     */
+    private function fromRequest(int $requestId, int $customerId): array
+    {
+        if ($requestId <= 0) {
+            return [];
+        }
+        $r = $this->db->selectOne('SELECT * FROM requests WHERE id = :id AND customer_id = :c', ['id' => $requestId, 'c' => $customerId]);
+        $p = $r !== null ? \Keepnew\Request\RequestService::pricing($r) : null;
+        if ($p === null) {
+            return [];
+        }
+        $count = array_sum(array_map(static fn (array $v): int => (int) $v['qty'], $p['vehicles']));
+        $out = [
+            'total_cleanings' => $count * (int) $p['per_month'] * (int) $p['months'],
+            'cars_per_passage' => $count,
+            'rhythm' => match (true) {
+                (int) $p['per_month'] >= 4 => 'weekly',
+                (int) $p['per_month'] === 2 => 'biweekly',
+                default => 'monthly_nth',
+            },
+            'note' => 'Abonnement flotte · demande n° ' . $requestId,
+        ];
+        if ($r['address_id'] !== null) {
+            $out['address_id'] = (int) $r['address_id'];
+        }
+        if ($r['service_id'] !== null) {
+            $out['service'] = (string) $r['service_id'];
+        }
+        $q = $this->db->selectOne(
+            "SELECT number, total_cents, subtotal_cents FROM quotes WHERE request_id = :r AND status = 'accepted' ORDER BY id DESC LIMIT 1",
+            ['r' => $requestId],
+        );
+        if ($q !== null) {
+            // Le prix de l'abonnement est saisi TVAC ; la note rappelle le montant HTVA du devis.
+            $out['price'] = number_format((int) $q['total_cents'] / 100, 2, ',', '');
+            $out['note'] .= ' · devis ' . $q['number'] . ' : ' . Money::format((int) $q['subtotal_cents']) . ' HTVA';
+        }
+
+        return $out;
     }
 
     /** POST /admin/abonnements/apercu : vérifie les dates et les techniciens. */

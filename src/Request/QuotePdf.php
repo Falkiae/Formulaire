@@ -143,51 +143,73 @@ final class QuotePdf
             }
         }
 
-        // Lignes
+        // Lignes : une liste, ou une par formule quand le client a le choix.
+        $sum = QuoteService::summary($q, $this->quotes->vatBp());
+        $tax = $sum['ht'] ? 'HTVA' : 'TVAC';
         $y = max($boxY + $boxH, $oy) + 34;
-        $header = function (float $y) use ($pdf, $L, $R): float {
+        $header = function (float $y) use ($pdf, $L, $R, $tax): float {
             $pdf->text($L, $y, 'DESCRIPTION', 'helv-b', 8, self::MUTED);
             $pdf->text(350, $y, 'QTÉ', 'helv-b', 8, self::MUTED, 'R');
-            $pdf->text(450, $y, 'PRIX TVAC', 'helv-b', 8, self::MUTED, 'R');
-            $pdf->text($R, $y, 'TOTAL TVAC', 'helv-b', 8, self::MUTED, 'R');
+            $pdf->text(450, $y, 'PRIX ' . $tax, 'helv-b', 8, self::MUTED, 'R');
+            $pdf->text($R, $y, 'TOTAL ' . $tax, 'helv-b', 8, self::MUTED, 'R');
             $pdf->line($L, $y + 7, $R, $y + 7, 1.5, self::INK);
 
             return $y + 24;
         };
-        $y = $header($y);
-        foreach ($q['lines'] as $l) {
-            $wrapped = $pdf->wrap((string) $l['label'], 260, 'helv', 10);
-            if ($y + 14 * count($wrapped) > 700) {
+        $sets = array_values(array_filter($sum['options'], static fn (array $o): bool => $sum['chosen'] === null || $o['no'] === $sum['chosen']));
+        if (count($sets) > 1) {
+            $pdf->text($L, $y, 'Deux formules au choix : vous choisissez la vôtre en acceptant le devis.', 'helv-b', 10, self::GREEN);
+            $y += 22;
+        }
+        foreach ($sets as $n => $o) {
+            if ($n > 0) {
+                $y += 26;
+            }
+            if ($y > 620) {
                 $pdf->addPage();
-                $y = $header(70);
+                $y = 70;
             }
-            $pdf->text(350, $y, QuoteService::qty($l['quantity']), 'helv', 10, self::INK, 'R');
-            $pdf->text(450, $y, self::eur((int) $l['unit_price_cents']), 'helv', 10, self::INK, 'R');
-            $pdf->text($R, $y, self::eur((int) $l['total_cents']), 'helv', 10, self::INK, 'R');
-            foreach ($wrapped as $i => $w) {
-                $pdf->text($L, $y + 14 * $i, $w, 'helv', 10, self::INK);
+            if ($o['no'] !== null) {
+                $title = ($sum['chosen'] !== null ? 'Formule choisie : ' : 'Formule ' . $o['no'] . ' : ') . $o['label'] . ($o['recommended'] && $sum['chosen'] === null ? ' (conseillée)' : '');
+                $pdf->text($L, $y, $title, 'helv-b', 11.5, self::INK);
+                $y += 20;
             }
-            $y += 14 * count($wrapped) - 14 + 10;
-            $pdf->line($L, $y, $R, $y, 0.5, self::LINE);
-            $y += 18;
-        }
+            $y = $header($y);
+            foreach ($o['lines'] as $l) {
+                $wrapped = $pdf->wrap((string) $l['label'], 260, 'helv', 10);
+                if ($y + 14 * count($wrapped) > 700) {
+                    $pdf->addPage();
+                    $y = $header(70);
+                }
+                $free = (int) $l['total_cents'] === 0;
+                $pdf->text(350, $y, QuoteService::qty($l['quantity']), 'helv', 10, self::INK, 'R');
+                $pdf->text(450, $y, $free ? 'Offert' : self::eur((int) $l['unit_price_cents']), 'helv', 10, self::INK, 'R');
+                $pdf->text($R, $y, $free ? 'Offert' : self::eur((int) $l['total_cents']), 'helv', 10, self::INK, 'R');
+                foreach ($wrapped as $i => $w) {
+                    $pdf->text($L, $y + 14 * $i, $w, 'helv', 10, self::INK);
+                }
+                $y += 14 * count($wrapped) - 14 + 10;
+                $pdf->line($L, $y, $R, $y, 0.5, self::LINE);
+                $y += 18;
+            }
 
-        if ($y > 640) {
-            $pdf->addPage();
-            $y = 70;
+            if ($y > 640) {
+                $pdf->addPage();
+                $y = 70;
+            }
+            $tx = 345.0;
+            $y += 4;
+            $pdf->text($tx, $y, 'Total HTVA', $sum['ht'] ? 'helv-b' : 'helv', $sum['ht'] ? 12 : 10, self::INK);
+            $pdf->text($R, $y, self::eur($o['subtotal']), $sum['ht'] ? 'helv-b' : 'helv', $sum['ht'] ? 12 : 10, self::INK, 'R');
+            $y += 17;
+            $pdf->text($tx, $y, 'TVA 21 %', 'helv', 10, self::INK);
+            $pdf->text($R, $y, self::eur($o['vat']), 'helv', 10, self::INK, 'R');
+            $y += 10;
+            $pdf->line($tx, $y, $R, $y, 1.5, self::INK);
+            $y += 20;
+            $pdf->text($tx, $y, 'Total TVAC', $sum['ht'] ? 'helv' : 'helv-b', $sum['ht'] ? 10.5 : 13, self::INK);
+            $pdf->text($R, $y, self::eur($o['total']), $sum['ht'] ? 'helv' : 'helv-b', $sum['ht'] ? 10.5 : 13, self::INK, 'R');
         }
-        $tx = 345.0;
-        $y += 4;
-        $pdf->text($tx, $y, 'Total HTVA', 'helv', 10, self::INK);
-        $pdf->text($R, $y, self::eur((int) $q['subtotal_cents']), 'helv', 10, self::INK, 'R');
-        $y += 17;
-        $pdf->text($tx, $y, 'TVA 21 %', 'helv', 10, self::INK);
-        $pdf->text($R, $y, self::eur((int) $q['vat_cents']), 'helv', 10, self::INK, 'R');
-        $y += 10;
-        $pdf->line($tx, $y, $R, $y, 1.5, self::INK);
-        $y += 20;
-        $pdf->text($tx, $y, 'Total TVAC', 'helv-b', 13, self::INK);
-        $pdf->text($R, $y, self::eur((int) $q['total_cents']), 'helv-b', 13, self::INK, 'R');
 
         $note = trim((string) ($q['note'] ?? ''));
         if ($note !== '') {
@@ -205,7 +227,7 @@ final class QuotePdf
             $y = 70;
         }
         $url = $draft ? '' : $this->acceptUrl($q);
-        $lines = ['Accepter ce devis en ligne', $url !== '' ? $url : 'Le lien d\'acceptation figure dans l\'e-mail d\'envoi.',
+        $lines = [count($sets) > 1 ? 'Choisir sa formule et accepter ce devis en ligne' : 'Accepter ce devis en ligne', $url !== '' ? $url : 'Le lien d\'acceptation figure dans l\'e-mail d\'envoi.',
             'Paiement après la prestation : cash, QR code ou virement. Date à convenir ensemble par téléphone.'];
         $h = 22 + 14 * 3;
         $pdf->rect($L, $y, $R - $L, $h, self::GREEN_BG, null, 8);

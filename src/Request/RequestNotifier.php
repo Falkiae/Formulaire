@@ -36,9 +36,12 @@ final class RequestNotifier implements EntityNotifier
             'message' => 'Nous vous répondons au plus vite, en général sous 2 jours ouvrables.',
             default => 'Nous préparons votre devis et vous l\'envoyons sous 48 h.',
         };
+        $vatBp = $this->quotes->vatBp();
         $quote = [
             'number' => (string) ($q['number'] ?? ''),
-            'total' => $q !== null ? Money::format((int) $q['total_cents']) : '',
+            // « 690,00 € ou 940,00 € » quand le client a deux formules au choix.
+            'total' => $q !== null ? QuoteService::totalLabel($q, $vatBp, false) : '',
+            '_summary' => $q !== null ? QuoteService::summary($q, $vatBp) : null,
             'valid_until' => $q !== null && $q['valid_until'] !== null ? DateFmt::eu($q['valid_until']) : '',
             'note' => trim((string) ($q['note'] ?? '')),
             'url' => $q !== null && $q['status'] !== 'draft' ? $this->pdf->acceptUrl($q) : '',
@@ -54,6 +57,7 @@ final class RequestNotifier implements EntityNotifier
             '_quote_question' => $q !== null && $q['question_at'] !== null,
             '_overline' => $this->overline($eventKey),
             '_parts' => $this->parts($eventKey, $r, $quote, $place),
+            'quote' => array_diff_key($quote, ['_summary' => true]),
             'customer' => [
                 'first_name' => (string) ($r['first_name'] ?: ($r['company_name'] ?: '')),
                 'last_name' => (string) $r['last_name'],
@@ -70,7 +74,6 @@ final class RequestNotifier implements EntityNotifier
                 'next_step' => $nextStep,
                 'estimate' => (int) ($r['estimate_cents'] ?? 0) > 0 ? Money::format((int) $r['estimate_cents']) : '',
             ],
-            'quote' => $quote,
             'reply' => ['body' => (string) ($r['last_reply'] ?? '')],
             'booking' => ['reference' => '', 'total' => $quote['total'], 'manage_url' => $quote['url'], 'short_link' => ''],
         ];
@@ -162,51 +165,100 @@ final class RequestNotifier implements EntityNotifier
                     return $msg === '' ? [] : ['blocks' => [EmailLayout::paragraph('<span style="color:#5C6479;">Votre message :</span><br>' . nl2br($e(mb_strimwidth($msg, 0, 600, '…')), false), true)]];
                 }
                 $rows = [['Demande', $e((string) $r['title'])]];
+                foreach (array_slice(RequestService::details($r), 0, 6) as [$k, $v]) {
+                    if (!in_array(mb_strtolower($k), ['commune', 'estimation du simulateur', 'lieu'], true) && trim($v) !== '') {
+                        $rows[] = [$e($k), $e(mb_strimwidth($v, 0, 120, '…'))];
+                    }
+                }
                 if ($place !== '') {
                     $rows[] = ['Où', $e($place)];
                 }
-                if ((int) ($r['estimate_cents'] ?? 0) > 0) {
-                    $rows[] = ['Prix estimé', $e(Money::format((int) $r['estimate_cents'])) . '<br><span style="font-weight:400;">TVAC, à confirmer sur place</span>'];
+                $pricing = RequestService::pricing($r);
+                if ($pricing !== null) {
+                    $rows[] = ['Prix annoncé', $e($this->fleetMonthly($pricing)) . '<br><span style="font-weight:400;">HTVA par mois, confirmé dans votre devis</span>'];
+                } elseif ((int) ($r['estimate_cents'] ?? 0) > 0) {
+                    $rows[] = ['Prix estimé', $e(Money::format((int) $r['estimate_cents'])) . '<br><span style="font-weight:400;">TVAC, confirmé dans votre devis</span>'];
                 }
+                $steps = $r['kind'] === 'callback'
+                    ? ['Nous vous rappelons sous 2 jours ouvrables.', 'Nous faisons le point ensemble sur ce dont vous avez besoin.', 'Vous recevez un prix ferme, sans surprise.']
+                    : ['Nous étudions votre demande' . (RequestService::details($r) !== [] ? ' et vos réponses' : '') . '.', 'Vous recevez votre devis par e-mail, sous 48 h, avec un prix ferme et sans surprise.', 'Vous l\'acceptez en un clic, puis nous fixons la date ensemble.'];
 
-                return ['blocks' => [EmailLayout::recap($rows)]];
+                return ['blocks' => [
+                    EmailLayout::recap($rows),
+                    EmailLayout::tips('La suite', array_map($e, $steps), true, 'Une précision ou une photo à ajouter ? Répondez simplement à cet e-mail.'),
+                ]];
 
             case 'quote_sent':
+                $sum = $quote['_summary'];
+                $two = $sum !== null && count($sum['options']) > 1;
+                $ht = $sum !== null && $sum['ht'];
+                $rows = [['Devis', $e($quote['number'])], ['Objet', $e((string) $r['title'])]];
+                if ($two) {
+                    foreach ($sum['options'] as $o) {
+                        $rows[] = [$e($o['label']) . ($o['recommended'] ? '<br><span style="font-weight:400;color:#1F6B3A;">conseillée</span>' : ''),
+                            $e(Money::format($ht ? $o['subtotal'] : $o['total'])) . '<br><span style="font-weight:400;">' . ($ht ? 'HTVA' : 'TVAC') . '</span>'];
+                    }
+                } else {
+                    $rows[] = ['Total', $e($quote['total']) . '<br><span style="font-weight:400;">' . ($ht ? 'HTVA · TVA 21 % en sus' : 'TVAC · paiement après la prestation') . '</span>'];
+                }
+                $rows[] = ['Valable jusqu\'au', $e($quote['valid_until'])];
+                $rows[] = ['Document', 'PDF joint à cet e-mail'];
+
                 return [
                     'blocks' => [
-                        EmailLayout::recap([
-                            ['Devis', $e($quote['number'])],
-                            ['Objet', $e((string) $r['title'])],
-                            ['Total', $e($quote['total']) . '<br><span style="font-weight:400;">TVAC · paiement après la prestation</span>'],
-                            ['Valable jusqu\'au', $e($quote['valid_until'])],
-                            ['Document', 'PDF joint à cet e-mail'],
-                        ]),
-                        EmailLayout::paragraph('Un clic suffit pour l\'accepter : nous vous appelons ensuite pour fixer la date ensemble. Une question ? Répondez simplement à cet e-mail.'),
+                        EmailLayout::recap($rows),
+                        EmailLayout::included('<b>Prix ferme et sans surprise</b>' . ($ht ? '' : ', TVA comprise') . ' · déplacement offert.'),
+                        EmailLayout::paragraph($two
+                            ? 'Deux formules vous sont proposées : choisissez la vôtre en acceptant le devis, nous vous appelons ensuite pour fixer la date ensemble. Une question ? Répondez simplement à cet e-mail.'
+                            : 'Un clic suffit pour l\'accepter : nous vous appelons ensuite pour fixer la date ensemble. Une question ? Répondez simplement à cet e-mail.'),
                     ],
-                    'button' => $accept,
+                    'button' => $two ? ['label' => 'Choisir ma formule et accepter', 'url' => $quote['url']] : $accept,
                 ];
 
             case 'quote_reminder':
             case 'quote_reminder_last':
+                $sum = $quote['_summary'];
+                $two = $sum !== null && count($sum['options']) > 1;
+
                 return [
                     'blocks' => [EmailLayout::recap([
                         ['Devis', $e($quote['number'])],
                         ['Objet', $e((string) $r['title'])],
-                        ['Total', $e($quote['total']) . ' TVAC'],
+                        ['Total', $e($quote['total']) . ' ' . ($sum !== null && $sum['ht'] ? 'HTVA' : 'TVAC')],
                         ['Valable jusqu\'au', $e($quote['valid_until'])],
                     ])],
-                    'button' => $accept,
+                    'button' => $two ? ['label' => 'Choisir ma formule et accepter', 'url' => $quote['url']] : $accept,
                 ];
 
             case 'quote_accepted':
+                $sum = $quote['_summary'];
+                $chosen = '';
+                foreach ($sum['options'] ?? [] as $o) {
+                    if ($sum['chosen'] !== null && $o['no'] === $sum['chosen']) {
+                        $chosen = (string) $o['label'];
+                    }
+                }
+
                 return ['blocks' => [EmailLayout::recap([
                     ['Devis', $e($quote['number'])],
                     ['Objet', $e((string) $r['title'])],
-                    ['Total', $e($quote['total']) . ' TVAC'],
+                    ['Formule', $e($chosen)],
+                    ['Total', $e($quote['total']) . ' ' . ($sum !== null && $sum['ht'] ? 'HTVA' : 'TVAC')],
                     ['Prochaine étape', 'Nous vous appelons sous 2 jours ouvrables pour fixer la date.'],
                 ])]];
         }
 
         return [];
+    }
+
+    /** « 918,27 € » : prix mensuel HTVA du calculateur flotte. */
+    private function fleetMonthly(array $p): string
+    {
+        $count = array_sum(array_map(static fn (array $v): int => (int) $v['qty'], $p['vehicles']));
+        $base = array_sum(array_map(static fn (array $v): int => (int) $v['qty'] * (int) $v['unit_cents'], $p['vehicles']));
+        $fleet = $count >= (int) ($p['fleet_threshold'] ?? 0) ? (float) $p['fleet_pct'] : 0.0;
+        $perPass = (int) round(round($base * (1 - $fleet / 100)) * (1 - (float) $p['eng_pct'] / 100));
+
+        return Money::format($perPass * (int) $p['per_month']);
     }
 }
