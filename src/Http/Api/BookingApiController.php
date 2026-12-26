@@ -12,6 +12,7 @@ use Keepnew\Core\Response;
 use Keepnew\Form\FormRepository;
 use Keepnew\Form\FormValidator;
 use Keepnew\Notification\NotificationService;
+use Keepnew\Security\AbuseGuard;
 use Keepnew\Tracking\TrackingService;
 
 /**
@@ -27,6 +28,7 @@ final class BookingApiController
         private readonly FormValidator $validator,
         private readonly NotificationService $notifications,
         private readonly TrackingService $tracking,
+        private readonly AbuseGuard $guard,
     ) {
     }
 
@@ -46,6 +48,16 @@ final class BookingApiController
             throw new HttpException(422, 'Les conditions générales doivent être acceptées.');
         }
 
+        // Anti-abus : robot trop rapide, puis plafonds sur 24 h (adresse IP,
+        // e-mail ou téléphone). Vérifié avant toute écriture.
+        $customerIn = $request->array('customer');
+        $this->guard->assertNotTooFast($request->string('token'));
+        $this->guard->assertBookingAllowed(
+            $request->ip(),
+            is_scalar($customerIn['email'] ?? null) ? (string) $customerIn['email'] : '',
+            is_scalar($customerIn['phone'] ?? null) ? (string) $customerIn['phone'] : '',
+        );
+
         // Panier « tapis seuls » : pas de rendez-vous, une commande de tapis
         // (enlèvement sur une tournée ou dépôt à l'atelier).
         $handover = $request->array('rug_handover');
@@ -56,6 +68,7 @@ final class BookingApiController
                 $request->array('address'),
                 $handover,
             );
+            $this->guard->recordBooking($request->ip());
 
             return Response::json([
                 'rug_order' => true,
@@ -94,6 +107,7 @@ final class BookingApiController
             $slots,
             $request->array('answers'),
         );
+        $this->guard->recordBooking($request->ip());
 
         // Sans créneau (demande de rappel émise depuis le tunnel faute de
         // disponibilité), il n'y a rien à confirmer ni à rappeler : on accuse

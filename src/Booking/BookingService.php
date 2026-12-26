@@ -1117,6 +1117,10 @@ final class BookingService
             }
         }
 
+        // Un lien dans le nom ou l'adresse serait repris dans nos e-mails et
+        // SMS : technique classique d'hameçonnage par formulaire.
+        $errors += \Keepnew\Security\AbuseGuard::linkErrors($customer, $address);
+
         if ($errors !== []) {
             throw new ValidationException($errors, 'Merci de corriger les champs signalés.');
         }

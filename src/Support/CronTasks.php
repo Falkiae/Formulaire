@@ -120,6 +120,9 @@ final class CronTasks
             //    jamais bloqué un créneau.
             $purged = $container->get(HoldService::class)->purgeExpired();
             $log("Holds purgés : {$purged}");
+            // Compteurs anti-abus et limites de débit de plus de 8 jours.
+            $pruned = \Keepnew\Security\AbuseGuard::prune($container->get(Database::class));
+            $log("Compteurs anti-abus effacés : {$pruned}");
 
             // 2 bis. RGPD : coordonnées des paniers non terminés effacées
             //        7 jours après la relance (ou la saisie, sans relance).

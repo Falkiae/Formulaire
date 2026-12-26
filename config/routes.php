@@ -400,6 +400,7 @@ return static function (Router $router, Container $container): void {
         $c->get(FormValidator::class),
         $c->get(NotificationService::class),
         $c->get(TrackingService::class),
+        new \Keepnew\Security\AbuseGuard($c->get(Database::class)),
     ));
     $container->singleton(FormApiController::class, static fn (Container $c): FormApiController => new FormApiController(
         $c->get(FormRepository::class),

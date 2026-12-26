@@ -46,6 +46,7 @@ final class EmailComposer
      */
     public function compose(string $event, array $tpl, array $ctx): array
     {
+        $ctx = self::defuse($ctx);
         $subject = self::tidy($this->text((string) ($tpl['subject'] ?? ''), $ctx));
         $headline = self::tidy($this->text((string) ($tpl['headline'] ?? ''), $ctx));
         $pre = self::tidy($this->text((string) ($tpl['preheader'] ?? ''), $ctx));
@@ -439,6 +440,32 @@ final class EmailComposer
      * Gras (**…**), italique (*…*), liens [texte](https://…) et liens nus,
      * sur du texte brut (échappé ici).
      */
+    /** Champs saisis par le client : jamais transformés en lien dans un e-mail. */
+    private const CUSTOMER_FIELDS = ['first_name', 'last_name', 'company_name', 'customer_name', 'full_name',
+        'street', 'number', 'box', 'city', 'line1', 'line2', 'notes'];
+
+    /**
+     * Rend inoffensif un lien glissé dans un champ saisi par le client (nom,
+     * adresse, remarques) : un espace invisible après « . », « : » et « ] »
+     * empêche notre mise en forme comme les messageries d'en faire un lien
+     * cliquable. Le texte reste identique à l'œil.
+     *
+     * @param array<string, mixed> $ctx
+     * @return array<string, mixed>
+     */
+    public static function defuse(array $ctx): array
+    {
+        foreach ($ctx as $key => $value) {
+            if (is_array($value)) {
+                $ctx[$key] = self::defuse($value);
+            } elseif (is_string($value) && is_string($key) && in_array($key, self::CUSTOMER_FIELDS, true)) {
+                $ctx[$key] = (string) preg_replace('/([.:\]\/])(?=\S)/u', "$1\u{200B}", $value);
+            }
+        }
+
+        return $ctx;
+    }
+
     private static function inline(string $text): string
     {
         $html = self::e($text);

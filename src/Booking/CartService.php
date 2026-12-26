@@ -500,12 +500,16 @@ final class CartService
      * (NotificationService::remindAbandonedCarts()). Chaque saisie repousse
      * le délai de relance : on ne relance pas quelqu'un en train de taper.
      *
-     * @return bool false si l'adresse e-mail n'est pas valide (rien n'est enregistré)
+     * @return bool false si l'adresse e-mail n'est pas valide ou le prénom contient un lien (rien n'est enregistré)
      */
     public function captureContact(string $token, string $email, string $firstName, string $phone, string $postal): bool
     {
         $email = mb_strtolower(trim($email));
         if (filter_var($email, FILTER_VALIDATE_EMAIL) === false || mb_strlen($email) > 190) {
+            return false;
+        }
+        // Un lien dans le prénom serait repris dans l'e-mail de relance.
+        if (\Keepnew\Security\AbuseGuard::hasLink($firstName)) {
             return false;
         }
         $cart = $this->getOrFail($token);

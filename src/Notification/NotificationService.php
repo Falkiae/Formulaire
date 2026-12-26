@@ -37,6 +37,8 @@ final class NotificationService
     public const REMINDER = 'appointment_reminder';
     public const RESCHEDULED = 'booking_rescheduled';
     public const CART_ABANDONED = 'cart_abandoned';
+    /** Motif noté dans l'historique quand un SMS vers un numéro non belge est écarté. */
+    public const SMS_NOT_BELGIAN = 'Numéro non belge : SMS non envoyé (protection anti-fraude)';
     /** Lien « choisissez votre rendez-vous » (prestation créée dans l'admin). */
     public const BOOKING_LINK = 'booking_link';
     public const BOOKING_LINK_REMINDER = 'booking_link_reminder';
@@ -496,7 +498,7 @@ final class NotificationService
         }
         $now ??= Clock::nowUtc();
         $carts = $this->db->select(
-            "SELECT c.id FROM carts c
+            "SELECT c.id, c.email, c.phone FROM carts c
               WHERE c.status = 'active' AND c.email IS NOT NULL AND c.reminded_at IS NULL
                 AND c.contact_captured_at <= :due AND c.contact_captured_at >= :oldest
                 AND EXISTS (SELECT 1 FROM cart_items ci WHERE ci.cart_id = c.id)
@@ -508,8 +510,22 @@ final class NotificationService
             ],
         );
         $sent = 0;
+        $guard = new \Keepnew\Security\AbuseGuard($this->db);
         foreach ($carts as $cart) {
-            $sent += $this->triggerForCart((int) $cart['id']);
+            // Une seule relance par personne sur 7 jours, même si elle (ou un
+            // robot qui utilise son adresse) a laissé plusieurs paniers.
+            if ($guard->recentlyReminded($cart['email'], $cart['phone'], $now)) {
+                $this->db->run(
+                    'UPDATE carts SET reminded_at = UTC_TIMESTAMP(), email = NULL, first_name = NULL, phone = NULL WHERE id = :id',
+                    ['id' => (int) $cart['id']],
+                );
+                continue;
+            }
+            $n = $this->triggerForCart((int) $cart['id']);
+            if ($n > 0) {
+                $guard->markReminded($cart['email'], $cart['phone'], $now);
+            }
+            $sent += $n;
         }
 
         return $sent;
@@ -926,6 +942,17 @@ final class NotificationService
             $this->db->run(
                 "UPDATE notifications_log SET status = 'skipped', recipient = :r, error = :e WHERE id = :id",
                 ['r' => $recipient, 'e' => TestMode::SMS_REASON, 'id' => $logId],
+            );
+
+            return false;
+        }
+
+        // Anti-fraude : SMS seulement vers un mobile belge (04xx). Un robot
+        // pourrait sinon réserver avec des numéros étrangers surtaxés.
+        if ($log['channel'] === 'sms' && !\Keepnew\Support\Phone::isBelgianMobile($recipient)) {
+            $this->db->run(
+                "UPDATE notifications_log SET status = 'skipped', recipient = :r, error = :e WHERE id = :id",
+                ['r' => $recipient, 'e' => self::SMS_NOT_BELGIAN, 'id' => $logId],
             );
 
             return false;

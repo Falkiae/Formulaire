@@ -369,7 +369,9 @@ final class ReminderLifecycleTest extends TestCase
         $token = $this->cart->create();
         $this->cart->addItem($token, 4, 'onsite', 21, [], 1);
         $email = 'panier-' . uniqid() . '@keepnew.be';
-        self::assertTrue($this->cart->captureContact($token, $email, 'Lou', '0470 11 22 33', '4000'));
+        // Numéro unique : une seule relance par personne et par semaine.
+        $phone = '0470 ' . str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+        self::assertTrue($this->cart->captureContact($token, $email, 'Lou', $phone, '4000'));
         $cartId = (int) $this->db->scalar('SELECT id FROM carts WHERE token = :t', ['t' => $token]);
         $this->db->run('UPDATE carts SET contact_captured_at = UTC_TIMESTAMP() - INTERVAL 2 HOUR WHERE id = :id', ['id' => $cartId]);
         $page = (string) $this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'company.booking_page_url'");
