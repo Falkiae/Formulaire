@@ -774,6 +774,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Session::class),
         $c->get(Csrf::class),
         $c->get(Database::class),
+        new ImageUpload(dirname(__DIR__) . '/public/uploads'),
     ));
     $container->singleton(\Keepnew\Notification\SlotSuggestions::class, static fn (Container $c): \Keepnew\Notification\SlotSuggestions => new \Keepnew\Notification\SlotSuggestions(
         $c->get(Database::class),

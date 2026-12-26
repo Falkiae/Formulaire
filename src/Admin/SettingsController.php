@@ -40,7 +40,7 @@ final class SettingsController
     /**
      * Description des réglages exposés.
      *
-     * type : text | url | email | int | money | percent | textarea | secret
+     * type : text | url | email | int | money | percent | textarea | secret | image
      * `min`/`max` bornent les entiers ; `suffix` est l'unité affichée.
      *
      * @var list<array{page:string, section:string, key:string, name:string, label:string, type:string, help?:string, min?:int, max?:int, suffix?:string, default?:string, options?:array<string,string>}>
@@ -74,6 +74,15 @@ final class SettingsController
             'help' => 'Envoyée dans le message « demande d\'avis » après la prestation.'],
         ['page' => 'entreprise', 'section' => 'Liens montrés au client', 'key' => 'company.short_link_base', 'name' => 'company_short_link_base', 'label' => 'Domaine des liens courts (SMS)', 'type' => 'text',
             'help' => 'Ex. rdv.keepnew.be, un sous-domaine qui pointe vers cette application. Vide : l\'adresse de l\'application suivie de /r. Les e-mails sont signés « L\'équipe Keepnew ».'],
+
+        ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'company.instagram_url', 'name' => 'company_instagram_url', 'label' => 'Page Instagram', 'type' => 'url',
+            'help' => 'Bouton « Instagram » après la réservation. Vide : pas de bouton.'],
+        ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'company.facebook_url', 'name' => 'company_facebook_url', 'label' => 'Page Facebook', 'type' => 'url',
+            'help' => 'Bouton « Facebook » après la réservation. Vide : pas de bouton.'],
+        ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'confirm.photo_1', 'name' => 'confirm_photo_1', 'label' => 'Photo avant/après 1', 'type' => 'image',
+            'help' => 'Jusqu\'à 3 photos au-dessus des boutons des réseaux. JPG, PNG ou WebP.'],
+        ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'confirm.photo_2', 'name' => 'confirm_photo_2', 'label' => 'Photo avant/après 2', 'type' => 'image'],
+        ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'confirm.photo_3', 'name' => 'confirm_photo_3', 'label' => 'Photo avant/après 3', 'type' => 'image'],
 
         // ===== Réservation en ligne =====
         ['page' => 'reservation', 'section' => 'Quand peut-on réserver ?', 'key' => 'availability.horizon_days', 'name' => 'availability_horizon_days', 'label' => 'Réservation possible jusqu\'à', 'type' => 'int', 'min' => 7, 'max' => 365, 'suffix' => 'jours à l\'avance',
@@ -145,6 +154,8 @@ final class SettingsController
         private readonly Session $session,
         private readonly Csrf $csrf,
         private readonly Database $db,
+        // Photos publiques (public/uploads) des réglages de type « image ».
+        private readonly ?\Keepnew\Support\ImageUpload $images = null,
     ) {
     }
 
@@ -193,6 +204,21 @@ final class SettingsController
         // ne doivent surtout pas être écrasés par une valeur vide.
         foreach (self::FIELDS as $f) {
             if ($f['page'] !== $page) {
+                continue;
+            }
+            // Photo : retrait coché, nouveau fichier, ou on garde l'actuelle.
+            if ($f['type'] === 'image') {
+                if ($request->bool($f['name'] . '_remove')) {
+                    $toWrite[$f['key']] = '';
+                }
+                $file = $request->file($f['name']);
+                if ($file !== null && $this->images !== null) {
+                    try {
+                        $toWrite[$f['key']] = $this->images->store($file, 'confirmation');
+                    } catch (\RuntimeException $ex) {
+                        $errors[] = $f['label'] . ' : ' . $ex->getMessage();
+                    }
+                }
                 continue;
             }
             $raw = trim($request->string($f['name']));

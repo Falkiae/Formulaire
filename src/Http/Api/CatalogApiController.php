@@ -57,6 +57,9 @@ final class CatalogApiController
                 // 'rug' : le formulaire demande les dimensions de chaque tapis
                 // au lieu d'une taille ou d'options.
                 'kind' => (string) ($s['kind'] ?? 'standard'),
+                // Conseils de préparation (un par ligne en admin), repris sur
+                // l'écran de confirmation comme dans l'e-mail.
+                'prep_tips' => self::tipLines((string) ($s['prep_tips'] ?? '')),
                 // Prix d'appel HTVA (« dès … ») : le moins cher, tous lieux et
                 // variantes confondus. Le prix de base seul affichait 80 € pour
                 // une formule qui en coûte 65 en atelier — l'argument
@@ -72,7 +75,8 @@ final class CatalogApiController
         );
 
         $contact = $this->db->select(
-            "SELECT `key`, `value` FROM settings WHERE `key` IN ('company.phone', 'company.email', 'company.terms_url', 'finance.vat_rate_bp')",
+            "SELECT `key`, `value` FROM settings WHERE `key` IN ('company.phone', 'company.email', 'company.terms_url', 'finance.vat_rate_bp',
+                'company.instagram_url', 'company.facebook_url', 'confirm.photo_1', 'confirm.photo_2', 'confirm.photo_3')",
         );
         $contactByKey = [];
         foreach ($contact as $row) {
@@ -115,6 +119,14 @@ final class CatalogApiController
                 // Où ramène la croix du formulaire quand il est ouvert hors du
                 // site (lien d'e-mail vers l'application) : jamais la connexion admin.
                 'site_url' => \Keepnew\Support\PublicSite::url($this->db, $this->appUrl),
+                // Écran de confirmation : réseaux sociaux et photos avant/après
+                // (Réglages → Entreprise). Vides : le bloc n'est pas affiché.
+                'instagram_url' => self::httpUrl($contactByKey['company.instagram_url'] ?? null),
+                'facebook_url' => self::httpUrl($contactByKey['company.facebook_url'] ?? null),
+                'confirm_photos' => array_values(array_filter(array_map(
+                    static fn (string $k): ?string => ($contactByKey[$k] ?? '') !== '' ? (string) $contactByKey[$k] : null,
+                    ['confirm.photo_1', 'confirm.photo_2', 'confirm.photo_3'],
+                ))),
             ],
             // Taux de TVA (points de base, ex. 2100 = 21 %) — permet au widget
             // d'afficher des prix TVAC avant même qu'un devis serveur existe
@@ -300,5 +312,28 @@ final class CatalogApiController
         ])));
 
         return $address !== '' ? $row['name'] . ' — ' . $address : (string) $row['name'];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private static function tipLines(string $raw): array
+    {
+        $tips = [];
+        foreach (preg_split('/\R/', $raw) ?: [] as $line) {
+            $line = trim(ltrim(trim($line), '-•✦* '));
+            if ($line !== '' && !in_array($line, $tips, true)) {
+                $tips[] = $line;
+            }
+        }
+
+        return $tips;
+    }
+
+    private static function httpUrl(?string $url): ?string
+    {
+        $url = trim((string) $url);
+
+        return preg_match('~^https?://~i', $url) === 1 ? $url : null;
     }
 }

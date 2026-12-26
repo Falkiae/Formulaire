@@ -29,7 +29,7 @@ $wide = ['text', 'email', 'url', 'iban', 'secret', 'numformat'];
         <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
         <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error" role="alert"><?= $e($data['error']) ?></p><?php endif; ?>
 
-        <form method="post" action="<?= $e($action) ?>" id="kn-set-form">
+        <form method="post" action="<?= $e($action) ?>" id="kn-set-form" enctype="multipart/form-data">
             <?= $data['csrf'] ?>
 
             <?php foreach ($sections as $title => $fields): ?>
@@ -52,6 +52,15 @@ $wide = ['text', 'email', 'url', 'iban', 'secret', 'numformat'];
                                 <?php if ($f['type'] === 'textarea'): ?>
                                     <?php $isCode = str_contains($f['key'], 'html'); ?>
                                     <textarea id="<?= $id ?>" name="<?= $id ?>" rows="<?= $isCode ? 5 : 2 ?>"<?= $isCode ? ' class="kn-set-code"' : '' ?><?= $describedBy ?>><?= $e($f['value']) ?></textarea>
+
+                                <?php elseif ($f['type'] === 'image'): ?>
+                                    <div class="kn-set-image">
+                                        <?php if ($f['value'] !== ''): ?>
+                                            <img src="/uploads/<?= $e($f['value']) ?>" alt="" style="width:120px;height:90px;object-fit:cover;border-radius:6px;display:block;margin-bottom:6px;">
+                                            <label class="kn-check"><input type="checkbox" name="<?= $id ?>_remove" value="1"> Retirer la photo</label>
+                                        <?php endif; ?>
+                                        <input type="file" id="<?= $id ?>" name="<?= $id ?>" accept="image/jpeg,image/png,image/webp"<?= $describedBy ?>>
+                                    </div>
 
                                 <?php elseif ($f['type'] === 'secret'): ?>
                                     <input type="password" id="<?= $id ?>" name="<?= $id ?>" autocomplete="off"

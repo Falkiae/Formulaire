@@ -397,9 +397,9 @@
       edit_link: "Modifier",
     },
     done: {
-      title: "C'est réservé !",
-      message_prefix: "Votre demande ",
-      message_suffix: " est bien enregistrée.",
+      title: "C'est confirmé !",
+      message_prefix: "Référence ",
+      message_suffix: ". Un e-mail de confirmation vient de partir.",
       subtext: "Vous recevez un email de confirmation. Vous payez après l'intervention.",
       pending_subtext: "Nous vous appelons très vite pour fixer une date ensemble. Vous payez après l'intervention.",
       contact_prefix: "Une question ? Appelez-nous au ",
@@ -407,6 +407,37 @@
       restart_button: "Réserver une autre prestation",
       quote_title: "Demande envoyée !",
       quote_subtext: "Nous revenons vers vous sous 24 h ouvrées avec votre devis. Aucun paiement en ligne.",
+      when_label: "Quand",
+      where_label: "Où",
+      what_label: "Quoi",
+      pay_label: "À payer après l'intervention",
+      agenda_button: "Ajouter à mon agenda",
+      agenda_hint: "Apple, Google, Outlook",
+      manage_button: "Gérer mon rendez-vous",
+      manage_hint: "Déplacer ou annuler en 2 clics",
+      next_title: "Et maintenant ?",
+      next_now_title: "Maintenant",
+      next_now_text: "E-mail de confirmation avec tous les détails et le lien pour gérer votre rendez-vous.",
+      next_eve_title: "La veille",
+      next_eve_text: "SMS de rappel.",
+      next_day_title: "Le jour J",
+      next_day_text: "SMS quand votre technicien est en route.",
+      next_day_workshop_text: "Vous déposez votre véhicule à l'atelier.",
+      next_after_title: "Après l'intervention",
+      next_after_text: "Vous payez sur place : QR code, virement ou cash.",
+      prep_title: "Pour préparer notre venue",
+      social_title: "En attendant, suivez nos aventures !",
+      social_text: "Des avant/après, des conseils d'entretien et les coulisses de l'équipe.",
+      home_button: "Retour au site",
+      quote_next_title: "La suite, étape par étape",
+      quote_step1_title: "Maintenant",
+      quote_step1_text: "E-mail récapitulatif de votre demande.",
+      quote_step2_title: "Nous étudions votre demande",
+      quote_step2_text: "Si besoin, nous vous appelons pour une précision.",
+      quote_step3_title: "Vous recevez votre devis",
+      quote_step3_text: "Par e-mail. Vous l'acceptez en un clic, sans engagement avant.",
+      quote_step4_title: "On fixe la date ensemble",
+      quote_step4_text: "Puis e-mail et SMS de confirmation, comme pour un rendez-vous.",
     },
     link: {
       header_label: "Votre rendez-vous",
@@ -482,6 +513,17 @@
     check: '<path d="M5 12l5 5 9-10"/>',
     home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/>',
     workshop: '<path d="M3 21V9l9-5 9 5v12"/><path d="M7 21v-8h10v8"/><path d="M7 17h10"/>',
+    calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
+    pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+    sofa: '<path d="M4 11V8a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v3"/><path d="M2 13a2 2 0 0 1 4 0v2h12v-2a2 2 0 0 1 4 0v5H2z"/><path d="M5 18v2M19 18v2"/>',
+    pencil: '<path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>',
+    sms: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
+    van: '<path d="M2 7h11v9H2zM13 10h4l4 3v3h-8"/><circle cx="6" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>',
+    euro: '<path d="M17 6.5A6 6 0 1 0 17 17.5"/><path d="M4 10h9M4 14h9"/>',
+    doc: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+    instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/>',
+    facebook: '<path d="M14 8h3V4h-3a4 4 0 0 0-4 4v3H7v4h3v6h4v-6h3l1-4h-4V8z"/>',
   };
   function icon(name, size) {
     var s = size || 20;
@@ -704,7 +746,7 @@
     headBack.setAttribute("aria-label", t("shared.back_label"));
     if (done) {
       headCount.textContent = "";
-      headLabel.textContent = state.booking && state.booking.is_quote ? t("done.quote_title").replace(/\s*!$/, "") : STEPS[STEPS.length - 1].label;
+      headLabel.textContent = state.booking && (state.booking.is_quote || state.booking.scheduled === false) ? t("done.quote_title").replace(/\s*!$/, "") : STEPS[STEPS.length - 1].label;
       headFill.style.width = "100%";
     } else {
       var i = idx < 0 ? 0 : idx;
@@ -3233,6 +3275,9 @@
             extra: { event_id: eventId, kn_kind: res.scheduled === false ? "rappel" : "rdv" },
           });
         }
+        // L'écran de fin décrit le rendez-vous : on fige ce qu'il faut savoir
+        // avant que le panier ne soit consommé.
+        if (!res.rug_order) res.summary = doneSummary(!!opts.dateless);
         goto("done");
         reset(); // panier consommé
       })
@@ -3517,6 +3562,8 @@
         done.appendChild(follow);
       }
       body.appendChild(done);
+      var rugSocial = socialBlock();
+      if (rugSocial) body.appendChild(rugSocial);
       var again0 = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("done.restart_button")) + "</button>");
       again0.addEventListener("click", function () {
         reset();
@@ -3525,20 +3572,210 @@
       body.appendChild(again0);
       return;
     }
-    body.appendChild(el('<div class="kn-done"><div class="kn-done-mark">' + icon("check", 34) + "</div>" +
-      '<h1 class="kn-h">' + esc(quoteDone ? t("done.quote_title") : t("done.title")) + "</h1>" +
-      '<p>' + esc(t("done.message_prefix")) + '<strong>' + esc(ref) + '</strong>' + esc(t("done.message_suffix")) + '</p>' +
-      // Une demande de rappel n'est pas une réservation confirmée : le dire,
-      // sinon le client attend un rendez-vous dont personne n'a posé la date.
-      '<p class="kn-muted">' + esc(quoteDone ? t("done.quote_subtext") : state.booking && state.booking.scheduled === false ? t("done.pending_subtext") : t("done.subtext")) + '</p>' +
-      '<p>' + esc(t("done.contact_prefix")) + '<a href="' + esc(phoneHref) + '">' + esc(phone) + '</a>.</p></div>'));
-    var again = el('<button class="kn-btn kn-btn-ghost" type="button">' + esc(t("done.restart_button")) + "</button>");
-    again.addEventListener("click", function () {
-      state = load() || {};
-      reset();
-      window.location.reload();
+    var B = state.booking || {};
+    var S = B.summary || {};
+    var pending = !quoteDone && B.scheduled === false;
+    var confirmed = !quoteDone && !pending;
+    body.classList.add("kn-is-done");
+    var titleText = quoteDone || pending ? t("done.quote_title") : t("done.title");
+    var hero = el('<div class="kn-cf-hero"><div class="kn-cf-mark">' + icon("check", 30) + '</div><h1 class="kn-h"></h1><p class="kn-cf-ref"></p></div>');
+    hero.querySelector("h1").textContent = nbspPunct(withFirstName(titleText, S.first_name));
+    var refP = hero.querySelector(".kn-cf-ref");
+    refP.appendChild(document.createTextNode(t("done.message_prefix")));
+    var refStrong = document.createElement("strong");
+    refStrong.textContent = ref;
+    refP.appendChild(refStrong);
+    refP.appendChild(document.createTextNode(t("done.message_suffix")));
+    if (!ref) refP.textContent = t("done.message_suffix").replace(/^[.\s]+/, "");
+    if (quoteDone || pending) hero.appendChild(el('<p class="kn-cf-sub">' + esc(quoteDone ? t("done.quote_subtext") : t("done.pending_subtext")) + "</p>"));
+    var left = el('<div class="kn-cf-col"></div>');
+    var right = el('<div class="kn-cf-col"></div>');
+    left.appendChild(hero);
+
+    // Carte du rendez-vous : quand, où, quoi, et ce qui reste à payer.
+    if (!quoteDone && (S.where || S.what)) {
+      var card = el('<div class="kn-cf-card"></div>');
+      [["calendar", t("done.when_label"), S.when || t("recap.date_to_agree")], ["pin", t("done.where_label"), S.where], ["sofa", t("done.what_label"), S.what]]
+        .forEach(function (r) {
+          if (!r[2]) return;
+          var row = el('<div class="kn-cf-row"><span class="kn-cf-ico">' + icon(r[0], 18) + '</span><span><small></small><strong></strong></span></div>');
+          row.querySelector("small").textContent = r[1];
+          row.querySelector("strong").textContent = r[2];
+          card.appendChild(row);
+        });
+      if (S.total) {
+        var pay = el('<div class="kn-cf-pay"><span></span><strong></strong></div>');
+        pay.firstChild.textContent = t("done.pay_label");
+        pay.lastChild.textContent = S.total;
+        card.appendChild(pay);
+      }
+      left.appendChild(card);
+    }
+
+    // Agenda et gestion du rendez-vous : les liens que l'e-mail donne aussi.
+    var base = apiBase.replace(/\/$/, "");
+    if (confirmed && B.manage_token) {
+      var acts = el('<div class="kn-cf-actions"></div>');
+      var ag = cfButton("kn-btn-primary", "calendar", t("done.agenda_button"), t("done.agenda_hint"), base + "/rdv/" + encodeURIComponent(B.manage_token) + "/agenda", "confirmation_agenda");
+      var mg = cfButton("kn-btn-ghost", "pencil", t("done.manage_button"), t("done.manage_hint"), base + "/rdv/" + encodeURIComponent(B.manage_token), "confirmation_gerer");
+      mg.target = "_blank";
+      mg.rel = "noopener";
+      acts.appendChild(ag);
+      acts.appendChild(mg);
+      left.appendChild(acts);
+    }
+
+    // Ce qui va se passer ensuite.
+    var steps = quoteDone
+      ? [["mail", "quote_step1"], ["doc", "quote_step2"], ["check", "quote_step3"], ["calendar", "quote_step4"]].map(function (x) { return [x[0], t("done." + x[1] + "_title"), t("done." + x[1] + "_text")]; })
+      : confirmed
+        ? [["mail", t("done.next_now_title"), t("done.next_now_text")], ["sms", t("done.next_eve_title"), t("done.next_eve_text")],
+           ["van", t("done.next_day_title"), S.mode === "workshop" ? t("done.next_day_workshop_text") : t("done.next_day_text")],
+           ["euro", t("done.next_after_title"), t("done.next_after_text")]]
+        : [];
+    if (steps.length) {
+      left.appendChild(el('<h2 class="kn-cf-h2">' + esc(nbspPunct(quoteDone ? t("done.quote_next_title") : t("done.next_title"))) + "</h2>"));
+      var tl = el('<ol class="kn-cf-steps"></ol>');
+      steps.forEach(function (st, i) {
+        if (!st[1]) return;
+        var li = el('<li><span class="kn-cf-dot' + (i === 0 ? " is-now" : "") + '">' + icon(st[0], 16) + '</span><span><strong></strong><small></small></span></li>');
+        li.querySelector("strong").textContent = st[1];
+        li.querySelector("small").textContent = st[2];
+        tl.appendChild(li);
+      });
+      left.appendChild(tl);
+    }
+
+    // Conseils de préparation des services réservés (fiche du service).
+    var tips = confirmed ? prepTipsFor(S.service_ids || []) : [];
+    if (tips.length) {
+      right.appendChild(el('<h2 class="kn-cf-h2">' + esc(t("done.prep_title")) + "</h2>"));
+      var ul = el('<ul class="kn-cf-tips"></ul>');
+      tips.forEach(function (tip) {
+        var li = el("<li>" + icon("check", 16) + "<span></span></li>");
+        li.querySelector("span").textContent = tip;
+        ul.appendChild(li);
+      });
+      right.appendChild(ul);
+    }
+
+    var social = socialBlock();
+    if (social) right.appendChild(social);
+
+    var grid = el('<div class="kn-cf-grid"></div>');
+    grid.appendChild(left);
+    if (right.childNodes.length) grid.appendChild(right);
+    body.appendChild(grid);
+    body.appendChild(doneFooter(phone, phoneHref));
+  }
+  // Espace insécable devant ! ? : pour qu'ils ne passent pas seuls à la ligne.
+  function nbspPunct(text) {
+    return String(text || "").replace(/ ([!?:;])/g, "\u00a0$1");
+  }
+  // « C'est confirmé ! » → « C'est confirmé, Alex ! »
+  function withFirstName(title, first) {
+    first = (first || "").trim();
+    if (!first) return title;
+    var m = /\s*!\s*$/.exec(title);
+    return m ? title.slice(0, m.index) + ", " + first + "\u00a0!" : title + ", " + first;
+  }
+  function cfButton(kind, ico, label, hint, href, eventName) {
+    var a = el('<a class="kn-btn ' + kind + ' kn-cf-btn">' + icon(ico, 18) + '<span><span class="kn-cf-btn-l"></span>' + (hint ? '<small></small>' : "") + "</span></a>");
+    a.href = href;
+    a.querySelector(".kn-cf-btn-l").textContent = label;
+    if (hint) a.querySelector("small").textContent = hint;
+    if (eventName) a.addEventListener("click", function () { dl(eventName, { kn_reference: (state.booking || {}).reference || "" }); });
+    return a;
+  }
+  function prepTipsFor(ids) {
+    var out = [];
+    ids.forEach(function (id) {
+      var svc = catalog ? findService(id) : null;
+      ((svc && svc.prep_tips) || []).forEach(function (tip) {
+        if (out.indexOf(tip) === -1 && out.length < 6) out.push(tip);
+      });
     });
-    body.appendChild(again);
+    return out;
+  }
+  // Réseaux sociaux (Réglages → Entreprise) : rien si aucun lien n'est saisi.
+  function socialBlock() {
+    var c = (catalog && catalog.contact) || {};
+    var links = [["instagram", "Instagram", c.instagram_url, "clic_instagram"], ["facebook", "Facebook", c.facebook_url, "clic_facebook"]]
+      .filter(function (l) { return typeof l[2] === "string" && /^https?:\/\//i.test(l[2]); });
+    if (!links.length) return null;
+    var box = el('<section class="kn-cf-social"><h2 class="kn-cf-h2"></h2></section>');
+    box.querySelector("h2").textContent = nbspPunct(t("done.social_title"));
+    var card = el('<div class="kn-cf-card"></div>');
+    var photos = (c.confirm_photos || []).slice(0, 3);
+    if (photos.length) {
+      var row = el('<div class="kn-cf-photos"></div>');
+      photos.forEach(function (p) {
+        var img = el('<img alt="" loading="lazy">');
+        img.src = imgUrl(p);
+        row.appendChild(img);
+      });
+      card.appendChild(row);
+    }
+    if (t("done.social_text")) card.appendChild(el('<p class="kn-cf-social-txt">' + esc(t("done.social_text")) + "</p>"));
+    var btns = el('<div class="kn-cf-social-btns"></div>');
+    links.forEach(function (l) {
+      var a = el('<a class="kn-cf-soc kn-cf-' + l[0] + '" target="_blank" rel="noopener">' + icon(l[0], 18) + "<span></span></a>");
+      a.href = l[2];
+      a.querySelector("span").textContent = l[1];
+      a.addEventListener("click", function () { dl(l[3], { kn_place: "confirmation" }); });
+      btns.appendChild(a);
+    });
+    card.appendChild(btns);
+    box.appendChild(card);
+    return box;
+  }
+  function doneFooter(phone, phoneHref) {
+    var f = el('<div class="kn-cf-foot"></div>');
+    var home = el('<a class="kn-btn kn-btn-ghost kn-cf-home">' + icon("home", 18) + "<span></span></a>");
+    home.href = exitUrl();
+    home.querySelector("span").textContent = t("done.home_button");
+    home.addEventListener("click", function () { dl("confirmation_retour_site", {}); });
+    f.appendChild(home);
+    var q = el('<p class="kn-cf-help"></p>');
+    q.appendChild(document.createTextNode(t("done.contact_prefix")));
+    var a = document.createElement("a");
+    a.href = phoneHref;
+    a.textContent = phone;
+    q.appendChild(a);
+    f.appendChild(q);
+    return f;
+  }
+  // Ce que l'écran de fin affiche du rendez-vous, figé à l'envoi.
+  function doneSummary(dateless) {
+    var cart = state.cart || {};
+    var items = cart.items || [];
+    var mode = state.mode || (items[0] && items[0].mode) || "onsite";
+    var slot = state.slots && state.slots[mode];
+    var when = "";
+    if (!dateless && !isQuoteCart() && slot && slot.start_local) {
+      var hhmm = (slot.start_local || "").split(" ")[1] || "";
+      var day = longDate(slot.start_local).replace(/ à \d{2}:\d{2}$/, "");
+      when = day.charAt(0).toUpperCase() + day.slice(1) + " à " + hourFr(hhmm);
+    }
+    var a = state.address || {};
+    var where = mode === "onsite"
+      ? [[a.street, a.number].filter(Boolean).join(" "), [a.postal_code, a.city].filter(Boolean).join(" ")].filter(Boolean).join(", ")
+      : (catalog && catalog.contact && catalog.contact.workshop_address) || t("shared.mode_workshop");
+    var ids = [];
+    var what = items.map(function (it) {
+      if (it.service_id && ids.indexOf(it.service_id) === -1) ids.push(it.service_id);
+      if (it.kind === "rug") return rugsSummary(it);
+      return it.label + (it.quantity > 1 ? " ×" + it.quantity : "");
+    }).filter(Boolean).join(" · ");
+    return {
+      first_name: (state.customer && state.customer.first_name) || "",
+      when: when,
+      where: where,
+      what: what,
+      mode: mode,
+      total: isQuoteCart() ? "" : cartTotalLabel(),
+      service_ids: ids,
+    };
   }
 
   // --- Composants réutilisables ---------------------------------------------
@@ -4487,6 +4724,40 @@
       ".kn-done{text-align:center;padding:24px 0;display:flex;flex-direction:column;gap:10px;align-items:center}" +
       ".kn-done-mark{width:72px;height:72px;border-radius:50%;background:var(--navy);color:var(--blush);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;box-shadow:0 0 0 8px var(--rose)}" +
       ".kn-done p{margin:0}" +
+      // Écran de fin : carte du rendez-vous, actions, étapes, conseils, réseaux.
+      ".kn-cf-grid{display:flex;flex-direction:column;gap:22px}.kn-cf-col{display:flex;flex-direction:column;gap:14px;min-width:0}" +
+      ".kn-cf-hero{text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px 0 2px}" +
+      ".kn-cf-hero .kn-h{margin:4px 0 0}.kn-cf-hero p{margin:0}.kn-cf-ref{color:var(--text-2);font-size:15px;line-height:1.5}.kn-cf-sub{color:var(--muted);font-size:15px;line-height:1.5}" +
+      ".kn-cf-mark{width:68px;height:68px;border-radius:50%;background:var(--ok-bg);color:var(--ok);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px rgba(47,102,64,.08)}" +
+      ".kn-cf-card{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:14px}" +
+      ".kn-cf-row{display:flex;gap:12px;align-items:flex-start}.kn-cf-row>span:last-child{display:flex;flex-direction:column;gap:2px;min-width:0}" +
+      ".kn-cf-row small{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}.kn-cf-row strong{font-size:16px;font-weight:600;color:var(--ink);line-height:1.35}" +
+      ".kn-cf-ico{width:36px;height:36px;border-radius:50%;background:var(--paper);color:var(--navy);display:flex;align-items:center;justify-content:center;flex:0 0 auto}" +
+      ".kn-cf-pay{display:flex;justify-content:space-between;align-items:baseline;gap:12px;border-top:1px solid var(--line);padding-top:12px;font-size:14px;color:var(--text-2)}" +
+      ".kn-cf-pay strong{font-family:'Playfair Display',Georgia,serif;font-size:26px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}" +
+      ".kn-cf-actions{display:flex;flex-direction:column;gap:10px}" +
+      ".kn-cf-btn{display:flex;align-items:center;justify-content:center;gap:12px;text-decoration:none;min-height:56px;text-align:left}.kn-cf-btn>span{display:flex;flex-direction:column;line-height:1.2}" +
+      ".kn-cf-btn small{font-size:12.5px;font-weight:500;opacity:.85}.kn-cf-btn.kn-btn-ghost{background:#fff;border-color:var(--navy)}.kn a.kn-cf-btn.kn-btn-primary{color:#fff}.kn a.kn-cf-btn.kn-btn-ghost,.kn a.kn-cf-home{color:var(--navy)}.kn a.kn-cf-soc{color:#fff}" +
+      ".kn-cf-h2{font-family:'Playfair Display',Georgia,serif;font-size:22px;font-weight:700;color:var(--ink);margin:8px 0 0}" +
+      ".kn-cf-steps{list-style:none;margin:0;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;gap:16px}" +
+      ".kn-cf-steps li{display:flex;gap:12px;align-items:flex-start;position:relative}" +
+      ".kn-cf-steps li:not(:last-child)::before{content:'';position:absolute;left:17px;top:38px;bottom:-14px;width:2px;background:var(--line)}" +
+      ".kn-cf-steps li>span:last-child{display:flex;flex-direction:column;gap:2px}.kn-cf-steps strong{font-size:15px;color:var(--ink)}.kn-cf-steps small{font-size:14px;color:var(--text-2);line-height:1.45}" +
+      ".kn-cf-dot{width:36px;height:36px;border-radius:50%;border:1px solid var(--line-strong);background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center;flex:0 0 auto;position:relative;z-index:1}" +
+      ".kn-cf-dot.is-now{background:var(--ok);border-color:var(--ok);color:#fff}" +
+      ".kn-cf-tips{list-style:none;margin:0;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;gap:10px}" +
+      ".kn-cf-tips li{display:flex;gap:10px;align-items:flex-start;font-size:15px;line-height:1.45;color:var(--text-2)}.kn-cf-tips .kn-ico{color:var(--ok);flex:0 0 auto;margin-top:2px}" +
+      ".kn-cf-social{display:flex;flex-direction:column;gap:14px}" +
+      ".kn-cf-photos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.kn-cf-photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block}" +
+      ".kn-cf-social-txt{margin:0;font-size:15px;line-height:1.45;color:var(--text-2)}" +
+      ".kn-cf-social-btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}" +
+      ".kn-cf-soc{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;border-radius:999px;color:#fff;font-weight:600;font-size:15px;text-decoration:none}" +
+      ".kn-cf-instagram{background:linear-gradient(90deg,#F58529,#DD2A7B 55%,#8134AF)}.kn-cf-facebook{background:#1877F2}" +
+      ".kn-cf-foot{display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0 10px}" +
+      ".kn-cf-home{display:inline-flex;align-items:center;gap:8px;text-decoration:none}" +
+      ".kn-cf-help{margin:0;font-size:14px;color:var(--muted)}.kn-cf-help a{color:var(--ai);font-weight:600}" +
+      "@media(min-width:960px){.kn-step-panel.kn-is-done{max-width:1000px}.kn-cf-grid{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:start}" +
+      ".kn-cf-hero{text-align:left;align-items:flex-start}.kn-cf-grid>.kn-cf-col:only-child{grid-column:1/-1;max-width:600px;margin:0 auto;width:100%}}" +
       "@media(max-width:360px){.kn-head-rating{display:none}.kn-grid2{grid-template-columns:1fr}}" +
       "@media(prefers-reduced-motion:reduce){.kn *{scroll-behavior:auto!important;transition:none!important}}"
     );

@@ -13,14 +13,14 @@ final class TunnelTextsTest extends TestCase
     {
         $saved = TunnelTexts::overrides([
             'where' => ['title' => TunnelTexts::DEFAULTS['where']['title'], 'subtitle' => '  '],
-            'done' => ['message_prefix' => 'Votre demande', 'message_suffix' => 'est enregistrée !'],
+            'done' => ['message_prefix' => 'Référence', 'message_suffix' => 'Merci !'],
             'slot' => ['workshop_slot_prefix' => 'Dépose'],
             'inconnu' => ['x' => 'y'],
         ]);
 
         // Texte inchangé (aux espaces près), vide ou inconnu : rien n'est stocké.
         self::assertSame([
-            'done' => ['message_suffix' => ' est enregistrée !'],
+            'done' => ['message_suffix' => 'Merci !'],
             'slot' => ['workshop_slot_prefix' => 'Dépose '],
         ], $saved);
     }
