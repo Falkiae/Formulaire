@@ -131,7 +131,7 @@ final class InstagramFeedTest extends TestCase
         $this->answers['https://graph.instagram.com/me/media'] = ['status' => 400, 'body' => json_encode(['error' => ['message' => 'Error validating access token', 'code' => 190]])];
         $r = $feed->sync(new \DateTimeImmutable('+7 hours', new \DateTimeZone('UTC')));
 
-        self::assertStringContainsString('plus valable', (string) $r['error']);
+        self::assertStringContainsString('trop courte', (string) $r['error']);
         self::assertCount(1, $feed->posts());
         $status = $feed->status();
         self::assertFalse($status['ok']);
@@ -158,6 +158,23 @@ final class InstagramFeedTest extends TestCase
         $feed->sync(new \DateTimeImmutable('+7 hours', new \DateTimeZone('UTC')));
         foreach ($this->calls as $url) {
             self::assertStringNotContainsString('refresh_access_token', $url);
+        }
+    }
+
+    public function testInvalidKeySaysWhatWasPasted(): void
+    {
+        $cases = [
+            '1234567890123456' => 'identifiant de l\'app',
+            str_repeat('a1', 16) => 'clé secrète',
+            'EAA' . str_repeat('x', 150) => 'clé Facebook',
+            'IG' . str_repeat('x', 150) => 'générez-en une nouvelle',
+        ];
+        $this->answers['https://graph.instagram.com/me/media'] = ['status' => 400, 'body' => json_encode(['error' => ['message' => 'Invalid OAuth access token', 'code' => 190]])];
+        foreach ($cases as $token => $expected) {
+            $this->token((string) $token);
+            $feed = $this->feed();
+            $feed->tokenSaved();
+            self::assertStringContainsString($expected, (string) $feed->sync()['error'], (string) $token);
         }
     }
 

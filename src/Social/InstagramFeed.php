@@ -281,12 +281,38 @@ final class InstagramFeed
         if (isset($data['error'])) {
             $code = (int) ($data['error']['code'] ?? 0);
             if ($code === 190) {
-                throw new \RuntimeException('la clé n\'est plus valable : générez-en une nouvelle et collez-la ici.');
+                throw new \RuntimeException($this->invalidKeyMessage((string) ($data['error']['message'] ?? '')));
             }
             throw new \RuntimeException('Instagram refuse la demande : ' . mb_substr((string) ($data['error']['message'] ?? 'erreur inconnue'), 0, 200));
         }
 
         return $data;
+    }
+
+    /**
+     * Clé refusée : dit ce qui a été collé, d'après sa forme (sans jamais l'afficher).
+     */
+    private function invalidKeyMessage(string $instagramSays): string
+    {
+        $token = $this->get(self::KEY_TOKEN);
+        $said = $instagramSays !== '' ? ' (Instagram : « ' . mb_substr($instagramSays, 0, 120) . ' »)' : '';
+        if (preg_match('/^\d+$/', $token)) {
+            return 'la valeur collée est un numéro (identifiant de l\'app), pas la clé d\'accès. Copiez le long texte donné par « Générer le token ».' . $said;
+        }
+        if (preg_match('/^[0-9a-f]{32}$/i', $token)) {
+            return 'la valeur collée ressemble à la « clé secrète de l\'app », pas à la clé d\'accès. Copiez le long texte donné par « Générer le token ».' . $said;
+        }
+        if (str_starts_with($token, 'EAA')) {
+            return 'c\'est une clé Facebook, pas une clé Instagram. Générez-la dans « Configuration de l\'API avec connexion Instagram » (elle commence par « IG »).' . $said;
+        }
+        if (strlen($token) < 100) {
+            return 'la clé collée semble incomplète (trop courte). Recopiez-la en entier.' . $said;
+        }
+        if (stripos($instagramSays, 'expired') !== false || stripos($instagramSays, 'session') !== false) {
+            return 'la clé a expiré ou a été révoquée : générez-en une nouvelle et collez-la ici.' . $said;
+        }
+
+        return 'Instagram refuse la clé : générez-en une nouvelle et collez-la ici.' . $said;
     }
 
     /** @return array{status:int, body:string} */
