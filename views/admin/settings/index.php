@@ -63,8 +63,13 @@ $wide = ['text', 'email', 'url', 'iban', 'secret', 'numformat'];
                                     </div>
 
                                 <?php elseif ($f['type'] === 'secret'): ?>
+                                    <div class="kn-set-image">
                                     <input type="password" id="<?= $id ?>" name="<?= $id ?>" autocomplete="off"
                                            placeholder="<?= $f['is_set'] ? '•••••••• (clé enregistrée)' : 'Aucune clé enregistrée' ?>"<?= $describedBy ?>>
+                                    <?php if (!empty($f['status'])): ?>
+                                        <p class="kn-setting-status" style="margin:8px 0 0;font-size:13px;line-height:1.45;color:<?= $f['status']['ok'] ? 'var(--ok, #2F6640)' : 'var(--alert, #A33A2F)' ?>"><?= $e($f['status']['text']) ?></p>
+                                    <?php endif; ?>
+                                    </div>
 
                                 <?php elseif ($f['type'] === 'select'): ?>
                                     <?php

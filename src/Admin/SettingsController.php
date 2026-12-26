@@ -79,8 +79,10 @@ final class SettingsController
             'help' => 'Bouton « Instagram » après la réservation. Vide : pas de bouton.'],
         ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'company.facebook_url', 'name' => 'company_facebook_url', 'label' => 'Page Facebook', 'type' => 'url',
             'help' => 'Bouton « Facebook » après la réservation. Vide : pas de bouton.'],
+        ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => \Keepnew\Social\InstagramFeed::KEY_TOKEN, 'name' => 'instagram_access_token', 'label' => 'Clé d\'accès Instagram', 'type' => 'secret',
+            'help' => 'Affiche automatiquement vos 3 derniers posts Instagram (mis à jour toutes les 6 h). Sans clé, ce sont les photos ci-dessous.'],
         ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'confirm.photo_1', 'name' => 'confirm_photo_1', 'label' => 'Photo avant/après 1', 'type' => 'image',
-            'help' => 'Jusqu\'à 3 photos au-dessus des boutons des réseaux. JPG, PNG ou WebP.'],
+            'help' => 'Jusqu\'à 3 photos au-dessus des boutons des réseaux, si Instagram n\'est pas branché ou ne répond pas. JPG, PNG ou WebP.'],
         ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'confirm.photo_2', 'name' => 'confirm_photo_2', 'label' => 'Photo avant/après 2', 'type' => 'image'],
         ['page' => 'entreprise', 'section' => 'Écran de fin du formulaire', 'key' => 'confirm.photo_3', 'name' => 'confirm_photo_3', 'label' => 'Photo avant/après 3', 'type' => 'image'],
 
@@ -156,6 +158,7 @@ final class SettingsController
         private readonly Database $db,
         // Photos publiques (public/uploads) des réglages de type « image ».
         private readonly ?\Keepnew\Support\ImageUpload $images = null,
+        private readonly ?\Keepnew\Social\InstagramFeed $instagram = null,
     ) {
     }
 
@@ -176,6 +179,9 @@ final class SettingsController
             // Valeur par défaut du code quand le réglage n'a jamais été saisi.
             $f['value'] = $this->toDisplay($f, $values[$f['key']] ?? ($f['default'] ?? ''));
             $f['is_set'] = ($values[$f['key']] ?? '') !== '';
+            if ($f['key'] === \Keepnew\Social\InstagramFeed::KEY_TOKEN && $this->instagram !== null) {
+                $f['status'] = $this->instagram->status();
+            }
             $sections[$f['section']][] = $f;
         }
 
@@ -251,7 +257,21 @@ final class SettingsController
             $this->set($key, $value);
         }
 
-        $this->session->flash('settings_ok', 'Réglages enregistrés.');
+        // Nouvelle clé Instagram : on va chercher les posts tout de suite,
+        // pour voir sans attendre si la clé fonctionne.
+        $ok = 'Réglages enregistrés.';
+        if (isset($toWrite[\Keepnew\Social\InstagramFeed::KEY_TOKEN]) && $this->instagram !== null) {
+            $this->instagram->tokenSaved();
+            $ig = $this->instagram->sync();
+            if ($ig['error'] !== null) {
+                $this->session->flash('settings_error', 'Réglages enregistrés, mais Instagram : ' . $ig['error']);
+
+                return Response::redirect($back);
+            }
+            $ok .= " Instagram branché : {$ig['posts']} post(s) récupéré(s).";
+        }
+
+        $this->session->flash('settings_ok', $ok);
 
         return Response::redirect($back);
     }

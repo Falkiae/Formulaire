@@ -3706,13 +3706,24 @@
     var box = el('<section class="kn-cf-social"><h2 class="kn-cf-h2"></h2></section>');
     box.querySelector("h2").textContent = nbspPunct(t("done.social_title"));
     var card = el('<div class="kn-cf-card"></div>');
-    var photos = (c.confirm_photos || []).slice(0, 3);
+    // Derniers posts Instagram (copiés par la plateforme) sinon photos des Réglages.
+    var posts = (c.social_posts || []).filter(function (p) { return p && p.image && /^https:\/\/(www\.)?instagram\.com\//.test(p.url || ""); }).slice(0, 3);
+    var photos = posts.length ? posts : (c.confirm_photos || []).slice(0, 3).map(function (p) { return { image: p }; });
     if (photos.length) {
       var row = el('<div class="kn-cf-photos"></div>');
-      photos.forEach(function (p) {
+      photos.forEach(function (p, i) {
         var img = el('<img alt="" loading="lazy">');
-        img.src = imgUrl(p);
-        row.appendChild(img);
+        img.src = imgUrl(p.image);
+        if (p.url) {
+          var a = el('<a target="_blank" rel="noopener"></a>');
+          a.href = p.url;
+          a.setAttribute("aria-label", "Voir la publication Instagram " + (i + 1));
+          a.addEventListener("click", function () { dl("clic_post_instagram", { kn_place: "confirmation" }); });
+          a.appendChild(img);
+          row.appendChild(a);
+        } else {
+          row.appendChild(img);
+        }
       });
       card.appendChild(row);
     }
@@ -4748,7 +4759,7 @@
       ".kn-cf-tips{list-style:none;margin:0;padding:16px;background:var(--surface);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;gap:10px}" +
       ".kn-cf-tips li{display:flex;gap:10px;align-items:flex-start;font-size:15px;line-height:1.45;color:var(--text-2)}.kn-cf-tips .kn-ico{color:var(--ok);flex:0 0 auto;margin-top:2px}" +
       ".kn-cf-social{display:flex;flex-direction:column;gap:14px}" +
-      ".kn-cf-photos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.kn-cf-photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block}" +
+      ".kn-cf-photos{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.kn-cf-photos img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;display:block}.kn-cf-photos a{display:block;border-radius:10px;transition:opacity .15s}.kn-cf-photos a:hover{opacity:.88}" +
       ".kn-cf-social-txt{margin:0;font-size:15px;line-height:1.45;color:var(--text-2)}" +
       ".kn-cf-social-btns{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}" +
       ".kn-cf-soc{display:flex;align-items:center;justify-content:center;gap:8px;min-height:48px;border-radius:999px;color:#fff;font-weight:600;font-size:15px;text-decoration:none}" +

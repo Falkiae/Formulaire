@@ -115,6 +115,17 @@ final class CronTasks
                 }
             }
 
+            // 1 ter. Derniers posts Instagram de l'écran de fin (toutes les 6 h).
+            try {
+                $instagram = $container->get(\Keepnew\Social\InstagramFeed::class);
+                if ($instagram->due()) {
+                    $ig = $instagram->sync();
+                    $log($ig['error'] === null ? "Instagram : {$ig['posts']} post(s) récupéré(s)" : 'Instagram : ÉCHEC ' . $ig['error']);
+                }
+            } catch (\Throwable $e) {
+                $log('Instagram : ÉCHEC ' . $e->getMessage());
+            }
+
             // 2. Purge des holds expirés. Hygiène seulement : le moteur de
             //    disponibilité filtre déjà `expires_at > now`, un hold périmé n'a
             //    jamais bloqué un créneau.

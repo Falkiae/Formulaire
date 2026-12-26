@@ -22,6 +22,7 @@ final class CatalogApiController
         private readonly CatalogRepository $catalog,
         private readonly Database $db,
         private readonly string $appUrl = '',
+        private readonly ?\Keepnew\Social\InstagramFeed $instagram = null,
     ) {
     }
 
@@ -127,6 +128,9 @@ final class CatalogApiController
                     static fn (string $k): ?string => ($contactByKey[$k] ?? '') !== '' ? (string) $contactByKey[$k] : null,
                     ['confirm.photo_1', 'confirm.photo_2', 'confirm.photo_3'],
                 ))),
+                // Derniers posts Instagram (copies locales + lien du post) :
+                // remplacent les photos ci-dessus dès qu'il y en a.
+                'social_posts' => $this->instagram?->posts() ?? [],
             ],
             // Taux de TVA (points de base, ex. 2100 = 21 %) — permet au widget
             // d'afficher des prix TVAC avant même qu'un devis serveur existe

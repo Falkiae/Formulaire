@@ -178,10 +178,16 @@ return static function (Router $router, Container $container): void {
     });
 
     // --- Contrôleurs API ---------------------------------------------------
+    // Derniers posts Instagram de l'écran de fin (copies dans public/uploads).
+    $container->singleton(\Keepnew\Social\InstagramFeed::class, static fn (Container $c): \Keepnew\Social\InstagramFeed => new \Keepnew\Social\InstagramFeed(
+        $c->get(Database::class),
+        dirname(__DIR__) . '/public/uploads',
+    ));
     $container->singleton(CatalogApiController::class, static fn (Container $c): CatalogApiController => new CatalogApiController(
         $c->get(CatalogRepository::class),
         $c->get(Database::class),
         (string) $c->get(Config::class)->get('app.url', ''),
+        $c->get(\Keepnew\Social\InstagramFeed::class),
     ));
     $container->singleton(CartApiController::class, static fn (Container $c): CartApiController => new CartApiController(
         $c->get(CartService::class),
@@ -775,6 +781,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Csrf::class),
         $c->get(Database::class),
         new ImageUpload(dirname(__DIR__) . '/public/uploads'),
+        $c->get(\Keepnew\Social\InstagramFeed::class),
     ));
     $container->singleton(\Keepnew\Notification\SlotSuggestions::class, static fn (Container $c): \Keepnew\Notification\SlotSuggestions => new \Keepnew\Notification\SlotSuggestions(
         $c->get(Database::class),
