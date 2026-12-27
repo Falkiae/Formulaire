@@ -18,3 +18,6 @@
 # Tests
 /.phpunit.cache/
 /coverage/
+
+# Posts Instagram récupérés par le cron (générés en production)
+public/uploads/instagram/
