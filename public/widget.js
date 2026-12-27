@@ -522,6 +522,7 @@
     van: '<path d="M2 7h11v9H2zM13 10h4l4 3v3h-8"/><circle cx="6" cy="17" r="2"/><circle cx="17" cy="17" r="2"/>',
     euro: '<path d="M17 6.5A6 6 0 1 0 17 17.5"/><path d="M4 10h9M4 14h9"/>',
     doc: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+    phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
     instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/>',
     facebook: '<path d="M14 8h3V4h-3a4 4 0 0 0-4 4v3H7v4h3v6h4v-6h3l1-4h-4V8z"/>',
   };
@@ -3588,9 +3589,10 @@
     refP.appendChild(document.createTextNode(t("done.message_suffix")));
     if (!ref) refP.textContent = t("done.message_suffix").replace(/^[.\s]+/, "");
     if (quoteDone || pending) hero.appendChild(el('<p class="kn-cf-sub">' + esc(quoteDone ? t("done.quote_subtext") : t("done.pending_subtext")) + "</p>"));
-    var left = el('<div class="kn-cf-col"></div>');
-    var right = el('<div class="kn-cf-col"></div>');
-    left.appendChild(hero);
+    // Même ordre partout ; sur ordinateur, les blocs se rangent en cartes (version B validée).
+    var grid = el('<div class="kn-cf-grid"></div>');
+    grid.appendChild(hero);
+    var rdv = el('<div class="kn-cf-rdv"></div>');
 
     // Carte du rendez-vous : quand, où, quoi, et ce qui reste à payer.
     if (!quoteDone && (S.where || S.what)) {
@@ -3609,7 +3611,7 @@
         pay.lastChild.textContent = S.total;
         card.appendChild(pay);
       }
-      left.appendChild(card);
+      rdv.appendChild(card);
     }
 
     // Agenda et gestion du rendez-vous : les liens que l'e-mail donne aussi.
@@ -3622,8 +3624,9 @@
       mg.rel = "noopener";
       acts.appendChild(ag);
       acts.appendChild(mg);
-      left.appendChild(acts);
+      rdv.appendChild(acts);
     }
+    if (rdv.childNodes.length) grid.appendChild(rdv);
 
     // Ce qui va se passer ensuite.
     var steps = quoteDone
@@ -3634,7 +3637,7 @@
            ["euro", t("done.next_after_title"), t("done.next_after_text")]]
         : [];
     if (steps.length) {
-      left.appendChild(el('<h2 class="kn-cf-h2">' + esc(nbspPunct(quoteDone ? t("done.quote_next_title") : t("done.next_title"))) + "</h2>"));
+      var next = el('<section class="kn-cf-sec kn-cf-next"><h2 class="kn-cf-h2">' + esc(nbspPunct(quoteDone ? t("done.quote_next_title") : t("done.next_title"))) + "</h2></section>");
       var tl = el('<ol class="kn-cf-steps"></ol>');
       steps.forEach(function (st, i) {
         if (!st[1]) return;
@@ -3643,30 +3646,42 @@
         li.querySelector("small").textContent = st[2];
         tl.appendChild(li);
       });
-      left.appendChild(tl);
+      next.appendChild(tl);
+      grid.appendChild(next);
     }
 
     // Conseils de préparation des services réservés (fiche du service).
+    var pair = el('<div class="kn-cf-pair"></div>');
     var tips = confirmed ? prepTipsFor(S.service_ids || []) : [];
     if (tips.length) {
-      right.appendChild(el('<h2 class="kn-cf-h2">' + esc(t("done.prep_title")) + "</h2>"));
+      var prep = el('<section class="kn-cf-sec kn-cf-prep"><h2 class="kn-cf-h2">' + esc(t("done.prep_title")) + "</h2></section>");
       var ul = el('<ul class="kn-cf-tips"></ul>');
       tips.forEach(function (tip) {
         var li = el("<li>" + icon("check", 16) + "<span></span></li>");
         li.querySelector("span").textContent = tip;
         ul.appendChild(li);
       });
-      right.appendChild(ul);
+      prep.appendChild(ul);
+      // Sur ordinateur, le contact descend dans ce bloc (masqué sur mobile, où il reste en bas).
+      var ask = el('<p class="kn-cf-ask">' + icon("phone", 17) + "<span></span></p>");
+      var askSpan = ask.querySelector("span");
+      askSpan.appendChild(document.createTextNode(t("done.contact_prefix")));
+      var askA = document.createElement("a");
+      askA.href = phoneHref;
+      askA.textContent = phone;
+      askSpan.appendChild(askA);
+      prep.appendChild(ask);
+      pair.appendChild(prep);
     }
 
     var social = socialBlock();
-    if (social) right.appendChild(social);
+    if (social) pair.appendChild(social);
+    if (pair.childNodes.length) grid.appendChild(pair);
 
-    var grid = el('<div class="kn-cf-grid"></div>');
-    grid.appendChild(left);
-    if (right.childNodes.length) grid.appendChild(right);
     body.appendChild(grid);
-    body.appendChild(doneFooter(phone, phoneHref));
+    var foot = doneFooter(phone, phoneHref);
+    if (tips.length) foot.classList.add("kn-cf-foot-noask");
+    body.appendChild(foot);
   }
   // Espace insécable devant ! ? : pour qu'ils ne passent pas seuls à la ligne.
   function nbspPunct(text) {
@@ -3703,7 +3718,7 @@
     var links = [["instagram", "Instagram", c.instagram_url, "clic_instagram"], ["facebook", "Facebook", c.facebook_url, "clic_facebook"]]
       .filter(function (l) { return typeof l[2] === "string" && /^https?:\/\//i.test(l[2]); });
     if (!links.length) return null;
-    var box = el('<section class="kn-cf-social"><h2 class="kn-cf-h2"></h2></section>');
+    var box = el('<section class="kn-cf-sec kn-cf-social"><h2 class="kn-cf-h2"></h2></section>');
     box.querySelector("h2").textContent = nbspPunct(t("done.social_title"));
     var card = el('<div class="kn-cf-card"></div>');
     // Derniers posts Instagram (copiés par la plateforme) sinon photos des Réglages.
@@ -3766,7 +3781,7 @@
     if (!dateless && !isQuoteCart() && slot && slot.start_local) {
       var hhmm = (slot.start_local || "").split(" ")[1] || "";
       var day = longDate(slot.start_local).replace(/ à \d{2}:\d{2}$/, "");
-      when = day.charAt(0).toUpperCase() + day.slice(1) + " à " + hourFr(hhmm);
+      when = day.charAt(0).toUpperCase() + day.slice(1) + " " + ("à " + hourFr(hhmm)).replace(/ /g, "\u00a0");
     }
     var a = state.address || {};
     var where = mode === "onsite"
@@ -4736,7 +4751,8 @@
       ".kn-done-mark{width:72px;height:72px;border-radius:50%;background:var(--navy);color:var(--blush);display:flex;align-items:center;justify-content:center;margin:0 auto 8px;box-shadow:0 0 0 8px var(--rose)}" +
       ".kn-done p{margin:0}" +
       // Écran de fin : carte du rendez-vous, actions, étapes, conseils, réseaux.
-      ".kn-cf-grid{display:flex;flex-direction:column;gap:22px}.kn-cf-col{display:flex;flex-direction:column;gap:14px;min-width:0}" +
+      ".kn-cf-grid{display:flex;flex-direction:column;gap:14px}.kn-cf-rdv,.kn-cf-sec,.kn-cf-pair{display:flex;flex-direction:column;gap:14px;min-width:0}" +
+      ".kn-cf-ask{display:none}" +
       ".kn-cf-hero{text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;padding:8px 0 2px}" +
       ".kn-cf-hero .kn-h{margin:4px 0 0}.kn-cf-hero p{margin:0}.kn-cf-ref{color:var(--text-2);font-size:15px;line-height:1.5}.kn-cf-sub{color:var(--muted);font-size:15px;line-height:1.5}" +
       ".kn-cf-mark{width:68px;height:68px;border-radius:50%;background:var(--ok-bg);color:var(--ok);display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 8px rgba(47,102,64,.08)}" +
@@ -4767,8 +4783,28 @@
       ".kn-cf-foot{display:flex;flex-direction:column;align-items:center;gap:10px;padding:6px 0 10px}" +
       ".kn-cf-home{display:inline-flex;align-items:center;gap:8px;text-decoration:none}" +
       ".kn-cf-help{margin:0;font-size:14px;color:var(--muted)}.kn-cf-help a{color:var(--ai);font-weight:600}" +
-      "@media(min-width:960px){.kn-step-panel.kn-is-done{max-width:1000px}.kn-cf-grid{display:grid;grid-template-columns:1fr 1fr;gap:40px;align-items:start}" +
-      ".kn-cf-hero{text-align:left;align-items:flex-start}.kn-cf-grid>.kn-cf-col:only-child{grid-column:1/-1;max-width:600px;margin:0 auto;width:100%}}" +
+      // Ordinateur (version B) : titre centré, récap en bandeau, frise en ligne, puis deux blocs de même hauteur.
+      "@media(min-width:960px){.kn-step-panel.kn-is-done{max-width:1000px}.kn-cf-grid{gap:24px}" +
+      ".kn-cf-hero{gap:10px;padding:8px 0 6px}.kn-cf-hero .kn-h{font-size:40px;line-height:1.1}.kn-cf-mark{width:76px;height:76px;box-shadow:0 0 0 9px rgba(47,102,64,.08)}.kn-cf-ref{font-size:16px}" +
+      ".kn-cf-rdv,.kn-cf-sec{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px;gap:16px}" +
+      ".kn-cf-h2{margin:0}.kn-cf-sec .kn-cf-card,.kn-cf-steps,.kn-cf-tips{background:none;border:0;border-radius:0;padding:0}" +
+      ".kn-cf-rdv .kn-cf-card{background:none;border:0;padding:0;flex-direction:row;align-items:stretch;gap:20px}" +
+      ".kn-cf-rdv .kn-cf-row{flex:1 1 0;min-width:0}.kn-cf-rdv .kn-cf-row+.kn-cf-row{border-left:1px solid var(--line);padding-left:20px}" +
+      ".kn-cf-rdv .kn-cf-pay{flex:0 0 auto;flex-direction:column-reverse;align-items:flex-end;justify-content:center;gap:2px;border-top:0;border-left:1px solid var(--line);padding:0 0 0 20px;font-size:13.5px;text-align:right;max-width:190px}" +
+      ".kn-cf-rdv .kn-cf-pay strong{font-size:28px}" +
+      ".kn-cf-rdv .kn-cf-actions{flex-direction:row;gap:12px}.kn-cf-rdv .kn-cf-card+.kn-cf-actions{border-top:1px solid var(--line);padding-top:16px}.kn-cf-actions .kn-cf-btn{flex:1 1 0}" +
+      ".kn-cf-next{padding-bottom:26px}.kn-cf-steps{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:16px}" +
+      ".kn-cf-steps li{flex-direction:column;align-items:center;text-align:center;gap:8px}" +
+      ".kn-cf-steps li:not(:last-child)::before{left:calc(50% + 22px);right:calc(-50% + 6px);top:21px;bottom:auto;width:auto;height:2px}" +
+      ".kn-cf-steps li>span:last-child{align-items:center;gap:6px}.kn-cf-steps strong{font-size:15.5px}.kn-cf-steps small{max-width:220px}" +
+      ".kn-cf-steps .kn-cf-dot{width:44px;height:44px}" +
+      ".kn-cf-pair{display:grid;grid-template-columns:1fr 1fr;gap:24px;align-items:stretch}.kn-cf-pair>:only-child{grid-column:1/-1}" +
+      ".kn-cf-tips{gap:12px}.kn-cf-social .kn-cf-card{flex:1;gap:14px}.kn-cf-social .kn-cf-social-btns{margin-top:auto}" +
+      ".kn-cf-photos img{aspect-ratio:4/3}" +
+      ".kn-cf-pair>.kn-cf-social:only-child .kn-cf-photos img{aspect-ratio:16/9}" +
+      ".kn-cf-ask{display:flex;align-items:center;gap:12px;margin:auto 0 0;background:var(--paper);border-radius:12px;padding:12px 14px;font-size:14.5px;line-height:1.4;color:var(--text-2)}" +
+      ".kn-cf-ask .kn-ico{width:36px;height:36px;padding:9.5px;box-sizing:border-box;border-radius:50%;background:#fff;color:var(--navy);flex:0 0 auto}.kn-cf-ask a{color:var(--ai);font-weight:600}" +
+      ".kn-cf-foot{flex-direction:row;justify-content:center;gap:20px}.kn-cf-foot-noask .kn-cf-help{display:none}}" +
       "@media(max-width:360px){.kn-head-rating{display:none}.kn-grid2{grid-template-columns:1fr}}" +
       "@media(prefers-reduced-motion:reduce){.kn *{scroll-behavior:auto!important;transition:none!important}}"
     );
