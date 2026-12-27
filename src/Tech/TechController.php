@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Tech;
 
+use Keepnew\Cash\CashService;
 use Keepnew\Customer\BillingProfile;
 use Keepnew\Booking\BookingService;
 use Keepnew\Core\Csrf;
@@ -38,8 +39,13 @@ final class TechController
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
         private readonly ?\Keepnew\TimeClock\WorkDayService $workDays = null,
         private readonly ?\Keepnew\Rug\RugTourService $rugTours = null,
+        private readonly ?\Keepnew\Invoice\InvoiceDispatcher $dispatcher = null,
+        private readonly ?CashService $cash = null,
     ) {
     }
+
+    /** Raisons de « Client absent ou problème » (la dernière demande une précision). */
+    public const ABSENT_REASONS = ['Personne, j\'ai attendu 10 minutes', 'Accès impossible (parking, code…)', 'Le client annule sur place', 'Autre raison'];
 
     /** Pointage de la journée, si la migration 022 est passée. */
     private function workDays(): ?\Keepnew\TimeClock\WorkDayService
@@ -92,78 +98,143 @@ final class TechController
             ], 403);
         }
 
-        $date = $request->string('date') ?: Clock::format(Clock::nowUtc(), 'Y-m-d');
-        $window = \Keepnew\Availability\ScheduleBuilder::windowForDate($date, '00:00', '23:59');
-
-        $jobs = $this->db->select(
-            "SELECT j.id, j.mode, j.status, j.scheduled_start, j.scheduled_end, j.arrival_from,
-                    b.reference, b.notes AS booking_notes, c.first_name, c.last_name, c.phone,
-                    a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes,
-                    GROUP_CONCAT(bi.label_snapshot SEPARATOR ' + ') AS services
-             FROM jobs j
-             JOIN bookings b ON b.id = j.booking_id
-             JOIN customers c ON c.id = b.customer_id
-             LEFT JOIN addresses a ON a.id = j.address_id
-             LEFT JOIN booking_items bi ON bi.job_id = j.id
-             WHERE j.technician_id = :t AND j.status NOT IN ('cancelled')
-               AND j.scheduled_start BETWEEN :from AND :to
-             GROUP BY j.id ORDER BY j.scheduled_start",
-            ['t' => (int) $tech['id'], 'from' => $window->start->format('Y-m-d H:i:s'), 'to' => $window->end->format('Y-m-d H:i:s')],
-        );
-
-        // Aperçu du lendemain : nombre de rendez-vous, heure et lieu du premier.
+        $today = Clock::format(Clock::nowUtc(), 'Y-m-d');
+        $date = $request->string('date');
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1 && \DateTimeImmutable::createFromFormat('!Y-m-d', $date) !== false ? $date : $today;
         $next = (new \DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d');
-        $nextWindow = \Keepnew\Availability\ScheduleBuilder::windowForDate($next, '00:00', '23:59');
-        $tomorrow = $this->db->select(
-            "SELECT j.scheduled_start, a.city FROM jobs j LEFT JOIN addresses a ON a.id = j.address_id
-             WHERE j.technician_id = :t AND j.status NOT IN ('cancelled','no_show')
-               AND j.scheduled_start BETWEEN :from AND :to ORDER BY j.scheduled_start",
-            ['t' => (int) $tech['id'], 'from' => $nextWindow->start->format('Y-m-d H:i:s'), 'to' => $nextWindow->end->format('Y-m-d H:i:s')],
-        );
+        $rugs = \Keepnew\Rug\RugService::enabled($this->db);
 
         return $this->view->render('tech/planning', [
             'csrf' => $this->csrf->field(),
             'tech' => $tech,
             'date' => $date,
-            'is_today' => $date === Clock::format(Clock::nowUtc(), 'Y-m-d'),
-            'jobs' => array_map(fn (array $j): array => $this->formatJob($j), $jobs),
-            'tomorrow' => [
-                'date' => $next,
-                'count' => count($tomorrow),
-                'first' => $tomorrow !== [] ? Clock::format(new \DateTimeImmutable((string) $tomorrow[0]['scheduled_start'], new \DateTimeZone('UTC')), 'H:i') : null,
-                'city' => $tomorrow[0]['city'] ?? null,
-            ],
+            'is_today' => $date === $today,
+            'stops' => $this->agenda((int) $tech['id'], $date),
+            'tomorrow' => ['date' => $next, 'count' => count(array_filter($this->agenda((int) $tech['id'], $next), self::counts(...)))],
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
-            'user_name' => $this->session->get('user_name'),
-            'rugs_taken' => \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rugs', 'taken_by') ? $this->db->select(
-                "SELECT r.id, r.number, r.length_cm, r.width_cm, c.first_name, c.last_name, c.company_name
-                   FROM rugs r JOIN rug_orders o ON o.id = r.order_id JOIN customers c ON c.id = o.customer_id
-                  WHERE r.status = 'taken' AND r.taken_by = :t ORDER BY r.taken_at, r.id",
-                ['t' => (int) $tech['id']],
-            ) : [],
-            'work_day' => $date === Clock::format(Clock::nowUtc(), 'Y-m-d') ? $this->workDays()?->day((int) $tech['id'], $date) : null,
+            'rugs_taken' => $this->rugsTaken((int) $tech['id']),
+            'work_day' => $date === $today ? $this->workDays()?->day((int) $tech['id'], $date) : null,
             'now_ts' => Clock::nowUtc()->getTimestamp(),
-            'rug_tours' => \Keepnew\Rug\RugService::enabled($this->db) ? $this->db->select(
-                // Sa tournée apparaît même sans client (la plage lui est
-                // réservée) ; une tournée sans technicien, dès qu'elle en a.
-                "SELECT t.id, t.window_from, t.window_to, t.status, t.technician_id,
-                        COALESCE(SUM(s.kind = 'pickup' AND s.status <> 'cancelled'), 0) AS pickups,
-                        COALESCE(SUM(s.kind = 'return' AND s.status <> 'cancelled'), 0) AS returns_n,
-                        COALESCE(SUM(s.status IN ('done', 'absent')), 0) AS done_n
-                   FROM rug_tours t LEFT JOIN rug_tour_stops s ON s.tour_id = t.id
-                  WHERE t.tour_date = :d AND (t.technician_id = :t OR t.technician_id IS NULL)
-                  GROUP BY t.id, t.window_from, t.window_to, t.status, t.technician_id
-                 HAVING t.technician_id IS NOT NULL OR COALESCE(SUM(s.status <> 'cancelled'), 0) > 0
-                  ORDER BY t.window_from",
-                ['d' => $date, 't' => (int) $tech['id']],
-            ) : [],
+            'cash' => $this->cashReady(),
             // Créneaux où il accueille les tapis à l'atelier.
-            'rug_atelier' => $this->rugTours !== null && \Keepnew\Rug\RugService::enabled($this->db) ? array_values(array_filter(
+            'rug_atelier' => $this->rugTours !== null && $rugs ? array_values(array_filter(
                 $this->rugTours->atelierAgenda($date, $date),
                 static fn (array $s): bool => in_array((int) $tech['id'], array_column($s['who'], 'id'), true),
             )) : [],
         ]);
+    }
+
+    /** Le suivi du cash est démarré (Finances → Cash) : « Mon cash » s'affiche. */
+    private function cashReady(): bool
+    {
+        return $this->cash !== null && CashService::enabled($this->db) && $this->cash->startDate() !== null;
+    }
+
+    /**
+     * Tapis emportés, pas encore déposés à l'atelier.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function rugsTaken(int $techId): array
+    {
+        return \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rugs', 'taken_by') ? $this->db->select(
+            "SELECT r.id, r.number, r.length_cm, r.width_cm, c.first_name, c.last_name, c.company_name
+               FROM rugs r JOIN rug_orders o ON o.id = r.order_id JOIN customers c ON c.id = o.customer_id
+              WHERE r.status = 'taken' AND r.taken_by = :t ORDER BY r.taken_at, r.id",
+            ['t' => $techId],
+        ) : [];
+    }
+
+    /** @param array<string, mixed> $stop */
+    private static function counts(array $stop): bool
+    {
+        return $stop['status'] !== 'no_show';
+    }
+
+    /**
+     * Les arrêts d'une journée dans l'ordre : rendez-vous et tournées tapis.
+     * Une tournée sans client n'y figure pas.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function agenda(int $techId, string $date): array
+    {
+        $window = \Keepnew\Availability\ScheduleBuilder::windowForDate($date, '00:00', '23:59');
+        $sub = \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'bookings', 'subscription_id') ? 'b.subscription_id' : 'NULL';
+        $rugCount = \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rug_orders', 'visit_booking_id')
+            ? "(SELECT COUNT(*) FROM rug_orders o JOIN rugs r ON r.order_id = o.id WHERE o.visit_booking_id = b.id AND o.status = 'open' AND r.status = 'to_collect')"
+            : '0';
+        $jobs = $this->db->select(
+            "SELECT j.id, j.mode, j.status, j.scheduled_start, j.scheduled_end,
+                    b.reference, b.total_cents, b.notes AS booking_notes, {$sub} AS subscription_id, {$rugCount} AS rugs_to_take,
+                    EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = b.id AND p.status = 'paid') AS is_paid,
+                    c.first_name, c.last_name, c.company_name, c.phone,
+                    a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes,
+                    (SELECT GROUP_CONCAT(bi.label_snapshot ORDER BY bi.id SEPARATOR ' + ') FROM booking_items bi WHERE bi.job_id = j.id) AS services
+             FROM jobs j
+             JOIN bookings b ON b.id = j.booking_id
+             JOIN customers c ON c.id = b.customer_id
+             LEFT JOIN addresses a ON a.id = j.address_id
+             WHERE j.technician_id = :t AND j.status <> 'cancelled'
+               AND j.scheduled_start BETWEEN :from AND :to
+             ORDER BY j.scheduled_start, j.id",
+            ['t' => $techId, 'from' => $window->start->format('Y-m-d H:i:s'), 'to' => $window->end->format('Y-m-d H:i:s')],
+        );
+        $stops = array_map(fn (array $j): array => $this->formatJob($j), $jobs);
+        if (\Keepnew\Rug\RugService::enabled($this->db)) {
+            $tours = $this->db->select(
+                "SELECT t.id, t.window_from, t.window_to, t.status,
+                        SUM(s.kind = 'pickup') AS pickups, SUM(s.kind = 'return') AS returns_n, SUM(s.status = 'planned') AS todo_n, COUNT(*) AS total_n
+                   FROM rug_tours t JOIN rug_tour_stops s ON s.tour_id = t.id AND s.status <> 'cancelled'
+                  WHERE t.tour_date = :d AND (t.technician_id = :t OR t.technician_id IS NULL)
+                  GROUP BY t.id, t.window_from, t.window_to, t.status ORDER BY t.window_from",
+                ['d' => $date, 't' => $techId],
+            );
+            foreach ($tours as $t) {
+                $n = static fn (int $c, string $w): string => $c > 0 ? $c . ' ' . $w . ($c > 1 ? 's' : '') : '';
+                $done = (int) $t['total_n'] - (int) $t['todo_n'];
+                $stops[] = [
+                    'id' => (int) $t['id'], 'type' => 'tap', 'href' => '/tech/tapis/' . (int) $t['id'],
+                    // Pas encore validée : on la voit, sans pouvoir la commencer.
+                    'locked' => in_array($t['status'], ['open', 'closed'], true),
+                    'status' => (int) $t['todo_n'] === 0 ? 'completed' : ($done > 0 ? 'in_progress' : 'scheduled'),
+                    'customer' => 'Tournée tapis',
+                    'services' => implode(', ', array_filter([$n((int) $t['returns_n'], 'retour'), $n((int) $t['pickups'], 'enlèvement')]))
+                        . ($done > 0 && (int) $t['todo_n'] > 0 ? ' · ' . $done . ' fait' . ($done > 1 ? 's' : '') : ''),
+                    'place' => '', 'address' => '', 'phone' => null, 'due' => 0, 'rugs' => 0, 'notes' => '',
+                    'start_local' => substr((string) $t['window_from'], 0, 5), 'end_local' => substr((string) $t['window_to'], 0, 5),
+                ];
+            }
+        }
+        usort($stops, static fn (array $a, array $b): int => ($a['start_local'] ?? '99') <=> ($b['start_local'] ?? '99'));
+
+        return $stops;
+    }
+
+    /**
+     * L'arrêt « maintenant » : celui en cours, sinon le prochain à faire.
+     *
+     * @param list<array<string, mixed>> $stops
+     * @return array<string, mixed>|null
+     */
+    public static function currentStop(array $stops): ?array
+    {
+        $isTour = static fn (array $s): bool => $s['type'] === 'tap';
+        $busy = static fn (array $s): bool => in_array($s['status'], ['en_route', 'in_progress'], true);
+        foreach ([
+            static fn (array $s): bool => $busy($s) && !$isTour($s),
+            $busy,
+            static fn (array $s): bool => $s['status'] === 'scheduled',
+        ] as $wanted) {
+            foreach ($stops as $s) {
+                if (empty($s['locked']) && $wanted($s)) {
+                    return $s;
+                }
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -181,6 +252,9 @@ final class TechController
         if ($day['state'] === 'none') {
             return Response::redirect('/tech');
         }
+        $userId = $this->session->userId();
+        $date = (string) $day['date'];
+        $stops = $this->agenda((int) $tech['id'], $date);
         $running = $this->db->scalar(
             "SELECT COUNT(*) FROM jobs WHERE technician_id = :t AND status = 'in_progress'",
             ['t' => (int) $tech['id']],
@@ -192,8 +266,60 @@ final class TechController
             'day' => $day,
             'min_break' => $service->setting('timeclock.min_break_min', 30),
             'running' => (int) $running,
+            'stops_done' => count(array_filter($stops, static fn (array $s): bool => $s['status'] === 'completed')),
+            'stops_open' => count(array_filter($stops, static fn (array $s): bool => !in_array($s['status'], ['completed', 'no_show'], true))),
+            'documents' => $this->documentsOf((int) $tech['id'], $date),
+            'rugs_taken' => $this->rugsTaken((int) $tech['id']),
+            'cash_today' => CashService::receivedOn($this->db, (int) $tech['id'], $date, $userId),
+            'cash' => $this->cashReady(),
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
+        ]);
+    }
+
+    /**
+     * Tickets partis et factures laissées au bureau pour les prestations
+     * terminées ce jour-là.
+     *
+     * @return array{tickets:int, drafts:int}
+     */
+    private function documentsOf(int $techId, string $date): array
+    {
+        $w = \Keepnew\Availability\ScheduleBuilder::windowForDate($date, '00:00', '23:59');
+        $row = $this->db->selectOne(
+            "SELECT COALESCE(SUM(i.status <> 'draft' AND i.number LIKE 'T%'), 0) AS tickets, COALESCE(SUM(i.status = 'draft'), 0) AS drafts
+               FROM invoices i
+              WHERE i.booking_id IN (SELECT j.booking_id FROM jobs j WHERE j.technician_id = :t AND j.status = 'completed' AND j.scheduled_start BETWEEN :f AND :u)",
+            ['t' => $techId, 'f' => $w->start->format('Y-m-d H:i:s'), 'u' => $w->end->format('Y-m-d H:i:s')],
+        ) ?? [];
+
+        return ['tickets' => (int) ($row['tickets'] ?? 0), 'drafts' => (int) ($row['drafts'] ?? 0)];
+    }
+
+    /**
+     * GET /tech/cash — « Mon cash » : lecture seule, le bureau note les remises.
+     */
+    public function myCash(Request $request): Response
+    {
+        $tech = $this->technician();
+        if (!$this->cashReady()) {
+            return Response::redirect('/tech');
+        }
+        $id = (int) $tech['id'];
+        $lines = [];
+        $month = substr($this->cash->today(), 0, 7);
+        // Les derniers mouvements, au besoin en remontant au mois précédent.
+        for ($i = 0; $i < 3 && count($lines) < 8 && $month !== null; $i++) {
+            $l = $this->cash->ledger($id, $month);
+            $lines = array_merge($lines, array_values(array_filter($l['lines'], static fn (array $e): bool => !$e['cancelled'])));
+            $month = $l['prev'];
+        }
+        $balance = $this->cash->balance($id);
+        $float = $this->cash->floatOf($id);
+
+        return $this->view->render('tech/cash', [
+            'balance' => $balance, 'float' => $float, 'due' => $balance - $float,
+            'lines' => array_slice($lines, 0, 8),
         ]);
     }
 
@@ -244,6 +370,11 @@ final class TechController
             'csrf' => $this->csrf->field(),
             'job' => $job,
             'items' => $this->items((int) $job['id']),
+            'vat_bp' => (int) $this->db->scalar('SELECT vat_rate_bp FROM bookings WHERE id = :id', ['id' => $bookingId]),
+            'is_abo' => $this->subscriptions?->passageInfo($bookingId) !== null,
+            'en_route_sms' => $this->enRouteSms($bookingId),
+            'document' => $job['status'] === 'completed' ? $this->documentFor($bookingId) : null,
+            'flash_error' => $this->session->pullFlash('tech_error'),
             'started_at' => $this->startedAt((int) $job['id']),
             'answers' => $this->db->select('SELECT field_key, value_text FROM booking_answers WHERE booking_id = :b', ['b' => $bookingId]),
             // Les signatures partagent la table (kind « intake ») : on ne montre ici que les photos.
@@ -259,6 +390,67 @@ final class TechController
             'rug_visit' => $this->rugVisit($bookingId),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    /** Heure du dernier SMS « en route » vraiment parti pour cette commande, ou null. */
+    private function enRouteSms(int $bookingId): ?string
+    {
+        $at = $this->db->scalar(
+            "SELECT COALESCE(sent_at, created_at) FROM notifications_log
+              WHERE booking_id = :b AND event_key = 'technician_en_route' AND channel = 'sms' AND status = 'sent' ORDER BY id DESC LIMIT 1",
+            ['b' => $bookingId],
+        );
+
+        return $at !== null ? Clock::format(new \DateTimeImmutable((string) $at, new \DateTimeZone('UTC')), 'H:i') : null;
+    }
+
+    /**
+     * Le document d'une commande terminée, relu dans la base (écran rouvert
+     * plus tard) : mêmes clés que InvoiceDispatcher::settle().
+     *
+     * @return array<string, mixed>
+     */
+    private function documentFor(int $bookingId): array
+    {
+        $out = ['kind' => 'none', 'number' => '', 'status' => '', 'recipient' => '', 'error' => ''];
+        if ($this->db->scalar('SELECT status FROM bookings WHERE id = :b', ['b' => $bookingId]) !== 'completed') {
+            return ['kind' => 'later'] + $out;
+        }
+        $i = $this->db->selectOne('SELECT number, status FROM invoices WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => $bookingId]);
+        if ($i === null) {
+            return $out;
+        }
+        if ($i['status'] === 'draft') {
+            return ['kind' => 'draft'] + $out;
+        }
+        if (!str_starts_with((string) $i['number'], 'T')) {
+            return ['kind' => 'issued', 'number' => (string) $i['number']] + $out;
+        }
+        $log = $this->db->selectOne(
+            "SELECT status, recipient FROM notifications_log
+              WHERE booking_id = :b AND event_key = :k AND channel = 'email' ORDER BY id DESC LIMIT 1",
+            ['b' => $bookingId, 'k' => NotificationService::INVOICE_ISSUED],
+        );
+
+        return ['kind' => 'ticket', 'number' => (string) $i['number'], 'status' => (string) ($log['status'] ?? 'none'), 'recipient' => (string) ($log['recipient'] ?? '')] + $out;
+    }
+
+    /** Tapis du rendez-vous ni mesurés, ni notés « pas emporté ». */
+    private function rugsPending(int $bookingId): int
+    {
+        $v = $this->rugVisit($bookingId);
+
+        return $v === null || $v['order']['status'] !== 'open' || !empty($v['order']['not_taken_reason']) ? 0
+            : count(array_filter($v['rugs'], static fn (array $r): bool => $r['status'] === 'to_collect'));
+    }
+
+    /** Autres rendez-vous de la commande encore à faire : le document attend le dernier. */
+    private function otherVisits(int $bookingId, int $jobId): int
+    {
+        return (int) $this->db->scalar(
+            "SELECT COUNT(*) FROM jobs WHERE booking_id = :b AND id <> :j AND status NOT IN ('completed', 'cancelled', 'no_show')",
+            ['b' => $bookingId, 'j' => $jobId],
+        );
     }
 
     /**
@@ -294,7 +486,11 @@ final class TechController
             return Response::redirect('/tech/job/' . (int) $job['id']);
         }
 
-        $startedAt = $this->startedAt((int) $job['id']);
+        if (($n = $this->rugsPending((int) $job['booking_id'])) > 0) {
+            $this->session->flash('tech_error', ($n > 1 ? $n . ' tapis restent' : 'Un tapis reste') . ' à mesurer : mesurez-le' . ($n > 1 ? 's' : '') . ', ou indiquez « pas emporté ».');
+
+            return Response::redirect('/tech/job/' . (int) $job['id']);
+        }
 
         return $this->view->render('tech/finish', [
             'csrf' => $this->csrf->field(),
@@ -305,17 +501,36 @@ final class TechController
             'locked' => $this->fieldEdits->lockReason((int) $job['booking_id']),
             'vat_bp' => (int) $this->db->scalar('SELECT vat_rate_bp FROM bookings WHERE id = :id', ['id' => (int) $job['booking_id']]),
             'ok' => $this->session->pullFlash('tech_ok'),
-            'minutes_on_site' => $startedAt !== null ? max(0, (int) floor((Clock::nowUtc()->getTimestamp() - $startedAt->getTimestamp()) / 60)) : null,
+            'other_visits' => $this->otherVisits((int) $job['booking_id'], (int) $job['id']),
             'paid' => $this->db->selectOne("SELECT method, amount_cents FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => (int) $job['booking_id']]),
             'company' => [
                 'name' => (string) ($this->setting('company.name') ?: 'Keepnew'),
                 'iban' => (string) $this->setting('company.iban'),
                 'bic' => (string) $this->setting('company.bic'),
             ],
-            'bill' => $this->billing->forBooking((int) $job['booking_id']) + ['customer_email' => (string) ($job['email'] ?? '')],
+            'doc' => $this->documentView($job),
+            'subscriber' => $this->billing->forBooking((int) $job['booking_id']),
             'error' => $this->session->pullFlash('tech_error'),
-            'user_name' => $this->session->get('user_name'),
+            'old' => (array) $this->session->pullFlash('tech_old', []),
         ]);
+    }
+
+    /**
+     * @param array<string, mixed> $job
+     * @return array<string, mixed>
+     */
+    private function documentView(array $job): array
+    {
+        $bill = $this->billing->forBooking((int) $job['booking_id']);
+        $view = $this->endDocument()->view((int) $job['customer_id'], null, $bill['full']);
+
+        // Adresse reprise du rendez-vous à défaut d'une adresse de facturation.
+        return ['bill' => $bill] + $view;
+    }
+
+    private function endDocument(): EndDocument
+    {
+        return new EndDocument($this->db, $this->billing);
     }
 
     /**
@@ -332,42 +547,58 @@ final class TechController
             return Response::redirect('/tech/job/' . $jobId);
         }
 
+        $back = '/tech/job/' . $jobId . '/fin';
+        $refuse = function (string $message) use ($request, $back): Response {
+            // Ce qui était rempli revient à l'écran.
+            $old = EndDocument::read($request);
+            foreach (['method', 'received', 'cars', 'cars_extra'] as $k) {
+                $old[$k] = $request->string($k);
+            }
+            $this->session->flash('tech_error', $message);
+            $this->session->flash('tech_old', $old);
+
+            return Response::redirect($back);
+        };
+        if ($this->rugsPending($bookingId) > 0) {
+            return Response::redirect($back);
+        }
+
         $alreadyPaid = $this->db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' LIMIT 1", ['b' => $bookingId]) !== null;
         $method = $request->string('method');
         $methods = ['qr', 'transfer', 'cash', 'invoice'];
-        // Passage d'abonnement : rien à encaisser, sauf les voitures au-delà
-        // du solde, facturées au prix normal.
-        $passage = $this->subscriptions?->passageInfo($bookingId);
-        $cars = null;
-        $needsPayment = !$alreadyPaid;
-        if ($passage !== null) {
-            $cars = max(0, min(50, $request->int('cars', $passage['planned'])));
-            $needsPayment = !$alreadyPaid && $passage['debited'] === 0 && $cars > max(0, $passage['balance']);
-        }
-        if ($needsPayment && !in_array($method, $methods, true)) {
-            $this->session->flash('tech_error', $passage !== null ? 'Choisissez comment le client a payé les voitures en plus.' : 'Choisissez comment le client a payé.');
-
-            return Response::redirect('/tech/job/' . $jobId . '/fin');
-        }
-
         // Le montant suit la commande : une option ajoutée ou une autre taille
         // passent par « Modifier la prestation », qui met tout à jour.
         $amount = (int) $job['total_cents'];
-
-        // « Facturer à » : enregistré avant tout le reste ; une erreur (n° de
-        // TVA mal tapé…) renvoie sur l'écran de fin sans rien clôturer.
-        $bill = [];
-        foreach (BillingProfile::FIELDS as $k) {
-            $bill[$k] = $request->string($k);
-        }
-        if ($this->billing->changed($bookingId, $bill)) {
-            $error = $this->billing->save($bookingId, $bill);
+        // Passage d'abonnement : rien à encaisser. Les voitures en plus (ou
+        // au-delà du solde) partent sur une facture complète.
+        $passage = $this->subscriptions?->passageInfo($bookingId);
+        $cars = null;
+        $outside = 0;
+        if ($passage !== null) {
+            $cars = max(0, min(50, $request->int('cars', $passage['planned'])));
+            $outside = max(0, min(50, $request->int('cars_extra')));
+            if ($cars + $outside === 0) {
+                return $refuse('Indiquez au moins une voiture, ou « Client absent ».');
+            }
+            $method = 'invoice';
+        } else {
+            if (!$alreadyPaid && $amount > 0 && !in_array($method, $methods, true)) {
+                return $refuse('Choisissez comment le client a payé.');
+            }
+            // Ticket ou facture : tout est vérifié et enregistré avant le
+            // reste ; s'il manque une info, rien n'est clôturé.
+            // Rien à payer : aucun document.
+            $doc = $this->documentView($job);
+            $in = EndDocument::read($request);
+            $full = EndDocument::isFull($in, $doc, $amount, $alreadyPaid ? '' : $method);
+            $error = $amount === 0 ? null : (EndDocument::missing($in, $doc, $full) ?? $this->endDocument()->save($bookingId, $in, $doc, $full));
             if ($error !== null) {
-                $this->session->flash('tech_error', $error);
-
-                return Response::redirect('/tech/job/' . $jobId . '/fin');
+                return $refuse($error);
             }
         }
+        // Cash : reçu en main. Sur facture : à payer. QR code et virement :
+        // le technicien dit si l'argent est arrivé.
+        $paidNow = $method === 'cash' || (in_array($method, ['qr', 'transfer'], true) && $request->string('received') === '1');
 
         $signature = $this->storeSignature($request->string('signature'));
 
@@ -375,14 +606,11 @@ final class TechController
         // bon total (0 €, ou les voitures en plus).
         $decompte = null;
         if ($passage !== null && $cars !== null) {
-            $decompte = $this->subscriptions->recordPassage($bookingId, $cars, $this->session->userId());
+            $decompte = $this->subscriptions->recordPassage($bookingId, $cars, $this->session->userId(), $outside);
             $amount = (int) $this->db->scalar('SELECT total_cents FROM bookings WHERE id = :id', ['id' => $bookingId]);
-            if (!in_array($method, $methods, true)) {
-                $alreadyPaid = true; // rien à encaisser
-            }
         }
 
-        $this->db->transaction(function (Database $db) use ($tech, $job, $jobId, $bookingId, $alreadyPaid, $method, $amount, $signature): void {
+        $this->db->transaction(function (Database $db) use ($tech, $job, $jobId, $bookingId, $alreadyPaid, $method, $amount, $signature, $paidNow): void {
             if ($signature !== null) {
                 $db->insert('booking_photos', [
                     'booking_id' => $bookingId, 'job_id' => $jobId, 'kind' => 'intake',
@@ -391,9 +619,7 @@ final class TechController
             }
 
             if (!$alreadyPaid && $amount > 0) {
-                // QR code et cash : l'argent est reçu devant le technicien.
-                // Virement et facture : en attente, à pointer par la comptabilité.
-                $paidNow = in_array($method, ['qr', 'cash'], true);
+                // Pas encore reçu : en attente, à pointer par la comptabilité.
                 $db->insert('payments', [
                     'booking_id' => $bookingId,
                     'gateway' => 'null',
@@ -402,7 +628,7 @@ final class TechController
                     'status' => $paidNow ? 'paid' : 'pending',
                     'paid_at' => $paidNow ? Clock::nowUtc()->format('Y-m-d H:i:s') : null,
                     'collected_by' => $this->session->userId(),
-                ]);
+                ] + CashService::holderColumn($db, $method, (int) $tech['id']));
                 $db->run('UPDATE bookings SET payment_status = :p WHERE id = :id', ['p' => $paidNow ? 'paid' : 'pending', 'id' => $bookingId]);
             }
 
@@ -423,16 +649,37 @@ final class TechController
         if ($decompte !== null) {
             $this->subscriptions->notifyAfterPassage($this->notifications, $bookingId);
         }
-        // Commande terminée : son brouillon de facture attend le bureau, qui le
-        // relit puis l'émet.
-        if ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) === 'completed') {
-            (new \Keepnew\Invoice\InvoiceService($this->db))->draftFromBooking($bookingId);
+        // Ticket envoyé tout de suite, ou facture préparée pour le bureau.
+        $this->session->flash('tech_done', $this->dispatcher?->settle($bookingId));
+
+        return Response::redirect('/tech/job/' . $jobId . '/termine');
+    }
+
+    /**
+     * GET /tech/job/{id}/termine — ce qui est parti, et le prochain arrêt.
+     */
+    public function done(Request $request): Response
+    {
+        $tech = $this->technician();
+        $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
+        if ($job['status'] !== 'completed') {
+            return Response::redirect('/tech/job/' . (int) $job['id']);
         }
+        $bookingId = (int) $job['booking_id'];
+        $doc = $this->session->pullFlash('tech_done');
+        $passage = $this->subscriptions?->passageInfo($bookingId);
+        $stops = $this->agenda((int) $tech['id'], Clock::format(Clock::nowUtc(), 'Y-m-d'));
 
-        $this->session->flash('tech_ok', 'Prestation de ' . trim($job['first_name'] . ' ' . $job['last_name']) . ' terminée.'
-            . ($decompte !== null ? ' Solde de l\'abonnement : ' . (int) $decompte['balance_after'] . '.' : ''));
-
-        return Response::redirect('/tech');
+        return $this->view->render('tech/done', [
+            'csrf' => $this->csrf->field(),
+            'title' => $passage !== null ? 'Passage terminé' : 'Prestation terminée',
+            'customer' => trim((string) ($job['company_name'] ?? '')) ?: trim($job['first_name'] . ' ' . $job['last_name']),
+            'document' => is_array($doc) ? $doc : $this->documentFor($bookingId),
+            'payment' => $this->db->selectOne('SELECT status, method, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => $bookingId]),
+            'balance' => $passage !== null ? (int) $passage['balance'] : null,
+            'next' => self::currentStop($stops),
+            'next_label' => 'Prochain arrêt',
+        ]);
     }
 
     /**
@@ -526,9 +773,23 @@ final class TechController
         if (!in_array($status, ['en_route', 'in_progress', 'completed', 'no_show'], true)) {
             return Response::redirect('/tech/job/' . (int) $job['id']);
         }
-        // Un passage d'abonnement se termine par l'écran de fin (décompte).
-        if ($status === 'completed' && $this->subscriptions?->passageInfo((int) $job['booking_id']) !== null) {
+        if (in_array($job['status'], ['completed', 'cancelled', 'no_show'], true)) {
+            return Response::redirect('/tech/job/' . (int) $job['id']);
+        }
+        // La fin passe toujours par son écran : paiement, puis ticket ou facture.
+        if ($status === 'completed') {
             return Response::redirect('/tech/job/' . (int) $job['id'] . '/fin');
+        }
+
+        $note = 'Mise à jour terrain';
+        if ($status === 'no_show') {
+            $reason = self::absentReason($request);
+            if ($reason === null) {
+                $this->session->flash('tech_error', 'Choisissez ce qui s\'est passé.');
+
+                return Response::redirect('/tech/job/' . (int) $job['id']);
+            }
+            $note = 'Client absent : ' . $reason;
         }
 
         // Le pointage suit le statut : arrivée = début, fin = arrêt. Le
@@ -536,7 +797,7 @@ final class TechController
         $last = $this->time->lastType((int) $job['id']);
         if ($status === 'in_progress' && $last !== 'start') {
             $this->time->punch((int) $tech['id'], (int) $job['id'], 'start', null, null);
-        } elseif (in_array($status, ['completed', 'no_show'], true) && $last === 'start') {
+        } elseif ($status === 'no_show' && $last === 'start') {
             $this->time->punch((int) $tech['id'], (int) $job['id'], 'stop', null, null);
         }
 
@@ -545,12 +806,12 @@ final class TechController
         $autoStarted = in_array($status, ['en_route', 'in_progress'], true)
             && ($this->workDays()?->ensureStarted((int) $tech['id'], $this->session->userId()) ?? false);
 
-        $this->db->transaction(function (Database $db) use ($job, $status): void {
+        $this->db->transaction(function (Database $db) use ($job, $status, $note): void {
             $db->run('UPDATE jobs SET status = :s WHERE id = :id', ['s' => $status, 'id' => (int) $job['id']]);
             $db->insert('booking_status_history', [
                 'booking_id' => (int) $job['booking_id'], 'job_id' => (int) $job['id'],
                 'old_status' => $job['status'], 'new_status' => $status,
-                'changed_by' => $this->session->userId(), 'note' => 'Mise à jour terrain',
+                'changed_by' => $this->session->userId(), 'note' => $note,
                 'created_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
             ]);
         });
@@ -562,8 +823,6 @@ final class TechController
         // Notifications selon la transition.
         if ($status === 'en_route') {
             $this->notifications->trigger('technician_en_route', (int) $job['booking_id']);
-        } elseif ($status === 'completed') {
-            $this->notifications->trigger('job_completed', (int) $job['booking_id']);
         }
 
         // Le statut de la commande suit celui de ses rendez-vous : c'est le
@@ -572,12 +831,27 @@ final class TechController
         $this->bookings->syncStatusFromJobs((int) $job['booking_id'], $this->session->userId());
 
         if ($status === 'no_show') {
-            $this->session->flash('tech_ok', 'Client absent noté. Le bureau est prévenu.');
+            // Dernier rendez-vous d'une commande déjà faite en partie : elle
+            // est terminée, son ticket ou sa facture part maintenant.
+            $this->dispatcher?->settle((int) $job['booking_id']);
+            $this->session->flash('tech_ok', 'Noté. Le bureau est prévenu et recontacte le client.');
 
             return Response::redirect('/tech');
         }
 
-        return Response::redirect($request->string('back') === 'day' && $status === 'en_route' ? '/tech' : '/tech/job/' . (int) $job['id']);
+        return Response::redirect('/tech/job/' . (int) $job['id']);
+    }
+
+    /** Raison choisie dans « Client absent ou problème », ou null. */
+    public static function absentReason(Request $request): ?string
+    {
+        $reason = $request->string('reason');
+        if (!in_array($reason, self::ABSENT_REASONS, true)) {
+            return null;
+        }
+        $detail = mb_substr(trim($request->string('detail')), 0, 120);
+
+        return $reason === 'Autre raison' && $detail !== '' ? $detail : $reason;
     }
 
     /**
@@ -601,7 +875,7 @@ final class TechController
                     'uploaded_by' => $this->session->userId(),
                 ]);
             } catch (\RuntimeException $e) {
-                // Échec silencieux côté UX ; on pourrait flasher l'erreur.
+                $this->session->flash('tech_error', 'Photo pas enregistrée : ' . $e->getMessage());
             }
         }
 
@@ -659,9 +933,10 @@ final class TechController
         $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
         $method = in_array($request->string('method'), ['cash', 'bancontact', 'transfer', 'qr'], true) ? $request->string('method') : 'cash';
 
+        $techId = (int) $tech['id'];
         $booking = $this->db->selectOne('SELECT total_cents FROM bookings WHERE id = :id', ['id' => (int) $job['booking_id']]);
 
-        $this->db->transaction(function (Database $db) use ($job, $booking, $method): void {
+        $this->db->transaction(function (Database $db) use ($job, $booking, $method, $techId): void {
             $db->insert('payments', [
                 'booking_id' => (int) $job['booking_id'],
                 'gateway' => 'null',
@@ -670,7 +945,7 @@ final class TechController
                 'status' => 'paid',
                 'paid_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
                 'collected_by' => $this->session->userId(),
-            ]);
+            ] + CashService::holderColumn($db, $method, $techId));
             $db->run("UPDATE bookings SET payment_status = 'paid' WHERE id = :id", ['id' => (int) $job['booking_id']]);
         });
 
@@ -739,7 +1014,7 @@ final class TechController
         $job = $this->db->selectOne(
             'SELECT j.*, b.reference, b.booking_mode, b.id AS booking_id, b.total_cents, b.payment_status,
                     b.customer_id, b.notes AS booking_notes,
-                    c.first_name, c.last_name, c.phone, c.email,
+                    c.first_name, c.last_name, c.company_name, c.phone, c.email,
                     a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes
              FROM jobs j
              JOIN bookings b ON b.id = j.booking_id
@@ -764,20 +1039,23 @@ final class TechController
     {
         $start = $j['scheduled_start'] !== null ? new \DateTimeImmutable((string) $j['scheduled_start'], new \DateTimeZone('UTC')) : null;
 
+        $abo = !empty($j['subscription_id']);
+        $company = trim((string) ($j['company_name'] ?? ''));
+
         return [
             'id' => (int) $j['id'],
-            'reference' => $j['reference'],
-            'mode' => $j['mode'],
+            'type' => $abo ? 'abo' : ($j['mode'] === 'workshop' ? 'atl' : 'dom'),
+            'href' => '/tech/job/' . (int) $j['id'],
             'status' => $j['status'],
-            'customer' => trim(($j['first_name'] ?? '') . ' ' . ($j['last_name'] ?? '')),
+            'customer' => $abo && $company !== '' ? $company : trim(($j['first_name'] ?? '') . ' ' . ($j['last_name'] ?? '')),
             'phone' => $j['phone'] ?? null,
-            'services' => $j['services'] ?? '',
-            'address' => trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? '')),
-            'lat' => $j['lat'] ?? null,
-            'lng' => $j['lng'] ?? null,
+            'services' => trim((string) ($j['services'] ?? '')) ?: 'Prestation',
+            'place' => $j['mode'] === 'workshop' ? 'Atelier' : (string) ($j['city'] ?? ''),
+            'address' => trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? ''), ' ,'),
+            'due' => $abo || !empty($j['is_paid']) ? 0 : (int) $j['total_cents'],
+            'rugs' => (int) ($j['rugs_to_take'] ?? 0),
             'start_local' => $start !== null ? Clock::format($start, 'H:i') : null,
             'end_local' => !empty($j['scheduled_end']) ? Clock::format(new \DateTimeImmutable((string) $j['scheduled_end'], new \DateTimeZone('UTC')), 'H:i') : null,
-            'city' => $j['city'] ?? null,
             'notes' => trim(implode(' · ', array_filter([(string) ($j['access_notes'] ?? ''), (string) ($j['booking_notes'] ?? '')], static fn (string $s): bool => trim($s) !== ''))),
         ];
     }

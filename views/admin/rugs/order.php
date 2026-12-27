@@ -334,7 +334,8 @@ include __DIR__ . '/_top.php';
                                     <?php foreach ($data['methods'] as $k => $label): ?><option value="<?= $e($k) ?>"><?= $e($label) ?></option><?php endforeach; ?>
                                 </select>
                             </label>
-                            <p class="kn-muted">Crée la prestation et le brouillon de facture (Finances → Factures).</p>
+                            <?php $_cash = ['choices' => $data['cash_holders'] ?? [], 'selected' => null]; include dirname(__DIR__) . '/_cash_holder.php'; ?>
+                            <p class="kn-muted">Particulier sous le seuil : le ticket TVA part tout de suite par e-mail. Sinon, un brouillon de facture vous attend dans Finances → Factures.</p>
                             <button type="submit" class="kn-btn kn-btn-primary">Tapis rendus</button>
                         </form>
                     </section>

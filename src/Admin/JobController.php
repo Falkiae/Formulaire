@@ -228,6 +228,8 @@ final class JobController
             'photos' => $this->db->select('SELECT kind, file_path FROM booking_photos WHERE job_id = :j', ['j' => $id]),
             'history' => $this->db->select('SELECT old_status, new_status, note, created_at FROM booking_status_history WHERE booking_id = :b ORDER BY id DESC', ['b' => $bookingId]),
             'notes' => $this->db->select('SELECT n.body, n.created_at, u.first_name FROM customer_notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.customer_id = :c ORDER BY n.id DESC', ['c' => (int) $job['customer_id']]),
+            'cash_holders' => \Keepnew\Cash\CashService::holderChoices($this->db),
+            'ticket_max' => InvoiceService::threshold($this->db),
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('job_ok'),
             'error' => $this->session->pullFlash('job_error'),
@@ -333,7 +335,12 @@ final class JobController
 
             return $this->finish($request, $id);
         }
-        $this->session->flash('job_ok', $this->applyStatus($id, $status));
+        $message = $this->applyStatus($id, $status);
+        if ($status === 'completed') {
+            $bookingId = (int) $this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]);
+            $message = trim($message . ' ' . InvoiceDispatcher::officeSentence($this->dispatcher->settle($bookingId)));
+        }
+        $this->session->flash('job_ok', $message);
 
         return $this->finish($request, $id);
     }
@@ -372,19 +379,17 @@ final class JobController
 
         $method = $request->string('method');
         if ($method !== '' && $method !== 'none' && ($passage === null || (int) $job['total_cents'] > 0)) {
-            $outcome = $this->finance->recordPayment($bookingId, $method, $passage !== null ? (int) $job['total_cents'] : $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId());
+            $outcome = $this->finance->recordPayment($bookingId, $method, $passage !== null ? (int) $job['total_cents'] : $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId(), null, $this->cashHolder($request));
             $messages[] = $this->paymentMessage($outcome, $method);
         }
-        // La facture naît en brouillon : relue (et retouchée au besoin) avant
-        // d'être émise et envoyée.
-        $draft = $this->invoices->draftFromBooking($bookingId);
-        if ($draft['status'] === 'draft') {
-            $messages[] = 'Le brouillon de facture est prêt : relisez-le, puis émettez-le.';
-            if (!$request->bool('ajax')) {
-                $this->session->flash('inv_ok', implode(' ', array_filter($messages)));
+        // Ticket TVA : numéroté et envoyé tout de suite. Facture complète :
+        // un brouillon, relu avant d'être émis et envoyé.
+        $doc = $this->dispatcher->settle($bookingId);
+        $messages[] = InvoiceDispatcher::officeSentence($doc);
+        if ($doc['kind'] === 'draft' && !$request->bool('ajax')) {
+            $this->session->flash('inv_ok', implode(' ', array_filter($messages)));
 
-                return Response::redirect('/admin/factures/' . (int) $draft['id'] . '/brouillon');
-            }
+            return Response::redirect('/admin/factures/' . $doc['invoice_id'] . '/brouillon');
         }
         $this->session->flash('job_ok', implode(' ', array_filter($messages)));
 
@@ -407,7 +412,7 @@ final class JobController
         }
         $method = $request->string('method');
         $received = $request->bool('received') ? true : null;
-        $outcome = $this->finance->recordPayment((int) $job['booking_id'], $method, $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId(), $received);
+        $outcome = $this->finance->recordPayment((int) $job['booking_id'], $method, $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId(), $received, $this->cashHolder($request));
         $this->session->flash('job_ok', $this->paymentMessage($outcome, $method));
 
         return $this->finish($request, $id);
@@ -607,6 +612,14 @@ final class JobController
         }
 
         return $message;
+    }
+
+    /** Paiement en cash noté au bureau : qui a l'argent ? (null = le bureau) */
+    private function cashHolder(Request $request): ?int
+    {
+        $id = $request->int('cash_holder');
+
+        return $id > 0 ? $id : null;
     }
 
     /** Montant saisi (« 125,50 »), ou le total de la commande. */

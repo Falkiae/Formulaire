@@ -4,8 +4,8 @@
  * données périmées sur le terrain. */
 "use strict";
 
-const CACHE = "kn-tech-v2";
-const SHELL = ["/assets/design-tokens.css", "/assets/tech.css", "/assets/vendor/qrcode/qrcode.js", "/tech.webmanifest"];
+const CACHE = "kn-tech-v3";
+const SHELL = ["/assets/design-tokens.css", "/assets/tech.css", "/assets/tech.js", "/assets/vendor/qrcode/qrcode.js", "/tech.webmanifest"];
 
 self.addEventListener("install", function (event) {
   event.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }));
@@ -30,7 +30,7 @@ self.addEventListener("fetch", function (event) {
       fetch(event.request).then(function (r) {
         if (r.ok) { const copy = r.clone(); caches.open(CACHE).then(function (c) { c.put(event.request, copy); }); }
         return r;
-      }).catch(function () { return caches.match(event.request); })
+      }).catch(function () { return caches.match(event.request, { ignoreSearch: true }); })
     );
     return;
   }

@@ -380,6 +380,17 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
         $c->get(\Keepnew\TimeClock\WorkDayService::class),
         $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
+        $c->get(\Keepnew\Cash\CashService::class),
+    ));
+    $container->singleton(\Keepnew\Cash\CashService::class, static fn (Container $c): \Keepnew\Cash\CashService => new \Keepnew\Cash\CashService($c->get(Database::class)));
+    $container->singleton(\Keepnew\Admin\CashController::class, static fn (Container $c): \Keepnew\Admin\CashController => new \Keepnew\Admin\CashController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Cash\CashService::class),
+        $c->get(ImageUpload::class),
     ));
     $container->singleton(\Keepnew\TimeClock\WorkDayService::class, static fn (Container $c): \Keepnew\TimeClock\WorkDayService => new \Keepnew\TimeClock\WorkDayService($c->get(Database::class)));
     $container->singleton(\Keepnew\TimeClock\TimeClockStats::class, static fn (Container $c): \Keepnew\TimeClock\TimeClockStats => new \Keepnew\TimeClock\TimeClockStats(
@@ -654,6 +665,7 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Rug\RugTourService::class),
         $c->get(\Keepnew\Rug\RugSettings::class),
         $c->get(NotificationService::class),
+        $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
     ));
     $container->singleton(\Keepnew\Tech\TechRugController::class, static fn (Container $c): \Keepnew\Tech\TechRugController => new \Keepnew\Tech\TechRugController(
         $c->get(View::class),
@@ -662,6 +674,8 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         $c->get(\Keepnew\Rug\RugService::class),
         $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
+        $c->get(BillingProfile::class),
     ));
     $container->singleton(\Keepnew\Public\RugPageController::class, static fn (Container $c): \Keepnew\Public\RugPageController => new \Keepnew\Public\RugPageController(
         $c->get(View::class),
@@ -1137,6 +1151,18 @@ return static function (Router $router, Container $container): void {
             // Rapports
             $r->get('/rapports', [ReportController::class, 'index']);
 
+            // Suivi du cash
+            $r->get('/cash', [\Keepnew\Admin\CashController::class, 'index']);
+            $r->get('/cash/export', [\Keepnew\Admin\CashController::class, 'export']);
+            $r->post('/cash/demarrer', [\Keepnew\Admin\CashController::class, 'start'], [CsrfMiddleware::class]);
+            $r->post('/cash/seuil', [\Keepnew\Admin\CashController::class, 'threshold'], [CsrfMiddleware::class]);
+            $r->post('/cash/mouvement', [\Keepnew\Admin\CashController::class, 'add'], [CsrfMiddleware::class]);
+            $r->post('/cash/mouvement/{id}/annuler', [\Keepnew\Admin\CashController::class, 'cancel'], [CsrfMiddleware::class]);
+            $r->get('/cash/justificatif/{id}', [\Keepnew\Admin\CashController::class, 'receipt']);
+            $r->get('/cash/{holder}', [\Keepnew\Admin\CashController::class, 'show']);
+            $r->post('/cash/{holder}/compter', [\Keepnew\Admin\CashController::class, 'count'], [CsrfMiddleware::class]);
+            $r->post('/cash/{holder}/fond', [\Keepnew\Admin\CashController::class, 'setFloat'], [CsrfMiddleware::class]);
+
             // Factures & Peppol
             $r->get('/factures', [InvoiceController::class, 'index']);
             $r->get('/factures/journal', [InvoiceController::class, 'journal']);
@@ -1196,6 +1222,8 @@ return static function (Router $router, Container $container): void {
         $r->post('/job/{id}/signature', [TechController::class, 'signature'], [CsrfMiddleware::class]);
         $r->post('/job/{id}/encaisser', [TechController::class, 'collect'], [CsrfMiddleware::class]);
         $r->get('/job/{id}/fin', [TechController::class, 'finish']);
+        $r->get('/job/{id}/termine', [TechController::class, 'done']);
+        $r->get('/cash', [TechController::class, 'myCash']);
         $r->get('/job/{id}/modifier', [TechController::class, 'editForm']);
         $r->post('/job/{id}/modifier', [TechController::class, 'applyEdit'], [CsrfMiddleware::class]);
         $r->post('/job/{id}/terminer', [TechController::class, 'complete'], [CsrfMiddleware::class]);

@@ -1097,12 +1097,15 @@ CREATE TABLE payments (
     paid_at        DATETIME        NULL,
     -- Encaissement sur place par le technicien (app technicien).
     collected_by   BIGINT UNSIGNED NULL,
+    -- Cash : l'ouvrier qui a l'argent (NULL = caisse du bureau).
+    cash_technician_id BIGINT UNSIGNED NULL,
     payload_json   JSON            NULL,        -- réponse brute passerelle
     created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_payments_booking (booking_id),
     KEY idx_payments_status (status),
+    KEY idx_payments_cash (method, status, paid_at),
     CONSTRAINT fk_payments_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL,
     CONSTRAINT fk_payments_invoice FOREIGN KEY (invoice_id) REFERENCES invoices(id) ON DELETE SET NULL,
     CONSTRAINT fk_payments_user    FOREIGN KEY (collected_by) REFERENCES users(id)  ON DELETE SET NULL
@@ -1695,4 +1698,23 @@ CREATE TABLE rug_lots (
     created_at             DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY idx_ruglots_date (departure_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Suivi du cash : tout ce qui n'est pas un paiement de client (Finances → Cash).
+CREATE TABLE cash_movements (
+    id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    moved_on       DATE            NOT NULL,
+    kind           ENUM('opening','float','handover','bank','expense','correction') NOT NULL,
+    technician_id  BIGINT UNSIGNED NULL,                  -- NULL = caisse du bureau
+    amount_cents   INT             NOT NULL DEFAULT 0,    -- signé pour opening, float et correction
+    float_cents    INT             NOT NULL DEFAULT 0,    -- changement du fond de base
+    note           VARCHAR(255)    NULL,
+    receipt_path   VARCHAR(255)    NULL,                  -- photo du justificatif (hors webroot)
+    created_by     BIGINT UNSIGNED NULL,
+    created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    cancelled_at   DATETIME        NULL,
+    cancelled_by   BIGINT UNSIGNED NULL,
+    PRIMARY KEY (id),
+    KEY idx_cash_date (moved_on),
+    KEY idx_cash_tech (technician_id, moved_on)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

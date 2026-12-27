@@ -164,6 +164,7 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                     $moreLinks = [
                         'schedule' => ['/admin/prestations?vue=a-planifier', 'à planifier'],
                         'close' => ['/admin/prestations?vue=a-cloturer', 'à clôturer'],
+                        'absent' => ['/admin/prestations?vue=annulees', 'absents'],
                         'edited' => ['/admin/prestations', 'modifiées sur place'],
                         'awaiting' => ['/admin/prestations?vue=attente', 'en attente du client'],
                         'cancelled' => ['/admin/prestations?vue=annulees', 'annulées'],

@@ -29,6 +29,8 @@ final class TechRugController
         private readonly Database $db,
         private readonly RugService $rugs,
         private readonly RugTourService $tours,
+        private readonly \Keepnew\Invoice\InvoiceDispatcher $dispatcher,
+        private readonly \Keepnew\Customer\BillingProfile $billing,
     ) {
     }
 
@@ -65,14 +67,34 @@ final class TechRugController
             $photos[(int) $r['id']] = $this->rugs->photos((int) $r['id']);
         }
 
+        $next = null;
+        foreach ($this->tours->stops((int) $stop['tour_id']) as $s) {
+            if ($s['status'] === 'planned' && (int) $s['id'] !== (int) $stop['id']) {
+                $next = $s;
+                break;
+            }
+        }
+        $done = $this->session->pullFlash('tech_done');
+        $setting = fn (string $k): string => (string) ($this->db->scalar('SELECT value FROM settings WHERE `key` = :k', ['k' => $k]) ?? '');
+
         return $this->view->render('tech/rug-stop', [
+            'next' => $next,
+            'document' => is_array($done) ? $done : null,
+            'doc' => $stop['kind'] === 'return' && $order !== null
+                ? (new EndDocument($this->db, $this->billing))->view((int) $order['customer_id'], $order['address_id'] !== null ? (int) $order['address_id'] : null, false)
+                : null,
+            'payment' => !empty($order['booking_id'])
+                ? $this->db->selectOne('SELECT method, status, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => (int) $order['booking_id']])
+                : null,
+            'company' => ['name' => $setting('company.name') ?: 'Keepnew', 'iban' => $setting('company.iban'), 'bic' => $setting('company.bic')],
+            'old' => (array) $this->session->pullFlash('tech_old', []),
             'stop' => $stop,
             'locked' => $stop['status'] === 'planned' ? self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']) : null,
             'order' => $order,
             'rugs' => $rugs,
             'photos' => $photos,
             'detail' => $this->rugs->priceDetail($orderId),
-            'methods' => RugService::METHODS,
+            'pricing' => $this->rugs->pricing(),
             'collected' => $request->string('ok') !== '' ? array_filter(explode(',', $request->string('ok'))) : [],
             'csrf' => $this->csrf->field(),
             'flash' => $this->session->pullFlash('tech_ok'),
@@ -150,16 +172,44 @@ final class TechRugController
         if (($blocked = $this->guard($stop)) !== null) {
             return $blocked;
         }
-        try {
-            $this->rugs->completeReturn((int) $stop['order_id'], $request->string('method'), $this->session->userId(), (int) $tech['id']);
-        } catch (ValidationException $e) {
-            $this->session->flash('tech_error', $e->getMessage());
+        $back = '/tech/tapis/arret/' . (int) $stop['id'];
+        $method = $request->string('method');
+        $refuse = function (string $message) use ($request, $back): Response {
+            $this->session->flash('tech_error', $message);
+            $this->session->flash('tech_old', EndDocument::read($request) + ['method' => $request->string('method'), 'received' => $request->string('received')]);
 
-            return Response::redirect('/tech/tapis/arret/' . (int) $stop['id']);
+            return Response::redirect($back);
+        };
+        $order = $this->rugs->find((int) $stop['order_id']);
+        $total = (int) $this->rugs->priceDetail((int) $stop['order_id'])['due'];
+        if (!isset(RugService::METHODS[$method])) {
+            return $refuse('Choisissez comment le client a payé.');
         }
-        $this->session->flash('tech_ok', 'Tapis rendus à ' . trim($stop['first_name'] . ' ' . $stop['last_name']) . '.');
+        // Même règle qu'un rendez-vous : ticket envoyé, ou facture au bureau.
+        $document = new EndDocument($this->db, $this->billing);
+        $view = $document->view((int) ($order['customer_id'] ?? 0), ($order['address_id'] ?? null) !== null ? (int) $order['address_id'] : null, false);
+        $in = EndDocument::read($request);
+        $full = EndDocument::isFull($in, $view, $total, $method);
+        $error = EndDocument::missing($in, $view, $full);
+        if ($error !== null) {
+            return $refuse($error);
+        }
+        $paid = $method === 'cash' || (in_array($method, ['qr', 'transfer'], true) && $request->string('received') === '1');
+        try {
+            $bookingId = $this->rugs->completeReturn((int) $stop['order_id'], $method, $this->session->userId(), (int) $tech['id'], [], $paid, (int) $tech['id']);
+        } catch (ValidationException $e) {
+            return $refuse($e->getMessage());
+        }
+        if ($bookingId !== null) {
+            $error = $document->save($bookingId, $in, $view, $full);
+            // Les tapis sont rendus : une info refusée se corrige au bureau.
+            $this->session->flash('tech_done', $this->dispatcher->settle($bookingId));
+            if ($error !== null) {
+                $this->session->flash('tech_error', $error . ' Prévenez le bureau : il corrigera la facture.');
+            }
+        }
 
-        return Response::redirect('/tech/tapis/' . (int) $stop['tour_id']);
+        return Response::redirect($back);
     }
 
     /** POST /tech/tapis/arret/{id}/absent */
@@ -170,14 +220,20 @@ final class TechRugController
         if (($blocked = $this->guard($stop)) !== null) {
             return $blocked;
         }
+        $reason = TechController::absentReason($request);
+        if ($reason === null) {
+            $this->session->flash('tech_error', 'Choisissez ce qui s\'est passé.');
+
+            return Response::redirect('/tech/tapis/arret/' . (int) $stop['id']);
+        }
         try {
-            $this->rugs->markAbsent((int) $stop['id'], $this->session->userId(), (int) $tech['id']);
+            $this->rugs->markAbsent((int) $stop['id'], $this->session->userId(), (int) $tech['id'], $reason);
         } catch (ValidationException $e) {
             $this->session->flash('tech_error', $e->getMessage());
 
             return Response::redirect('/tech/tapis/arret/' . (int) $stop['id']);
         }
-        $this->session->flash('tech_ok', 'Client absent noté. Le bureau va le rappeler.');
+        $this->session->flash('tech_ok', 'Noté. Le bureau est prévenu et recontacte le client.');
 
         return Response::redirect('/tech/tapis/' . (int) $stop['tour_id']);
     }
@@ -193,7 +249,8 @@ final class TechRugController
             'job' => $job,
             'order' => $order,
             'rugs' => $rugs,
-            'detail' => $this->rugs->priceDetail((int) $order['id']),
+            'pricing' => $this->rugs->pricing(),
+            'collected' => $request->string('ok') !== '' ? explode(',', $request->string('ok')) : [],
             'csrf' => $this->csrf->field(),
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
@@ -229,9 +286,7 @@ final class TechRugController
 
             return Response::redirect('/tech/tapis/rdv/' . (int) $job['id']);
         }
-        $this->session->flash('tech_ok', count($r['numbers']) . ' tapis emporté' . (count($r['numbers']) > 1 ? 's' : '') . ' : écrivez les numéros sur les étiquettes (' . implode(', ', $r['numbers']) . ').');
-
-        return Response::redirect('/tech/job/' . (int) $job['id']);
+        return Response::redirect('/tech/tapis/rdv/' . (int) $job['id'] . '?ok=' . rawurlencode(implode(',', $r['numbers'])));
     }
 
     /** POST /tech/tapis/rdv/{job}/pas-emporte */

@@ -40,6 +40,7 @@ final class SchemaStatus
         '025_messages_editeur.sql' => ['notification_templates', 'send_time'],
         '026_envois_en_pause.sql' => ['setting', 'messages.paused'],
         '027_tapis_rdv_codes_promo.sql' => ['rug_orders', 'visit_booking_id'],
+        '030_suivi_cash.sql' => ['cash_movements', null],
     ];
 
     /** @var array<string, bool> */

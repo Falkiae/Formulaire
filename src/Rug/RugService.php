@@ -1162,11 +1162,16 @@ final class RugService
     }
 
     /**
-     * Tapis rendus et payés : commande terminée + brouillon de facture.
+     * Tapis rendus : commande terminée + brouillon de facture. L'appelant
+     * enchaîne avec InvoiceDispatcher::settle() (ticket envoyé, ou facture à
+     * valider au bureau).
+     *
+     * $received : paiement déjà reçu ? (null = QR code et cash oui, virement
+     * et « sur facture » non). $cashHolder : l'ouvrier qui a le cash.
      *
      * @return int|null commande (bookings.id) créée pour la facture
      */
-    public function completeReturn(int $orderId, string $method, ?int $userId, ?int $techId = null, array $photos = []): ?int
+    public function completeReturn(int $orderId, string $method, ?int $userId, ?int $techId = null, array $photos = [], ?bool $received = null, ?int $cashHolder = null): ?int
     {
         $o = $this->find($orderId);
         if ($o === null || $o['status'] !== 'open') {
@@ -1201,7 +1206,7 @@ final class RugService
             $this->tours->markDoneIfFinished((int) $stop['tour_id']);
         }
         $this->addEvent($orderId, null, 'returned', 'Rendus · ' . Money::format($detail['due']) . ' · ' . self::METHODS[$method], $userId, $techId);
-        $bookingId = $this->bill($orderId, $method, $userId, $techId ?? ($stop !== null && $stop['technician_id'] !== null ? (int) $stop['technician_id'] : null));
+        $bookingId = $this->bill($orderId, $method, $userId, $techId ?? ($stop !== null && $stop['technician_id'] !== null ? (int) $stop['technician_id'] : null), $received, $cashHolder ?? $techId);
 
         return $bookingId;
     }
@@ -1211,7 +1216,7 @@ final class RugService
      * facture : une ligne par tapis, le minimum, la remise atelier et les
      * frais d'absence facturés.
      */
-    public function bill(int $orderId, string $method, ?int $userId, ?int $techId): ?int
+    public function bill(int $orderId, string $method, ?int $userId, ?int $techId, ?bool $received = null, ?int $cashHolder = null): ?int
     {
         $o = $this->find($orderId);
         if ($o === null) {
@@ -1245,11 +1250,11 @@ final class RugService
         $net = Money::netForTvac($target, $rate);
         $totals = ['net' => $net, 'vat' => $target - $net, 'total' => $target];
         $now = Clock::nowUtc()->format('Y-m-d H:i:s');
-        $paidNow = in_array($method, ['qr', 'cash'], true);
+        $paidNow = $received ?? in_array($method, ['qr', 'cash'], true);
         $mode = $o['mode'] === 'atelier' ? 'workshop' : 'onsite';
         $location = $mode === 'workshop' ? $this->tours->atelier() : null;
 
-        $bookingId = (int) $this->db->transaction(function (Database $db) use ($o, $orderId, $lines, $nets, $totals, $now, $paidNow, $method, $mode, $location, $userId, $techId, $rate): int {
+        $bookingId = (int) $this->db->transaction(function (Database $db) use ($o, $orderId, $lines, $nets, $totals, $now, $paidNow, $method, $mode, $location, $userId, $techId, $rate, $cashHolder): int {
             $terms = $db->scalar('SELECT id FROM terms_versions WHERE is_current = 1 LIMIT 1');
             $positive = array_sum(array_filter($nets, static fn (int $n): bool => $n > 0));
             $discount = -array_sum(array_filter($nets, static fn (int $n): bool => $n < 0));
@@ -1295,7 +1300,7 @@ final class RugService
                     'booking_id' => $bookingId, 'gateway' => 'null', 'method' => $method,
                     'amount_cents' => $totals['total'], 'status' => $paidNow ? 'paid' : 'pending',
                     'paid_at' => $paidNow ? $now : null, 'collected_by' => $userId,
-                ]);
+                ] + \Keepnew\Cash\CashService::holderColumn($db, $method, $cashHolder));
             }
             $db->insert('booking_status_history', [
                 'booking_id' => $bookingId, 'job_id' => $jobId, 'new_status' => 'completed',
@@ -1313,7 +1318,7 @@ final class RugService
     }
 
     /** Personne au retrait ou au retour : à décider au bureau (frais ou pas). */
-    public function markAbsent(int $stopId, ?int $userId, ?int $techId = null): void
+    public function markAbsent(int $stopId, ?int $userId, ?int $techId = null, string $reason = ''): void
     {
         $s = $this->db->selectOne('SELECT * FROM rug_tour_stops WHERE id = :id', ['id' => $stopId]);
         if ($s === null) {
@@ -1329,7 +1334,7 @@ final class RugService
             "UPDATE rug_orders SET absent_status = 'pending', absent_at = :n, {$col}_on = NULL, {$col}_from = NULL, {$col}_to = NULL WHERE id = :id",
             ['n' => $now, 'id' => (int) $s['order_id']],
         );
-        $this->addEvent((int) $s['order_id'], null, 'absent', ($s['kind'] === 'return' ? 'Client absent au retour' : 'Client absent à l\'enlèvement') . ' : frais à décider, à rappeler', $userId, $techId);
+        $this->addEvent((int) $s['order_id'], null, 'absent', ($s['kind'] === 'return' ? 'Client absent au retour' : 'Client absent à l\'enlèvement') . ($reason !== '' ? ' (' . mb_substr($reason, 0, 120) . ')' : '') . ' : frais à décider, à rappeler', $userId, $techId);
         $this->tours->markDoneIfFinished((int) $s['tour_id']);
     }
 

@@ -1,34 +1,32 @@
 <?php
 /**
- * Vue : app technicien, écran 2 « Sur place ».
- * Ce qu'il y a à faire, la note du client, les photos, le contact. Une seule
- * action en bas, selon l'étape : Je pars → Je suis arrivé → J'ai terminé.
+ * Vue : app technicien, fiche d'un rendez-vous. Trajet, sur place, fin : une
+ * seule action en bas, selon l'étape.
  *
  * @var array<string,mixed> $data
  * @var callable $e
  */
 use Keepnew\Support\Clock;
+use Keepnew\Support\Money;
+use Keepnew\Tech\Ui;
 
 $j = $data['job'];
 $id = (int) $j['id'];
 $s = (string) $j['status'];
 $onsite = $j['mode'] !== 'workshop';
-$labels = ['scheduled' => 'Planifié', 'en_route' => 'En route', 'in_progress' => 'En cours', 'completed' => 'Terminé', 'no_show' => 'Client absent', 'cancelled' => 'Annulé', 'unscheduled' => 'À planifier'];
-$eur = static fn (int $c): string => str_replace(',00', '', number_format($c / 100, 2, ',', ' ')) . ' €';
-$local = static fn (?string $utc): ?string => $utc ? Clock::format(new DateTimeImmutable($utc, new DateTimeZone('UTC')), 'H:i') : null;
+$open = in_array($s, ['scheduled', 'en_route', 'in_progress'], true);
+$working = $s === 'in_progress';
+$local = static fn (?string $utc, string $f = 'H:i'): ?string => $utc ? Clock::format(new DateTimeImmutable($utc, new DateTimeZone('UTC')), $f) : null;
 $start = $local($j['scheduled_start'] ?? null);
 $end = $local($j['scheduled_end'] ?? null);
-$where = $onsite ? (string) ($j['city'] ?? '') : 'Atelier';
 $address = trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? ''), ' ,');
 $maps = 'https://www.google.com/maps/dir/?api=1&destination=' . urlencode(($j['lat'] && $j['lng']) ? ($j['lat'] . ',' . $j['lng']) : $address);
 $waze = ($j['lat'] && $j['lng']) ? ('https://waze.com/ul?ll=' . $j['lat'] . ',' . $j['lng'] . '&navigate=yes') : null;
-$tel = 'tel:' . preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
-
-$chip = $labels[$s] ?? $s;
-if ($s === 'in_progress' && $data['started_at'] instanceof DateTimeImmutable) {
-    $min = max(0, intdiv(Clock::nowUtc()->getTimestamp() - $data['started_at']->getTimestamp(), 60));
-    $chip .= ' · ' . ($min >= 60 ? intdiv($min, 60) . ' h ' . str_pad((string) ($min % 60), 2, '0', STR_PAD_LEFT) : $min . ' min');
-}
+$phone = trim((string) ($j['phone'] ?? ''));
+$tel = 'tel:' . preg_replace('/[^\d+]/', '', $phone);
+$bp = (int) $data['vat_bp'];
+$person = trim($j['first_name'] . ' ' . $j['last_name']);
+$companyName = trim((string) ($j['company_name'] ?? ''));
 
 $answerLabels = ['water_access' => "Accès à l'eau", 'power_access' => 'Prise électrique', 'parking' => 'Stationnement',
     'floor' => 'Étage', 'pets' => 'Animaux', 'dirt_level' => 'Saleté', 'material' => 'Matière', 'stains' => 'Taches',
@@ -38,108 +36,110 @@ $answers = array_values(array_filter($data['answers'], static fn (array $a): boo
 $hasNote = trim((string) ($j['booking_notes'] ?? '')) !== '' || trim((string) ($j['access_notes'] ?? '')) !== '' || $answers !== [];
 $rank = (int) $data['visit_rank'];
 $photoLabel = ['before' => 'AVANT', 'after' => 'APRÈS'];
-$hasFoot = in_array($s, ['scheduled', 'en_route', 'in_progress'], true);
-$payMethods = ['qr' => 'QR code', 'transfer' => 'virement', 'cash' => 'cash', 'invoice' => 'sur facture', 'bancontact' => 'Bancontact', 'card' => 'carte', 'online' => 'en ligne'];
+$rv = $data['rug_visit'] ?? null;
+$rvTodo = $rv !== null ? array_values(array_filter($rv['rugs'], static fn (array $r): bool => $r['status'] === 'to_collect')) : [];
+$rvTaken = $rv !== null ? array_values(array_filter($rv['rugs'], static fn (array $r): bool => $r['status'] !== 'to_collect')) : [];
+$rvLeft = $rv !== null && $rv['order']['status'] === 'open' && empty($rv['order']['not_taken_reason']) ? count($rvTodo) : 0;
 
-$title = trim($j['first_name'] . ' ' . $j['last_name']);
+$chip = match ($s) {
+    'in_progress' => '<span class="tk-chip is-timer" ' . ($data['started_at'] instanceof DateTimeImmutable ? 'data-since="' . $data['started_at']->getTimestamp() . '" data-now="' . Clock::nowUtc()->getTimestamp() . '"' : '') . '>' . Ui::icon('timer', 14) . ' <span>En cours</span></span>',
+    'en_route' => '<span class="tk-chip">En route</span>',
+    'completed' => '<span class="tk-chip is-ok">Terminé</span>',
+    'no_show' => '<span class="tk-chip is-ko">Client absent</span>',
+    'cancelled' => '<span class="tk-chip is-ko">Annulé</span>',
+    default => $data['is_abo'] ? Ui::type('abo') : Ui::type($onsite ? 'dom' : 'atl'),
+};
+$labels = $onsite ? ['Trajet', 'Sur place', 'Fin'] : ['Sur place', 'Fin'];
+$step = $s === 'completed' ? count($labels) : ($working ? ($onsite ? 1 : 0) : 0);
+
+$contact = static function (bool $withAddress) use ($e, $onsite, $address, $maps, $waze, $phone, $tel, $j): void { ?>
+    <?php if ($withAddress): ?><span class="tk-address"><?= $e($onsite ? $address : 'À l\'atelier') ?></span><?php endif; ?>
+    <div class="tk-btns">
+        <?php if ($onsite && $address !== ''): ?><a class="tk-btn" href="<?= $e($maps) ?>" target="_blank" rel="noopener"><?= Ui::icon('nav') ?> Itinéraire</a><?php endif; ?>
+        <?php if ($onsite && $waze): ?><a class="tk-btn" href="<?= $e($waze) ?>" target="_blank" rel="noopener">Waze</a><?php endif; ?>
+        <?php if ($phone !== ''): ?><a class="tk-btn" href="<?= $e($tel) ?>"><?= Ui::icon('phone') ?> <?= $onsite ? 'Appeler' : 'Appeler le client' ?></a><?php endif; ?>
+    </div>
+<?php };
+
+$title = $person;
 include __DIR__ . '/_head.php';
+$bar = [
+    'title' => $companyName !== '' ? $companyName : $person,
+    'sub' => trim(($start ? $start . ($end ? ' – ' . $end : '') : 'Sans horaire') . ' · ' . ($onsite ? (string) ($j['city'] ?? '') : 'Atelier'), ' ·'),
+    'back' => '/tech' . (!empty($j['scheduled_start']) ? '?date=' . $local((string) $j['scheduled_start'], 'Y-m-d') : ''),
+    'back_label' => 'Retour à ma journée', 'chip' => $chip,
+];
 ?>
 <body>
-    <header class="tk-bar">
-        <a class="tk-back" href="/tech<?= !empty($j['scheduled_start']) ? '?date=' . $e(Clock::format(new DateTimeImmutable((string) $j['scheduled_start'], new DateTimeZone('UTC')), 'Y-m-d')) : '' ?>" aria-label="Retour à ma journée">‹</a>
-        <span class="tk-bar-title">
-            <b><?= $e($title) ?></b>
-            <span><?= $e(trim(($start ? $start . ($end ? ' – ' . $end : '') : 'Sans horaire') . ' · ' . $where, ' ·')) ?></span>
-        </span>
-        <span class="tk-st <?= $e($s) ?>"><?= $e($chip) ?></span>
-    </header>
+    <?php include __DIR__ . '/_bar.php'; ?>
+    <?php if ($open || $s === 'completed') { echo Ui::steps($labels, $step); } ?>
 
-    <main class="tk-main<?= $hasFoot ? ' has-foot' : '' ?>">
-        <?php if (!empty($data['flash'])): ?>
-            <p class="tk-flash" role="status"><?= $e($data['flash']) ?></p>
-        <?php endif; ?>
+    <main class="tk-main<?= $open ? ' has-foot' : '' ?>">
+        <?php include __DIR__ . '/_flash.php'; ?>
 
         <?php if ($s === 'completed'): ?>
-            <?php $p = $data['payment']; ?>
-            <section class="tk-card" style="border-color:var(--kn-success-border);background:var(--kn-success-bg);">
-                <h2 style="color:var(--kn-success);">Prestation terminée</h2>
-                <?php if ($p !== null): ?>
-                    <span><?= $e($eur((int) $p['amount_cents'])) ?> · <?= $e($payMethods[$p['method']] ?? $p['method']) ?> · <?= $p['status'] === 'paid' ? 'payé' : 'paiement en attente' ?></span>
-                <?php endif; ?>
+            <?php $doneTitle = 'Prestation terminée'; $doc = $data['document']; $payment = $data['payment']; include __DIR__ . '/_done.php'; ?>
+        <?php elseif ($open && !$working && $onsite): ?>
+            <section class="tk-card" aria-labelledby="h-addr">
+                <h2 id="h-addr">Adresse</h2>
+                <?php $contact(true); ?>
+                <?php if ($data['en_route_sms'] !== null && $s === 'en_route'): ?><span class="tk-sent"><?= Ui::icon('check', 16, 2.6) ?> SMS « en route » envoyé au client à <?= $e($data['en_route_sms']) ?></span><?php endif; ?>
             </section>
         <?php endif; ?>
 
         <section class="tk-card" aria-labelledby="h-items">
             <h2 id="h-items">À faire</h2>
-            <?php if ($data['items'] === []): ?>
-                <p class="tk-muted" style="margin:0;"><?= $e($j['services'] ?: 'Aucune prestation détaillée.') ?></p>
-            <?php else: ?>
-                <ul class="tk-items">
-                    <?php foreach ($data['items'] as $it): ?>
-                        <li><span class="q">×<?= (int) $it['quantity'] ?></span><span><?= $e($it['label_snapshot'] ?: 'Prestation') ?></span></li>
-                    <?php endforeach; ?>
-                </ul>
-            <?php endif; ?>
-            <?php if (!in_array($s, ['completed', 'cancelled', 'no_show'], true)): ?>
-                <a class="tk-link" href="/tech/job/<?= $id ?>/modifier" style="text-decoration:none;">Modifier la prestation (autre taille, ajout…)</a>
+            <?php if ($data['items'] === []): ?><p class="tk-muted"><?= $e($j['services'] ?: 'Aucune prestation détaillée.') ?></p><?php endif; ?>
+            <?php foreach ($data['items'] as $it): ?>
+                <div class="tk-line"><span><?= (int) $it['quantity'] > 1 ? '<b>' . (int) $it['quantity'] . ' ×</b> ' : '' ?><?= $e($it['label_snapshot'] ?: 'Prestation') ?></span><?php if (!$data['is_abo']): ?><b><?= $e(Ui::eur((int) $it['line_total_cents'] + Money::vat((int) $it['line_total_cents'], $bp))) ?></b><?php endif; ?></div>
+            <?php endforeach; ?>
+            <?php if ($data['is_abo']): ?><small class="tk-muted">Abonnement déjà payé : le nombre de voitures se confirme à la fin.</small><?php endif; ?>
+            <?php if ($open): ?>
+                <a class="tk-btn is-soft" href="/tech/job/<?= $id ?>/modifier"><?= Ui::icon('edit') ?> Modifier la prestation</a>
+                <small class="tk-muted">Autre taille, prestation ajoutée ou retirée : le prix se met à jour.</small>
             <?php endif; ?>
         </section>
 
-        <?php $rv = $data['rug_visit'] ?? null; ?>
         <?php if ($rv !== null && $rv['rugs'] !== []): ?>
-            <?php
-            $rvTodo = array_values(array_filter($rv['rugs'], static fn (array $r): bool => $r['status'] === 'to_collect'));
-            $rvTaken = array_values(array_filter($rv['rugs'], static fn (array $r): bool => $r['status'] !== 'to_collect'));
-            $rvOpen = !in_array($s, ['cancelled', 'no_show'], true);
-            ?>
+            <?php $rvAll = count($rv['rugs']); ?>
             <section class="tk-card tk-rugvisit" aria-labelledby="h-rugs">
-                <h2 id="h-rugs"><?= count($rv['rugs']) ?> tapis à emporter <small class="tk-muted">+<?= (int) $rv['extra_min'] ?> min prévues</small></h2>
-                <?php if ($rvTaken !== []): ?>
-                    <?php foreach ($rvTaken as $r): ?>
-                        <div class="tk-line"><span><b><?= $e((string) $r['number']) ?></b> · <?= $e(\Keepnew\Rug\RugService::size($r)) ?></span><span class="tk-line-price">✓ emporté</span></div>
-                    <?php endforeach; ?>
-                <?php endif; ?>
-                <?php if ($rvTodo !== []): ?>
-                    <?php foreach ($rvTodo as $r): ?>
-                        <div class="tk-line"><span>Tapis <?= (int) $r['position'] ?> · annoncé <?= (int) $r['announced_length_cm'] ?> × <?= (int) $r['announced_width_cm'] ?> cm</span><span class="tk-line-price">± <?= $e($eur((int) $r['price_cents'])) ?></span></div>
-                    <?php endforeach; ?>
-                    <?php if (!empty($rv['order']['not_taken_reason'])): ?>
-                        <span class="tk-note">Noté « pas emporté » : <?= $e((string) $rv['order']['not_taken_reason']) ?>. Le bureau les placera dans une tournée.</span>
-                    <?php endif; ?>
-                    <?php if ($rvOpen): ?>
-                        <div class="tk-btns">
-                            <a class="tk-btn tk-btn-primary" href="/tech/tapis/rdv/<?= $id ?>">Mesurer et emporter</a>
-                        </div>
-                        <?php if (empty($rv['order']['not_taken_reason'])): ?>
-                        <details class="tk-rug-nottaken">
-                            <summary>Pas emporté…</summary>
+                <div class="tk-sighead"><h2 id="h-rugs"><?= $rvAll ?> tapis à emporter</h2><span class="tk-muted"><?= count($rvTaken) ?> / <?= $rvAll ?></span></div>
+                <div class="tk-progress"><i style="width:<?= (int) round(100 * count($rvTaken) / $rvAll) ?>%"></i></div>
+                <?php foreach ($rvTaken as $r): ?>
+                    <div class="tk-line"><span><b><?= $e((string) $r['number']) ?></b> · <?= $e(\Keepnew\Rug\RugService::size($r)) ?></span><b class="is-in">✓ emporté</b></div>
+                <?php endforeach; ?>
+                <?php foreach ($rvTodo as $r): ?>
+                    <div class="tk-line"><span>Tapis <?= (int) $r['position'] ?> · annoncé <?= (int) $r['announced_length_cm'] ?> × <?= (int) $r['announced_width_cm'] ?> cm</span><span class="tk-muted">à mesurer</span></div>
+                <?php endforeach; ?>
+                <?php if ($rvTodo !== [] && !empty($rv['order']['not_taken_reason'])): ?><span class="tk-note">Noté « pas emporté » : <?= $e((string) $rv['order']['not_taken_reason']) ?>. Le bureau les placera dans une tournée.</span><?php endif; ?>
+                <?php if ($rvTodo !== [] && !in_array($s, ['cancelled', 'no_show'], true)): ?>
+                    <a class="tk-btn is-primary" href="/tech/tapis/rdv/<?= $id ?>"><?= Ui::icon('rug') ?> Mesurer et emporter</a>
+                    <?php if (empty($rv['order']['not_taken_reason'])): ?>
+                        <details class="tk-more">
+                            <summary>Un tapis n'est pas emporté…</summary>
                             <form method="post" action="/tech/tapis/rdv/<?= $id ?>/pas-emporte">
                                 <?= $data['csrf'] ?>
-                                <fieldset class="tk-pay">
-                                    <legend>Pourquoi ?</legend>
-                                    <div class="tk-pay-grid">
-                                        <?php foreach (\Keepnew\Rug\RugService::NOT_TAKEN_REASONS as $i => $reason): ?>
-                                            <label class="tk-choice"><input type="radio" name="reason" value="<?= $e($reason) ?>" required<?= $i === 0 ? '' : '' ?>> <?= $e($reason) ?></label>
+                                <div class="tk-radios" role="radiogroup" aria-label="Pourquoi ?">
+                                        <?php foreach (\Keepnew\Rug\RugService::NOT_TAKEN_REASONS as $reason): ?>
+                                            <label><input type="radio" name="reason" value="<?= $e($reason) ?>" required><span><?= $e($reason) ?></span></label>
                                         <?php endforeach; ?>
-                                    </div>
-                                </fieldset>
-                                <label class="tk-field">Précision (facultatif)<input name="detail" maxlength="80"></label>
+                                </div>
+                                <label class="tk-field"><span>Précision (facultatif)</span><input name="detail" maxlength="80"></label>
                                 <button class="tk-btn" type="submit">Enregistrer</button>
-                                <p class="tk-muted" style="margin:0;">Les tapis restent « À collecter » : le bureau les placera dans une tournée.</p>
+                                <p class="tk-muted">Les tapis restent « À collecter » : le bureau les placera dans une tournée.</p>
                             </form>
                         </details>
-                        <?php endif; ?>
                     <?php endif; ?>
                 <?php endif; ?>
-                <span class="tk-muted">Payés au retour, au prix mesuré.</span>
+                <small class="tk-muted">Payés à la remise, au prix mesuré : rien à encaisser aujourd'hui pour les tapis.</small>
             </section>
         <?php endif; ?>
 
         <?php if ($hasNote): ?>
             <section class="tk-card tk-clientnote" aria-labelledby="h-note">
                 <h2 id="h-note">Note du client</h2>
-                <?php if (trim((string) ($j['booking_notes'] ?? '')) !== ''): ?><span style="font-size:15px;"><?= nl2br($e($j['booking_notes'])) ?></span><?php endif; ?>
-                <?php if (trim((string) ($j['access_notes'] ?? '')) !== ''): ?><span style="font-size:15px;"><b>Accès :</b> <?= $e($j['access_notes']) ?></span><?php endif; ?>
+                <?php if (trim((string) ($j['booking_notes'] ?? '')) !== ''): ?><span><?= nl2br($e($j['booking_notes'])) ?></span><?php endif; ?>
+                <?php if (trim((string) ($j['access_notes'] ?? '')) !== ''): ?><span><b>Accès :</b> <?= $e($j['access_notes']) ?></span><?php endif; ?>
                 <?php if ($answers !== []): ?>
                     <dl class="tk-answers">
                         <?php foreach ($answers as $a): ?>
@@ -152,8 +152,9 @@ include __DIR__ . '/_head.php';
             </section>
         <?php endif; ?>
 
+        <?php if ($working || $data['photos'] !== [] || !$onsite || $s === 'completed'): ?>
         <section class="tk-card" aria-labelledby="h-photos">
-            <h2 id="h-photos">Photos</h2>
+            <h2 id="h-photos">Photos <small class="tk-muted"><?= $onsite ? 'facultatif' : 'conseillé : les 4 côtés' ?></small></h2>
             <div class="tk-photos">
                 <?php foreach ($data['photos'] as $ph): ?>
                     <a class="tk-photo" href="/tech/photo/<?= (int) $ph['id'] ?>" target="_blank" rel="noopener">
@@ -162,58 +163,53 @@ include __DIR__ . '/_head.php';
                     </a>
                 <?php endforeach; ?>
                 <?php if ($s !== 'cancelled'): ?>
-                    <?php foreach (['before' => '+ Avant', 'after' => '+ Après'] as $kind => $label): ?>
+                    <?php foreach (['before' => 'Avant', 'after' => 'Après'] as $kind => $label): ?>
                         <form class="tk-inline" method="post" action="/tech/job/<?= $id ?>/photo" enctype="multipart/form-data">
                             <?= $data['csrf'] ?>
                             <input type="hidden" name="kind" value="<?= $kind ?>">
-                            <label class="tk-addphoto"><?= $e($label) ?>
-                                <input type="file" name="photo" accept="image/*" capture="environment" onchange="this.form.submit()">
+                            <label class="tk-addphoto"><?= Ui::icon('camera', 20) ?><span><?= $e($label) ?></span>
+                                <input type="file" name="photo" accept="image/*" capture="environment" data-autosubmit>
                             </label>
                         </form>
                     <?php endforeach; ?>
                 <?php endif; ?>
             </div>
         </section>
+        <?php endif; ?>
 
         <section class="tk-card" aria-labelledby="h-client">
             <h2 id="h-client">Client</h2>
-            <span style="font-size:15px;"><?= $e($onsite ? $address : 'Dépôt à l\'atelier') ?></span>
-            <div class="tk-btns">
-                <?php if (!empty($j['phone'])): ?><a class="tk-btn" href="<?= $e($tel) ?>">Appeler</a><?php endif; ?>
-                <?php if ($onsite && $address !== ''): ?><a class="tk-btn" href="<?= $e($maps) ?>" target="_blank" rel="noopener">Itinéraire</a><?php endif; ?>
-                <?php if ($onsite && $waze): ?><a class="tk-btn" href="<?= $e($waze) ?>" target="_blank" rel="noopener">Waze</a><?php endif; ?>
-            </div>
-            <span class="tk-muted"><?= $rank <= 1 ? 'Premier rendez-vous chez ce client' : $rank . 'ᵉ intervention chez ce client' ?> · <?= $e($j['reference']) ?></span>
+            <?php if ($companyName !== ''): ?><span><?= $e($person) ?></span><?php endif; ?>
+            <?php if ($working || !$onsite || !$open) { $contact($onsite); } ?>
+            <span class="tk-muted"><?= $rank <= 1 ? 'Premier rendez-vous chez ce client' : $rank . 'ᵉ rendez-vous chez ce client' ?> · <?= $e($j['reference']) ?></span>
         </section>
-
-        <?php if (in_array($s, ['scheduled', 'en_route', 'in_progress'], true)): ?>
-            <form class="tk-inline" method="post" action="/tech/job/<?= $id ?>/statut" onsubmit="return confirm('Confirmer que le client est absent ? Le bureau sera prévenu.');">
-                <?= $data['csrf'] ?>
-                <input type="hidden" name="status" value="no_show">
-                <button class="tk-link tk-danger-link" type="submit">Le client est absent</button>
-            </form>
-        <?php endif; ?>
     </main>
 
-    <?php if ($hasFoot): ?>
+    <?php if ($open): ?>
         <div class="tk-foot">
-            <?php if ($s === 'in_progress'): ?>
+            <button type="button" class="tk-link is-center" data-open="tk-absent">Client absent ou problème ?</button>
+            <?php if ($working && $rvLeft > 0): ?>
+                <button class="tk-cta" type="button" disabled>J'ai terminé</button>
+                <span class="tk-foot-hint">Mesurez <?= $rvLeft > 1 ? 'les ' . $rvLeft . ' tapis' : 'le tapis' ?> ou indiquez « pas emporté » d'abord</span>
+            <?php elseif ($working): ?>
                 <a class="tk-cta" href="/tech/job/<?= $id ?>/fin">J'ai terminé</a>
-                <span class="tk-foot-hint"><?= ($rv ?? null) !== null && $rv['rugs'] !== [] ? 'Ensuite : signature et paiement. Les tapis se paient au retour.' : 'Ensuite : paiement et signature' ?></span>
+                <span class="tk-foot-hint"><?= $data['is_abo'] ? 'Ensuite : nombre de voitures nettoyées' : 'Ensuite : paiement, puis ticket ou facture' ?></span>
             <?php else: ?>
+                <?php $go = $s === 'en_route' || !$onsite; ?>
                 <form class="tk-inline" method="post" action="/tech/job/<?= $id ?>/statut">
                     <?= $data['csrf'] ?>
-                    <?php if ($s === 'en_route' || !$onsite): ?>
-                        <input type="hidden" name="status" value="in_progress">
-                        <button class="tk-cta" type="submit"><?= $onsite ? 'Je suis arrivé' : 'Commencer' ?></button>
-                    <?php else: ?>
-                        <input type="hidden" name="status" value="en_route">
-                        <button class="tk-cta" type="submit">Je pars</button>
-                    <?php endif; ?>
+                    <input type="hidden" name="status" value="<?= $go ? 'in_progress' : 'en_route' ?>">
+                    <button class="tk-cta" type="submit"><?= $go ? ($onsite ? 'Je suis arrivé' : 'Commencer') : Ui::icon('nav') . ' Je pars' ?></button>
                 </form>
-                <span class="tk-foot-hint"><?= $s === 'scheduled' && $onsite ? 'Le client reçoit un SMS quand vous partez' : ($onsite ? 'Le chrono démarre à votre arrivée' : 'Le chrono démarre quand vous commencez') ?></span>
+                <span class="tk-foot-hint"><?= $go ? ($onsite ? 'Le chrono démarre à votre arrivée' : 'Pas de trajet : le chrono démarre maintenant') : '« Je pars » envoie le SMS « en route » au client' ?></span>
             <?php endif; ?>
         </div>
+        <?php
+        $absentAction = '/tech/job/' . $id . '/statut';
+        $absentPhone = $phone;
+        $absentHint = 'Le rendez-vous passe « Client absent » ; le bureau recontacte le client.';
+        include __DIR__ . '/_absent.php';
+        ?>
     <?php endif; ?>
 </body>
 </html>

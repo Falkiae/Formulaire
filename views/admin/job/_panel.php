@@ -135,6 +135,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                     <legend>Voitures en plus du solde : payées par</legend>
                                     <div class="kn-jf-pms"><?= $methodRadios('method', null, true) ?></div>
                                 </fieldset>
+                                <?php $_cash = ['choices' => $data['cash_holders'] ?? [], 'selected' => isset($j['technician_id']) ? (int) $j['technician_id'] : null]; include dirname(__DIR__) . '/_cash_holder.php'; ?>
                                 <p class="kn-jf-note">Le client reçoit son décompte par e-mail. Pas de facture si tout est inclus.</p>
                                 <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer le passage</button>
                             <?php else: ?>
@@ -145,13 +146,14 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                     <legend>Le client a payé par</legend>
                                     <div class="kn-jf-pms"><?= $methodRadios('method', $pay['method'] ?? null, true) ?></div>
                                 </fieldset>
+                                <?php $_cash = ['choices' => $data['cash_holders'] ?? [], 'selected' => isset($j['technician_id']) ? (int) $j['technician_id'] : null]; include dirname(__DIR__) . '/_cash_holder.php'; ?>
                                 <label class="kn-jf-amount">
                                     <span>Montant</span>
                                     <span><input type="text" name="amount" inputmode="decimal" value="<?= $e($amountValue) ?>"> €</span>
                                 </label>
                             <?php endif; ?>
                             <?= $billBlock('kn-finish-bill') ?>
-                            <p class="kn-jf-note">Le brouillon de facture est préparé : vous le relisez (et le modifiez au besoin) avant de l'émettre.</p>
+                            <p class="kn-jf-note">Particulier sous <?= $e(\Keepnew\Support\Money::format((int) ($data['ticket_max'] ?? 25000))) ?> : le ticket TVA part tout de suite par e-mail. Entreprise, facture demandée, « Sur facture » ou montant plus élevé : un brouillon de facture à relire avant l'envoi.</p>
                             <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer la prestation</button>
                             <?php endif; ?>
                         </form>
@@ -548,6 +550,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                 <?php endforeach; ?>
                             </select>
                         </label>
+                        <?php $_cash = ['choices' => $data['cash_holders'] ?? [], 'selected' => null]; include dirname(__DIR__) . '/_cash_holder.php'; ?>
                         <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Marquer payé</button>
                     </form>
                 <?php elseif ($pay === null): ?>
@@ -556,6 +559,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         <form method="post" action="/admin/job/<?= $jobId ?>/paiement" class="kn-jf-money-form is-stack">
                             <?= $data['csrf'] ?>
                             <div class="kn-jf-pms"><?= $methodRadios('method', null, false) ?></div>
+                            <?php $_cash = ['choices' => $data['cash_holders'] ?? [], 'selected' => isset($j['technician_id']) ? (int) $j['technician_id'] : null]; include dirname(__DIR__) . '/_cash_holder.php'; ?>
                             <label class="kn-jf-amount"><span>Montant</span><span><input type="text" name="amount" inputmode="decimal" value="<?= $e($amountValue) ?>"> €</span></label>
                             <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Enregistrer le paiement</button>
                         </form>

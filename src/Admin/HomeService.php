@@ -25,7 +25,7 @@ final class HomeService
      * Lignes affichées par sorte dans « À traiter » : une seule sorte ne doit
      * pas noyer les autres (une semaine sans clôture remplirait la liste).
      */
-    private const TODO_CAPS = ['schedule' => 6, 'close' => 4, 'edited' => 3, 'awaiting' => 3, 'cancelled' => 3];
+    private const TODO_CAPS = ['schedule' => 6, 'close' => 4, 'absent' => 5, 'edited' => 3, 'awaiting' => 3, 'cancelled' => 3];
 
     public function __construct(private readonly Database $db)
     {
@@ -193,6 +193,7 @@ final class HomeService
      * Ce qui demande une action, du plus urgent au moins urgent :
      * 1. les prestations à planifier (la plus ancienne d'abord) ;
      * 2. les prestations passées pas encore clôturées ;
+     *    et les clients absents depuis 7 jours, à recontacter ;
      * 3. les clients qui n'ont pas choisi de date malgré le lien ;
      * 4. les annulations récentes d'un rendez-vous à venir (information) ;
      * 5. les prestations modifiées sur place par un technicien depuis 48 h
@@ -234,6 +235,11 @@ final class HomeService
                 "j.status = 'scheduled' AND j.scheduled_start < :now AND b.status NOT IN ('cancelled','draft')",
                 'j.scheduled_start ASC',
                 ['now' => $now],
+            ],
+            'absent' => [
+                "j.status = 'no_show' AND j.updated_at >= :since AND b.status NOT IN ('cancelled','completed')",
+                'j.updated_at DESC',
+                ['since' => $nowUtc->modify('-7 days')->format('Y-m-d H:i:s')],
             ],
             'awaiting' => [
                 "j.status = 'unscheduled' AND b.status NOT IN ('cancelled','draft') AND b.link_sent_at IS NOT NULL",
@@ -313,6 +319,12 @@ final class HomeService
                 'detail' => 'Demandé le ' . $date($r['created_at'], 'd/m') . ($place !== '' ? ' · ' . $place : '') . ($isQuote ? ' · prix à fixer avant de planifier' : ''),
                 'action' => $isQuote ? 'Chiffrer' : 'Planifier',
             ],
+            'absent' => [
+                'label' => 'Client absent',
+                'variant' => 'late',
+                'detail' => 'Rendez-vous du ' . $date($r['scheduled_start'], 'd/m à H:i') . ($tech !== '' ? ' avec ' . $tech : '') . $this->absentReason((int) $r['id']) . ' · à recontacter',
+                'action' => ($r['phone'] ?? '') !== '' ? 'Appeler' : 'Voir',
+            ],
             'edited' => [
                 'label' => 'Modifiée sur place',
                 'variant' => 'info',
@@ -333,6 +345,17 @@ final class HomeService
                 'action' => 'Voir',
             ],
         };
+    }
+
+    /** Raison donnée par le technicien (« Client absent : … »). */
+    private function absentReason(int $jobId): string
+    {
+        $note = (string) ($this->db->scalar(
+            "SELECT note FROM booking_status_history WHERE job_id = :j AND new_status = 'no_show' ORDER BY id DESC LIMIT 1",
+            ['j' => $jobId],
+        ) ?? '');
+
+        return str_starts_with($note, 'Client absent : ') ? ' · ' . substr($note, strlen('Client absent : ')) : '';
     }
 
     /**

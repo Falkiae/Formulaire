@@ -76,6 +76,7 @@ final class InvoiceController
         }
 
         return $this->view->render('admin/invoice/index', [
+            'cash_holders' => \Keepnew\Cash\CashService::holderChoices($this->db),
             'csrf' => $this->csrf->field(),
             'kpis' => $this->finance->invoiceKpis(),
             'to_invoice' => $this->finance->toInvoice(),
@@ -265,7 +266,7 @@ final class InvoiceController
         $id = (int) $request->attribute('id');
         $method = $request->string('method');
         $number = (string) ($this->db->scalar('SELECT number FROM invoices WHERE id = :id', ['id' => $id]) ?? '');
-        if ($this->finance->markPaid($id, $method, $this->session->userId())) {
+        if ($this->finance->markPaid($id, $method, $this->session->userId(), $request->int('cash_holder') > 0 ? $request->int('cash_holder') : null)) {
             $label = FinanceService::MARK_METHODS[$method] ?? 'Virement';
             $this->session->flash('inv_ok', 'Facture ' . $number . ' marquée payée (' . ($method === 'qr' ? $label : mb_strtolower($label)) . ').');
         } else {

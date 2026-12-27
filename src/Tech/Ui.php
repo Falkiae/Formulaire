@@ -1,0 +1,85 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Keepnew\Tech;
+
+/** Petits éléments communs aux écrans de l'app technicien. */
+final class Ui
+{
+    private const ICONS = [
+        'x' => '<path d="M6 6l12 12M18 6L6 18"/>',
+        'pin' => '<path d="M12 21s7-6.3 7-12a7 7 0 0 0-14 0c0 5.7 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>',
+        'edit' => '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+        'plus' => '<path d="M12 5v14M5 12h14"/>',
+        'minus' => '<path d="M5 12h14"/>',
+        'check' => '<path d="M5 13l4 4L19 7"/>',
+        'home' => '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-5h4v5"/>',
+        'tool' => '<path d="M14.5 6.5a4 4 0 0 0 5 5L11 20a2.8 2.8 0 0 1-4-4z"/>',
+        'phone' => '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+        'doc' => '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
+        'receipt' => '<path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/>',
+        'user' => '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+        'building' => '<path d="M4 21V5l8-2v18M12 8h8v13M8 8v.01M8 12v.01M8 16v.01M16 12v.01M16 16v.01"/>',
+        'camera' => '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+        'nav' => '<path d="M3 11l18-8-8 18-2-8z"/>',
+        'chev' => '<path d="M9 6l6 6-6 6"/>',
+        'back' => '<path d="M15 6l-6 6 6 6"/>',
+        'play' => '<path d="M8 5l11 7-11 7z" fill="currentColor"/>',
+        'pause' => '<path d="M9 5v14M15 5v14"/>',
+        'warn' => '<path d="M12 3l10 18H2z"/><path d="M12 10v5M12 18v.01"/>',
+        'qr' => '<path d="M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 14h2v2h-2zM14 18h2v2h-2zM18 18h2v2h-2z"/>',
+        'cash' => '<rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="3"/>',
+        'bank' => '<path d="M3 10l9-6 9 6M5 10v8M9 10v8M15 10v8M19 10v8M3 20h18"/>',
+        'rug' => '<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M4 9h16M4 15h16M2 7v10M22 7v10"/>',
+        'car' => '<path d="M5 16V12l2-5h10l2 5v4M3 16h18v3H3zM7 19v1M17 19v1"/>',
+        'timer' => '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',
+        'msg' => '<path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8"/>',
+    ];
+
+    /** Types d'arrêt : libellé et icône (couleurs : .tk-type.is-* dans tech.css). */
+    public const TYPES = [
+        'dom' => ['Domicile', 'home'],
+        'atl' => ['Atelier', 'tool'],
+        'abo' => ['Abonnement', 'car'],
+        'tap' => ['Tapis', 'rug'],
+    ];
+
+    public const METHODS = ['qr' => 'QR code', 'transfer' => 'virement', 'cash' => 'cash', 'invoice' => 'sur facture',
+        'bancontact' => 'Bancontact', 'card' => 'carte', 'online' => 'en ligne'];
+
+    public static function icon(string $name, int $size = 18, float $width = 2): string
+    {
+        return '<svg width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="' . $width
+            . '" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . (self::ICONS[$name] ?? '') . '</svg>';
+    }
+
+    public static function type(string $type): string
+    {
+        [$label, $icon] = self::TYPES[$type] ?? self::TYPES['dom'];
+
+        return '<span class="tk-type is-' . $type . '">' . self::icon($icon, 13, 2.2) . $label . '</span>';
+    }
+
+    /**
+     * Frise d'étapes. $active = nombre d'étapes pour « tout est fait ».
+     *
+     * @param list<string> $labels
+     */
+    public static function steps(array $labels, int $active, string $attr = ''): string
+    {
+        $out = '';
+        foreach ($labels as $i => $l) {
+            $state = $i < $active ? 'is-done' : ($i === $active ? 'is-now' : '');
+            $out .= '<li class="' . $state . '"' . ($i === $active ? ' aria-current="step"' : '') . '><i data-n="' . ($i + 1) . '">'
+                . self::icon('check', 12, 3) . '</i><span>' . htmlspecialchars($l, ENT_QUOTES) . '</span></li>';
+        }
+
+        return '<ol class="tk-steps" aria-label="Étapes"' . ($attr !== '' ? ' ' . $attr : '') . '>' . $out . '</ol>';
+    }
+
+    public static function eur(int $cents): string
+    {
+        return str_replace(',00', '', number_format($cents / 100, 2, ',', ' ')) . ' €';
+    }
+}

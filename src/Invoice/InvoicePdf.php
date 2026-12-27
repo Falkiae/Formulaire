@@ -83,8 +83,10 @@ final class InvoicePdf
         $address = null;
         $serviceDate = null;
         $paid = null;
+        $reference = '';
         if ($invoice['booking_id'] !== null) {
             $b = (int) $invoice['booking_id'];
+            $reference = (string) ($this->db->scalar('SELECT reference FROM bookings WHERE id = :b', ['b' => $b]) ?? '');
             $address = $this->db->selectOne('SELECT a.* FROM bookings bk JOIN addresses a ON a.id = bk.address_id WHERE bk.id = :b', ['b' => $b])
                 ?? $this->db->selectOne('SELECT a.* FROM jobs j JOIN addresses a ON a.id = j.address_id WHERE j.booking_id = :b ORDER BY j.id LIMIT 1', ['b' => $b]);
             $serviceDate = $this->db->scalar('SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b', ['b' => $b]);
@@ -132,6 +134,8 @@ final class InvoicePdf
             'service_date' => $serviceDate,
             'company' => $company,
             'paid' => $paid,
+            // Référence de la prestation : c'est la communication du QR code.
+            'reference' => $reference,
             'iban' => trim(chunk_split(str_replace(' ', '', $company['iban'] ?? ''), 4, ' ')),
         ];
     }
@@ -174,6 +178,9 @@ final class InvoicePdf
         }
         if ($d['service_date'] !== null) {
             $meta[] = ['Prestation du', DateFmt::eu($d['service_date'])];
+        }
+        if ($d['reference'] !== '') {
+            $meta[] = ['Référence', $d['reference']];
         }
         $my = 94.0;
         foreach ($meta as [$k, $v]) {
@@ -360,6 +367,9 @@ final class InvoicePdf
         if ($d['service_date'] !== null) {
             $pair('Prestation du', DateFmt::eu($d['service_date']));
         }
+        if ($d['reference'] !== '') {
+            $pair('Référence', $d['reference']);
+        }
         if ($d['customer_name'] !== '') {
             $pair('Client', $d['customer_name']);
         }
@@ -472,14 +482,20 @@ final class InvoicePdf
 
             return ($short ? 'Payé' : 'Payée') . ' le ' . DateFmt::eu($d['paid']['paid_at']) . ($how !== '' ? ' par ' . $how : '') . '.';
         }
+        // Ticket : la communication est la référence de la prestation, comme
+        // sur le QR code montré par le technicien. Facture : son numéro.
+        $ref = $d['invoice']['invoice_type'] === 'simplified' && ($d['reference'] ?? '') !== ''
+            ? (string) $d['reference']
+            : 'Facture ' . $d['invoice']['number'];
+        $open = $short ? 'Pas encore payé.' : 'Pas encore payée.';
         if ($d['iban'] === '') {
-            return '';
+            return $open;
         }
         $bic = !empty($d['company']['bic']) ? ' (BIC ' . $d['company']['bic'] . ')' : '';
 
-        return $short
-            ? 'À régler par virement : ' . $d['iban'] . $bic . ' - communication : Facture ' . $d['invoice']['number']
-            : 'À régler par virement sur le compte ' . $d['iban'] . $bic . ', avec la communication : Facture ' . $d['invoice']['number'] . '.';
+        return $open . ($short
+            ? ' À régler par virement : ' . $d['iban'] . $bic . ' - communication : ' . $ref
+            : ' À régler par virement sur le compte ' . $d['iban'] . $bic . ', avec la communication : ' . $ref . '.');
     }
 
     private function eur(int $cents): string

@@ -1537,7 +1537,7 @@ a.kn-jl-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-jf-money { display: grid; gap: 10px; margin-top: 14px; padding: 12px 14px; border: 1px solid var(--kn-line); border-radius: 12px; background: var(--kn-paper); }
 .kn-jf-money-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: var(--kn-fs-small); }
 .kn-jf-money-row > strong { min-width: 78px; }
-.kn-jf-money-row a { font-weight: 700; color: var(--kn-ink); }
+.kn-jf-money-row a:not(.kn-btn) { font-weight: 700; color: var(--kn-ink); }
 .kn-jf-money-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; font-size: var(--kn-fs-small); }
 .kn-jf-money-form.is-stack { display: grid; justify-items: start; margin-top: 8px; }
 .kn-jf-money-form > label { display: flex; align-items: center; gap: 8px; margin: 0; font-weight: 600; }
@@ -3344,4 +3344,119 @@ a.kn-rq-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
     .kn-qh-pv.is-two { grid-template-columns: 1fr; }
     .kn-qh-opts { grid-template-columns: 1fr; }
     .kn-qh-lineopt { grid-column: 1 / -1; }
+}
+
+/* =====================================================================
+   Finances → Cash
+   ===================================================================== */
+.kn-cash { display: flex; flex-direction: column; gap: 18px; }
+.kn-cash > *:not(dialog) { margin: 0; }
+.kn-cash-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 14px; flex-wrap: wrap; }
+.kn-cash-head h1 { margin: 0; }
+.kn-cash-back { font-weight: 600; font-size: 14px; text-decoration: none; color: var(--kn-accent-ink); }
+.kn-cash-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.kn-cash-month { display: flex; align-items: center; gap: 4px; }
+.kn-cash-month b { padding: 0 8px; min-width: 9.5em; text-align: center; }
+.kn-cash-month a, .kn-cash-month > span { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border: 1px solid var(--kn-line-strong); border-radius: 10px; background: var(--kn-surface); color: var(--kn-ink); text-decoration: none; font-size: 20px; }
+.kn-cash-month > span { opacity: .35; }
+.kn-cash-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.kn-cash-kpis > div, .kn-cash-card { background: var(--kn-surface); border: 1px solid var(--kn-line); border-radius: 16px; padding: 16px 20px; }
+.kn-cash-kpis > div { display: flex; flex-direction: column; gap: 3px; }
+.kn-cash-kpis span, .kn-cash-lab { font-size: 14px; font-weight: 600; color: var(--kn-muted); }
+.kn-cash-kpis b { font-family: var(--kn-font-display); font-size: 30px; line-height: 1.2; font-variant-numeric: lining-nums tabular-nums; }
+.kn-cash-kpis small { font-size: 14px; color: var(--kn-muted); }
+.kn-cash .is-in { color: var(--kn-success); }
+.kn-cash-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.kn-cash-card > * { margin: 0; }
+.kn-cash-card h2 { font-family: var(--kn-font-body); font-size: 18px; font-weight: 700; margin: 0; }
+.kn-cash-card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
+.kn-cash-scroll { position: relative; overflow-x: auto; }
+.kn-cash-table { width: 100%; border-collapse: collapse; font-size: 15px; }
+.kn-cash-table th, .kn-cash-table td { padding: 12px; border-bottom: 1px solid #EFEAE0; text-align: left; vertical-align: middle; }
+.kn-cash-table thead th { font-size: 12px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--kn-muted); border-bottom-color: var(--kn-line); vertical-align: bottom; }
+.kn-cash-table .r { text-align: right; font-variant-numeric: tabular-nums; }
+.kn-cash-table td.r { white-space: nowrap; }
+.kn-cash-table .is-big { font-size: 17px; font-weight: 700; }
+.kn-cash-table tfoot th, .kn-cash-table tfoot td, .kn-cash-table tbody:last-child tr:last-child > * { border-bottom: 0; }
+.kn-cash-table tfoot { font-weight: 700; }
+.kn-cash-table.is-ledger td[data-l="Détail"] { min-width: 14em; }
+.kn-cash-table.is-ledger th, .kn-cash-table.is-ledger td { padding-left: 8px; padding-right: 8px; }
+.kn-cash-table tr.is-void > * { text-decoration: line-through; color: var(--kn-muted); }
+.kn-cash-table tr.is-void b { display: inline-block; text-decoration: none; }
+.kn-cash-table tr.is-report { color: var(--kn-muted); }
+.kn-cash-table.is-form { width: auto; }
+.kn-cash-table.is-form input { width: 8em; text-align: right; }
+.kn-cash-table form { margin: 0; }
+.kn-cash-nil { color: #8B91A1; }
+.kn-cash-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 14px; font-weight: 600; white-space: nowrap; background: #F1EEE6; color: var(--kn-ink); }
+.kn-cash-pill.is-ok { background: #DDEFE2; color: #1F5A33; }
+.kn-cash-pill.is-due { background: #FBF0D9; color: #6B4800; }
+.kn-cash-pill.is-alert { background: #FBE3E3; color: #6E1F1F; }
+.kn-cash-pill.is-info { background: #E6ECF8; color: #2F40A3; }
+.kn-cash-cols { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 18px; align-items: start; }
+.kn-cash-cols > aside { order: 2; display: flex; flex-direction: column; gap: 14px; }
+.kn-cash-big { font-family: var(--kn-font-display); font-size: 42px; line-height: 1.1; font-variant-numeric: lining-nums; }
+.kn-cash-line { display: flex; justify-content: space-between; gap: 12px; margin: 0; }
+.kn-cash-line.is-strong { font-weight: 700; }
+.kn-cash-link { align-self: flex-start; background: none; border: 0; padding: 6px 0; font: inherit; font-weight: 600; font-size: 15px; color: var(--kn-accent-ink); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.kn-cash-form { display: flex; flex-direction: column; gap: 14px; }
+.kn-cash-form > * { margin: 0; }
+.kn-cash-actions { display: flex; gap: 10px; }
+.kn-cash-foot { display: flex; justify-content: space-between; gap: 18px; flex-wrap: wrap; font-size: 14px; }
+.kn-cash-foot p { margin: 0; max-width: 70ch; }
+.kn-cash-foot form { display: flex; gap: 8px; align-items: center; }
+.kn-cash-foot input[type="text"] { width: 5.5em; text-align: right; }
+.kn-cash-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; font-weight: 400; }
+.kn-cash-field > span { font-size: 14px; font-weight: 600; }
+.kn-cash-field input, .kn-cash-field select { width: 100%; min-height: 46px; }
+.kn-cash-field.is-short { max-width: 220px; }
+.kn-cash-dialog { margin: auto; width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); padding: 0; border: 1px solid var(--kn-line); border-radius: 18px; background: var(--kn-surface); color: var(--kn-ink); }
+.kn-cash-dialog.is-small { width: min(480px, calc(100vw - 24px)); }
+.kn-cash-dialog::backdrop { background: rgba(27, 42, 74, .45); }
+.kn-cash-dialog form { margin: 0; }
+.kn-cash-dialog header { display: flex; justify-content: space-between; align-items: center; padding: 16px 22px; border-bottom: 1px solid var(--kn-line); }
+.kn-cash-dialog header h2 { margin: 0; font-size: 22px; }
+.kn-cash-dialog header button { width: 44px; height: 44px; margin-right: -12px; border: 0; background: none; font-size: 26px; line-height: 1; color: inherit; cursor: pointer; }
+.kn-cash-body { padding: 18px 22px; display: flex; flex-direction: column; gap: 14px; }
+.kn-cash-body > * { margin: 0; }
+.kn-cash-dialog footer { position: sticky; bottom: 0; display: flex; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--kn-line); background: var(--kn-surface); }
+.kn-cash-dialog footer .kn-btn { flex: 1; }
+.kn-cash-dialog fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.kn-cash-types { display: flex; flex-direction: column; gap: 8px; }
+.kn-cash-types label { display: flex; gap: 12px; align-items: center; margin: 0; padding: 9px 14px; border: 1.5px solid var(--kn-line); border-radius: 12px; cursor: pointer; font-weight: 400; }
+.kn-cash-types label:has(:checked) { border-color: var(--kn-ink); box-shadow: inset 0 0 0 .5px var(--kn-ink); background: #F2F4FA; }
+.kn-cash-types label > span { display: flex; flex-direction: column; }
+.kn-cash-types small { font-size: 14px; color: var(--kn-muted); }
+.kn-cash-sens:not([hidden]) { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.kn-cash-sens legend { font-size: 14px; font-weight: 600; }
+.kn-cash-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.kn-cash-flow { background: var(--kn-paper); border-radius: 12px; padding: 12px 16px; font-weight: 600; }
+.kn-cash-flow:empty { display: none; }
+.kn-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* « Qui a l'argent ? » : seulement quand Cash est choisi. */
+form:not(:has(input[name="method"][value="cash"]:checked, select[name="method"] option[value="cash"]:checked)) .kn-cash-holder { display: none; }
+form:has(input[name="method"][value="cash"]:checked) .kn-cash-holder,
+form:has(select[name="method"] option[value="cash"]:checked) .kn-cash-holder { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; }
+@media (max-width: 1100px) {
+    .kn-cash-kpis { grid-template-columns: 1fr 1fr; }
+    .kn-cash-cols { grid-template-columns: minmax(0, 1fr); }
+    .kn-cash-cols > aside { order: 0; }
+}
+@media (max-width: 640px) {
+    .kn-cash-tools, .kn-cash-tools .kn-btn { width: 100%; }
+    .kn-cash-month { width: 100%; justify-content: space-between; }
+    .kn-cash-kpis { gap: 10px; }
+    .kn-cash-kpis > div, .kn-cash-card { padding: 14px; }
+    .kn-cash-kpis b { font-size: 23px; }
+    .kn-cash-2 { grid-template-columns: 1fr; }
+    /* Le détail devient une liste de cartes. */
+    .kn-cash-table.is-ledger thead { display: none; }
+    .kn-cash-table.is-ledger, .kn-cash-table.is-ledger tbody { display: block; }
+    .kn-cash-table.is-ledger tr { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 12px 0; border-bottom: 1px solid #EFEAE0; }
+    .kn-cash-table.is-ledger td[data-l] { display: block; min-width: 0; padding: 0; border: 0; }
+    .kn-cash-table.is-ledger td:not([data-l]) { display: block; padding: 0; border: 0; }
+    .kn-cash-table.is-ledger td[data-l="Date"] { grid-column: 1; color: var(--kn-muted); font-size: 14px; }
+    .kn-cash-table.is-ledger td[data-l="Montant"] { grid-row: 1; grid-column: 2; font-weight: 700; }
+    .kn-cash-table.is-ledger td[data-l="Détail"] { grid-column: 1 / -1; }
+    .kn-cash-table.is-ledger td[data-l="Solde"]:not(:empty)::before { content: "Solde "; color: var(--kn-muted); }
 }

@@ -4,6 +4,11 @@ declare(strict_types=1);
 
 namespace Keepnew\Tests\Rug;
 
+use Keepnew\Customer\BillingProfile;
+use Keepnew\Invoice\AccountableBridge;
+use Keepnew\Invoice\InvoiceDispatcher;
+use Keepnew\Invoice\InvoicePdf;
+use Keepnew\Notification\MailerInterface;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Core\Exception\ValidationException;
@@ -80,7 +85,12 @@ final class RugWorkflowTest extends RugTestCase
 
     private function controller(): TechRugController
     {
-        return new TechRugController(new View(dirname(__DIR__, 2) . '/views'), $this->session, new Csrf($this->session), $this->db, $this->rugs, $this->tours);
+        return new TechRugController(new View(dirname(__DIR__, 2) . '/views'), $this->session, new Csrf($this->session), $this->db, $this->rugs, $this->tours, $this->dispatcher(), new BillingProfile($this->db));
+    }
+
+    private function dispatcher(): InvoiceDispatcher
+    {
+        return new InvoiceDispatcher($this->db, $this->notifications, new AccountableBridge($this->db, $this->createMock(MailerInterface::class), new InvoicePdf($this->db)));
     }
 
     private function post(string $action, int $id, array $body = []): Response
@@ -168,7 +178,7 @@ final class RugWorkflowTest extends RugTestCase
         self::assertNotContains('rug_collected', $this->events($order));
 
         // « Client absent » aussi.
-        $this->post('absent', $stop);
+        $this->post('absent', $stop, ['reason' => 'Personne, j\'ai attendu 10 minutes']);
         self::assertStringContainsString('pas encore validée', (string) $this->flashError());
         self::assertSame('planned', $this->stopStatus($stop));
         self::assertNull($this->rugs->find($order)['absent_status'] === 'pending' ? 'absent' : null);
@@ -194,7 +204,7 @@ final class RugWorkflowTest extends RugTestCase
         self::assertSame('validated', $this->tourStatus($tour));
         self::assertContains('rug_pickup_time', $this->events($order));
         self::assertNotNull($this->rugs->stop($order, 'pickup')['notified_slot']);
-        self::assertStringContainsString('Je suis arrivé', $this->get('tour', $tour));
+        self::assertStringContainsString('Arrêt suivant', $this->get('tour', $tour));
         self::assertStringContainsString('/collecter', $this->get('stop', $stop));
 
         $res = $this->post('collect', $stop, ['rug' => [$rug => ['length' => 300, 'width' => 200, 'material' => 'Laine']]]);
@@ -262,7 +272,7 @@ final class RugWorkflowTest extends RugTestCase
         self::assertSame($before['price_cents'], $this->rugs->rug($rug)['price_cents']);
 
         // « Client absent » sur un arrêt fait : refusé partout.
-        $this->post('absent', $stop);
+        $this->post('absent', $stop, ['reason' => 'Personne, j\'ai attendu 10 minutes']);
         self::assertStringContainsString('déjà terminé', (string) $this->flashError());
         self::assertSame('done', $this->stopStatus($stop));
         try {
@@ -410,7 +420,8 @@ final class RugWorkflowTest extends RugTestCase
         $rStop = (int) $this->rugs->stop($order, 'return')['id'];
         self::assertContains('rug_return_time', $this->events($order));
         $stopPage = $this->get('stop', $rStop);
-        self::assertStringContainsString('À encaisser', $stopPage);
+        self::assertStringContainsString('Tapis à rendre', $stopPage);
+        self::assertStringContainsString('Comment le client paie', $stopPage);
         self::assertStringNotContainsString('n° 3', $stopPage);
 
         // Rendu sans moyen de paiement : refusé.
@@ -419,8 +430,16 @@ final class RugWorkflowTest extends RugTestCase
         self::assertSame('open', $this->rugs->find($order)['status']);
 
         $due = $this->rugs->priceDetail($order)['due'];
-        $res = $this->post('giveBack', $rStop, ['method' => 'qr']);
-        self::assertSame('/tech/tapis/' . $returnTour, $res->headers()['location'] ?? null);
+        // Le client veut une facture : facture complète, l'adresse est obligatoire.
+        $this->post('giveBack', $rStop, ['method' => 'qr', 'received' => '1', 'wants_invoice' => '1', 'bill_kind' => 'particulier', 'bill_last' => 'Exemple']);
+        self::assertStringContainsString('la rue', (string) $this->flashError());
+        self::assertSame('open', $this->rugs->find($order)['status']);
+
+        $res = $this->post('giveBack', $rStop, [
+            'method' => 'qr', 'received' => '1', 'wants_invoice' => '1', 'bill_kind' => 'particulier', 'bill_last' => 'Exemple',
+            'bill_street' => 'Rue Saint-Gilles', 'bill_number' => '10', 'bill_postal' => '4000', 'bill_city' => 'Liège',
+        ]);
+        self::assertSame('/tech/tapis/arret/' . $rStop, $res->headers()['location'] ?? null);
         $o = $this->rugs->find($order);
         self::assertSame('returned', $o['status']);
         self::assertSame(['returned', 'returned', 'returned'], $this->rugStatuses($order));
@@ -430,7 +449,7 @@ final class RugWorkflowTest extends RugTestCase
         self::assertSame($due, (int) $booking['total_cents']);
         self::assertSame('paid', $booking['payment_status']);
         self::assertSame($this->tech['id'], (int) $this->db->scalar('SELECT technician_id FROM jobs WHERE booking_id = :b', ['b' => (int) $booking['id']]));
-        self::assertNotNull($this->db->scalar('SELECT id FROM invoices WHERE booking_id = :b', ['b' => (int) $booking['id']]));
+        self::assertSame('draft', $this->db->scalar('SELECT status FROM invoices WHERE booking_id = :b', ['b' => (int) $booking['id']]));
         self::assertSame((string) $due, (string) $this->db->scalar('SELECT amount_cents FROM rug_tour_stops WHERE id = :id', ['id' => $rStop]));
 
         // Rendu une deuxième fois : refusé, pas de seconde facture.
@@ -453,7 +472,7 @@ final class RugWorkflowTest extends RugTestCase
         $tour = $this->newTour(0, null, true);
         $this->rugs->schedulePickup($order, $tour, 1, true);
         $stop = (int) $this->rugs->stop($order, 'pickup')['id'];
-        $res = $this->post('absent', $stop);
+        $res = $this->post('absent', $stop, ['reason' => 'Personne, j\'ai attendu 10 minutes']);
         self::assertSame('/tech/tapis/' . $tour, $res->headers()['location'] ?? null);
         $o = $this->rugs->find($order);
         self::assertSame('absent', $this->stopStatus($stop));
@@ -478,7 +497,7 @@ final class RugWorkflowTest extends RugTestCase
         $rt = $this->newTour(0, null, true);
         $this->rugs->chooseReturn($order, $rt, null, null, true);
         $rStop = (int) $this->rugs->stop($order, 'return')['id'];
-        $this->post('absent', $rStop);
+        $this->post('absent', $rStop, ['reason' => 'Autre raison', 'detail' => 'Chien']);
         $o = $this->rugs->find($order);
         self::assertSame('pending', $o['absent_status']);
         self::assertNull($o['return_on']);
@@ -723,22 +742,25 @@ final class RugWorkflowTest extends RugTestCase
         $this->rugs->schedulePickup($order, $tour, 1, true);
         $row = $this->db->selectOne('SELECT status FROM rug_tours WHERE id = :id', ['id' => $tour]);
         self::assertSame('open', $row['status']);
-        $html = $this->renderPlanningCard(['id' => $tour, 'window_from' => '08:00:00', 'window_to' => '12:00:00', 'status' => 'open', 'technician_id' => $this->tech['id'], 'pickups' => 1, 'returns_n' => 0, 'done_n' => 0]);
-        self::assertStringContainsString('à valider par le bureau', $html);
-        $html = $this->renderPlanningCard(['id' => $tour, 'window_from' => '08:00:00', 'window_to' => '12:00:00', 'status' => 'validated', 'technician_id' => $this->tech['id'], 'pickups' => 1, 'returns_n' => 0, 'done_n' => 0]);
-        self::assertStringNotContainsString('à valider', $html);
+        self::assertStringContainsString('à valider par le bureau', $this->renderPlanningCard($tour, true));
+        self::assertStringNotContainsString('à valider', $this->renderPlanningCard($tour, false));
     }
 
-    private function renderPlanningCard(array $tour): string
+    private function renderPlanningCard(int $tourId, bool $locked): string
     {
         $view = new View(dirname(__DIR__, 2) . '/views');
 
         return $view->render('tech/planning', [
             'csrf' => '', 'tech' => ['id' => $this->tech['id'], 'first_name' => 'Test', 'last_name' => 'Tech'],
-            'date' => $this->today(), 'is_today' => true, 'jobs' => [],
-            'tomorrow' => ['date' => $this->today(1), 'count' => 0, 'first' => null, 'city' => null],
-            'flash' => null, 'flash_error' => null, 'user_name' => 'Test', 'rugs_taken' => [], 'work_day' => null,
-            'now_ts' => time(), 'rug_tours' => [$tour], 'rug_atelier' => [],
+            'date' => $this->today(), 'is_today' => true,
+            'stops' => [[
+                'id' => $tourId, 'type' => 'tap', 'href' => '/tech/tapis/' . $tourId, 'status' => 'scheduled', 'locked' => $locked,
+                'customer' => 'Tournée tapis', 'phone' => '', 'services' => '1 enlèvement', 'place' => '', 'address' => '', 'due' => 0, 'rugs' => 0,
+                'start_local' => '08:00', 'end_local' => '12:00', 'notes' => '',
+            ]],
+            'tomorrow' => ['date' => $this->today(1), 'count' => 0],
+            'flash' => null, 'flash_error' => null, 'rugs_taken' => [], 'work_day' => null,
+            'now_ts' => time(), 'rug_atelier' => [], 'cash' => false,
         ])->body();
     }
 }

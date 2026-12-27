@@ -97,6 +97,7 @@ $_knSections = [
         ]],
         ['label' => 'Finances', 'icon' => 'euro', 'children' => [
             ['label' => 'Factures', 'href' => '/admin/factures', 'match' => '/admin/factures', 'roles' => ['admin', 'accountant']],
+            ['label' => 'Cash',     'href' => '/admin/cash',     'match' => '/admin/cash',     'roles' => ['admin', 'accountant']],
             ['label' => 'Chiffres', 'href' => '/admin/rapports', 'match' => '/admin/rapports', 'roles' => ['admin', 'accountant']],
         ]],
         // Trop de pages pour des onglets : la rubrique Réglages a son propre

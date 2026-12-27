@@ -6,6 +6,9 @@ namespace Keepnew\Invoice;
 
 use Keepnew\Core\Database;
 use Keepnew\Notification\NotificationService;
+use Keepnew\Notification\SendingPause;
+use Keepnew\Notification\TestMode;
+use Keepnew\Support\SchemaStatus;
 
 /**
  * Ce qui suit l'émission d'une facture : l'e-mail au client (PDF joint) et
@@ -19,6 +22,90 @@ final class InvoiceDispatcher
         private readonly NotificationService $notifications,
         private readonly AccountableBridge $accountable,
     ) {
+    }
+
+    /**
+     * Fin d'une prestation (app technicien, fiche prestation, tapis rendus) :
+     * ticket ou facture, selon une seule règle.
+     *
+     *  - Ticket TVA (particulier, sous le seuil, pas de facture demandée) :
+     *    numéroté et envoyé au client tout de suite, rien à valider.
+     *  - Facture complète (à partir du seuil, entreprise, facture demandée,
+     *    « sur facture », voitures hors abonnement) : un brouillon, que le
+     *    bureau relit et envoie.
+     *  - Passage d'abonnement sans supplément : rien.
+     *
+     * Sans effet sur une commande déjà facturée : aucun second envoi.
+     *
+     * @return array{kind:'ticket'|'draft'|'issued'|'none'|'later', number:string, invoice_id:int,
+     *               status:string, recipient:string, error:string}
+     */
+    public function settle(int $bookingId): array
+    {
+        $out = ['kind' => 'none', 'number' => '', 'invoice_id' => 0, 'status' => '', 'recipient' => '', 'error' => ''];
+        $booking = $this->db->selectOne('SELECT * FROM bookings WHERE id = :id', ['id' => $bookingId]);
+        if ($booking === null || str_starts_with((string) $booking['reference'], InvoiceService::HISTORY_PREFIX)) {
+            return $out;
+        }
+        if ($booking['status'] !== 'completed') {
+            // Commande en plusieurs rendez-vous : le document attend le dernier.
+            return ['kind' => 'later'] + $out;
+        }
+        $hadCredit = $this->db->scalar("SELECT 1 FROM invoices WHERE booking_id = :b AND status = 'credited' LIMIT 1", ['b' => $bookingId]) !== null;
+        $service = new InvoiceService($this->db);
+        // « Sur facture » et voitures hors abonnement : toujours une facture
+        // complète, même sous le seuil du ticket.
+        $mustBeFull = !empty($booking['subscription_id'])
+            || $this->db->scalar("SELECT 1 FROM payments WHERE booking_id = :b AND method = 'invoice' AND status IN ('pending', 'paid') LIMIT 1", ['b' => $bookingId]) !== null;
+        if ($mustBeFull && (int) $booking['total_cents'] > 0 && SchemaStatus::hasColumn($this->db, 'bookings', 'bill_full')) {
+            $this->db->run('UPDATE bookings SET bill_full = 1 WHERE id = :b', ['b' => $bookingId]);
+            $service->syncDraft($bookingId);
+        }
+        $invoice = $service->draftFromBooking($bookingId);
+        if ($invoice['status'] === InvoiceService::NOT_NEEDED) {
+            return $out;
+        }
+        $out['invoice_id'] = (int) $invoice['id'];
+        if ($invoice['status'] !== 'draft') {
+            return ['kind' => 'issued', 'number' => (string) $invoice['number']] + $out;
+        }
+        $isTicket = InvoiceService::kindOf($invoice, InvoiceService::threshold($this->db))['series'] === 'T';
+        // Au bureau aussi : un brouillon retouché à la main, une commande déjà
+        // corrigée par une note de crédit, un montant à 0 €.
+        if (!$isTicket || $mustBeFull || $hadCredit || $invoice['edited_at'] !== null || (int) $invoice['total_cents'] <= 0) {
+            return ['kind' => 'draft'] + $out;
+        }
+        $issued = $service->issue((int) $invoice['id']);
+        if (empty($issued['just_created'])) {
+            return ['kind' => 'issued', 'number' => (string) $issued['number']] + $out;
+        }
+        $out = ['kind' => 'ticket', 'number' => (string) $issued['number']] + $out;
+        if (SendingPause::isPaused($this->db) && !TestMode::isActive($this->db)) {
+            return ['status' => 'paused', 'error' => 'envois aux clients en pause'] + $out;
+        }
+
+        return $this->sendToClient($bookingId) + $out;
+    }
+
+    /**
+     * Phrase pour le bureau après settle().
+     *
+     * @param array<string, mixed> $r
+     */
+    public static function officeSentence(array $r): string
+    {
+        if ($r['kind'] === 'draft') {
+            return 'Le brouillon de facture est prêt : relisez-le, puis émettez-le.';
+        }
+        if ($r['kind'] !== 'ticket') {
+            return '';
+        }
+
+        return 'Ticket ' . $r['number'] . match ($r['status']) {
+            'sent' => ' créé et envoyé à ' . $r['recipient'] . '.',
+            'queued' => ' créé : il part au client dans quelques minutes.',
+            default => ' créé, mais pas envoyé' . ($r['error'] !== '' ? ' (' . $r['error'] . ')' : '') . ' : envoyez-le ou imprimez-le depuis Finances → Factures.',
+        };
     }
 
     /**

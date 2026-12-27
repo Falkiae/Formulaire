@@ -34,33 +34,48 @@ final class BillingProfile
      */
     public function forBooking(int $bookingId): array
     {
+        // « Le client veut une facture complète » : colonne ajoutée par la
+        // migration 015, d'où le SELECT *.
+        $booking = $this->db->selectOne('SELECT * FROM bookings WHERE id = :b', ['b' => $bookingId]) ?? [];
+        $addressId = !empty($booking['address_id']) ? (int) $booking['address_id'] : null;
+        if ($addressId === null || $this->db->scalar('SELECT 1 FROM addresses WHERE id = :id', ['id' => $addressId]) === null) {
+            $job = $this->db->scalar(
+                'SELECT a.id FROM jobs j JOIN addresses a ON a.id = j.address_id WHERE j.booking_id = :b ORDER BY j.id LIMIT 1',
+                ['b' => $bookingId],
+            );
+            $addressId = $job !== null ? (int) $job : null;
+        }
+
+        return $this->forCustomer((int) ($booking['customer_id'] ?? 0), $addressId, (int) ($booking['bill_full'] ?? 0) === 1);
+    }
+
+    /**
+     * Même chose sans commande (tapis à rendre : la commande est créée au
+     * moment du paiement). $addressId : adresse du rendez-vous, à défaut
+     * d'une adresse de facturation propre au client.
+     *
+     * @return array<string, mixed>
+     */
+    public function forCustomer(int $customerId, ?int $addressId, bool $full = false): array
+    {
         $row = $this->db->selectOne(
-            'SELECT c.id, c.type, c.first_name, c.last_name, c.company_name, c.vat_number, c.email,
-                    c.billing_email, c.billing_address_id, b.address_id
-               FROM bookings b JOIN customers c ON c.id = b.customer_id WHERE b.id = :b',
-            ['b' => $bookingId],
+            'SELECT type, first_name, last_name, company_name, vat_number, email, billing_email, billing_address_id FROM customers WHERE id = :id',
+            ['id' => $customerId],
         ) ?? [];
         $address = null;
         if (!empty($row['billing_address_id'])) {
             $address = $this->db->selectOne('SELECT * FROM addresses WHERE id = :id', ['id' => (int) $row['billing_address_id']]);
         }
         $custom = $address !== null;
-        if ($address === null && !empty($row['address_id'])) {
-            $address = $this->db->selectOne('SELECT * FROM addresses WHERE id = :id', ['id' => (int) $row['address_id']]);
+        if ($address === null && $addressId !== null) {
+            $address = $this->db->selectOne('SELECT * FROM addresses WHERE id = :id', ['id' => $addressId]);
         }
-        $address ??= $this->db->selectOne(
-            'SELECT a.* FROM jobs j JOIN addresses a ON a.id = j.address_id WHERE j.booking_id = :b ORDER BY j.id LIMIT 1',
-            ['b' => $bookingId],
-        );
 
         $company = trim((string) ($row['company_name'] ?? ''));
         $vat = trim((string) ($row['vat_number'] ?? ''));
         $contact = trim(($row['first_name'] ?? '') . ' ' . ($row['last_name'] ?? ''));
         $isCompany = ($row['type'] ?? 'b2c') === 'b2b' || $vat !== '';
         $billingEmail = trim((string) ($row['billing_email'] ?? ''));
-        // « Le client veut une facture complète » (lu à part : colonne
-        // ajoutée par la migration 015).
-        $booking = $this->db->selectOne('SELECT * FROM bookings WHERE id = :b', ['b' => $bookingId]) ?? [];
 
         return [
             'kind' => $isCompany ? 'entreprise' : 'particulier',
@@ -76,7 +91,7 @@ final class BillingProfile
             'email' => $billingEmail !== '' ? $billingEmail : (string) ($row['email'] ?? ''),
             'billing_email' => $billingEmail,
             'custom_address' => $custom,
-            'full' => (int) ($booking['bill_full'] ?? 0) === 1,
+            'full' => $full,
         ];
     }
 

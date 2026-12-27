@@ -830,9 +830,11 @@ final class SubscriptionService
      * prix normal (la commande suit alors le circuit habituel). À appeler
      * AVANT de marquer le rendez-vous terminé.
      *
+     * $outside : voitures lavées hors abonnement alors que le solde suffisait.
+     *
      * @return array{included:int, extra:int, balance_before:int, balance_after:int, extra_cents:int}
      */
-    public function recordPassage(int $bookingId, int $carsDone, ?int $userId): array
+    public function recordPassage(int $bookingId, int $carsDone, ?int $userId, int $outside = 0): array
     {
         $sub = $this->forBooking($bookingId);
         if ($sub === null) {
@@ -849,7 +851,7 @@ final class SubscriptionService
         }
         $carsDone = max(0, min(50, $carsDone));
         $included = min($carsDone, max(0, $balance));
-        $extra = $carsDone - $included;
+        $extra = $carsDone - $included + max(0, min(50, $outside));
 
         $items = $this->db->select('SELECT * FROM booking_items WHERE booking_id = :b ORDER BY id', ['b' => $bookingId]);
         $main = null;

@@ -8,6 +8,7 @@
  */
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
+use Keepnew\Tech\Ui;
 use Keepnew\TimeClock\WorkDayCalculator;
 
 $day = $data['day'];
@@ -27,21 +28,10 @@ $title = $ended ? 'Ma journée' : 'Terminer ma journée';
 include __DIR__ . '/_head.php';
 ?>
 <body>
-    <header class="tk-bar">
-        <a class="tk-back" href="/tech" aria-label="Retour à ma journée">‹</a>
-        <div class="tk-bar-title">
-            <b><?= $e($title) ?></b>
-            <span><?= $e(ucfirst(DateFmt::long((string) $day['date'], false))) ?></span>
-        </div>
-    </header>
+    <?php $bar = ['title' => $title, 'sub' => ucfirst(DateFmt::long((string) $day['date'], false)), 'back' => '/tech', 'back_label' => 'Retour à ma journée']; include __DIR__ . '/_bar.php'; ?>
 
     <main class="tk-main<?= $ended ? '' : ' has-foot' ?>">
-        <?php if (!empty($data['flash'])): ?>
-            <p class="tk-flash" role="status"><?= $e($data['flash']) ?></p>
-        <?php endif; ?>
-        <?php if (!empty($data['flash_error'])): ?>
-            <p class="tk-flash is-error" role="alert"><?= $e($data['flash_error']) ?></p>
-        <?php endif; ?>
+        <?php include __DIR__ . '/_flash.php'; ?>
         <?php if (!$ended && $data['running'] > 0): ?>
             <p class="tk-flash is-error" role="alert">Une intervention est encore en cours : terminez-la avant de quitter le dernier chantier.</p>
         <?php endif; ?>
@@ -59,6 +49,24 @@ include __DIR__ . '/_head.php';
                 <?php endif; ?>
                 <div class="is-total"><span>Heures prestées</span><b><?= $e($h((int) $day['worked_min'])) ?></b></div>
             </div>
+        </section>
+
+        <?php $docs = $data['documents']; $van = $data['rugs_taken']; ?>
+        <section class="tk-card" aria-labelledby="h-before">
+            <h2 id="h-before"><?= $ended ? 'Bilan' : 'Avant de partir' ?></h2>
+            <ul class="tk-checks">
+                <li class="<?= $data['stops_open'] === 0 ? 'is-ok' : 'is-todo' ?>"><?= Ui::icon($data['stops_open'] === 0 ? 'check' : 'warn', 18, 2.4) ?><span><?= (int) $data['stops_done'] ?> arrêt<?= $data['stops_done'] > 1 ? 's' : '' ?> terminé<?= $data['stops_done'] > 1 ? 's' : '' ?><?= $data['stops_open'] > 0 ? ', ' . (int) $data['stops_open'] . ' pas encore fait' . ($data['stops_open'] > 1 ? 's' : '') : '' ?></span></li>
+                <?php if ($docs['tickets'] + $docs['drafts'] > 0): ?><li class="is-ok"><?= Ui::icon('check', 18, 2.4) ?><span><?= $e(implode(', ', array_filter([$docs['tickets'] > 0 ? $docs['tickets'] . ' ticket' . ($docs['tickets'] > 1 ? 's' : '') . ' créé' . ($docs['tickets'] > 1 ? 's' : '') : '', $docs['drafts'] > 0 ? $docs['drafts'] . ' facture' . ($docs['drafts'] > 1 ? 's' : '') . ' au bureau' : '']))) ?></span></li><?php endif; ?>
+                <?php if ($van === []): ?><li class="is-ok"><?= Ui::icon('check', 18, 2.4) ?><span>Aucun tapis dans la camionnette</span></li><?php endif; ?>
+            </ul>
+            <?php $taken = $van; $vanBack = '/tech/journee'; include __DIR__ . '/_van.php'; ?>
+        </section>
+
+        <section class="tk-card" aria-labelledby="h-till">
+            <h2 id="h-till">Caisse</h2>
+            <div class="tk-line"><span>Cash reçu aujourd'hui</span><b class="tk-amount"><?= $e(Ui::eur((int) $data['cash_today'])) ?></b></div>
+            <?php if ((int) $data['cash_today'] > 0): ?><small class="tk-muted">À remettre au bureau.</small><?php endif; ?>
+            <?php if ($data['cash']): ?><a class="tk-link" href="/tech/cash">Voir mon cash</a><?php endif; ?>
         </section>
 
         <section class="tk-card">
@@ -89,7 +97,7 @@ include __DIR__ . '/_head.php';
                 <?= $data['csrf'] ?>
                 <button class="tk-cta" type="submit">Je quitte le dernier chantier</button>
             </form>
-            <span class="tk-foot-hint">Fin de journée enregistrée à l'heure où vous touchez le bouton.</span>
+            <span class="tk-foot-hint">L'heure de fin est enregistrée quand vous touchez le bouton</span>
         </footer>
     <?php endif; ?>
 </body>

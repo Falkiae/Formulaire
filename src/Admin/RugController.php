@@ -35,6 +35,7 @@ final class RugController
         private readonly RugTourService $tours,
         private readonly RugSettings $settings,
         private readonly NotificationService $notifications,
+        private readonly \Keepnew\Invoice\InvoiceDispatcher $dispatcher,
     ) {
     }
 
@@ -154,6 +155,7 @@ final class RugController
         }
 
         return $this->render('admin/rugs/order', [
+            'cash_holders' => \Keepnew\Cash\CashService::holderChoices($this->db),
             'o' => $o,
             'rugs' => $rugs,
             'photos' => $photos,
@@ -241,9 +243,13 @@ final class RugController
         $o = $this->order($request);
 
         return $this->act($o, function () use ($o, $request): string {
-            $this->rugs->completeReturn((int) $o['id'], $request->string('method'), $this->session->userId());
+            $holder = $request->int('cash_holder');
+            $bookingId = $this->rugs->completeReturn((int) $o['id'], $request->string('method'), $this->session->userId(), null, [], null, $holder > 0 ? $holder : null);
+            $doc = $bookingId !== null ? $this->dispatcher->settle($bookingId) : ['kind' => 'none'];
 
-            return 'Tapis rendus. Le brouillon de facture est prêt dans Finances → Factures.';
+            return trim('Tapis rendus. ' . ($doc['kind'] === 'draft'
+                ? 'Le brouillon de facture est prêt dans Finances → Factures : relisez-le, puis émettez-le.'
+                : \Keepnew\Invoice\InvoiceDispatcher::officeSentence($doc)));
         });
     }
 

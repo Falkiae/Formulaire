@@ -377,6 +377,7 @@ $to = min($total, $from + count($data['invoices']) - 1);
                                                     <label><input type="radio" name="method" value="<?= $e($mk) ?>"<?= $mk === $default ? ' checked' : '' ?>> <?= $e($label) ?></label>
                                                 <?php endforeach; ?>
                                             </fieldset>
+                                            <?php $_cash = ['choices' => $data['cash_holders'] ?? [], 'selected' => null]; include dirname(__DIR__) . '/_cash_holder.php'; ?>
                                             <button class="kn-btn kn-btn-primary kn-btn-sm">Confirmer le paiement</button>
                                         </form>
                                     </details>

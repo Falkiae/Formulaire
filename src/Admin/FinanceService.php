@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Cash\CashService;
 use Keepnew\Core\Database;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Support\Clock;
@@ -283,7 +284,7 @@ final class FinanceService
      * (avec le mode reçu), ou un paiement est créé s'il n'y en avait pas.
      * Sans effet sur une facture déjà payée.
      */
-    public function markPaid(int $invoiceId, string $method, ?int $userId): bool
+    public function markPaid(int $invoiceId, string $method, ?int $userId, ?int $cashHolder = null): bool
     {
         if (!array_key_exists($method, self::MARK_METHODS)) {
             $method = 'transfer';
@@ -294,8 +295,9 @@ final class FinanceService
         }
         $bookingId = $invoice['booking_id'] !== null ? (int) $invoice['booking_id'] : null;
 
-        return (bool) $this->db->transaction(function (Database $db) use ($invoice, $invoiceId, $bookingId, $method, $userId): bool {
+        return (bool) $this->db->transaction(function (Database $db) use ($invoice, $invoiceId, $bookingId, $method, $userId, $cashHolder): bool {
             $now = Clock::nowUtc()->format('Y-m-d H:i:s');
+            $holder = CashService::holderColumn($db, $method, $cashHolder);
             $alreadyPaid = $bookingId !== null
                 && $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' LIMIT 1", ['b' => $bookingId]) !== null;
 
@@ -305,8 +307,8 @@ final class FinanceService
                     : null;
                 if ($pendingId !== null) {
                     $db->run(
-                        "UPDATE payments SET status = 'paid', method = :m, paid_at = :now, invoice_id = :i WHERE id = :id",
-                        ['m' => $method, 'now' => $now, 'i' => $invoiceId, 'id' => (int) $pendingId],
+                        "UPDATE payments SET status = 'paid', method = :m, paid_at = :now, invoice_id = :i" . ($holder !== [] ? ', cash_technician_id = :cash_technician_id' : '') . ' WHERE id = :id',
+                        ['m' => $method, 'now' => $now, 'i' => $invoiceId, 'id' => (int) $pendingId] + $holder,
                     );
                 } else {
                     $db->insert('payments', [
@@ -318,7 +320,7 @@ final class FinanceService
                         'status' => 'paid',
                         'paid_at' => $now,
                         'collected_by' => $userId,
-                    ]);
+                    ] + $holder);
                 }
             }
 
@@ -337,16 +339,19 @@ final class FinanceService
      * attente, sauf si $received (le bureau a vu l'argent arriver). Un
      * paiement en attente est mis à jour plutôt que doublé.
      *
+     * $cashHolder : l'ouvrier qui a l'argent d'un paiement en cash (null = la
+     * caisse du bureau).
+     *
      * @return 'paid'|'pending'|'already'|'invalid'
      */
-    public function recordPayment(int $bookingId, string $method, int $amountCents, ?int $userId, ?bool $received = null): string
+    public function recordPayment(int $bookingId, string $method, int $amountCents, ?int $userId, ?bool $received = null, ?int $cashHolder = null): string
     {
         if (!array_key_exists($method, self::RECORD_METHODS) || $amountCents <= 0) {
             return 'invalid';
         }
         $paidNow = $received ?? in_array($method, ['qr', 'cash'], true);
 
-        return (string) $this->db->transaction(function (Database $db) use ($bookingId, $method, $amountCents, $userId, $paidNow): string {
+        return (string) $this->db->transaction(function (Database $db) use ($bookingId, $method, $amountCents, $userId, $paidNow, $cashHolder): string {
             if ($db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' LIMIT 1", ['b' => $bookingId]) !== null) {
                 return 'already';
             }
@@ -361,11 +366,11 @@ final class FinanceService
                 'status' => $paidNow ? 'paid' : 'pending',
                 'paid_at' => $paidNow ? $now : null,
                 'invoice_id' => $invoice !== null ? (int) $invoice['id'] : null,
-            ];
+            ] + CashService::holderColumn($db, $method, $cashHolder);
             $pendingId = $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'pending' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
             if ($pendingId !== null) {
                 $db->run(
-                    'UPDATE payments SET method = :method, amount_cents = :amount_cents, status = :status, paid_at = :paid_at, invoice_id = :invoice_id WHERE id = :id',
+                    'UPDATE payments SET ' . implode(', ', array_map(static fn (string $c): string => $c . ' = :' . $c, array_keys($fields))) . ' WHERE id = :id',
                     $fields + ['id' => (int) $pendingId],
                 );
             } else {
