@@ -143,6 +143,28 @@ final class AbuseGuardTest extends TestCase
         }
     }
 
+    public function testTestersFromSettings(): void
+    {
+        $db = $this->database();
+        $old = $db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => AbuseGuard::WHITELIST_KEY]);
+        $guard = new AbuseGuard($db);
+        try {
+            $db->run('DELETE FROM settings WHERE `key` = :k', ['k' => AbuseGuard::WHITELIST_KEY]);
+            self::assertFalse($guard->isTester('81.240.1.2', 'test@example.com'));
+
+            $db->run("INSERT INTO settings (`key`, `value`) VALUES (:k, :v)", ['k' => AbuseGuard::WHITELIST_KEY, 'v' => "81.240.1.2\n  Test+Form@Example.com \n"]);
+            self::assertTrue($guard->isTester('81.240.1.2', ''));
+            self::assertTrue($guard->isTester('10.0.0.1', 'test+form@example.com'));
+            self::assertFalse($guard->isTester('10.0.0.1', 'autre@example.com'));
+            self::assertFalse($guard->isTester('81.240.1.20', ''));
+        } finally {
+            $db->run('DELETE FROM settings WHERE `key` = :k', ['k' => AbuseGuard::WHITELIST_KEY]);
+            if ($old !== null && $old !== false) {
+                $db->run("INSERT INTO settings (`key`, `value`) VALUES (:k, :v)", ['k' => AbuseGuard::WHITELIST_KEY, 'v' => $old]);
+            }
+        }
+    }
+
     private function database(): Database
     {
         $dsn = getenv('KN_TEST_DSN');

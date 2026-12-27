@@ -108,6 +108,8 @@ final class SettingsController
             'help' => 'Envoyé une seule fois par abonnement, avec un bouton pour renouveler. 0 = jamais.'],
         ['page' => 'reservation', 'section' => 'Trajets entre rendez-vous', 'key' => 'geo.ors_api_key', 'name' => 'geo_ors_api_key', 'label' => 'Clé OpenRouteService', 'type' => 'secret',
             'help' => 'Calcule le temps de route entre deux rendez-vous. Laisser vide garde la clé actuelle.'],
+        ['page' => 'reservation', 'section' => 'Tests du formulaire', 'key' => \Keepnew\Security\AbuseGuard::WHITELIST_KEY, 'name' => 'security_test_whitelist', 'label' => 'Appareils et e-mails de test', 'type' => 'textarea',
+            'help' => 'Une adresse IP ou un e-mail par ligne. Les réservations venant de ces adresses ne sont pas limitées (10 par jour par appareil, 3 par client, 20 secondes minimum). Les vrais clients restent protégés.'],
 
         // ===== Pointage des techniciens =====
         ['page' => 'pointage', 'section' => 'Pause de midi', 'key' => 'timeclock.min_break_min', 'name' => 'timeclock_min_break_min', 'label' => 'Pause minimum déduite', 'type' => 'int', 'min' => 0, 'max' => 120, 'default' => '30', 'suffix' => 'minutes',
@@ -179,6 +181,9 @@ final class SettingsController
             // Valeur par défaut du code quand le réglage n'a jamais été saisi.
             $f['value'] = $this->toDisplay($f, $values[$f['key']] ?? ($f['default'] ?? ''));
             $f['is_set'] = ($values[$f['key']] ?? '') !== '';
+            if ($f['key'] === \Keepnew\Security\AbuseGuard::WHITELIST_KEY) {
+                $f['help'] .= ' Adresse IP de cet ordinateur en ce moment : ' . $request->ip() . '.';
+            }
             if ($f['key'] === \Keepnew\Social\InstagramFeed::KEY_TOKEN && $this->instagram !== null) {
                 $f['status'] = $this->instagram->status();
             }

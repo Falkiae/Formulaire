@@ -50,13 +50,17 @@ final class BookingApiController
 
         // Anti-abus : robot trop rapide, puis plafonds sur 24 h (adresse IP,
         // e-mail ou téléphone). Vérifié avant toute écriture.
+        // Appareils et e-mails de test (Réglages → Réservation) : pas de plafond.
         $customerIn = $request->array('customer');
-        $this->guard->assertNotTooFast($request->string('token'));
-        $this->guard->assertBookingAllowed(
-            $request->ip(),
-            is_scalar($customerIn['email'] ?? null) ? (string) $customerIn['email'] : '',
-            is_scalar($customerIn['phone'] ?? null) ? (string) $customerIn['phone'] : '',
-        );
+        $emailIn = is_scalar($customerIn['email'] ?? null) ? (string) $customerIn['email'] : '';
+        if (!$this->guard->isTester($request->ip(), $emailIn)) {
+            $this->guard->assertNotTooFast($request->string('token'));
+            $this->guard->assertBookingAllowed(
+                $request->ip(),
+                $emailIn,
+                is_scalar($customerIn['phone'] ?? null) ? (string) $customerIn['phone'] : '',
+            );
+        }
 
         // Panier « tapis seuls » : pas de rendez-vous, une commande de tapis
         // (enlèvement sur une tournée ou dépôt à l'atelier).

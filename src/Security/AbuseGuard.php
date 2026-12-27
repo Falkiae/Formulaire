@@ -35,8 +35,31 @@ final class AbuseGuard
     public const TOO_FAST_MESSAGE = 'Votre réservation est partie un peu trop vite. '
         . 'Vérifiez vos informations puis cliquez à nouveau sur le bouton dans quelques secondes.';
 
+    /** Réglage : adresses IP et e-mails de test, un par ligne, sans plafond. */
+    public const WHITELIST_KEY = 'security.test_whitelist';
+
     public function __construct(private readonly Database $db)
     {
+    }
+
+    /**
+     * Vrai si l'adresse IP ou l'e-mail figure dans la liste de test des
+     * Réglages : ni délai minimum, ni plafond sur 24 h.
+     */
+    public function isTester(string $ip, string $email): bool
+    {
+        $raw = (string) ($this->db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => self::WHITELIST_KEY]) ?? '');
+        if (trim($raw) === '') {
+            return false;
+        }
+        $email = mb_strtolower(trim($email));
+        foreach (preg_split('/[\s,;]+/', mb_strtolower($raw)) ?: [] as $entry) {
+            if ($entry !== '' && ($entry === $ip || ($email !== '' && $entry === $email))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**
