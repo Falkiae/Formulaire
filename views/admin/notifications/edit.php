@@ -266,12 +266,15 @@ $delayFields = static function (array $t) use ($e, $timing): string {
                             <div class="kn-set-ctl kn-me-chan">
                                 <input type="hidden" name="<?= $n ?>[active_sent]" value="1">
                                 <label class="kn-me-sw"><input type="checkbox" name="<?= $n ?>[active]" value="1" <?= (int) $t['is_active'] === 1 ? 'checked' : '' ?>><i></i><span><?= (int) $t['is_active'] === 1 ? 'Activé' : 'Désactivé' ?></span></label>
-                                <?php if ($timing === 'before' || $timing === 'after'): ?>
+                                <?php if (($timing === 'before' || $timing === 'after') && ($data['review_rule'] ?? null) === null): ?>
                                     <?= $delayFields($t) ?>
                                 <?php endif; ?>
                             </div>
                         </div>
                     <?php endforeach; ?>
+                    <?php if (($data['review_rule'] ?? null) !== null): ?>
+                        <p class="kn-muted kn-me-pad"><?= $e($data['review_rule']) ?>. Correct, un souci ou pas de réponse : rien ne part. Les heures se règlent dans <a href="/admin/reglages/entreprise">Réglages → Entreprise</a>.</p>
+                    <?php endif; ?>
                     <?php if ($timing === 'immediate' || $timing === 'category'): ?>
                         <p class="kn-muted kn-me-pad"><?= $timing === 'category'
                             ? 'Le délai dépend de la prestation : il se règle dans Catalogue → Services, rubrique « Rappel d\'entretien ».'

@@ -719,6 +719,22 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Rug\RugTourService::class),
         $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
         $c->get(BillingProfile::class),
+        $c->get(\Keepnew\Review\SatisfactionService::class),
+    ));
+    $container->singleton(\Keepnew\Review\SatisfactionService::class, static fn (Container $c): \Keepnew\Review\SatisfactionService => new \Keepnew\Review\SatisfactionService(
+        $c->get(Database::class),
+        $c->get(NotificationService::class),
+    ));
+    $container->singleton(\Keepnew\Tech\TechSatisfactionController::class, static fn (Container $c): \Keepnew\Tech\TechSatisfactionController => new \Keepnew\Tech\TechSatisfactionController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Review\SatisfactionService::class),
+    ));
+    $container->singleton(\Keepnew\Admin\SatisfactionController::class, static fn (Container $c): \Keepnew\Admin\SatisfactionController => new \Keepnew\Admin\SatisfactionController(
+        $c->get(Session::class),
+        $c->get(\Keepnew\Review\SatisfactionService::class),
     ));
     $container->singleton(\Keepnew\Public\RugPageController::class, static fn (Container $c): \Keepnew\Public\RugPageController => new \Keepnew\Public\RugPageController(
         $c->get(View::class),
@@ -783,6 +799,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Session::class),
         new \Keepnew\Admin\HomeService($c->get(Database::class)),
         $c->get(TechnicianRepository::class),
+        $c->get(Csrf::class),
     ));
     $container->singleton(\Keepnew\Admin\JobListController::class, static fn (Container $c): \Keepnew\Admin\JobListController => new \Keepnew\Admin\JobListController(
         $c->get(View::class),
@@ -1117,6 +1134,7 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/serie-appliquer', [JobController::class, 'applyToSeries'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/annuler-commande', [JobController::class, 'cancelBooking'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/demande-avis', [JobController::class, 'requestReview'], [CsrfMiddleware::class]);
+            $r->post('/satisfaction/{booking}', [\Keepnew\Admin\SatisfactionController::class, 'update'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/lien', [JobController::class, 'sendLink'], [CsrfMiddleware::class]);
             // Nouvelle prestation préparée par l'équipe (client + prestations,
             // puis planification ou lien envoyé au client).
@@ -1307,6 +1325,8 @@ return static function (Router $router, Container $container): void {
         $r->get('/job/{id}/termine', [TechController::class, 'done']);
         $r->get('/job/{id}/paiement', [\Keepnew\Tech\TechPaymentController::class, 'form']);
         $r->post('/job/{id}/paiement', [\Keepnew\Tech\TechPaymentController::class, 'save'], [CsrfMiddleware::class]);
+        // Le client est-il satisfait ? (trois visages)
+        $r->post('/job/{id}/satisfaction', [\Keepnew\Tech\TechSatisfactionController::class, 'rate'], [CsrfMiddleware::class]);
         $r->get('/tapis/arret/{id}/paiement', [\Keepnew\Tech\TechPaymentController::class, 'rugForm']);
         $r->post('/tapis/arret/{id}/paiement', [\Keepnew\Tech\TechPaymentController::class, 'rugSave'], [CsrfMiddleware::class]);
         $r->get('/cash', [TechController::class, 'myCash']);

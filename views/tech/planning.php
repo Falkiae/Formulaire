@@ -102,6 +102,8 @@ include __DIR__ . '/_head.php';
             </section>
         <?php endif; ?>
 
+        <?php include __DIR__ . '/_to_rate.php'; ?>
+
         <?php $taken = $data['rugs_taken']; $vanBack = '/tech?date=' . $date; include __DIR__ . '/_van.php'; ?>
 
         <?php foreach ($data['rug_atelier'] as $ra): ?>

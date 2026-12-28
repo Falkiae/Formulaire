@@ -21,6 +21,7 @@ use Keepnew\Invoice\AccountableBridge;
 use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Notification\NotificationService;
+use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\Money;
 
@@ -172,6 +173,7 @@ final class JobController
                 ['b' => $bookingId],
             ),
             'review_sent_at' => $this->reviewRequestSentAt($bookingId),
+            'satisfaction' => $job['status'] === 'completed' ? (new SatisfactionService($this->db, $this->notifications))->officeCard($bookingId) : null,
             // Encadré client : depuis quand, combien de prestations faites.
             'payment' => $this->db->selectOne(
                 'SELECT * FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1',
@@ -964,9 +966,9 @@ final class JobController
     /**
      * POST /admin/job/{id}/demande-avis — envoie la demande d'avis au client.
      *
-     * Manuelle et non automatique : c'est un geste commercial qu'on ne veut
-     * poser qu'après une intervention réellement satisfaisante, jamais en
-     * masse. Réservée aux rendez-vous terminés, et une seule fois par commande.
+     * Réservée aux rendez-vous terminés, et une seule fois par commande. Sert
+     * aux passages d'abonnement, et tant que la migration 033 n'est pas
+     * importée ; sinon, la carte « Satisfaction » (SatisfactionController).
      */
     public function requestReview(Request $request): Response
     {

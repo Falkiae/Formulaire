@@ -43,6 +43,7 @@ final class SchemaStatus
         '030_suivi_cash.sql' => ['cash_movements', null],
         '031_rdv_recurrents.sql' => ['bookings', 'series_id'],
         '032_agenda_equipe.sql' => ['technicians', 'can_move'],
+        '033_satisfaction_client.sql' => ['booking_satisfaction', null],
     ];
 
     /** @var array<string, bool> */

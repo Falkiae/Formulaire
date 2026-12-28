@@ -72,6 +72,14 @@ final class SettingsController
             'help' => 'Ouvertes depuis la case à cocher du formulaire.'],
         ['page' => 'entreprise', 'section' => 'Liens montrés au client', 'key' => 'company.review_url', 'name' => 'company_review_url', 'label' => 'Page pour laisser un avis', 'type' => 'url',
             'help' => 'Envoyée dans le message « demande d\'avis » après la prestation.'],
+        // Réservé aux clients « Ravi » (migration 033, SatisfactionService::HOURS).
+        ['page' => 'entreprise', 'section' => 'Demande d\'avis aux clients ravis', 'key' => 'review.before_hour', 'name' => 'review_before_hour', 'label' => 'Le soir même si terminé avant', 'type' => 'select', 'min' => 10, 'max' => 16, 'default' => '13',
+            'options' => ['10' => '10 h', '11' => '11 h', '12' => '12 h', '13' => '13 h', '14' => '14 h', '15' => '15 h', '16' => '16 h'],
+            'help' => 'La demande d\'avis part seulement quand le technicien choisit « Ravi » à la fin. Plus tard dans la journée, elle attend le lendemain : le tissu a eu le temps de sécher.'],
+        ['page' => 'entreprise', 'section' => 'Demande d\'avis aux clients ravis', 'key' => 'review.evening_hour', 'name' => 'review_evening_hour', 'label' => 'Envoi le soir même à', 'type' => 'select', 'min' => 17, 'max' => 21, 'default' => '19',
+            'options' => ['17' => '17 h', '18' => '18 h', '19' => '19 h', '20' => '20 h', '21' => '21 h']],
+        ['page' => 'entreprise', 'section' => 'Demande d\'avis aux clients ravis', 'key' => 'review.morning_hour', 'name' => 'review_morning_hour', 'label' => 'Envoi le lendemain à', 'type' => 'select', 'min' => 8, 'max' => 12, 'default' => '10',
+            'options' => ['8' => '8 h', '9' => '9 h', '10' => '10 h', '11' => '11 h', '12' => '12 h']],
         ['page' => 'entreprise', 'section' => 'Liens montrés au client', 'key' => 'company.short_link_base', 'name' => 'company_short_link_base', 'label' => 'Domaine des liens courts (SMS)', 'type' => 'text',
             'help' => 'Ex. rdv.keepnew.be, un sous-domaine qui pointe vers cette application. Vide : l\'adresse de l\'application suivie de /r. Les e-mails sont signés « L\'équipe Keepnew ».'],
 

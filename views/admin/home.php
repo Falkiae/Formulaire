@@ -68,6 +68,10 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
         .kn-home-title { font-weight: 600; overflow-wrap: anywhere; }
         .kn-home-detail { color: var(--kn-muted); font-size: var(--kn-fs-small); }
         .kn-home-list .kn-btn { flex-shrink: 0; }
+        a.kn-home-title { color: inherit; text-decoration: none; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        a.kn-home-title:hover { text-decoration: underline; }
+        .kn-home-acts { display: flex; gap: 8px; }
+        .kn-home-acts form { margin: 0; }
         .kn-home-empty { padding: var(--kn-space-5) var(--kn-space-4); border-top: 1px solid var(--kn-line); color: var(--kn-muted); text-align: center; }
         .kn-home-more { display: flex; flex-wrap: wrap; gap: 6px 20px; }
         .kn-home-foot { padding: var(--kn-space-3) var(--kn-space-4); border-top: 1px solid var(--kn-line); font-size: var(--kn-fs-small); }
@@ -91,7 +95,8 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
             .kn-home-todo li { flex-wrap: wrap; }
             .kn-home-todo .kn-home-main { flex-basis: 100%; order: 2; }
             .kn-home-todo .kn-tag { order: 1; }
-            .kn-home-todo .kn-btn { order: 3; margin-left: auto; }
+            .kn-home-todo .kn-btn, .kn-home-todo .kn-home-acts { order: 3; margin-left: auto; }
+            .kn-home-acts .kn-btn { margin-left: 0; }
         }
 
         .kn-avatar { width: 38px; height: 38px; flex-shrink: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: .85rem; background: var(--kn-blush); color: var(--kn-ink); }
@@ -117,6 +122,8 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
             </div>
             <a href="/admin/dispatch" class="kn-btn kn-btn-ghost">Ouvrir le planning du jour</a>
         </header>
+        <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok" role="status"><?= $e($data['flash']) ?></p><?php endif; ?>
+        <?php if (!empty($data['flash_error'])): ?><p class="kn-alert kn-alert-error" role="alert"><?= $e($data['flash_error']) ?></p><?php endif; ?>
 
         <section class="kn-home-kpis" aria-label="Chiffres du jour">
             <div class="kn-home-kpi">
@@ -155,10 +162,16 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                             <li>
                                 <span class="kn-tag kn-tag-<?= $e($t['variant']) ?>"><?= $e($t['label']) ?></span>
                                 <span class="kn-home-main">
-                                    <span class="kn-home-title"><?= $e($t['title']) ?></span>
+                                    <?php if ($t['kind'] === 'unhappy'): ?><a class="kn-home-title" href="/admin/job/<?= (int) $t['job_id'] ?>"><?= $e($t['title']) ?></a><?php else: ?><span class="kn-home-title"><?= $e($t['title']) ?></span><?php endif; ?>
                                     <span class="kn-home-detail"><?= $e($t['detail']) ?></span>
+                                    <?php if (!empty($t['more'])): ?><span class="kn-home-detail"><?= $e($t['more']) ?></span><?php endif; ?>
                                 </span>
-                                <?php if (isset($t['href'])): ?>
+                                <?php if ($t['kind'] === 'unhappy'): ?>
+                                    <span class="kn-home-acts">
+                                        <?php if ($t['phone'] !== ''): ?><a class="kn-btn kn-btn-ghost kn-btn-sm" href="<?= $e($tel($t['phone'])) ?>">Appeler</a><?php endif; ?>
+                                        <form method="post" action="/admin/satisfaction/<?= (int) $t['booking_id'] ?>"><?= $data['csrf'] ?? '' ?><input type="hidden" name="retour" value="accueil"><input type="hidden" name="do" value="regle"><button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">C'est réglé</button></form>
+                                    </span>
+                                <?php elseif (isset($t['href'])): ?>
                                     <a class="kn-btn kn-btn-primary kn-btn-sm" href="<?= $e($t['href']) ?>"><?= $e($t['action']) ?></a>
                                 <?php elseif ($t['action'] === 'Appeler'): ?>
                                     <a class="kn-btn kn-btn-ghost kn-btn-sm" href="<?= $e($tel($t['phone'])) ?>">Appeler</a>

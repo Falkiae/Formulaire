@@ -51,6 +51,7 @@ $bar = [
 
         <?php if (!$isPickup && $closedStop): ?>
             <?php $doneTitle = 'Tapis rendus'; $doc = $data['document']; $payment = $data['payment']; $fix = $data['payment_fix']; include __DIR__ . '/_done.php'; ?>
+            <?php $sat = $data['satisfaction'] ?? null; include __DIR__ . '/_satisfaction.php'; ?>
         <?php endif; ?>
         <?php if ($isPickup && $collected !== []): ?>
             <?php include __DIR__ . '/_rug_numbers.php'; ?>

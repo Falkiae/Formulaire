@@ -1600,6 +1600,26 @@ a.kn-jl-row:focus-visible { outline: 2px solid var(--kn-ink); outline-offset: -2
 .kn-jf-money-more > summary { cursor: pointer; font-size: var(--kn-fs-small); font-weight: 600; color: var(--kn-accent-ink); }
 .kn-jf-inline { display: inline; margin: 0; }
 .kn-linkbtn { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--kn-accent-ink); text-decoration: underline; cursor: pointer; }
+/* Satisfaction : le visage du technicien et la demande d'avis. */
+.kn-sat-who { position: relative; }
+.kn-sat-top { display: flex; align-items: center; gap: 12px; padding-right: 58px; }
+.kn-sat-top > span { min-width: 0; display: flex; flex-direction: column; }
+.kn-sat-top b { font-size: 1.05rem; }
+.kn-sat-top small { font-size: var(--kn-fs-small); color: var(--kn-muted); }
+.kn-sat-change > summary { position: absolute; right: 0; top: 12px; list-style: none; cursor: pointer; font-size: var(--kn-fs-small); font-weight: 600; color: var(--kn-accent-ink); text-decoration: underline; }
+.kn-sat-change > summary::-webkit-details-marker { display: none; }
+.kn-sat-change .kn-sat-faces { margin-top: 12px; }
+.kn-sat-none { margin: 0 0 10px; color: var(--kn-muted); font-size: var(--kn-fs-small); }
+.kn-sat-faces { display: flex; gap: 8px; margin: 0; }
+.kn-sat-faces button { flex: 1 1 0; min-width: 0; min-height: 64px; padding: 6px 4px; border: 1.5px solid #D6CFBF; border-radius: 12px; background: #fff; color: var(--kn-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; }
+.kn-sat-faces button:hover { background: var(--kn-paper); }
+.kn-sat-faces button[disabled] { border-color: var(--kn-ink); background: var(--kn-paper); cursor: default; }
+.kn-sat-rows { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--kn-line); display: grid; gap: 6px; font-size: .95rem; line-height: 1.45; }
+.kn-sat-rows p { margin: 0; overflow-wrap: anywhere; }
+.kn-sat-ok { color: #23603A; font-weight: 600; }
+.kn-sat-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.kn-sat-acts form { margin: 0; }
+.kn-sat-acts .kn-btn { padding-inline: 11px; }
 .kn-job-panel.is-page .kn-job-panel-close { display: none; }
 .kn-jf-steps { display: flex; gap: 6px; margin: 0 0 8px; padding: 0; list-style: none; counter-reset: none; }
 .kn-jf-steps li { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 10px; background: var(--kn-surface); border: 1px solid var(--kn-line); color: var(--kn-muted); font-size: var(--kn-fs-small); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

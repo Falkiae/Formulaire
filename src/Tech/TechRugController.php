@@ -33,6 +33,7 @@ final class TechRugController
         private readonly RugTourService $tours,
         private readonly InvoiceDispatcher $dispatcher,
         private readonly \Keepnew\Customer\BillingProfile $billing,
+        private readonly ?\Keepnew\Review\SatisfactionService $satisfaction = null,
     ) {
     }
 
@@ -80,6 +81,10 @@ final class TechRugController
         $payment = !empty($order['booking_id'])
             ? $this->db->selectOne('SELECT method, status, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => (int) $order['booking_id']])
             : null;
+        // Tapis rendus par ce technicien : la commande qui en est née.
+        $returnJob = $stop['kind'] === 'return' && $stop['status'] === 'done' && !empty($order['booking_id'])
+            ? $this->db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b AND technician_id = :t', ['b' => (int) $order['booking_id'], 't' => (int) $tech['id']])
+            : null;
         $setting = fn (string $k): string => (string) ($this->db->scalar('SELECT value FROM settings WHERE `key` = :k', ['k' => $k]) ?? '');
 
         return $this->view->render('tech/rug-stop', [
@@ -102,6 +107,7 @@ final class TechRugController
                     (int) $this->session->userId(),
                 )
                 : null,
+            'satisfaction' => $returnJob !== null ? $this->satisfaction?->techCard((int) $order['booking_id'], (int) $returnJob, 'arret-' . (int) $stop['id']) : null,
             'company' => ['name' => $setting('company.name') ?: 'Keepnew', 'iban' => $setting('company.iban'), 'bic' => $setting('company.bic')],
             'old' => (array) $this->session->pullFlash('tech_old', []),
             'stop' => $stop,

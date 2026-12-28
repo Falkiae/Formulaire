@@ -17,6 +17,7 @@ use Keepnew\Notification\MessageEditor;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Notification\SendingPause;
 use Keepnew\Notification\TestMode;
+use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\ImageUpload;
 
@@ -69,7 +70,7 @@ final class NotificationController
                 'id' => (int) $ev['id'],
                 'key' => $key,
                 'label' => (string) $ev['label'],
-                'when' => MessageCatalog::whenSentence($key, $tpls),
+                'when' => $this->reviewRule($key) ?? MessageCatalog::whenSentence($key, $tpls),
                 'active' => $active,
                 'has_sms' => $hasSms,
                 'channels' => array_map(static fn (array $t): array => ['channel' => $t['channel'], 'on' => (int) $t['is_active'] === 1], $tpls),
@@ -234,7 +235,9 @@ final class NotificationController
             'key' => $key,
             'group' => MessageCatalog::groupOf($key),
             'timing' => MessageCatalog::timing($key),
-            'when' => MessageCatalog::whenSentence($key, $templates),
+            'when' => $this->reviewRule($key) ?? MessageCatalog::whenSentence($key, $templates),
+            // Demande d'avis : l'heure suit la règle des visages, pas un délai.
+            'review_rule' => $this->reviewRule($key),
             'email' => $email,
             'sms' => $sms,
             'templates' => $templates,
@@ -257,6 +260,12 @@ final class NotificationController
             'flash' => $this->session->pullFlash('notif_ok'),
             'user_name' => $this->session->get('user_name'),
         ], $status);
+    }
+
+    /** La demande d'avis suit le visage choisi par le technicien (migration 033). */
+    private function reviewRule(string $key): ?string
+    {
+        return $key === 'review_request' && SatisfactionService::enabled($this->db) ? SatisfactionService::whenSentence($this->db) : null;
     }
 
     /** POST /admin/notifications/{id} — enregistre texte, délais et canaux. */

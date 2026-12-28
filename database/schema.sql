@@ -866,6 +866,24 @@ CREATE TABLE booking_status_history (
     CONSTRAINT fk_statushist_user    FOREIGN KEY (changed_by) REFERENCES users(id)    ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Satisfaction du client, notée par le technicien à la fin (migration 033).
+CREATE TABLE booking_satisfaction (
+    booking_id     BIGINT UNSIGNED NOT NULL,
+    face           ENUM('top','ok','ko') NOT NULL,
+    reason         VARCHAR(20)     NULL,       -- un souci : result, late, price, damage, other
+    note           VARCHAR(500)    NULL,       -- quelques mots pour le bureau
+    rated_by       BIGINT UNSIGNED NULL,
+    rated_at       DATETIME        NOT NULL,   -- UTC
+    resolved_by    BIGINT UNSIGNED NULL,
+    resolved_at    DATETIME        NULL,       -- UTC, « C'est réglé »
+    review_blocked TINYINT(1)      NOT NULL DEFAULT 0, -- « Ne pas envoyer »
+    PRIMARY KEY (booking_id),
+    KEY idx_satisfaction_open (face, resolved_at),
+    CONSTRAINT fk_satisfaction_booking  FOREIGN KEY (booking_id)  REFERENCES bookings(id) ON DELETE CASCADE,
+    CONSTRAINT fk_satisfaction_rated    FOREIGN KEY (rated_by)    REFERENCES users(id)    ON DELETE SET NULL,
+    CONSTRAINT fk_satisfaction_resolved FOREIGN KEY (resolved_by) REFERENCES users(id)    ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE booking_photos (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     booking_id    BIGINT UNSIGNED NOT NULL,

@@ -110,6 +110,38 @@
         refresh();
     });
 
+    // ---- Le client est-il satisfait ? --------------------------------------
+    // Le visage s'enregistre sans quitter l'écran ; la carte revient à jour.
+    document.addEventListener("submit", function (ev) {
+        var f = ev.target.closest("form[data-sat]");
+        if (!f) return;
+        ev.preventDefault();
+        var box = f.closest("[data-satbox]"), error = $("[data-sat-error]", box), by = ev.submitter;
+        if (box.getAttribute("aria-busy") === "true") return;
+        var body = new FormData(f);
+        if (by && by.name) {
+            body.set(by.name, by.value);
+            $$(".tk-face", f).forEach(function (b) { b.setAttribute("aria-pressed", String(b === by)); });
+        }
+        body.set("ajax", "1");
+        show(error, false);
+        box.setAttribute("aria-busy", "true");
+        fetch(f.action, { method: "POST", body: body, credentials: "same-origin" })
+            .then(function (r) {
+                // Session expirée, client déjà réglé au bureau… : l'écran dit pourquoi.
+                if (!r.ok || r.redirected) { location.reload(); return null; }
+                return r.text();
+            })
+            .then(function (html) {
+                if (html === null) return;
+                var had = by && by.name ? by.value : "";
+                box.outerHTML = html;
+                var now = $("#avis .tk-face[value='" + had + "']");
+                if (now) now.focus({ preventScroll: true });
+            })
+            .catch(function () { box.removeAttribute("aria-busy"); show(error, true); });
+    });
+
     // ---- Photos ----------------------------------------------------------
     $$(".tk-addphoto input[type=file]").forEach(function (i) {
         i.addEventListener("change", function () {

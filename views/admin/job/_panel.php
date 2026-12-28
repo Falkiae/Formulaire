@@ -163,7 +163,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                     </details>
                 <?php elseif ($next !== null): ?>
                     <?= $statusForm($next[0], $next[1], 'kn-btn kn-btn-primary') ?>
-                <?php elseif ($j['status'] === 'completed' && $reviewSentAt === null): ?>
+                <?php elseif ($j['status'] === 'completed' && $reviewSentAt === null && ($data['satisfaction'] ?? null) === null): ?>
                     <form method="post" action="/admin/job/<?= $jobId ?>/demande-avis" onsubmit="return confirm('Envoyer la demande d\'avis à <?= $e($customerName) ?> ?');">
                         <?= $data['csrf'] ?>
                         <button type="submit" class="kn-btn kn-btn-primary">Demander un avis</button>
@@ -181,7 +181,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                             <?php endif; ?>
                         <?php endforeach; ?>
                     <?php endif; ?>
-                    <?php if ($j['status'] === 'completed' && $reviewSentAt !== null): ?>
+                    <?php if ($j['status'] === 'completed' && $reviewSentAt !== null && ($data['satisfaction'] ?? null) === null): ?>
                         <p class="kn-jf-menu-note">Demande d'avis envoyée le <?= $e(DateFmt::utc((string) $reviewSentAt, false)) ?>.</p>
                     <?php endif; ?>
                     <?php if (!$isException && $j['status'] !== 'completed'): ?>
@@ -239,6 +239,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
 
     <div class="kn-jf-cols">
     <aside class="kn-jf-side">
+        <?php if (($data['satisfaction'] ?? null) !== null) { $sat = $data['satisfaction']; include __DIR__ . '/_satisfaction.php'; } ?>
         <section class="kn-card kn-jf-card">
             <div class="kn-jf-card-head"><h3>Client</h3><a href="/admin/client/<?= (int) $j['customer_id'] ?>">Fiche client ›</a></div>
             <p class="kn-jf-big"><?= $e($customerName) ?></p>

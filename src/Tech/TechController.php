@@ -18,6 +18,7 @@ use Keepnew\Core\View;
 use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\PaymentCorrection;
 use Keepnew\Notification\NotificationService;
+use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\ImageUpload;
 
@@ -117,6 +118,7 @@ final class TechController
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
             'rugs_taken' => $this->rugsTaken((int) $tech['id']),
+            'to_rate' => $date === $today ? $this->satisfaction()->toRate((int) $tech['id']) : [],
             'work_day' => $date === $today ? $this->workDays()?->day((int) $tech['id'], $date) : null,
             'now_ts' => Clock::nowUtc()->getTimestamp(),
             'cash' => $this->cashReady(),
@@ -329,6 +331,7 @@ final class TechController
             'photos' => $this->db->select("SELECT id, kind FROM booking_photos WHERE job_id = :j AND kind IN ('before','after') ORDER BY id", ['j' => (int) $job['id']]),
             'payment' => $payment,
             'payment_fix' => $this->paymentFix($job, $payment),
+            'satisfaction' => $job['status'] === 'completed' ? $this->satisfaction()->techCard($bookingId, (int) $job['id'], 'fiche') : null,
             'visit_rank' => (int) $this->db->scalar(
                 "SELECT COUNT(*) FROM jobs j2 JOIN bookings b2 ON b2.id = j2.booking_id
                  WHERE b2.customer_id = :c AND j2.status NOT IN ('cancelled','no_show')
@@ -339,6 +342,11 @@ final class TechController
             'rug_visit' => $this->rugVisit($bookingId),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    private function satisfaction(): SatisfactionService
+    {
+        return new SatisfactionService($this->db, $this->notifications);
     }
 
     /** @return array<string, mixed>|null */
@@ -639,6 +647,7 @@ final class TechController
             'document' => is_array($doc) ? $doc : InvoiceDispatcher::document($this->db, $bookingId),
             'payment' => $payment,
             'payment_fix' => $this->paymentFix($job, $payment),
+            'satisfaction' => $this->satisfaction()->techCard($bookingId, (int) $job['id'], 'termine'),
             'balance' => $passage !== null ? (int) $passage['balance'] : null,
             'next' => self::currentStop($stops),
             'next_label' => 'Prochain arrêt',

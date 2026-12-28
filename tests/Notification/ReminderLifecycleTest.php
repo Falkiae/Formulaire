@@ -534,19 +534,19 @@ final class ReminderLifecycleTest extends TestCase
         self::assertSame($m[1], $this->notifications->links()->code('manage', $bookingId));
     }
 
-    public function testCompletedJobSchedulesOneReviewRequestTheNextDay(): void
+    public function testCompletedJobSchedulesOneReviewRequestForADelightedCustomer(): void
     {
         $start = $this->randomStart(2);
         $bookingId = $this->book($start);
         $this->db->run("UPDATE jobs SET status = 'completed' WHERE booking_id = :b", ['b' => $bookingId]);
+        $this->db->run("INSERT INTO booking_satisfaction (booking_id, face, rated_at) VALUES (:b, 'top', UTC_TIMESTAMP())", ['b' => $bookingId]);
 
         $this->notifications->trigger('job_completed', $bookingId);
         $this->notifications->trigger('job_completed', $bookingId);
         $reviews = array_values(array_filter($this->logs($bookingId, 'review_request'), static fn ($l) => $l['channel'] === 'email'));
         self::assertCount(1, $reviews, 'une seule demande d\'avis par commande');
         self::assertSame('queued', $reviews[0]['status']);
-        $delay = (strtotime((string) $reviews[0]['scheduled_at']) - time()) / 3600;
-        self::assertGreaterThan(20, $delay);
+        self::assertGreaterThan(gmdate('Y-m-d H:i:s'), $reviews[0]['scheduled_at']);
         // « C'est terminé » est désactivé : rien ne part à la fin.
         self::assertSame([], array_filter($this->logs($bookingId, 'job_completed'), static fn ($l) => $l['status'] === 'sent'));
 

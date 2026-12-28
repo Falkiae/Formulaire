@@ -79,6 +79,7 @@ $bar = [
 
         <?php if ($s === 'completed'): ?>
             <?php $doneTitle = 'Prestation terminée'; $doc = $data['document']; $payment = $data['payment']; $fix = $data['payment_fix']; include __DIR__ . '/_done.php'; ?>
+            <?php $sat = $data['satisfaction'] ?? null; include __DIR__ . '/_satisfaction.php'; ?>
         <?php elseif ($open && !$working): ?>
             <?php $day = (string) $local($j['scheduled_start'] ?? null, 'Y-m-d'); ?>
             <?php if ($day !== ''): ?>

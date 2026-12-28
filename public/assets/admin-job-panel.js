@@ -177,6 +177,8 @@
     if (e.defaultPrevented) return;
     e.preventDefault();
     var fd = new FormData(form);
+    // Le bouton touché compte (plusieurs choix dans un même formulaire).
+    if (e.submitter && e.submitter.name) fd.set(e.submitter.name, e.submitter.value);
     fd.set("ajax", "1");
     fetch(form.getAttribute("action"), { method: "POST", body: fd })
       .then(function (r) {

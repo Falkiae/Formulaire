@@ -569,6 +569,38 @@ form.tk-inline { margin: 0; min-width: 0; }
 .tk-pf-changes svg { flex: none; margin-top: 1px; color: var(--kn-accent-ink); }
 .tk-flash.is-warn { background: #FFF4DA; border-color: #EED9A4; color: #5F4310; }
 
+/* Le client est-il satisfait ? */
+.tk-sat { scroll-margin-top: 84px; }
+.tk-sat h2, .tk-torate h2 { font-size: 17px; }
+.tk-faces { display: flex; gap: 10px; }
+.tk-face {
+    flex: 1 1 0; min-width: 0; min-height: 98px; padding: 12px 4px 10px; border: 1.5px solid #D6CFBF; border-radius: 14px; background: #fff; color: var(--kn-ink);
+    font: inherit; font-size: 15.5px; font-weight: 600; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+}
+.tk-face:hover { background: var(--tk-field); }
+.tk-face.is-top[aria-pressed="true"] { border-color: #2F6640; background: #EDF5EF; box-shadow: inset 0 0 0 1px #2F6640; }
+.tk-face.is-ok[aria-pressed="true"] { border-color: #8A5A00; background: #FFF8E6; box-shadow: inset 0 0 0 1px #8A5A00; }
+.tk-face.is-ko[aria-pressed="true"] { border-color: #B3261E; background: #FDF1EF; box-shadow: inset 0 0 0 1px #B3261E; }
+.tk-faces.is-mini { gap: 8px; }
+.tk-faces.is-mini .tk-face { min-height: 50px; padding: 4px; border-radius: 12px; flex-direction: row; font-size: 14px; }
+.tk-sat[aria-busy="true"] button { pointer-events: none; }
+.tk-sat[aria-busy="true"] .tk-sat-note, .tk-sat[aria-busy="true"] .tk-stack { opacity: .45; }
+.tk-sat-note { padding: 12px 14px; border-radius: 12px; font-size: 15px; line-height: 1.4; display: flex; gap: 10px; }
+.tk-sat-note svg { flex: none; margin-top: 1px; }
+.tk-sat-note.is-top { background: #E3EFE5; } .tk-sat-note.is-top svg { color: #2F6640; }
+.tk-sat-note.is-ok { background: #FFF1CF; } .tk-sat-note.is-ok svg { color: #8A5A00; }
+.tk-sat-note.is-ko { background: #FBE4E1; } .tk-sat-note.is-ko svg { color: #B3261E; }
+.tk-sat-done { display: flex; align-items: center; gap: 10px; font-size: 16px; }
+.tk-sat-text { width: 100%; min-height: 70px; padding: 11px 12px; border: 1.5px solid #D6CFBF; border-radius: 12px; background: var(--tk-field); color: var(--kn-ink); font: inherit; font-size: 16px; line-height: 1.4; resize: vertical; }
+.tk-sat-error { font-size: 15px; font-weight: 600; color: var(--kn-alert); }
+.tk-torate form { display: flex; flex-direction: column; gap: 9px; }
+.tk-torate form + form { padding-top: 14px; border-top: 1px solid var(--kn-line); }
+.tk-torate form > span { display: flex; flex-direction: column; font-size: 16px; }
+.tk-torate small { font-size: 14px; line-height: 1.35; color: var(--kn-muted); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tk-torate summary { list-style: none; }
+.tk-torate summary::-webkit-details-marker { display: none; }
+.tk-torate details form:first-of-type { padding-top: 14px; border-top: 1px solid var(--kn-line); }
+
 /* Très petits téléphones */
 @media (max-width: 359px) {
     .tk-ag-top { padding: 0; gap: 2px; }
@@ -577,4 +609,6 @@ form.tk-inline { margin: 0; min-width: 0; }
     .tk-ag-top nav a { width: 30px; }
     .tk-mate-top { gap: 8px; }
     .tk-btns .tk-btn { padding: 0 8px; gap: 5px; font-size: 14px; }
+    .tk-faces { gap: 6px; }
+    .tk-faces.is-mini .tk-face { flex-direction: column; gap: 3px; min-height: 60px; }
 }

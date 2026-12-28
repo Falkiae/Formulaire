@@ -7,6 +7,7 @@ namespace Keepnew\Notification;
 use Keepnew\Core\Config;
 use Keepnew\Core\Database;
 use Keepnew\Invoice\InvoicePdf;
+use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\SchemaStatus;
@@ -73,6 +74,9 @@ final class NotificationService
 
     /** @var list<NotificationListener> */
     private array $listeners = [];
+
+    /** Demande d'avis envoyée par le bureau, quel que soit le visage. */
+    private bool $reviewByHand = false;
 
     private ?InvoicePdf $invoicePdf = null;
 
@@ -361,11 +365,17 @@ final class NotificationService
     }
 
     /**
-     * Intervention terminée : la demande d'avis part toute seule, au délai de
-     * son modèle (le lendemain par défaut). Une seule par commande.
+     * Intervention terminée. La demande d'avis ne part que pour un client noté
+     * « Ravi » (SatisfactionService). Tant que la migration 033 n'est pas
+     * importée : pour tous, au délai du modèle, une seule par commande.
      */
     private function scheduleReviewRequest(int $bookingId): void
     {
+        if (SatisfactionService::enabled($this->db)) {
+            (new SatisfactionService($this->db, $this))->planIfDelighted($bookingId);
+
+            return;
+        }
         $already = $this->db->scalar(
             "SELECT COUNT(*) FROM notifications_log WHERE booking_id = :b AND event_key = :k AND status IN ('queued', 'sent')",
             ['b' => $bookingId, 'k' => self::REVIEW_REQUEST],
@@ -384,12 +394,67 @@ final class NotificationService
     }
 
     /**
+     * Programme la demande d'avis à l'heure donnée, sur les canaux actifs où
+     * le client est joignable.
+     */
+    public function queueReviewRequest(int $bookingId, \DateTimeImmutable $at): void
+    {
+        $context = $this->context($bookingId);
+        if ($context === null || $this->reviewRequestReach($bookingId, $context) !== null) {
+            return;
+        }
+        $this->notifyListeners(static fn (NotificationListener $l) => $l->onBookingEvent(self::REVIEW_REQUEST, $bookingId));
+        foreach ($this->activeTemplates(self::REVIEW_REQUEST) as $tpl) {
+            $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
+            if ($recipient !== '') {
+                $this->db->insert('notifications_log', [
+                    'booking_id' => $bookingId, 'event_key' => self::REVIEW_REQUEST, 'template_id' => (int) $tpl['id'],
+                    'channel' => $tpl['channel'], 'recipient' => $recipient, 'status' => 'queued', 'scheduled_at' => $at->format('Y-m-d H:i:s'),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * La demande d'avis peut-elle atteindre ce client ? null : oui ; « off » :
+     * message coupé ; « no_contact » : aucune adresse sur les canaux actifs.
+     *
+     * @param array<string, mixed>|null $context
+     */
+    public function reviewRequestReach(int $bookingId, ?array $context = null): ?string
+    {
+        $templates = $this->activeTemplates(self::REVIEW_REQUEST);
+        if ($templates === []) {
+            return 'off';
+        }
+        $context ??= $this->context($bookingId);
+        foreach ($templates as $tpl) {
+            if ($context !== null && $this->recipientFor((string) $tpl['channel'], $context['customer']) !== '') {
+                return null;
+            }
+        }
+
+        return 'no_contact';
+    }
+
+    /**
      * Bouton « Envoyer une demande d'avis » : tout de suite, en avançant la
      * demande programmée s'il y en a une (jamais deux demandes).
      *
      * @return bool au moins un message parti
      */
     public function sendReviewRequestNow(int $bookingId): bool
+    {
+        // Choisi à la main au bureau : le visage du technicien ne compte plus.
+        $this->reviewByHand = true;
+        try {
+            return $this->advanceReviewRequest($bookingId);
+        } finally {
+            $this->reviewByHand = false;
+        }
+    }
+
+    private function advanceReviewRequest(int $bookingId): bool
     {
         $queued = $this->db->select(
             "SELECT id FROM notifications_log WHERE booking_id = :b AND event_key = :k AND status = 'queued'",
@@ -1081,6 +1146,9 @@ final class NotificationService
         }
         if (in_array($log['event_key'], [self::BOOKING_LINK, self::BOOKING_LINK_REMINDER], true) && !$context['_awaiting_choice']) {
             return 'Date déjà choisie';
+        }
+        if ($log['event_key'] === self::REVIEW_REQUEST && !$this->reviewByHand) {
+            return SatisfactionService::refusal($this->db, (int) $log['booking_id']);
         }
         if ($log['event_key'] === self::RESCHEDULED && $status !== 'confirmed') {
             return 'Réservation plus confirmée';

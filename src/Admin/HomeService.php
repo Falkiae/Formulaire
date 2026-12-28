@@ -153,6 +153,15 @@ final class HomeService
                 $todoTotal++;
             }
         }
+        // « Un souci » noté par un technicien : le client à rappeler, en premier.
+        foreach (array_reverse(\Keepnew\Review\SatisfactionService::openIssues($this->db)) as $i) {
+            array_unshift($todo, [
+                'kind' => 'unhappy', 'variant' => 'late', 'label' => 'À rappeler',
+                'title' => $i['title'], 'detail' => $i['problem'], 'more' => $i['by'],
+                'action' => 'Appeler', 'job_id' => $i['job_id'], 'phone' => $i['phone'], 'booking_id' => $i['booking_id'],
+            ]);
+            $todoTotal++;
+        }
 
         return [
             'today' => $today,

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Core\Csrf;
 use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
@@ -22,6 +23,7 @@ final class HomeController
         private readonly Session $session,
         private readonly HomeService $home,
         private readonly TechnicianRepository $technicians,
+        private readonly Csrf $csrf,
     ) {
     }
 
@@ -29,6 +31,9 @@ final class HomeController
     {
         return $this->view->render('admin/home', $this->home->dashboard() + [
             'user_name' => (string) $this->session->get('user_name'),
+            'csrf' => $this->csrf->field(),
+            'flash' => $this->session->pullFlash('home_ok'),
+            'flash_error' => $this->session->pullFlash('home_error'),
         ]);
     }
 
