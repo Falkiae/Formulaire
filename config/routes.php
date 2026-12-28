@@ -62,6 +62,7 @@ use Keepnew\Geo\HaversineGeoProvider;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Geo\OpenRouteServiceProvider;
 use Keepnew\Geo\PostalMatrixGeoProvider;
+use Keepnew\Geo\PostalPointGeoProvider;
 use Keepnew\Http\Api\AvailabilityApiController;
 use Keepnew\Http\Api\ZoneCheckApiController;
 use Keepnew\Http\Api\BookingApiController;
@@ -124,7 +125,13 @@ return static function (Router $router, Container $container): void {
         $db = $c->get(Database::class);
         $ors = new CachingGeoProvider($db, new OpenRouteServiceProvider((string) $config->get('geo.ors_api_key', '')));
 
-        return new ChainGeoProvider($ors, new PostalMatrixGeoProvider($db), new HaversineGeoProvider());
+        return new ChainGeoProvider(
+            $ors,
+            new PostalMatrixGeoProvider($db),
+            new HaversineGeoProvider(),
+            // Adresse pas encore connue (réservation en ligne) : centre du code postal.
+            new PostalPointGeoProvider(__DIR__ . '/postal-points.php'),
+        );
     });
 
     // --- Disponibilité -----------------------------------------------------

@@ -5,19 +5,29 @@ declare(strict_types=1);
 namespace Keepnew\Geo;
 
 /**
- * Estimation du temps de trajet par distance à vol d'oiseau (haversine),
- * corrigée d'un facteur de détour routier et d'une vitesse moyenne.
+ * Estimation du trajet sans aucun service externe : distance à vol d'oiseau
+ * (haversine), allongée d'un facteur de détour, puis convertie en temps.
  *
- * C'est le dernier repli, toujours disponible hors ligne. Grossier mais robuste
- * quand ni l'API ni la matrice de codes postaux ne répondent.
+ * Plus le trajet est long, plus il passe par de grands axes : les premiers
+ * kilomètres sont comptés en ville, les suivants sur route, le reste sur
+ * autoroute. Une vitesse unique rendait Visé–Namur deux fois trop long.
+ *
+ * Dernier recours du planning : volontairement un peu prudente, sans viser la
+ * précision d'un vrai calcul d'itinéraire.
  */
 final class HaversineGeoProvider implements GeoProviderInterface
 {
     private const EARTH_RADIUS_M = 6_371_000;
 
+    /** Paliers : [jusqu'à combien de km de route, vitesse moyenne en km/h]. */
+    private const SPEEDS = [
+        [10.0, 40.0],
+        [30.0, 60.0],
+        [INF, 90.0],
+    ];
+
     public function __construct(
-        // Vitesse moyenne effective (km/h) et facteur de détour route vs vol d'oiseau.
-        private readonly float $averageSpeedKmh = 45.0,
+        // Facteur de détour route vs vol d'oiseau.
         private readonly float $detourFactor = 1.3,
     ) {
     }
@@ -33,14 +43,19 @@ final class HaversineGeoProvider implements GeoProviderInterface
             return null;
         }
 
-        $distanceM = $this->haversineMeters($from->lat, $from->lng, $to->lat, $to->lng) * $this->detourFactor;
-        $speedMs = ($this->averageSpeedKmh * 1000) / 3600;
+        $km = $this->haversineMeters($from->lat, $from->lng, $to->lat, $to->lng) * $this->detourFactor / 1000;
 
-        if ($speedMs <= 0) {
-            return null;
+        $hours = 0.0;
+        $done = 0.0;
+        foreach (self::SPEEDS as [$until, $speed]) {
+            $hours += max(0.0, min($km, $until) - $done) / $speed;
+            $done = $until;
+            if ($km <= $until) {
+                break;
+            }
         }
 
-        return (int) round($distanceM / $speedMs);
+        return (int) round($hours * 3600);
     }
 
     private function haversineMeters(float $lat1, float $lng1, float $lat2, float $lng2): float

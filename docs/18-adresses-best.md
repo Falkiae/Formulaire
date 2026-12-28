@@ -30,6 +30,17 @@ php -d memory_limit=1G bin/best-import.php openaddress-bewal.csv \
 Puis réimporter ce fichier dans phpMyAdmin : il remplace tout le contenu des
 deux tables.
 
+## Position des codes postaux
+
+`config/postal-points.php` donne le centre habité de chaque code postal belge
+(moyenne des adresses). Il sert à estimer la route quand l'adresse n'est pas
+connue. Il ne dépend pas de la base ; pour le refaire :
+
+```sh
+php bin/postal-points.php openaddress-bewal.csv openaddress-bevlg.csv openaddress-bebru.csv \
+    > config/postal-points.php
+```
+
 ## API
 
 - `GET /api/zones/check?postal=4600` renvoie aussi `localities` (la principale d'abord).
