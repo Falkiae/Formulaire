@@ -975,20 +975,55 @@ table.kn-table {
     transform: translate(12px, 12px);
 }
 .kn-plan-ghost span { display: block; font-weight: 400; opacity: .85; }
+.kn-plan-ghost[hidden] { display: none; }
 .kn-plan-drop {
     position: absolute;
     left: 4px;
     right: 4px;
     z-index: 4;
-    border: 2px dashed var(--kn-accent);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 9px;
+    border: 2px dashed #2F40A3;
     border-radius: 8px;
-    background: rgba(74, 99, 231, .1);
-    color: var(--kn-accent-ink);
-    font-size: 12px;
-    font-weight: 700;
-    padding: 4px 6px;
+    background: #EEF1FD;
+    color: #2F40A3;
+    font-size: 13px;
+    line-height: 1.3;
+    overflow: hidden;
     pointer-events: none;
 }
+.kn-plan-drop > b { font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kn-plan-drop i { font-style: normal; font-weight: 600; color: var(--kn-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kn-plan-drop-why { font-weight: 600; }
+.kn-plan-drop-when { color: var(--kn-ink); }
+.kn-plan-drop.is-bad { border-color: #B42318; background: #FEF3F2; color: #B42318; }
+.kn-plan-drop > * { flex: 0 0 auto; }
+/* Rendez-vous courts : plus serré, puis tout sur une ligne. */
+.kn-plan-drop.is-small { gap: 0; padding: 2px 7px; font-size: 12px; line-height: 1.25; }
+.kn-plan-drop.is-small > b { font-size: 12.5px; }
+.kn-plan-drop.is-tiny { flex-direction: row; align-items: baseline; gap: 6px; white-space: nowrap; }
+/* La route : hachures avant et après chaque rendez-vous, pendant le glisser. */
+.kn-plan-road {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    z-index: 0;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 6px;
+    background: repeating-linear-gradient(135deg, #D9D3C3 0 4px, #F3EFE4 4px 9px);
+    pointer-events: none;
+}
+.kn-plan-road em, .kn-plan-drop-band em { padding: 1px 9px; border-radius: 999px; background: var(--kn-surface); color: var(--kn-ink); font-size: 12px; font-style: normal; font-weight: 600; line-height: 1.4; white-space: nowrap; }
+.kn-plan-drop-band { position: absolute; left: 0; right: 0; display: flex; align-items: center; justify-content: center; background: repeating-linear-gradient(135deg, #F3B8B1 0 4px, #FDE9E7 4px 9px); }
+.kn-plan-drop-band.is-top { top: 0; }
+.kn-plan-drop-band.is-bottom { bottom: 0; }
+.kn-plan-drop-band em { color: #B42318; font-weight: 700; }
 .kn-plan-dragging, .kn-plan-dragging * { cursor: grabbing !important; user-select: none; }
 .kn-plan-source { opacity: .35; }
 
@@ -1076,10 +1111,25 @@ a.kn-month-cell:hover { border-color: var(--kn-ink); color: var(--kn-ink); }
 .kn-plan-dialog::backdrop { background: rgba(17, 25, 44, .45); }
 .kn-plan-dialog form { padding: var(--kn-space-5); }
 .kn-plan-dialog h2 { margin: 0 0 var(--kn-space-3); font-size: 1.3rem; }
-.kn-plan-dialog-text { font-weight: 600; margin-bottom: var(--kn-space-2); }
+.kn-plan-dialog [hidden] { display: none; }
+.kn-plan-dialog.is-route { max-width: min(480px, calc(100vw - 32px)); width: 480px; }
+.kn-plan-dialog-text { margin-bottom: var(--kn-space-2); }
+.kn-plan-dialog-text.is-strong { font-weight: 600; }
+.kn-plan-steps { display: flex; flex-direction: column; gap: 6px; list-style: none; margin: var(--kn-space-4) 0; padding: 14px 16px; background: #FCFAF5; border: 1px solid var(--kn-line); border-radius: 12px; line-height: 1.4; }
+.kn-plan-steps li { position: relative; display: flex; gap: 14px; }
+.kn-plan-steps b { flex: 0 0 46px; font-variant-numeric: tabular-nums; }
+.kn-plan-steps li:not(.is-road) span::before { content: ""; display: inline-block; width: 14px; height: 14px; margin-right: 14px; border-radius: 50%; background: var(--kn-ink); vertical-align: -1px; }
+.kn-plan-steps li.is-good span::before { background: var(--kn-success); }
+.kn-plan-steps li.is-bad span::before { background: #B42318; }
+.kn-plan-steps li:not(.is-road) span { padding-left: 28px; text-indent: -28px; }
+.kn-plan-steps li.is-road { padding-left: 88px; min-height: 26px; align-items: center; color: var(--kn-muted); }
+.kn-plan-steps li.is-road::before { content: ""; position: absolute; left: 65px; top: 0; bottom: 0; border-left: 3px dotted var(--kn-muted); }
 .kn-plan-dialog-note { color: var(--kn-muted); font-size: var(--kn-fs-small); }
 .kn-plan-dialog-error { color: var(--kn-alert); background: var(--kn-alert-bg); border: 1px solid var(--kn-alert-border); border-radius: 10px; padding: 10px 12px; font-size: var(--kn-fs-small); }
 .kn-plan-dialog-actions { display: flex; justify-content: flex-end; gap: var(--kn-space-2); margin-top: var(--kn-space-4); flex-wrap: wrap; }
+.kn-plan-dialog-force { margin: var(--kn-space-4) 0 0; padding-top: var(--kn-space-3); border-top: 1px solid var(--kn-line); }
+.kn-plan-dialog-force button { min-height: 32px; padding: 4px 0; border: 0; background: none; color: var(--kn-accent-ink); font: inherit; font-size: var(--kn-fs-small); font-weight: 600; text-decoration: underline; cursor: pointer; }
+.kn-plan-dialog-force button:disabled { opacity: .5; cursor: default; }
 .kn-plan-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 1100; max-width: calc(100vw - 32px); padding: 12px 18px; border-radius: 12px; background: var(--kn-ink); color: #fff; font-size: var(--kn-fs-small); box-shadow: 0 8px 24px rgba(27, 42, 74, .3); }
 .kn-plan-toast.is-warning { background: #6B3A0C; }
 

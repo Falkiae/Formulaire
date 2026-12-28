@@ -98,7 +98,35 @@ final class DispatchController
     }
 
     /**
-     * POST /admin/dispatch/reassign  (JSON) — { job_id, technician_id, start_utc? }
+     * GET /admin/dispatch/trajets?job_id=&techs=1,2&from=&to=  (JSON)
+     *
+     * Ce qui occupe les journées affichées et la route avant et après, vues
+     * depuis le rendez-vous qu'on glisse. Lecture seule.
+     */
+    public function routes(Request $request): Response
+    {
+        $from = $request->string('from');
+        $to = $request->string('to');
+        $isDate = static fn (string $d): bool => preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1 && strtotime($d) !== false;
+        if (!$isDate($from) || !$isDate($to) || $to < $from || (new \DateTimeImmutable($from))->diff(new \DateTimeImmutable($to))->days > 6) {
+            return Response::json(['error' => 'Dates invalides.'], 422);
+        }
+        // Le calcul peut prendre un instant : ne bloque pas les autres
+        // requêtes de la même session (ouvrir une fiche, enregistrer).
+        session_write_close();
+
+        $active = array_map('intval', array_column($this->dispatch->activeTechnicians(), 'id'));
+        $techs = array_values(array_intersect($active, array_map('intval', explode(',', $request->string('techs')))));
+        $data = $this->dispatch->routeDays($request->int('job_id'), $techs, $from, $to);
+
+        return $data === null ? Response::json(['error' => 'Rendez-vous introuvable.'], 404) : Response::json($data);
+    }
+
+    /**
+     * POST /admin/dispatch/reassign  (JSON) — { job_id, technician_id, start_utc?, force? }
+     *
+     * Refusé (409) si le technicien est déjà pris, ou si l'heure est trop juste
+     * pour la route et que `force` (« Placer quand même ») n'est pas demandé.
      */
     public function reassign(Request $request): Response
     {
@@ -111,6 +139,7 @@ final class DispatchController
             $request->int('technician_id'),
             $request->string('start_utc') ?: null,
             $this->session->userId(),
+            $request->bool('force'),
         );
 
         // Statut de la commande, confirmation d'une demande planifiée,

@@ -1035,7 +1035,8 @@ final class JobController
 
     /**
      * POST /admin/job/{id}/planifier — replanifie (date/heure + technicien).
-     * Réutilise DispatchService::reassign (conflit dur refusé, trajet signalé).
+     * Réutilise DispatchService::reassign (chevauchement et heure trop juste
+     * pour la route refusés : rien n'est enregistré, le client n'est pas prévenu).
      */
     public function updateSchedule(Request $request): Response
     {
@@ -1079,9 +1080,11 @@ final class JobController
                 ? $this->dispatch->reassign($id, $technicianId, $startUtc, $userId)
                 : $this->dispatch->reschedule($id, $technicianId, $targetMode, $targetMode === 'workshop' ? $bay : null, $targetMode === 'onsite' ? $address : null, $startUtc, $userId), $userId);
             if (!($r['result']['ok'] ?? false)) {
-                $this->session->flash('job_error', !empty($r['result']['unsupported_mode'])
-                    ? 'Une prestation de ce rendez-vous n\'est pas proposée dans ce lieu. Rien n\'a changé.'
-                    : 'Ce créneau n\'est pas libre. Rien n\'a changé, ni ce rendez-vous ni les suivants.');
+                $this->session->flash('job_error', match (true) {
+                    !empty($r['result']['unsupported_mode']) => 'Une prestation de ce rendez-vous n\'est pas proposée dans ce lieu. Rien n\'a changé.',
+                    !empty($r['result']['too_tight']) => self::tooTight($r['result']),
+                    default => 'Ce créneau n\'est pas libre. Rien n\'a changé, ni ce rendez-vous ni les suivants.',
+                });
 
                 return $this->finish($request, $id);
             }
@@ -1100,9 +1103,9 @@ final class JobController
             }
 
             if ($result['conflict']) {
-                $this->session->flash('job_ok', 'Conflit : ce technicien a déjà un rendez-vous sur ce créneau. Aucune modification.');
-            } elseif (!$result['travel_fits']) {
-                $this->session->flash('job_ok', ($previousStart === null ? 'Rendez-vous planifié' : 'Rendez-vous déplacé') . ', mais le trajet ne tient pas dans le planning (à vérifier).');
+                $this->session->flash('job_error', 'Conflit : ce technicien est déjà pris sur ce créneau (rendez-vous ou tournée tapis). Rien n\'a changé.');
+            } elseif ($result['too_tight']) {
+                $this->session->flash('job_error', self::tooTight($result));
             } else {
                 $this->session->flash('job_ok', $previousStart === null ? 'Rendez-vous planifié.' : 'Rendez-vous déplacé.');
             }
@@ -1142,16 +1145,31 @@ final class JobController
         } elseif ($result['invalid']) {
             $this->session->flash('job_ok', 'Données de replanification invalides.');
         } elseif ($result['conflict']) {
-            $this->session->flash('job_ok', 'Conflit : ce technicien a déjà un rendez-vous sur ce créneau. Aucune modification.');
+            $this->session->flash('job_error', 'Conflit : ce technicien est déjà pris sur ce créneau (rendez-vous ou tournée tapis). Rien n\'a changé.');
         } elseif ($result['bay_conflict']) {
             $this->session->flash('job_ok', 'Conflit : ce poste d\'atelier est déjà occupé sur ce créneau. Aucune modification.');
-        } elseif (!$result['travel_fits']) {
-            $this->session->flash('job_ok', 'Mode changé et rendez-vous déplacé, mais le trajet ne tient pas dans le planning (à vérifier).');
+        } elseif ($result['too_tight']) {
+            $this->session->flash('job_error', self::tooTight($result));
         } else {
             $this->session->flash('job_ok', 'Mode changé (' . ($targetMode === 'workshop' ? 'atelier' : 'domicile') . ') et rendez-vous replanifié. Prix inchangé.');
         }
 
         return $this->finish($request, $id);
+    }
+
+    /**
+     * Pourquoi l'heure choisie ne tient pas, en une phrase.
+     *
+     * @param array<string, mixed> $result voir DispatchService::reassign
+     */
+    private static function tooTight(array $result): string
+    {
+        $r = $result['route'];
+        $min = $r['late_in'] > 0 ? $r['before'] : $r['after'];
+
+        return 'Trop juste pour la route : il faut ' . $min . ' min ' . ($r['late_in'] > 0 ? 'depuis le rendez-vous précédent' : 'jusqu\'au rendez-vous suivant')
+            . '. Rien n\'a changé.'
+            . ($r['suggest'] !== null ? ' Heure possible ce jour-là : ' . RouteCheck::hhmm($r['suggest']) . '.' : '');
     }
 
     public function addNote(Request $request): Response

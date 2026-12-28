@@ -200,6 +200,12 @@ final class RescheduleAvailabilityService
         }
 
         $draft = $this->buildDraft($jobId, $mode, $point, (int) $job['active_duration_min'], (int) $job['occupancy_duration_min']);
+        if (!$switchingMode && (int) $job['active_duration_min'] > 0) {
+            // La durée du rendez-vous lui-même (le bureau a pu la changer),
+            // pas celle du catalogue : c'est elle qui sera vérifiée.
+            $active = (int) $job['active_duration_min'];
+            $draft = new JobDraft($draft->mode, $active, max($active, (int) $job['occupancy_duration_min']), $draft->requiredSkillIds, $draft->point);
+        }
         if ($technicianId !== null && (int) $job['technician_id'] === $technicianId) {
             // Il a déjà ce rendez-vous : le bureau le lui a confié, avec ou
             // sans la compétence dans sa fiche. Seule la date change.

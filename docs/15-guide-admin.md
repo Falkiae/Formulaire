@@ -109,7 +109,12 @@ Enregistrer sans toucher à un prix ne le modifie pas, même d'un centime.
 ## Planning → Jour (`/admin/dispatch`)
 
 Agenda du jour par technicien. **Glisser-déposer** un rendez-vous d'une colonne à
-l'autre pour le réassigner : le trajet est recalculé et un conflit est signalé.
+l'autre pour le réassigner. Pendant le glisser, les zones hachurées montrent la
+route avant et après chaque rendez-vous. Trop juste ? Rien n'est enregistré et
+le planning propose la première heure possible. « Placer quand même » garde
+votre heure, sauf si deux rendez-vous se chevauchent. Même règle dans la vue
+Semaine et sur la fiche. Le trajet du matin depuis le domicile du technicien
+n'est pas compté.
 Cliquer une carte ouvre la **fiche job** (statut, note, photos, historique).
 
 ## Clients (`/admin/clients`)

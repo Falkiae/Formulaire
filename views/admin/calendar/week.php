@@ -318,18 +318,7 @@ $trayDraggable = $canDrag;
     </main>
 
     <?php if ($canDrag): ?>
-        <dialog class="kn-plan-dialog" id="kn-plan-dialog" aria-labelledby="kn-plan-dialog-title">
-            <form method="dialog">
-                <h2 id="kn-plan-dialog-title">Placer ce rendez-vous ?</h2>
-                <p class="kn-plan-dialog-text"></p>
-                <p class="kn-plan-dialog-note"></p>
-                <p class="kn-plan-dialog-error" role="alert" hidden></p>
-                <div class="kn-plan-dialog-actions">
-                    <button type="submit" value="cancel" class="kn-btn kn-btn-ghost">Annuler</button>
-                    <button type="button" class="kn-btn kn-btn-primary" data-kn-confirm>Confirmer</button>
-                </div>
-            </form>
-        </dialog>
+        <?php include __DIR__ . '/_place_dialog.php'; ?>
     <?php endif; ?>
     <div class="kn-plan-toast" id="kn-plan-toast" role="status" aria-live="polite" hidden></div>
 

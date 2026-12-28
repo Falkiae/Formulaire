@@ -289,6 +289,34 @@ final class AgendaServiceTest extends TestCase
         self::assertGreaterThan(0, (int) $after['bay_id']);
     }
 
+    /**
+     * Le bureau a allongé la durée : les heures proposées en tiennent compte,
+     * toutes tiennent avec la route, et déplacer ne remet pas l'ancienne durée.
+     */
+    public function testProposedTimesFollowTheRealDurationAndAlwaysFit(): void
+    {
+        $this->connect();
+        $this->book(2, '14:00');
+        $id = $this->book(2, '9:00');
+        $this->db->run('UPDATE jobs SET active_duration_min = 240, occupancy_duration_min = 240, scheduled_end = scheduled_start + INTERVAL 240 MINUTE WHERE id = :id', ['id' => $id]);
+
+        $free = array_keys($this->agenda->freeTimes($this->job($id), $this->day));
+        self::assertNotSame([], $free);
+        self::assertNotContains('10:30', $free, '4 h dès 10:30 débordent sur 14:00');
+        $day = $this->dispatch->routeDays($id, [2], $this->day, $this->day)['days'][2][$this->day];
+        foreach ($free as $time) {
+            [$h, $m] = array_map('intval', explode(':', (string) $time));
+            self::assertSame('ok', \Keepnew\Admin\RouteCheck::verdict($day, $h * 60 + $m, 240)['kind'], $time . ' est proposé');
+        }
+
+        $shop = $this->book(3, '09:00', null, 'workshop', 9);
+        $this->db->run('UPDATE jobs SET active_duration_min = 200, occupancy_duration_min = 200, scheduled_end = scheduled_start + INTERVAL 200 MINUTE WHERE id = :id', ['id' => $shop]);
+        $times = $this->agenda->freeTimes($this->job($shop), $this->plus(2));
+        self::assertNotSame([], $times);
+        self::assertTrue($this->agenda->move($this->job($shop), $this->plus(2), (string) array_key_first($times), '', null)['ok']);
+        self::assertSame(200, (int) $this->db->scalar('SELECT active_duration_min FROM jobs WHERE id = :id', ['id' => $shop]));
+    }
+
     public function testHandingOverKeepsTheTimeAndStaysSilent(): void
     {
         $this->connect();

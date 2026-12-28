@@ -1086,6 +1086,7 @@ return static function (Router $router, Container $container): void {
             // Accueil « Aujourd'hui » : chiffres du jour et liste « À traiter »
             $r->get('/accueil', [\Keepnew\Admin\HomeController::class, 'index']);
             $r->get('/dispatch', [DispatchController::class, 'index']);
+            $r->get('/dispatch/trajets', [DispatchController::class, 'routes']);
             $r->post('/dispatch/reassign', [DispatchController::class, 'reassign'], [CsrfMiddleware::class]);
             // Jobs — mutations
             $r->post('/job/{id}/statut', [JobController::class, 'updateStatus'], [CsrfMiddleware::class]);

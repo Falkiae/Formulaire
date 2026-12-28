@@ -7,26 +7,47 @@ namespace Keepnew\Admin;
 use Keepnew\Availability\EngineConfig;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
-use Keepnew\Geo\GeoPoint;
 use Keepnew\Geo\GeoProviderInterface;
 use Keepnew\Support\Clock;
 
 /**
  * Logique du dispatch : agenda du jour par technicien et réassignation d'un job
- * avec RECALCUL DU TRAJET en temps réel et détection de conflit.
+ * avec contrôle des chevauchements et de la route.
  *
- * Un conflit dur (chevauchement avec un autre job du technicien) est refusé.
- * Un trajet qui ne « tient » pas dans le créneau est autorisé mais SIGNALÉ
- * (le dispatcher garde la main).
+ * Un chevauchement (autre rendez-vous, tournée tapis) est toujours refusé. Une
+ * heure trop juste pour la route est refusée elle aussi, sauf si le bureau
+ * choisit « Placer quand même » ($force) : rien n'est alors signalé ensuite.
  */
 final class DispatchService
 {
+    private readonly RouteCheck $route;
+
     public function __construct(
         private readonly Database $db,
-        private readonly GeoProviderInterface $geo,
+        GeoProviderInterface $geo,
         private readonly EngineConfig $config,
         private readonly ?\Keepnew\Rug\RugTourService $rugTours = null,
     ) {
+        $this->route = new RouteCheck($db, $geo);
+    }
+
+    /**
+     * Les journées des techniciens vues depuis un rendez-vous qu'on déplace :
+     * ce qui les occupe et la route avant et après (planning, pendant le
+     * glisser).
+     *
+     * @param list<int> $techIds
+     * @return array{town:string, days:array<int, array<string, mixed>>}|null null si le rendez-vous n'existe pas
+     */
+    public function routeDays(int $jobId, array $techIds, string $fromDate, string $toDate): ?array
+    {
+        $job = $this->db->selectOne('SELECT mode, address_id, location_id FROM jobs WHERE id = :id', ['id' => $jobId]);
+        if ($job === null) {
+            return null;
+        }
+        $at = $this->placeOf($job);
+
+        return ['town' => $at['town'], 'days' => $this->route->days($at, $techIds, $fromDate, $toDate, $jobId)];
     }
 
     /**
@@ -376,18 +397,17 @@ final class DispatchService
     }
 
     /**
-     * Réassigne un job à un technicien (et éventuellement une nouvelle heure),
-     * recalcule le trajet et vérifie les conflits.
+     * Réassigne un job à un technicien (et éventuellement une nouvelle heure).
      *
-     * @return array{ok:bool, conflict:bool, travel_fits:bool, travel_in_min:int, travel_out_min:int}
+     * Rien n'est enregistré si le technicien est déjà pris (`conflict`) ou si
+     * l'heure est trop juste pour la route (`too_tight`, sauf $force) ; `route`
+     * explique alors pourquoi et propose une heure (voir RouteCheck::verdict).
+     *
+     * @return array{ok:bool, conflict:bool, too_tight:bool, travel_fits:bool, travel_in_min:int, travel_out_min:int, town:string, route:array<string, mixed>}
      */
-    public function reassign(int $jobId, int $technicianId, ?string $startUtc, ?int $userId): array
+    public function reassign(int $jobId, int $technicianId, ?string $startUtc, ?int $userId, bool $force = false): array
     {
-        $job = $this->db->selectOne(
-            'SELECT j.*, a.lat AS a_lat, a.lng AS a_lng, a.postal_code AS a_postal
-             FROM jobs j LEFT JOIN addresses a ON a.id = j.address_id WHERE j.id = :id',
-            ['id' => $jobId],
-        );
+        $job = $this->db->selectOne('SELECT * FROM jobs WHERE id = :id', ['id' => $jobId]);
         if ($job === null) {
             throw new HttpException(404, 'Job introuvable.');
         }
@@ -399,61 +419,27 @@ final class DispatchService
         $end = $start->modify("+{$active} minutes");
         $startStr = $start->format('Y-m-d H:i:s');
         $endStr = $end->format('Y-m-d H:i:s');
+        $at = $this->placeOf($job);
 
-        return $this->db->transaction(function (Database $db) use ($job, $jobId, $technicianId, $start, $end, $startStr, $endStr, $active, $userId): array {
-            // 1. Conflit dur : chevauchement avec un AUTRE job du technicien.
-            // `scheduled_end IS NULL` traité comme occupé (jamais comme absent) :
-            // un `scheduled_end` manquant ne doit jamais faire disparaître un
-            // conflit réel de ce COUNT.
-            $overlap = (int) $db->scalar(
-                "SELECT COUNT(*) FROM jobs
-                 WHERE technician_id = :t AND id <> :self
-                   AND status IN ('scheduled','en_route','in_progress')
-                   AND scheduled_start < :end AND (scheduled_end IS NULL OR scheduled_end > :start)
-                 FOR UPDATE",
-                ['t' => $technicianId, 'self' => $jobId, 'start' => $startStr, 'end' => $endStr],
-            );
-            if ($overlap > 0) {
-                return ['ok' => false, 'conflict' => true, 'travel_fits' => false, 'travel_in_min' => 0, 'travel_out_min' => 0];
+        return $this->db->transaction(function (Database $db) use ($jobId, $technicianId, $start, $startStr, $endStr, $active, $at, $userId, $force): array {
+            $overlap = $this->overlaps($db, $technicianId, $jobId, $startStr, $endStr);
+            $route = $this->route($at, $technicianId, $start, $active, $jobId);
+            $fits = $route['kind'] === 'ok';
+            $busy = $overlap || $route['overlap'];
+            $result = [
+                'ok' => !$busy && ($fits || $force),
+                'conflict' => $busy,
+                'too_tight' => !$busy && !$fits,
+                'travel_fits' => $fits,
+                'travel_in_min' => $route['before'],
+                'travel_out_min' => $route['after'],
+                'town' => $at['town'],
+                'route' => $route,
+            ];
+            if (!$result['ok']) {
+                return $result;
             }
 
-            // 2. Recalcul du trajet contre les jobs voisins du technicien.
-            $jobPoint = new GeoPoint(
-                $job['a_lat'] !== null ? (float) $job['a_lat'] : null,
-                $job['a_lng'] !== null ? (float) $job['a_lng'] : null,
-                $job['a_postal'],
-            );
-            $prev = $db->selectOne(
-                "SELECT j.scheduled_end, a.lat, a.lng, a.postal_code FROM jobs j LEFT JOIN addresses a ON a.id=j.address_id
-                 WHERE j.technician_id = :t AND j.id <> :self AND j.status IN ('scheduled','en_route','in_progress')
-                   AND j.scheduled_end <= :start ORDER BY j.scheduled_end DESC LIMIT 1",
-                ['t' => $technicianId, 'self' => $jobId, 'start' => $startStr],
-            );
-            $next = $db->selectOne(
-                "SELECT j.scheduled_start, a.lat, a.lng, a.postal_code FROM jobs j LEFT JOIN addresses a ON a.id=j.address_id
-                 WHERE j.technician_id = :t AND j.id <> :self AND j.status IN ('scheduled','en_route','in_progress')
-                   AND j.scheduled_start >= :end ORDER BY j.scheduled_start ASC LIMIT 1",
-                ['t' => $technicianId, 'self' => $jobId, 'end' => $endStr],
-            );
-
-            $travelIn = $prev !== null ? $this->travelMin($this->pointOf($prev), $jobPoint) : 0;
-            $travelOut = $next !== null ? $this->travelMin($jobPoint, $this->pointOf($next)) : 0;
-
-            $fits = true;
-            if ($prev !== null) {
-                $prevEnd = new \DateTimeImmutable((string) $prev['scheduled_end'], new \DateTimeZone('UTC'));
-                if ($prevEnd->modify("+{$travelIn} minutes") > $start) {
-                    $fits = false;
-                }
-            }
-            if ($next !== null) {
-                $nextStart = new \DateTimeImmutable((string) $next['scheduled_start'], new \DateTimeZone('UTC'));
-                if ($end->modify("+{$travelOut} minutes") > $nextStart) {
-                    $fits = false;
-                }
-            }
-
-            // 3. Application.
             $db->run(
                 "UPDATE jobs SET technician_id = :t, scheduled_start = :s, scheduled_end = :e,
                         status = CASE WHEN status = 'unscheduled' THEN 'scheduled' ELSE status END,
@@ -462,7 +448,7 @@ final class DispatchService
                  WHERE id = :id",
                 [
                     't' => $technicianId, 's' => $startStr, 'e' => $endStr,
-                    'ti' => $travelIn, 'tout' => $travelOut,
+                    'ti' => $route['before'], 'tout' => $route['after'],
                     'af_start' => $startStr,
                     'af_end' => $start->modify('+120 minutes')->format('Y-m-d H:i:s'),
                     'id' => $jobId,
@@ -477,8 +463,52 @@ final class DispatchService
                 'new_values' => json_encode(['technician_id' => $technicianId, 'start' => $startStr, 'travel_fits' => $fits], JSON_UNESCAPED_UNICODE),
             ]);
 
-            return ['ok' => true, 'conflict' => false, 'travel_fits' => $fits, 'travel_in_min' => $travelIn, 'travel_out_min' => $travelOut];
+            return $result;
         });
+    }
+
+    /** Lieu d'un rendez-vous (ligne de `jobs`). @param array<string,mixed> $job */
+    private function placeOf(array $job): array
+    {
+        return $this->route->placeOf(
+            (string) $job['mode'],
+            $job['address_id'] !== null ? (int) $job['address_id'] : null,
+            $job['location_id'] !== null ? (int) $job['location_id'] : null,
+        );
+    }
+
+    /**
+     * Le verdict « route » pour une heure visée (voir RouteCheck::verdict).
+     *
+     * @param array{point:?\Keepnew\Geo\GeoPoint, town:string, place:string} $at
+     * @return array<string, mixed>
+     */
+    private function route(array $at, int $technicianId, \DateTimeImmutable $startUtc, int $minutes, int $jobId): array
+    {
+        $local = Clock::toDisplay($startUtc);
+        $date = $local->format('Y-m-d');
+
+        return RouteCheck::verdict(
+            $this->route->days($at, [$technicianId], $date, $date, $jobId)[$technicianId][$date],
+            (int) $local->format('H') * 60 + (int) $local->format('i'),
+            $minutes,
+        );
+    }
+
+    /**
+     * Un autre rendez-vous du technicien à ce moment-là ? Verrouille les lignes
+     * lues. `scheduled_end IS NULL` compte comme occupé, jamais comme absent.
+     */
+    private function overlaps(Database $db, int $technicianId, int $jobId, string $start, string $end): bool
+    {
+        return (int) $db->scalar(
+            "SELECT COUNT(*) FROM jobs
+             WHERE technician_id = :t AND id <> :self
+               AND status IN ('scheduled','en_route','in_progress')
+               AND scheduled_start < :end AND (scheduled_end IS NULL OR scheduled_end > :start)
+             FOR UPDATE",
+            ['t' => $technicianId, 'self' => $jobId, 'start' => $start, 'end' => $end],
+        ) > 0;
     }
 
     /**
@@ -489,15 +519,17 @@ final class DispatchService
      * et poste. Le PRIX de la commande n'est pas retouché (les lignes gardent
      * leur tarif ; seul booking_items.mode est aligné pour cohérence).
      *
-     * @return array{ok:bool, conflict:bool, bay_conflict:bool, unsupported_mode:bool, invalid:bool, travel_fits:bool, travel_in_min:int, travel_out_min:int}
+     * Même règle de route que reassign() : `too_tight` + `route`, sauf $force.
+     *
+     * @return array{ok:bool, conflict:bool, bay_conflict:bool, unsupported_mode:bool, invalid:bool, too_tight:bool, travel_fits:bool, travel_in_min:int, travel_out_min:int, town?:string, route?:array<string, mixed>}
      */
-    public function reschedule(int $jobId, int $technicianId, string $mode, ?int $bayId, ?int $addressId, string $startUtc, ?int $userId): array
+    public function reschedule(int $jobId, int $technicianId, string $mode, ?int $bayId, ?int $addressId, string $startUtc, ?int $userId, bool $force = false): array
     {
         $fail = static function (string $key): array {
             $r = [
                 'ok' => false, 'conflict' => false, 'bay_conflict' => false,
-                'unsupported_mode' => false, 'invalid' => false, 'travel_fits' => false,
-                'travel_in_min' => 0, 'travel_out_min' => 0,
+                'unsupported_mode' => false, 'invalid' => false, 'too_tight' => false,
+                'travel_fits' => false, 'travel_in_min' => 0, 'travel_out_min' => 0,
             ];
             $r[$key] = true;
 
@@ -513,14 +545,17 @@ final class DispatchService
 
         $start = (new \DateTimeImmutable($startUtc))->setTimezone(new \DateTimeZone('UTC'));
 
-        return $this->db->transaction(function (Database $db) use ($jobId, $technicianId, $mode, $bayId, $addressId, $start, $userId, $fail): array {
+        return $this->db->transaction(function (Database $db) use ($jobId, $technicianId, $mode, $bayId, $addressId, $start, $userId, $force, $fail): array {
             $job = $db->selectOne('SELECT * FROM jobs WHERE id = :id FOR UPDATE', ['id' => $jobId]);
             if ($job === null) {
                 throw new HttpException(404, 'Job introuvable.');
             }
 
-            // Durées recalculées pour le mode cible depuis les lignes de la commande.
-            $dur = $this->recomputeDurations($db, $jobId, $mode);
+            // Même lieu : la durée du rendez-vous ne change pas. Autre lieu :
+            // durées recalculées depuis les lignes de la commande.
+            $dur = $mode === $job['mode'] && (int) $job['active_duration_min'] > 0
+                ? ['active' => (int) $job['active_duration_min'], 'occupancy' => (int) $job['occupancy_duration_min']]
+                : $this->recomputeDurations($db, $jobId, $mode);
             if ($dur === null) {
                 return $fail('unsupported_mode');
             }
@@ -553,17 +588,7 @@ final class DispatchService
                 $addrId = $addressId;
             }
 
-            // Conflit technicien (chevauchement avec un autre job planifié).
-            // `scheduled_end IS NULL` traité comme occupé, jamais comme absent.
-            $overlap = (int) $db->scalar(
-                "SELECT COUNT(*) FROM jobs
-                 WHERE technician_id = :t AND id <> :self
-                   AND status IN ('scheduled','en_route','in_progress')
-                   AND scheduled_start < :end AND (scheduled_end IS NULL OR scheduled_end > :start)
-                 FOR UPDATE",
-                ['t' => $technicianId, 'self' => $jobId, 'start' => $startStr, 'end' => $endStr],
-            );
-            if ($overlap > 0) {
+            if ($this->overlaps($db, $technicianId, $jobId, $startStr, $endStr)) {
                 return $fail('conflict');
             }
 
@@ -582,43 +607,11 @@ final class DispatchService
                 }
             }
 
-            // Trajet : nul en atelier ; recalculé contre les voisins en domicile.
-            $travelIn = 0;
-            $travelOut = 0;
-            $fits = true;
-            if ($mode === 'onsite') {
-                $addr = $db->selectOne('SELECT lat, lng, postal_code FROM addresses WHERE id = :a', ['a' => $addrId]);
-                $jobPoint = new GeoPoint(
-                    $addr !== null && $addr['lat'] !== null ? (float) $addr['lat'] : null,
-                    $addr !== null && $addr['lng'] !== null ? (float) $addr['lng'] : null,
-                    $addr['postal_code'] ?? null,
-                );
-                $prev = $db->selectOne(
-                    "SELECT j.scheduled_end, a.lat, a.lng, a.postal_code FROM jobs j LEFT JOIN addresses a ON a.id=j.address_id
-                     WHERE j.technician_id = :t AND j.id <> :self AND j.status IN ('scheduled','en_route','in_progress')
-                       AND j.scheduled_end <= :start ORDER BY j.scheduled_end DESC LIMIT 1",
-                    ['t' => $technicianId, 'self' => $jobId, 'start' => $startStr],
-                );
-                $next = $db->selectOne(
-                    "SELECT j.scheduled_start, a.lat, a.lng, a.postal_code FROM jobs j LEFT JOIN addresses a ON a.id=j.address_id
-                     WHERE j.technician_id = :t AND j.id <> :self AND j.status IN ('scheduled','en_route','in_progress')
-                       AND j.scheduled_start >= :end ORDER BY j.scheduled_start ASC LIMIT 1",
-                    ['t' => $technicianId, 'self' => $jobId, 'end' => $endStr],
-                );
-                $travelIn = $prev !== null ? $this->travelMin($this->pointOf($prev), $jobPoint) : 0;
-                $travelOut = $next !== null ? $this->travelMin($jobPoint, $this->pointOf($next)) : 0;
-                if ($prev !== null) {
-                    $prevEnd = new \DateTimeImmutable((string) $prev['scheduled_end'], new \DateTimeZone('UTC'));
-                    if ($prevEnd->modify("+{$travelIn} minutes") > $start) {
-                        $fits = false;
-                    }
-                }
-                if ($next !== null) {
-                    $nextStart = new \DateTimeImmutable((string) $next['scheduled_start'], new \DateTimeZone('UTC'));
-                    if ($end->modify("+{$travelOut} minutes") > $nextStart) {
-                        $fits = false;
-                    }
-                }
+            $at = $this->route->placeOf($mode, $addrId, $locationId);
+            $route = $this->route($at, $technicianId, $start, $mode === 'workshop' ? $occupancy : $active, $jobId);
+            $fits = $route['kind'] === 'ok';
+            if ($route['overlap'] || (!$fits && !$force)) {
+                return ['town' => $at['town'], 'route' => $route] + $fail($route['overlap'] ? 'conflict' : 'too_tight');
             }
 
             // Application.
@@ -640,8 +633,8 @@ final class DispatchService
                     'e' => $endStr,
                     'active' => $active,
                     'occ' => $occupancy,
-                    'ti' => $travelIn,
-                    'tout' => $travelOut,
+                    'ti' => $route['before'],
+                    'tout' => $route['after'],
                     'af_start' => $mode === 'onsite' ? $startStr : null,
                     'af_end' => $mode === 'onsite' ? $start->modify('+120 minutes')->format('Y-m-d H:i:s') : null,
                     'id' => $jobId,
@@ -665,8 +658,8 @@ final class DispatchService
 
             return [
                 'ok' => true, 'conflict' => false, 'bay_conflict' => false,
-                'unsupported_mode' => false, 'invalid' => false,
-                'travel_fits' => $fits, 'travel_in_min' => $travelIn, 'travel_out_min' => $travelOut,
+                'unsupported_mode' => false, 'invalid' => false, 'too_tight' => false,
+                'travel_fits' => $fits, 'travel_in_min' => $route['before'], 'travel_out_min' => $route['after'],
             ];
         });
     }
@@ -720,25 +713,6 @@ final class DispatchService
         }
 
         return ['active' => $totalActive, 'occupancy' => $totalOccupancy];
-    }
-
-    /**
-     * @param array<string,mixed> $row
-     */
-    private function pointOf(array $row): GeoPoint
-    {
-        return new GeoPoint(
-            $row['lat'] !== null ? (float) $row['lat'] : null,
-            $row['lng'] !== null ? (float) $row['lng'] : null,
-            $row['postal_code'] ?? null,
-        );
-    }
-
-    private function travelMin(GeoPoint $a, GeoPoint $b): int
-    {
-        $sec = $this->geo->travelSeconds($a, $b);
-
-        return $sec === null ? 0 : (int) ceil($sec / 60);
     }
 
     /**

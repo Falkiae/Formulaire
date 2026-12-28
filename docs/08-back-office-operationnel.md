@@ -7,12 +7,17 @@ Les outils quotidiens de l'équipe : dispatch, fiche job, clients, ateliers.
 - **Agenda du jour**, une colonne par technicien + une colonne « à assigner »
   (jobs non planifiés / non assignés). Navigation jour précédent / suivant.
 - **Réassignation par glisser-déposer** d'un job vers une autre colonne :
-  - **recalcul du trajet en temps réel** (trajet depuis le job précédent et vers
-    le job suivant du technicien, via le fournisseur Geo) ;
-  - **détection de conflit** sous verrou (`SELECT … FOR UPDATE`) : un
-    chevauchement avec un autre job du technicien est **refusé (HTTP 409)** ;
-  - un trajet qui ne « tient » pas est **autorisé mais signalé** (le dispatcher
-    garde la main) ;
+  - **route avant et après** (`RouteCheck`) : pendant le glisser, l'écran montre
+    la route autour de chaque rendez-vous, vue depuis le lieu du rendez-vous
+    déplacé (`GET /admin/dispatch/trajets`). Domicile, atelier et tournées tapis
+    comptent. Minutes estimées par code postal, arrondies aux 5 min du dessus ;
+  - une heure **trop juste pour la route est refusée** (HTTP 409, rien n'est
+    enregistré, le client n'est pas prévenu) avec la première heure possible.
+    `force=1` (« Placer quand même ») passe outre ;
+  - un **chevauchement** (rendez-vous ou tournée) est toujours refusé, même avec
+    `force`, sous verrou (`SELECT … FOR UPDATE`) ;
+  - les règles existent deux fois : `RouteCheck::verdict()` et sa jumelle dans
+    `admin-planning.js`. `RouteCheckTest` vérifie qu'elles répondent pareil ;
   - chaque réassignation est tracée dans `audit_log`.
 - Chaque carte job affiche l'heure, le trajet, le client, le mode, les
   prestations et l'adresse ; lien vers la fiche job.

@@ -14,7 +14,7 @@ use Keepnew\Rug\RugService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\SchemaStatus;
-use Keepnew\Technician\WorkMode;
+use Keepnew\Technician\WorkHours;
 
 /**
  * Agenda de l'app technicien : les arrêts d'une ou plusieurs personnes, qui
@@ -226,49 +226,7 @@ final class AgendaService
      */
     public function schedules(string $from, string $to, array $techIds): array
     {
-        $in = implode(',', array_map('intval', $techIds)) ?: '0';
-        $rules = $offs = [];
-        foreach ($this->db->select("SELECT * FROM technician_availability WHERE technician_id IN ({$in}) ORDER BY start_time") as $r) {
-            $rules[(int) $r['technician_id']][] = $r;
-        }
-        foreach ($this->db->select(
-            "SELECT technician_id, starts_at, ends_at FROM technician_time_off WHERE technician_id IN ({$in}) AND ends_at > :f AND starts_at < :t",
-            ['f' => Clock::fromDisplay($from . ' 00:00:00')->format('Y-m-d H:i:s'), 't' => Clock::fromDisplay($to . ' 23:59:59')->format('Y-m-d H:i:s')],
-        ) as $o) {
-            $utc = new \DateTimeZone('UTC');
-            $offs[(int) $o['technician_id']][] = [
-                Clock::toDisplay(new \DateTimeImmutable((string) $o['starts_at'], $utc)),
-                Clock::toDisplay(new \DateTimeImmutable((string) $o['ends_at'], $utc)),
-            ];
-        }
-
-        $out = [];
-        foreach ($techIds as $id) {
-            for ($d = new \DateTimeImmutable($from), $end = new \DateTimeImmutable($to); $d <= $end; $d = $d->modify('+1 day')) {
-                $date = $d->format('Y-m-d');
-                $windows = [];
-                foreach ($rules[$id] ?? [] as $r) {
-                    if ((int) $r['weekday'] === (int) $d->format('w') && WorkMode::validOn($r, $date)) {
-                        $windows[] = [self::min((string) $r['start_time']), self::min((string) $r['end_time'])];
-                    }
-                }
-                $planned = $windows = self::merge($windows);
-                $until = null;
-                foreach ($offs[$id] ?? [] as [$a, $b]) {
-                    if ($a->format('Y-m-d') > $date || $b->format('Y-m-d H:i') <= $date . ' 00:00') {
-                        continue;
-                    }
-                    $fromMin = $a->format('Y-m-d') < $date ? 0 : self::min($a->format('H:i'));
-                    $toMin = $b->format('Y-m-d') > $date ? 1440 : self::min($b->format('H:i'));
-                    $windows = self::cut($windows, $fromMin, $toMin);
-                    $until = max($until ?? '', $b->modify('-1 minute')->format('Y-m-d'));
-                }
-                $off = $windows === [] && $until !== null && ($planned !== [] || $until > $date);
-                $out[$id][$date] = ['windows' => $windows, 'off' => $off, 'until' => $off ? $until : null];
-            }
-        }
-
-        return $out;
+        return (new WorkHours($this->db))->schedules($from, $to, $techIds);
     }
 
     /**
@@ -284,7 +242,7 @@ final class AgendaService
         $last = $windows !== [] ? $windows[count($windows) - 1][1] : 0;
         foreach ($stops as $s) {
             if (!in_array($s['status'], ['no_show', 'cancelled'], true) && $s['start_local'] !== null) {
-                $windows = self::cut($windows, self::min($s['start_local']), $s['end_local'] !== null ? self::min($s['end_local']) : 1440);
+                $windows = WorkHours::cut($windows, self::min($s['start_local']), $s['end_local'] !== null ? self::min($s['end_local']) : 1440);
             }
         }
         $out = [];
@@ -307,49 +265,6 @@ final class AgendaService
     public static function hm(int $min): string
     {
         return sprintf('%02d:%02d', intdiv($min, 60), $min % 60);
-    }
-
-    /**
-     * @param list<array{0:int, 1:int}> $w
-     * @return list<array{0:int, 1:int}>
-     */
-    private static function merge(array $w): array
-    {
-        sort($w);
-        $out = [];
-        foreach ($w as [$a, $b]) {
-            $n = count($out) - 1;
-            if ($n >= 0 && $a <= $out[$n][1]) {
-                $out[$n][1] = max($out[$n][1], $b);
-            } elseif ($b > $a) {
-                $out[] = [$a, $b];
-            }
-        }
-
-        return $out;
-    }
-
-    /**
-     * @param list<array{0:int, 1:int}> $windows
-     * @return list<array{0:int, 1:int}>
-     */
-    private static function cut(array $windows, int $from, int $to): array
-    {
-        $out = [];
-        foreach ($windows as [$a, $b]) {
-            if ($to <= $a || $from >= $b) {
-                $out[] = [$a, $b];
-                continue;
-            }
-            if ($from > $a) {
-                $out[] = [$a, $from];
-            }
-            if ($to < $b) {
-                $out[] = [$to, $b];
-            }
-        }
-
-        return $out;
     }
 
     /**
@@ -575,9 +490,10 @@ final class AgendaService
         $id = (int) $job['id'];
         $r = match (true) {
             $to['level'] === 'busy' => ['ok' => false],
+            // Même heure, au choix de l'équipe : la route ne bloque pas ici.
             // À l'atelier, le poste reste occupé aussi longtemps qu'avant.
-            $job['mode'] === 'workshop' && (int) $job['bay_id'] > 0 => $this->dispatch->reschedule($id, $technicianId, 'workshop', (int) $job['bay_id'], null, $job['scheduled_start'] . ' UTC', $userId),
-            default => $this->dispatch->reassign($id, $technicianId, null, $userId),
+            $job['mode'] === 'workshop' && (int) $job['bay_id'] > 0 => $this->dispatch->reschedule($id, $technicianId, 'workshop', (int) $job['bay_id'], null, $job['scheduled_start'] . ' UTC', $userId, true),
+            default => $this->dispatch->reassign($id, $technicianId, null, $userId, true),
         };
         if (!$r['ok']) {
             return ['ok' => false, 'error' => $to['first'] . ' n\'est plus libre à ce moment-là. Rien n\'a changé.', 'travel_fits' => false];

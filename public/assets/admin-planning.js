@@ -6,10 +6,15 @@
  * - Doigt : appui long (0,35 s) sur la carte, puis on glisse.
  * - Un simple clic ouvre toujours la fiche (panneau latéral).
  *
+ * Pendant le glisser, la route avant et après chaque rendez-vous apparaît en
+ * hachures, calculée depuis le lieu du rendez-vous déplacé. La carte est bleue
+ * si l'heure tient, rouge sinon.
+ *
  * Rien n'est enregistré sans confirmation : une fenêtre rappelle qui, quand,
- * avec quel technicien, et ce que recevra le client. L'enregistrement passe
- * par POST /admin/dispatch/reassign (contrôle des chevauchements et du
- * trajet côté serveur), puis la page se recharge.
+ * avec quel technicien, et ce que recevra le client. Si l'heure est trop juste
+ * pour la route, elle explique pourquoi et propose la bonne. L'enregistrement
+ * passe par POST /admin/dispatch/reassign (chevauchements et route contrôlés
+ * côté serveur), puis la page se recharge.
  */
 (function () {
   "use strict";
@@ -136,9 +141,9 @@
     if (drag.active) {
       suppressClick = true;
       setTimeout(function () { suppressClick = false; }, 0);
-      var target = drag.col, minutes = drag.minutes, card = drag.card;
+      var target = drag.col, minutes = drag.minutes, card = drag.card, route = drag.route;
       end();
-      if (target && minutes != null) ask(card, target, minutes);
+      if (target && minutes != null) ask(card, target, minutes, route);
     } else {
       drag = null;
     }
@@ -174,21 +179,23 @@
     c.classList.add("kn-plan-source");
     document.documentElement.classList.add("kn-plan-dragging");
     if (navigator.vibrate && drag.touch) { try { navigator.vibrate(15); } catch (err) {} }
+    loadRoutes(c.getAttribute("data-job-id"), drag);
     move(x, y);
   }
 
   function move(x, y) {
+    drag.at = [x, y];
     drag.ghost.style.left = x + "px";
     drag.ghost.style.top = y + "px";
-    var el = document.elementFromPoint(x, y);
-    var col = el && el.closest ? el.closest("[data-kn-drop]") : null;
+    var under = document.elementFromPoint(x, y);
+    var col = under && under.closest ? under.closest("[data-kn-drop]") : null;
     if (col !== drag.col) {
       if (drag.col) drag.col.classList.remove("is-over");
       if (drag.preview) { drag.preview.remove(); drag.preview = null; }
       drag.col = col;
       if (col) col.classList.add("is-over");
     }
-    if (!col) { drag.minutes = null; return; }
+    if (!col) { drag.minutes = null; drag.ghost.hidden = false; return; }
 
     var rect = col.getBoundingClientRect();
     var dur = +drag.card.getAttribute("data-duration") || 60;
@@ -200,12 +207,10 @@
 
     if (!drag.preview) {
       drag.preview = document.createElement("div");
-      drag.preview.className = "kn-plan-drop";
       col.appendChild(drag.preview);
     }
-    drag.preview.style.top = ((min - cfg.start) / 60) * cfg.hour + "px";
-    drag.preview.style.height = Math.max(20, (dur / 60) * cfg.hour - 2) + "px";
-    drag.preview.textContent = hhmm(min) + " – " + hhmm(min + dur);
+    paint(drag.preview, min, dur, verdictAt(drag.route, col, min, dur));
+    drag.ghost.hidden = true; // la carte posée dans la colonne dit déjà tout
   }
 
   function end() {
@@ -213,6 +218,7 @@
     if (drag.ghost) drag.ghost.remove();
     if (drag.preview) drag.preview.remove();
     if (drag.col) drag.col.classList.remove("is-over");
+    document.querySelectorAll(".kn-plan-road").forEach(function (z) { z.remove(); });
     drag.card.classList.remove("kn-plan-source");
     document.documentElement.classList.remove("kn-plan-dragging");
     drag = null;
@@ -228,82 +234,350 @@
     return h ? h + " h" + (m ? " " + pad(m) : "") : m + " min";
   }
 
+  // --- La route entre deux rendez-vous ---------------------------------------
+  // Une fois par rendez-vous et par affichage : la page se recharge après
+  // chaque enregistrement.
+  var routes = {};
+
+  function loadRoutes(jobId, d) {
+    if (routes[jobId]) { d.route = routes[jobId]; drawRoads(d); return; }
+    var techs = {}, from = null, to = null;
+    document.querySelectorAll("[data-kn-drop]").forEach(function (col) {
+      var date = col.getAttribute("data-date") || cfg.date;
+      techs[col.getAttribute("data-tech-id")] = true;
+      if (!from || date < from) from = date;
+      if (!to || date > to) to = date;
+    });
+    if (!from) return;
+    fetch("/admin/dispatch/trajets?job_id=" + encodeURIComponent(jobId) + "&techs=" + Object.keys(techs).join(",") + "&from=" + from + "&to=" + to,
+      { credentials: "same-origin", headers: { "Accept": "application/json" } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (!data || !data.days) return; // sans réponse, le serveur contrôle à l'enregistrement
+        routes[jobId] = data;
+        d.route = data;
+        if (drag === d) { drawRoads(d); if (d.at) move(d.at[0], d.at[1]); }
+      })
+      .catch(function () {});
+  }
+
+  function dayOf(route, col) {
+    var t = route && route.days[col.getAttribute("data-tech-id")];
+    return (t && t[col.getAttribute("data-date") || cfg.date]) || null;
+  }
+
+  function verdictAt(route, col, min, dur) {
+    var day = dayOf(route, col);
+    return day ? verdict(day, min, dur) : null;
+  }
+
+  /** Jumelle de RouteCheck::verdict() (src/Admin/RouteCheck.php) : mêmes règles. */
+  function verdict(day, start, dur) {
+    var v = fit(day.blocks, start, dur), s;
+    if (v.kind === "ok") return v;
+    if (v.kind === "tight") {
+      v.suggest = v.late_in > 0
+        ? snapped(day, dur, v.prev.end + v.before, 1)
+        : snapped(day, dur, v.next.start - v.after - dur, -1);
+      if (v.suggest !== null) return v;
+      v.kind = "noroom";
+    }
+    day.windows.forEach(function (w) {
+      for (s = Math.ceil(Math.max(w[0], day.from) / SNAP) * SNAP; s + dur <= w[1]; s += SNAP) {
+        if (fit(day.blocks, s, dur).kind === "ok" && (v.suggest === null || Math.abs(s - start) <= Math.abs(v.suggest - start))) v.suggest = s;
+      }
+    });
+    return v;
+  }
+  function fit(blocks, start, dur) {
+    var stop = start + dur, prev = null, next = null, hit = null;
+    blocks.forEach(function (b) {
+      if (b.start <= start && b.end > start) { hit = hit || b; }
+      else if (b.end <= start) { if (!prev || b.end >= prev.end) prev = b; }
+      else { next = next || b; }
+    });
+    var before = prev ? prev.out : 0, after = next ? next["in"] : 0;
+    var lateIn = prev ? Math.max(0, prev.end + before - start) : 0;
+    var lateOut = next ? Math.max(0, stop + after - next.start) : 0;
+    var missing = prev && next ? Math.max(0, before + dur + after - (next.start - prev.end)) : 0;
+    return {
+      kind: hit ? "busy" : (lateIn + lateOut === 0 ? "ok" : (missing > 0 ? "noroom" : "tight")),
+      start: start, duration: dur, before: before, after: after, late_in: lateIn, late_out: lateOut,
+      missing: missing, overlap: !!hit || !!(next && stop > next.start), prev: prev, next: next, hit: hit, suggest: null,
+    };
+  }
+  function snapped(day, dur, minute, way) {
+    var steps = [SNAP, 5, 1];
+    for (var i = 0; i < steps.length; i++) {
+      var s = (way > 0 ? Math.ceil(minute / steps[i]) : Math.floor(minute / steps[i])) * steps[i];
+      if (s >= day.from && fit(day.blocks, s, dur).kind === "ok") return s;
+    }
+    return null;
+  }
+
+  function px(min) { return (min / 60) * cfg.hour; }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text) n.textContent = text;
+    return n;
+  }
+  function road(min) { return min + " min de route"; }
+
+  /** Hachures avant et après chaque rendez-vous, dans toutes les colonnes. */
+  function drawRoads(d) {
+    document.querySelectorAll("[data-kn-drop]").forEach(function (col) {
+      var day = dayOf(d.route, col);
+      if (!day) return;
+      day.blocks.forEach(function (b) {
+        zone(col, b.start - b["in"], b.start, b["in"]);
+        zone(col, b.end, b.end + b.out, b.out);
+      });
+    });
+  }
+  function zone(col, from, to, min) {
+    var a = Math.max(from, cfg.start), b = Math.min(to, cfg.end);
+    if (min <= 0 || b <= a) return;
+    var z = el("div", "kn-plan-road");
+    z.style.top = px(a - cfg.start) + 1 + "px";
+    z.style.height = px(b - a) - 2 + "px";
+    if (px(b - a) >= 20) z.appendChild(el("em", "", road(min)));
+    col.appendChild(z);
+  }
+
+  /** La carte qu'on s'apprête à lâcher : bleue si l'heure tient, rouge sinon. */
+  function paint(box, min, dur, v) {
+    var bad = v && v.kind !== "ok", why = "", when = "", brief = "Ça passe";
+    box.className = "kn-plan-drop" + (bad ? " is-bad" : "");
+    box.style.top = px(min - cfg.start) + "px";
+    box.style.height = Math.max(20, px(dur) - 2) + "px";
+    box.style.paddingTop = box.style.paddingBottom = "";
+    box.textContent = "";
+    if (bad) {
+      why = v.kind === "busy" ? "Déjà pris à cette heure-là" : (v.kind === "noroom" ? "Pas assez de place ici" : (v.overlap ? "Déborde sur le suivant" : "Trop juste pour la route"));
+      brief = v.kind === "busy" ? "Déjà pris" : (v.kind === "noroom" ? "Pas de place" : (v.overlap ? "Déborde" : "Trop juste"));
+      if (v.kind === "tight") when = v.late_in > 0 ? "Au plus tôt : " : "Au plus tard : ";
+      else if (v.suggest !== null) when = "Place libre à ";
+    } else if (v && (v.before || v.after)) {
+      why = v.before && v.after ? "Route " + v.before + " min avant, " + v.after + " min après : ça passe"
+        : road(v.before || v.after) + (v.before ? "" : " après") + " : ça passe";
+    }
+    // Bandes rouges : la part de route qui déborde sur le rendez-vous.
+    var bands = [];
+    if (bad && v.kind !== "busy") {
+      if (v.late_in > 0) { bands.push(band("top", v.late_in, v.before)); box.style.paddingTop = px(v.late_in) + 6 + "px"; }
+      if (v.late_out > 0) { bands.push(band("bottom", v.late_out, v.after)); box.style.paddingBottom = px(v.late_out) + 6 + "px"; }
+    }
+    bands.forEach(function (n) { box.appendChild(n); });
+    var hours = el("b", "", hhmm(min) + " – " + hhmm(min + dur));
+    box.appendChild(hours);
+    var town = drag.route && drag.route.town;
+    var who = el("i", "", drag.card.getAttribute("data-label") + (town ? " · " + town : ""));
+    box.appendChild(who);
+    var reason = el("span", "kn-plan-drop-why", why), line = null;
+    if (why) box.appendChild(reason);
+    if (when) {
+      line = el("span", "kn-plan-drop-when", when);
+      line.appendChild(el("b", "", hhmm(v.suggest)));
+      box.appendChild(line);
+    }
+    // Rendez-vous court ou colonne étroite : on garde l'essentiel lisible.
+    [
+      function () { who.remove(); },
+      function () { bands.forEach(function (n) { n.remove(); }); box.style.paddingTop = box.style.paddingBottom = ""; },
+      function () { box.classList.add("is-small"); if (why) reason.textContent = brief; },
+      function () { box.classList.add("is-tiny"); hours.textContent = hhmm(min); if (line) line.remove(); },
+    ].some(function (less) {
+      if (box.scrollHeight <= box.clientHeight + 1) return true;
+      less();
+      return false;
+    });
+  }
+  function band(side, late, min) {
+    var b = el("span", "kn-plan-drop-band is-" + side);
+    b.style.height = px(late) + "px";
+    if (px(late) >= 20) b.appendChild(el("em", "", road(min)));
+    return b;
+  }
+
   // --- Confirmation et enregistrement ----------------------------------------
   var dialog = document.getElementById("kn-plan-dialog");
   var pending = null;
 
-  function ask(card, col, minutes) {
+  function ask(card, col, minutes, route) {
     var scheduled = card.getAttribute("data-scheduled") === "1";
     var techId = col.getAttribute("data-tech-id");
     var date = col.getAttribute("data-date") || cfg.date;
     var dur = +card.getAttribute("data-duration") || 60;
-    if (scheduled && card.getAttribute("data-tech-id") === techId && (card.getAttribute("data-date") || cfg.date) === date &&
-        card.getAttribute("data-from") === hhmm(minutes).padStart(5, "0")) {
-      return; // lâché au même endroit
-    }
-    pending = { jobId: card.getAttribute("data-job-id"), techId: techId, date: date, minutes: minutes, scheduled: scheduled, label: card.getAttribute("data-label"), tech: col.getAttribute("data-tech-name") };
-    if (!dialog || typeof dialog.showModal !== "function") {
-      if (window.confirm(sentence(pending, dur))) save();
-      return;
-    }
     // Même jour, même heure : seul le technicien change, le client n'est pas prévenu.
     var sameTime = scheduled && (card.getAttribute("data-date") || cfg.date) === date &&
       card.getAttribute("data-from") === hhmm(minutes).padStart(5, "0");
-    var fromNobody = scheduled && card.getAttribute("data-tech-id") === "0";
-    dialog.querySelector("h2").textContent = sameTime
-      ? (fromNobody ? "Assigner ce rendez-vous ?" : "Changer de technicien ?")
-      : (scheduled ? "Déplacer ce rendez-vous ?" : "Placer ce rendez-vous ?");
-    dialog.querySelector(".kn-plan-dialog-text").textContent = sentence(pending, dur);
-    dialog.querySelector(".kn-plan-dialog-note").textContent = sameTime
-      ? "Même heure : le client n'est pas prévenu."
-      : (scheduled
-        ? "Le client recevra un message avec le nouveau créneau."
-        : "Le client recevra la confirmation de son rendez-vous.");
-    var err = dialog.querySelector(".kn-plan-dialog-error");
-    err.hidden = true;
+    if (sameTime && card.getAttribute("data-tech-id") === techId) return; // lâché au même endroit
+    pending = {
+      jobId: card.getAttribute("data-job-id"), techId: techId, date: date, minutes: minutes, dur: dur,
+      scheduled: scheduled, sameTime: sameTime, fromNobody: scheduled && card.getAttribute("data-tech-id") === "0",
+      label: card.getAttribute("data-label"), tech: col.getAttribute("data-tech-name"), force: false,
+    };
+    var v = verdictAt(route, col, minutes, dur);
+    if (v && v.kind !== "ok") explain(v, route.town);
+    else confirmPlace();
+  }
+
+  function confirmPlace() {
+    var p = pending;
+    show({
+      title: p.sameTime
+        ? (p.fromNobody ? "Assigner ce rendez-vous ?" : "Changer de technicien ?")
+        : (p.scheduled ? "Déplacer ce rendez-vous ?" : "Placer ce rendez-vous ?"),
+      text: sentence(p),
+      strong: true,
+      note: p.sameTime
+        ? "Même heure : le client n'est pas prévenu."
+        : (p.scheduled ? "Le client recevra un message avec le nouveau créneau." : "Le client recevra la confirmation de son rendez-vous."),
+      ok: p.sameTime ? (p.fromNobody ? "Assigner" : "Changer") : (p.scheduled ? "Déplacer" : "Placer"),
+      onOk: save,
+    });
+  }
+
+  /** L'heure ne tient pas : pourquoi, et quelle heure tient. */
+  function explain(v, town) {
+    var p = pending, s = v.suggest, wanted = v.start;
+    var here = town || "ce rendez-vous";
+    var told = p.scheduled ? "Le client recevra un message avec la nouvelle heure." : "Le client recevra la confirmation de son rendez-vous.";
+    var title, text, note = told, steps = [];
+    if (v.kind === "busy") {
+      title = "Déjà pris à cette heure-là";
+      text = p.tech + (v.hit.kind === "tour" ? " est en tournée tapis de " : " a déjà un rendez-vous de ") + hhmm(v.hit.start) + " à " + hhmm(v.hit.end) +
+        (v.hit.kind !== "tour" && v.hit.place ? ", " + at(v.hit.place) : "") + ".";
+    } else if (v.kind === "noroom") {
+      title = "Pas assez de place ici";
+      text = (v.before && v.after ? "Avec la route avant et après, " : "Avec la route, ") +
+        (v.missing > 0 ? "il manque " + durationLabel(v.missing) + "." : "ça ne tient pas entre ces deux rendez-vous.");
+      if (v.prev) { steps.push([v.prev.end, leaving(v.prev)]); steps.push([null, v.before]); }
+      steps.push([wanted, (town || "Ce rendez-vous") + ", " + durationLabel(v.duration) + " de travail", "bad"]);
+      if (v.next) { steps.push([null, v.after]); steps.push([v.next.start, reaching(v.next)]); }
+    } else if (v.late_in > 0) {
+      title = "Trop juste pour la route";
+      text = p.tech + trip(v.prev.town, town);
+      steps = [[v.prev.end, leaving(v.prev)], [null, v.before]];
+      if (v.prev.end + v.before < s) steps.push([v.prev.end + v.before, "Arrivée possible " + at(here)]);
+      steps.push([s, "Première heure possible", "good"]);
+    } else {
+      title = v.overlap ? "Ça déborde sur le rendez-vous suivant" : "Trop juste pour la route";
+      text = v.overlap ? p.tech + " doit être " + (v.next.place ? at(v.next.place) : "au rendez-vous suivant") + " à " + hhmm(v.next.start) + "." : p.tech + trip(town, v.next.town, v.next.start);
+      steps = [[s, "Dernière heure possible pour commencer", "good"], [s + v.duration, "Fin " + at(here)], [null, v.after], [v.next.start, reaching(v.next)]];
+    }
+    if (v.kind !== "tight") {
+      note = s === null ? "Aucune autre place chez " + p.tech + " ce jour-là, dans ses horaires." : "Il y a de la place à " + hhmm(s) + ". " + told;
+    }
+    show({
+      title: title, text: text, steps: steps, note: note,
+      cancel: s !== null,
+      ok: s !== null ? "Placer à " + hhmm(s) : "Choisir une autre heure",
+      onOk: s !== null ? function () { p.minutes = s; save(); } : function () { dialog.close(); },
+      // Deux rendez-vous qui se chevauchent : jamais.
+      force: v.overlap ? "" : "Placer quand même à " + hhmm(wanted),
+    });
+  }
+
+  function de(name) { return (/^[aeiouyàâéèêëîïôöûü]/i.test(name) ? "d'" : "de ") + name; }
+  function at(place) { return "à " + place; }
+  function leaving(b) {
+    if (b.kind === "tour") return "Retour de la tournée tapis " + at(b.place);
+    return b.place ? "Fin " + at(b.place) : "Fin du rendez-vous précédent";
+  }
+  function reaching(b) {
+    if (b.kind === "tour") return "Départ de la tournée tapis " + at(b.place);
+    return "Rendez-vous suivant" + (b.place ? " " + at(b.place) : "");
+  }
+  function trip(from, to, before) {
+    var limit = before != null ? " avant " + hhmm(before) : "";
+    if (!from || !to) return " n'a pas le temps de faire la route" + limit + ".";
+    if (from === to) return " n'a pas le temps de passer d'une adresse à l'autre, " + at(to) + limit + ".";
+    return " n'a pas le temps d'aller " + de(from) + " " + at(to) + limit + ".";
+  }
+
+  function show(o) {
+    if (!dialog || typeof dialog.showModal !== "function") {
+      if (window.confirm(o.text)) o.onOk();
+      return;
+    }
+    dialog.classList.toggle("is-route", !!o.steps);
+    dialog.querySelector("h2").textContent = o.title;
+    var text = dialog.querySelector(".kn-plan-dialog-text");
+    text.textContent = o.text;
+    text.classList.toggle("is-strong", !!o.strong);
+    dialog.querySelector(".kn-plan-dialog-note").textContent = o.note;
+    dialog.querySelector(".kn-plan-dialog-error").hidden = true;
+    var list = dialog.querySelector(".kn-plan-steps");
+    list.textContent = "";
+    (o.steps || []).forEach(function (st) {
+      if (st[0] === null) {
+        if (st[1] > 0) list.appendChild(el("li", "is-road", road(st[1])));
+        return;
+      }
+      var li = el("li", st[2] ? "is-" + st[2] : "");
+      li.appendChild(el("b", "", hhmm(st[0])));
+      li.appendChild(el("span", "", st[1]));
+      list.appendChild(li);
+    });
+    list.hidden = !list.children.length;
     var ok = dialog.querySelector("[data-kn-confirm]");
-    ok.disabled = false;
-    ok.textContent = sameTime ? (fromNobody ? "Assigner" : "Changer") : (scheduled ? "Déplacer" : "Placer");
-    dialog.showModal();
+    ok.textContent = o.ok;
+    ok.onclick = o.onOk;
+    dialog.querySelector("[data-kn-cancel]").hidden = o.cancel === false;
+    var force = dialog.querySelector("[data-kn-force]");
+    force.parentNode.hidden = !o.force;
+    force.textContent = o.force || "";
+    force.onclick = function () { pending.force = true; save(); };
+    busy(false);
+    if (!dialog.open) dialog.showModal();
     ok.focus();
   }
 
-  function sentence(p, dur) {
-    return p.label + " avec " + p.tech + ", " + frenchDate(p.date) + " de " + hhmm(p.minutes) + " à " + hhmm(p.minutes + dur) + ".";
+  function busy(on) {
+    if (dialog) dialog.querySelectorAll("button").forEach(function (b) { b.disabled = on; });
   }
 
-  if (dialog) {
-    dialog.querySelector("[data-kn-confirm]").addEventListener("click", save);
+  function sentence(p) {
+    return p.label + " avec " + p.tech + ", " + frenchDate(p.date) + " de " + hhmm(p.minutes) + " à " + hhmm(p.minutes + p.dur) + ".";
   }
 
   function save() {
     if (!pending) return;
-    var ok = dialog && dialog.querySelector("[data-kn-confirm]");
-    if (ok) { ok.disabled = true; ok.textContent = "Enregistrement…"; }
+    var p = pending, ok = dialog && dialog.querySelector("[data-kn-confirm]");
+    busy(true);
+    if (ok) ok.textContent = "Enregistrement…";
     fetch("/admin/dispatch/reassign", {
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", "Accept": "application/json", "X-CSRF-Token": csrf },
-      body: JSON.stringify({ job_id: +pending.jobId, technician_id: +pending.techId, start_utc: localToIso(pending.date, pending.minutes) }),
+      body: JSON.stringify({ job_id: +p.jobId, technician_id: +p.techId, start_utc: localToIso(p.date, p.minutes), force: p.force ? 1 : 0 }),
     })
       .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
       .then(function (res) {
         if (res && res.ok) {
-          var text = pending.label + " est placé avec " + pending.tech + ", " + frenchDate(pending.date) + " à " + hhmm(pending.minutes) + ".";
-          var warning = res.travel_fits === false;
-          if (warning) text += " Attention : le trajet depuis ou vers le rendez-vous voisin ne tient pas dans l'horaire.";
-          try { sessionStorage.setItem("kn-plan-flash", JSON.stringify({ text: text, warning: warning })); } catch (err) {}
+          var text = p.label + " est placé avec " + p.tech + ", " + frenchDate(p.date) + " à " + hhmm(p.minutes) + ".";
+          try { sessionStorage.setItem("kn-plan-flash", JSON.stringify({ text: text })); } catch (err) {}
           location.reload();
           return;
         }
+        // Le planning a changé entre-temps, ou la route n'était pas encore connue.
+        if (res && res.route && res.route.kind !== "ok") {
+          p.force = false;
+          explain(res.route, res.town);
+          return;
+        }
         var msg = res && res.conflict
-          ? pending.tech + " a déjà un rendez-vous à ce moment-là. Choisissez une autre heure."
+          ? p.tech + " a déjà un rendez-vous à ce moment-là. Choisissez une autre heure."
           : "L'enregistrement a échoué. Rechargez la page et réessayez.";
         if (dialog && dialog.open) {
           var err = dialog.querySelector(".kn-plan-dialog-error");
           err.textContent = msg;
           err.hidden = false;
-          if (ok) ok.disabled = true;
+          busy(false);
+          ok.textContent = "Fermer";
+          ok.onclick = function () { dialog.close(); };
         } else {
           toast(msg, true);
         }
