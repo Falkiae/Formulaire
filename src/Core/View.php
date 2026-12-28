@@ -30,7 +30,24 @@ final class View
      */
     public function render(string $template, array $data = [], int $status = 200): Response
     {
-        return Response::html($this->capture($template, $data), $status);
+        return Response::html($this->versioned($this->capture($template, $data)), $status);
+    }
+
+    /**
+     * Ajoute ?v=<date du fichier> aux styles et scripts de /assets : après un
+     * envoi FTP, le navigateur prend la nouvelle version sans Ctrl+F5.
+     */
+    private function versioned(string $html): string
+    {
+        return (string) preg_replace_callback(
+            '~\b(href|src)="(/assets/[\w./-]+\.(?:css|js))"~',
+            function (array $m): string {
+                $time = @filemtime(dirname($this->viewsPath) . '/public' . $m[2]);
+
+                return $time === false ? $m[0] : $m[1] . '="' . $m[2] . '?v=' . $time . '"';
+            },
+            $html,
+        );
     }
 
     /**
