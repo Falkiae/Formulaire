@@ -668,6 +668,7 @@ return static function (Router $router, Container $container): void {
     $container->singleton(\Keepnew\Request\QuoteService::class, static fn (Container $c): \Keepnew\Request\QuoteService => new \Keepnew\Request\QuoteService(
         $c->get(Database::class),
         $c->get(\Keepnew\Request\RequestService::class),
+        $c->get(\Keepnew\Push\OfficeNews::class),
     ));
     $container->singleton(\Keepnew\Request\QuotePdf::class, static fn (Container $c): \Keepnew\Request\QuotePdf => new \Keepnew\Request\QuotePdf(
         $c->get(Database::class),

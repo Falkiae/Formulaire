@@ -10,7 +10,8 @@ use Keepnew\Tech\Ui;
 
 /**
  * Ce que le bureau et les gérants apprennent tout de suite : réservation en
- * ligne, demande du site, client à rappeler, changement fait par un client.
+ * ligne, demande du site, devis accepté, client à rappeler, changement fait
+ * par un client.
  *
  * Appelé par les services au moment où ça arrive. Une panne ici ne doit
  * jamais faire échouer une réservation : tout est attrapé et journalisé.
@@ -87,6 +88,27 @@ final class OfficeNews
                 default => ['Demande de devis', Words::line((string) $r['title'], $who)],
             };
             $this->queue->add($this->devices->listeners('request'), 'request', $title, $body, '/admin/demande/' . $requestId, 'demande-' . $requestId);
+        });
+    }
+
+    /** Devis accepté par le client, sur sa page. */
+    public function quoteAccepted(int $quoteId): void
+    {
+        $this->safely(function () use ($quoteId): void {
+            $q = $this->db->selectOne(
+                'SELECT q.*, r.title, r.city, c.first_name, c.company_name, a.city AS address_city
+                   FROM quotes q JOIN requests r ON r.id = q.request_id JOIN customers c ON c.id = r.customer_id LEFT JOIN addresses a ON a.id = r.address_id WHERE q.id = :id',
+                ['id' => $quoteId],
+            );
+            if ($q === null) {
+                return;
+            }
+            // Le montant tel que le client l'a lu : HTVA sur un devis pour professionnel.
+            $ht = !empty($q['prices_ht']);
+            $cents = (int) ($ht ? $q['subtotal_cents'] : $q['total_cents']);
+            $this->queue->add($this->devices->listeners('quote'), 'quote_ok', 'Devis accepté',
+                Words::line((string) $q['title'], Words::who($q['first_name'], $q['company_name'], Words::place($q['address_city'] ?? $q['city'])), $cents > 0 ? Ui::eur($cents) . ($ht ? ' HTVA' : '') : ''),
+                '/admin/demande/' . (int) $q['request_id'], 'demande-' . (int) $q['request_id']);
         });
     }
 

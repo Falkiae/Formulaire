@@ -10,6 +10,7 @@ use Keepnew\Availability\AvailabilityRepository;
 use Keepnew\Availability\AvailabilityService;
 use Keepnew\Availability\EngineConfig;
 use Keepnew\Availability\ZoneResolver;
+use Keepnew\Booking\BookingEditService;
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\CartService;
 use Keepnew\Booking\HoldService;
@@ -29,13 +30,17 @@ use Keepnew\Pricing\CartPricer;
 use Keepnew\Pricing\PriceCalculator;
 use Keepnew\Push\DailyPush;
 use Keepnew\Push\JobWatcher;
+use Keepnew\Push\Kinds;
 use Keepnew\Push\OfficeNews;
 use Keepnew\Push\PushDevices;
 use Keepnew\Push\PushQueue;
 use Keepnew\Push\PushTransport;
 use Keepnew\Push\WebPush;
+use Keepnew\Request\QuoteService;
+use Keepnew\Request\RequestService;
 use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
+use Keepnew\Support\ImageUpload;
 use Keepnew\Tech\AgendaService;
 use Keepnew\Tests\Support\Sandbox;
 use Keepnew\TimeClock\WorkDayService;
@@ -324,6 +329,49 @@ final class PushFlowTest extends TestCase implements PushTransport
         self::assertSame('Nina, Visé · ' . $this->label('10:30') . ' · place libre chez Lucas', $this->lastBody());
         $this->watcher->sweep();
         self::assertSame(['Karim : Rendez-vous annulé par le client', 'Lucas : Rendez-vous annulé'], $this->waiting());
+    }
+
+    public function testAcceptedQuoteTellsTheOfficeWithTheAmountTheCustomerRead(): void
+    {
+        $this->device('karim');
+        $this->device('lucas');
+        $notifications = new NotificationService($this->db, new TemplateRenderer(), new LogMailer(sys_get_temp_dir() . '/keepnew-tests'), new NullSmsProvider(), new Config([]));
+        $requests = new RequestService($this->db, $this->bookings, new BookingEditService($this->db, new CatalogRepository($this->db)), new ImageUpload(sys_get_temp_dir() . '/kn-test-uploads'));
+        $quotes = new QuoteService($this->db, $requests, $this->news);
+        $accept = function (array $lines, array $opts = [], ?int $option = null, string $company = '') use ($requests, $quotes, $notifications): int {
+            $id = $requests->create([
+                'kind' => 'quote', 'title' => 'Polissage caravane', 'message' => 'Ternie', 'source' => 'phone',
+                'customer' => ['first_name' => 'Julie', 'last_name' => 'Secret', 'company_name' => $company, 'email' => 'push-' . bin2hex(random_bytes(5)) . '@example.test', 'phone' => '0470 00 00 00'],
+                'address' => ['street' => 'Rue Haute', 'number' => '3', 'postal_code' => '4600', 'city' => 'Visé'],
+            ], 1);
+            $draft = (int) $quotes->draftFor($id, 1)['id'];
+            $quotes->saveDraft($draft, $lines, 270, '', null, $opts);
+            $quotes->send($draft, $notifications, 1);
+            self::assertSame([], $this->waiting(), 'Un devis envoyé par le bureau ne se signale pas.');
+            $quotes->accept($quotes->find($draft), '127.0.0.1', $notifications, $option);
+
+            return $id;
+        };
+
+        $id = $accept([['label' => 'Polissage', 'quantity' => '1', 'price' => '690']]);
+        self::assertSame(['Karim : Devis accepté'], $this->waiting(), 'Le bureau seulement.');
+        self::assertSame('Polissage caravane · Julie, Visé · 690 €', $this->lastBody());
+        self::assertSame('/admin/demande/' . $id, $this->db->scalar('SELECT url FROM push_queue ORDER BY id DESC LIMIT 1'));
+
+        // Deux formules : le montant de celle que le client a choisie.
+        $this->db->run('DELETE FROM push_queue');
+        $accept([['label' => 'Cire', 'quantity' => '1', 'price' => '650', 'option' => '1'], ['label' => 'Céramique', 'quantity' => '1', 'price' => '900', 'option' => '2']], ['options' => ['Cire', 'Céramique']], 2);
+        self::assertStringEndsWith(' · 900 €', $this->lastBody());
+
+        // Devis pour professionnel : HTVA, comme sur le devis.
+        $this->db->run('DELETE FROM push_queue');
+        $accept([['label' => 'Flotte', 'quantity' => '1', 'price' => '500']], ['prices_ht' => true]);
+        self::assertStringEndsWith(' · 500 € HTVA', $this->lastBody());
+
+        $this->db->run('DELETE FROM push_queue');
+        $this->devices->choose($this->user['karim'], array_keys(Kinds::ALL), array_values(array_diff(array_keys(Kinds::ALL), ['quote'])), false);
+        $accept([['label' => 'Polissage', 'quantity' => '1', 'price' => '690']]);
+        self::assertSame([], $this->waiting(), 'Coupée dans « Mes notifications ».');
     }
 
     public function testUnhappyCustomerWarnsTheOfficeWithTheReason(): void

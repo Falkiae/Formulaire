@@ -8,6 +8,7 @@ use Keepnew\Core\Database;
 use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Core\Exception\ValidationException;
 use Keepnew\Notification\NotificationService;
+use Keepnew\Push\OfficeNews;
 use Keepnew\Support\Clock;
 use Keepnew\Support\Money;
 
@@ -38,6 +39,7 @@ final class QuoteService
     public function __construct(
         private readonly Database $db,
         private readonly RequestService $requests,
+        private readonly ?OfficeNews $news = null,
     ) {
     }
 
@@ -462,6 +464,7 @@ final class QuoteService
         });
         $this->requests->addEvent((int) $quote['request_id'], 'quote_accepted', 'Devis ' . $quote['number'] . ' accepté en ligne' . ($label !== '' ? ' · formule « ' . $label . ' »' : ''));
         $notifications->triggerEntity('request', 'quote_accepted', (int) $quote['request_id']);
+        $this->news?->quoteAccepted((int) $quote['id']);
     }
 
     /** Jours préférés donnés après l'acceptation. */

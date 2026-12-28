@@ -11,6 +11,7 @@ final class Kinds
     public const ALL = [
         'booking' => ['office', 'Réservation en ligne', 'Avec le jour et le montant'],
         'request' => ['office', 'Demande de devis ou message', 'Dès qu\'ils arrivent du site'],
+        'quote' => ['office', 'Devis accepté', 'En ligne, avec le montant'],
         'callback' => ['office', 'Client à rappeler', '« Un souci » noté par un technicien'],
         'customer' => ['office', 'Changement par le client', 'Rendez-vous déplacé ou annulé en ligne'],
         'planning' => ['tech', 'Rendez-vous qui change', 'Confié, déplacé ou annulé'],
@@ -25,6 +26,7 @@ final class Kinds
     public const TYPES = [
         'booking' => ['booking', 86400, '%d nouvelles réservations', '/admin/prestations'],
         'request' => ['request', 86400, '%d nouvelles demandes', '/admin/demandes'],
+        'quote_ok' => ['quote', 86400, '%d devis acceptés', '/admin/demandes'],
         'callback' => ['callback', 86400, '%d clients à rappeler', '/admin/accueil'],
         'cust_cancel' => ['customer', 86400, '%d rendez-vous annulés par des clients', '/admin/calendrier'],
         'cust_move' => ['customer', 86400, '%d rendez-vous déplacés par des clients', '/admin/calendrier'],
