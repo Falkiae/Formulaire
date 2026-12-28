@@ -36,6 +36,7 @@ final class TechController
         private readonly BookingService $bookings,
         private readonly BillingProfile $billing,
         private readonly FieldEditService $fieldEdits,
+        private readonly AgendaService $agenda,
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
         private readonly ?\Keepnew\TimeClock\WorkDayService $workDays = null,
         private readonly ?\Keepnew\Rug\RugTourService $rugTours = null,
@@ -109,14 +110,20 @@ final class TechController
             'tech' => $tech,
             'date' => $date,
             'is_today' => $date === $today,
-            'stops' => $this->agenda((int) $tech['id'], $date),
-            'tomorrow' => ['date' => $next, 'count' => count(array_filter($this->agenda((int) $tech['id'], $next), self::counts(...)))],
+            'stops' => $this->agenda->stops($date, $date, [(int) $tech['id']], true),
+            'tomorrow' => ['date' => $next, 'count' => count(array_filter($this->agenda->stops($next, $next, [(int) $tech['id']], true), AgendaService::counts(...)))],
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
             'rugs_taken' => $this->rugsTaken((int) $tech['id']),
             'work_day' => $date === $today ? $this->workDays()?->day((int) $tech['id'], $date) : null,
             'now_ts' => Clock::nowUtc()->getTimestamp(),
             'cash' => $this->cashReady(),
+            'role' => (string) $this->session->get('user_role', ''),
+            // Ce qu'un collègue ou le bureau a changé depuis l'app (« J'ai vu » : cookie).
+            'changes' => array_values(array_filter(
+                AgendaService::changes($this->db, (int) $tech['id'], (int) $this->session->userId()),
+                static fn (array $c): bool => $c['at'] > (string) $request->cookie('kn_vu', ''),
+            )),
             // Créneaux où il accueille les tapis à l'atelier.
             'rug_atelier' => $this->rugTours !== null && $rugs ? array_values(array_filter(
                 $this->rugTours->atelierAgenda($date, $date),
@@ -144,72 +151,6 @@ final class TechController
               WHERE r.status = 'taken' AND r.taken_by = :t ORDER BY r.taken_at, r.id",
             ['t' => $techId],
         ) : [];
-    }
-
-    /** @param array<string, mixed> $stop */
-    private static function counts(array $stop): bool
-    {
-        return $stop['status'] !== 'no_show';
-    }
-
-    /**
-     * Les arrêts d'une journée dans l'ordre : rendez-vous et tournées tapis.
-     * Une tournée sans client n'y figure pas.
-     *
-     * @return list<array<string, mixed>>
-     */
-    private function agenda(int $techId, string $date): array
-    {
-        $window = \Keepnew\Availability\ScheduleBuilder::windowForDate($date, '00:00', '23:59');
-        $sub = \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'bookings', 'subscription_id') ? 'b.subscription_id' : 'NULL';
-        $rugCount = \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rug_orders', 'visit_booking_id')
-            ? "(SELECT COUNT(*) FROM rug_orders o JOIN rugs r ON r.order_id = o.id WHERE o.visit_booking_id = b.id AND o.status = 'open' AND r.status = 'to_collect')"
-            : '0';
-        $jobs = $this->db->select(
-            "SELECT j.id, j.mode, j.status, j.scheduled_start, j.scheduled_end,
-                    b.reference, b.total_cents, b.notes AS booking_notes, {$sub} AS subscription_id, {$rugCount} AS rugs_to_take,
-                    EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = b.id AND p.status = 'paid') AS is_paid,
-                    c.first_name, c.last_name, c.company_name, c.phone,
-                    a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes,
-                    (SELECT GROUP_CONCAT(bi.label_snapshot ORDER BY bi.id SEPARATOR ' + ') FROM booking_items bi WHERE bi.job_id = j.id) AS services
-             FROM jobs j
-             JOIN bookings b ON b.id = j.booking_id
-             JOIN customers c ON c.id = b.customer_id
-             LEFT JOIN addresses a ON a.id = j.address_id
-             WHERE j.technician_id = :t AND j.status <> 'cancelled'
-               AND j.scheduled_start BETWEEN :from AND :to
-             ORDER BY j.scheduled_start, j.id",
-            ['t' => $techId, 'from' => $window->start->format('Y-m-d H:i:s'), 'to' => $window->end->format('Y-m-d H:i:s')],
-        );
-        $stops = array_map(fn (array $j): array => $this->formatJob($j), $jobs);
-        if (\Keepnew\Rug\RugService::enabled($this->db)) {
-            $tours = $this->db->select(
-                "SELECT t.id, t.window_from, t.window_to, t.status,
-                        SUM(s.kind = 'pickup') AS pickups, SUM(s.kind = 'return') AS returns_n, SUM(s.status = 'planned') AS todo_n, COUNT(*) AS total_n
-                   FROM rug_tours t JOIN rug_tour_stops s ON s.tour_id = t.id AND s.status <> 'cancelled'
-                  WHERE t.tour_date = :d AND (t.technician_id = :t OR t.technician_id IS NULL)
-                  GROUP BY t.id, t.window_from, t.window_to, t.status ORDER BY t.window_from",
-                ['d' => $date, 't' => $techId],
-            );
-            foreach ($tours as $t) {
-                $n = static fn (int $c, string $w): string => $c > 0 ? $c . ' ' . $w . ($c > 1 ? 's' : '') : '';
-                $done = (int) $t['total_n'] - (int) $t['todo_n'];
-                $stops[] = [
-                    'id' => (int) $t['id'], 'type' => 'tap', 'href' => '/tech/tapis/' . (int) $t['id'],
-                    // Pas encore validée : on la voit, sans pouvoir la commencer.
-                    'locked' => in_array($t['status'], ['open', 'closed'], true),
-                    'status' => (int) $t['todo_n'] === 0 ? 'completed' : ($done > 0 ? 'in_progress' : 'scheduled'),
-                    'customer' => 'Tournée tapis',
-                    'services' => implode(', ', array_filter([$n((int) $t['returns_n'], 'retour'), $n((int) $t['pickups'], 'enlèvement')]))
-                        . ($done > 0 && (int) $t['todo_n'] > 0 ? ' · ' . $done . ' fait' . ($done > 1 ? 's' : '') : ''),
-                    'place' => '', 'address' => '', 'phone' => null, 'due' => 0, 'rugs' => 0, 'notes' => '',
-                    'start_local' => substr((string) $t['window_from'], 0, 5), 'end_local' => substr((string) $t['window_to'], 0, 5),
-                ];
-            }
-        }
-        usort($stops, static fn (array $a, array $b): int => ($a['start_local'] ?? '99') <=> ($b['start_local'] ?? '99'));
-
-        return $stops;
     }
 
     /**
@@ -254,7 +195,7 @@ final class TechController
         }
         $userId = $this->session->userId();
         $date = (string) $day['date'];
-        $stops = $this->agenda((int) $tech['id'], $date);
+        $stops = $this->agenda->stops($date, $date, [(int) $tech['id']], true);
         $running = $this->db->scalar(
             "SELECT COUNT(*) FROM jobs WHERE technician_id = :t AND status = 'in_progress'",
             ['t' => (int) $tech['id']],
@@ -365,10 +306,14 @@ final class TechController
         $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
 
         $bookingId = (int) $job['booking_id'];
+        $access = AgendaService::access($tech, (string) $this->session->get('user_role', ''));
 
         return $this->view->render('tech/job', [
             'csrf' => $this->csrf->field(),
             'job' => $job,
+            'access' => $access,
+            'can_move' => AgendaService::canMove($access, $job),
+            'from_agenda' => $request->string('de') === 'agenda',
             'items' => $this->items((int) $job['id']),
             'vat_bp' => (int) $this->db->scalar('SELECT vat_rate_bp FROM bookings WHERE id = :id', ['id' => $bookingId]),
             'is_abo' => $this->subscriptions?->passageInfo($bookingId) !== null,
@@ -668,7 +613,8 @@ final class TechController
         $bookingId = (int) $job['booking_id'];
         $doc = $this->session->pullFlash('tech_done');
         $passage = $this->subscriptions?->passageInfo($bookingId);
-        $stops = $this->agenda((int) $tech['id'], Clock::format(Clock::nowUtc(), 'Y-m-d'));
+        $today = Clock::format(Clock::nowUtc(), 'Y-m-d');
+        $stops = $this->agenda->stops($today, $today, [(int) $tech['id']], true);
 
         return $this->view->render('tech/done', [
             'csrf' => $this->csrf->field(),
@@ -1029,34 +975,5 @@ final class TechController
         $job['services'] = $this->db->scalar("SELECT GROUP_CONCAT(label_snapshot SEPARATOR ' + ') FROM booking_items WHERE job_id = :j", ['j' => $jobId]);
 
         return $job;
-    }
-
-    /**
-     * @param array<string, mixed> $j
-     * @return array<string, mixed>
-     */
-    private function formatJob(array $j): array
-    {
-        $start = $j['scheduled_start'] !== null ? new \DateTimeImmutable((string) $j['scheduled_start'], new \DateTimeZone('UTC')) : null;
-
-        $abo = !empty($j['subscription_id']);
-        $company = trim((string) ($j['company_name'] ?? ''));
-
-        return [
-            'id' => (int) $j['id'],
-            'type' => $abo ? 'abo' : ($j['mode'] === 'workshop' ? 'atl' : 'dom'),
-            'href' => '/tech/job/' . (int) $j['id'],
-            'status' => $j['status'],
-            'customer' => $abo && $company !== '' ? $company : trim(($j['first_name'] ?? '') . ' ' . ($j['last_name'] ?? '')),
-            'phone' => $j['phone'] ?? null,
-            'services' => trim((string) ($j['services'] ?? '')) ?: 'Prestation',
-            'place' => $j['mode'] === 'workshop' ? 'Atelier' : (string) ($j['city'] ?? ''),
-            'address' => trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? ''), ' ,'),
-            'due' => $abo || !empty($j['is_paid']) ? 0 : (int) $j['total_cents'],
-            'rugs' => (int) ($j['rugs_to_take'] ?? 0),
-            'start_local' => $start !== null ? Clock::format($start, 'H:i') : null,
-            'end_local' => !empty($j['scheduled_end']) ? Clock::format(new \DateTimeImmutable((string) $j['scheduled_end'], new \DateTimeZone('UTC')), 'H:i') : null,
-            'notes' => trim(implode(' · ', array_filter([(string) ($j['access_notes'] ?? ''), (string) ($j['booking_notes'] ?? '')], static fn (string $s): bool => trim($s) !== ''))),
-        ];
     }
 }

@@ -6,6 +6,7 @@ namespace Keepnew\Admin;
 
 use Keepnew\Core\Database;
 use Keepnew\Support\Clock;
+use Keepnew\Tech\AgendaService;
 
 /**
  * Page d'accueil de l'admin (« Aujourd'hui ») : les chiffres du jour, ce qui
@@ -168,6 +169,7 @@ final class HomeService
             'todo_total' => $todoTotal,
             'todo_more' => $todoMore,
             'route' => $this->route($from, $to, $nowUtc),
+            'moved' => AgendaService::changes($this->db),
         ];
     }
 

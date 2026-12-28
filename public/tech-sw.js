@@ -4,7 +4,7 @@
  * données périmées sur le terrain. */
 "use strict";
 
-const CACHE = "kn-tech-v3";
+const CACHE = "kn-tech-v4";
 const SHELL = ["/assets/design-tokens.css", "/assets/tech.css", "/assets/tech.js", "/assets/vendor/qrcode/qrcode.js", "/tech.webmanifest"];
 
 self.addEventListener("install", function (event) {

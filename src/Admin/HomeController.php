@@ -8,6 +8,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Technician\TechnicianRepository;
 
 /**
  * GET /admin/accueil — page « Aujourd'hui » : chiffres du jour, liste
@@ -20,6 +21,7 @@ final class HomeController
         private readonly View $view,
         private readonly Session $session,
         private readonly HomeService $home,
+        private readonly TechnicianRepository $technicians,
     ) {
     }
 
@@ -32,6 +34,9 @@ final class HomeController
 
     public function counters(Request $request): Response
     {
+        // Le compte a pu être relié à une fiche technicien depuis la connexion.
+        $this->session->set('user_is_tech', $this->technicians->existsForUser((int) $this->session->userId()));
+
         return Response::json([
             'prestations' => $this->home->toScheduleCount(),
             'demandes' => $this->home->requestsCount(),

@@ -176,6 +176,11 @@ final class TechnicianRepository
             'max_jobs_per_day' => max(1, (int) ($data['max_jobs_per_day'] ?? 6)),
             'is_active' => ($data['is_active'] ?? false) ? 1 : 0,
         ];
+        // Droits dans l'agenda de l'app terrain (migration 032).
+        if (isset($data['sees_team'], $data['can_move']) && \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'technicians', 'can_move')) {
+            $cols['sees_team'] = $data['sees_team'] ? 1 : 0;
+            $cols['can_move'] = in_array($data['can_move'], ['none', 'own', 'team'], true) ? $data['can_move'] : 'team';
+        }
         // Heures de contrat (pointage, migration 022).
         if (isset($data['weekly_hours']) && \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'technicians', 'weekly_hours')) {
             $cols['weekly_hours'] = round(min(60, max(0, (float) str_replace(',', '.', (string) $data['weekly_hours']))), 2);
@@ -532,10 +537,10 @@ final class TechnicianRepository
     public function linkableUsers(?int $currentTechnicianId = null): array
     {
         return $this->db->select(
-            "SELECT u.id, u.first_name, u.last_name, u.email
+            "SELECT u.id, u.first_name, u.last_name, u.email, u.role
                FROM users u
                LEFT JOIN technicians t ON t.user_id = u.id
-              WHERE u.role = 'technician'
+              WHERE u.role IN ('technician', 'admin', 'dispatcher')
                 AND (t.id IS NULL OR t.id = :current)
               ORDER BY u.last_name, u.first_name",
             ['current' => $currentTechnicianId ?? 0],

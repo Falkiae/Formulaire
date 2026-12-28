@@ -408,7 +408,7 @@ final class DiagnosticController
                     (SELECT COUNT(*) FROM jobs j WHERE j.technician_id = t.id) AS jobs
                FROM users u
                LEFT JOIN technicians t ON t.user_id = u.id
-              WHERE u.role = 'technician'
+              WHERE u.role = 'technician' OR t.id IS NOT NULL
               ORDER BY u.email",
         );
     }

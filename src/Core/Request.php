@@ -239,6 +239,18 @@ final class Request
         return $this->headers[strtolower($name)] ?? $default;
     }
 
+    public function cookie(string $name, string $default = ''): string
+    {
+        foreach (explode(';', $this->headers['cookie'] ?? '') as $pair) {
+            [$key, $value] = array_pad(explode('=', trim($pair), 2), 2, '');
+            if ($key === $name) {
+                return rawurldecode($value);
+            }
+        }
+
+        return $default;
+    }
+
     /**
      * Jeton Bearer d'un en-tête Authorization, s'il existe.
      */

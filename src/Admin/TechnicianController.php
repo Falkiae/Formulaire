@@ -479,6 +479,9 @@ final class TechnicianController
             'max_jobs_per_day' => $request->int('max_jobs_per_day', 6),
             'weekly_hours' => $request->has('weekly_hours') ? ($request->string('weekly_hours') !== '' ? $request->string('weekly_hours') : '37') : null,
             'is_active' => $current === null ? true : $request->bool('is_active'),
+            // Absents du formulaire tant que la migration 032 n'est pas passée.
+            'sees_team' => $request->has('can_move') ? $request->bool('sees_team') : null,
+            'can_move' => $request->has('can_move') ? $request->string('can_move') : null,
         ];
     }
 

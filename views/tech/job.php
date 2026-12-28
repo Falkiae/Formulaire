@@ -66,8 +66,8 @@ include __DIR__ . '/_head.php';
 $bar = [
     'title' => $companyName !== '' ? $companyName : $person,
     'sub' => trim(($start ? $start . ($end ? ' – ' . $end : '') : 'Sans horaire') . ' · ' . ($onsite ? (string) ($j['city'] ?? '') : 'Atelier'), ' ·'),
-    'back' => '/tech' . (!empty($j['scheduled_start']) ? '?date=' . $local((string) $j['scheduled_start'], 'Y-m-d') : ''),
-    'back_label' => 'Retour à ma journée', 'chip' => $chip,
+    'back' => ($data['from_agenda'] ? '/tech/agenda' : '/tech') . (!empty($j['scheduled_start']) ? '?date=' . $local((string) $j['scheduled_start'], 'Y-m-d') : ''),
+    'back_label' => $data['from_agenda'] ? 'Retour à l\'agenda' : 'Retour à ma journée', 'chip' => $chip,
 ];
 ?>
 <body>
@@ -79,12 +79,26 @@ $bar = [
 
         <?php if ($s === 'completed'): ?>
             <?php $doneTitle = 'Prestation terminée'; $doc = $data['document']; $payment = $data['payment']; include __DIR__ . '/_done.php'; ?>
-        <?php elseif ($open && !$working && $onsite): ?>
+        <?php elseif ($open && !$working): ?>
+            <?php $day = (string) $local($j['scheduled_start'] ?? null, 'Y-m-d'); ?>
+            <?php if ($day !== ''): ?>
+                <section class="tk-card tk-when" aria-label="Date et heure">
+                    <span><b><?= $e(ucfirst(\Keepnew\Support\DateFmt::long($day, false))) ?></b><span><?= $e($start . ($end ? ' – ' . $end : '')) ?></span></span>
+                    <?php if ($data['can_move']): ?>
+                        <div class="tk-btns">
+                            <a class="tk-btn" href="/tech/job/<?= $id ?>/deplacer"><?= Ui::icon('calendar') ?> Déplacer</a>
+                            <?php if ($data['access']['manager']): ?><a class="tk-btn" href="/tech/agenda/rdv/<?= $id ?>/confier" data-sheet><?= Ui::icon('swap') ?> Confier</a><?php endif; ?>
+                        </div>
+                    <?php endif; ?>
+                </section>
+            <?php endif; ?>
+            <?php if ($onsite): ?>
             <section class="tk-card" aria-labelledby="h-addr">
                 <h2 id="h-addr">Adresse</h2>
                 <?php $contact(true); ?>
                 <?php if ($data['en_route_sms'] !== null && $s === 'en_route'): ?><span class="tk-sent"><?= Ui::icon('check', 16, 2.6) ?> SMS « en route » envoyé au client à <?= $e($data['en_route_sms']) ?></span><?php endif; ?>
             </section>
+            <?php endif; ?>
         <?php endif; ?>
 
         <section class="tk-card" aria-labelledby="h-items">
@@ -210,6 +224,7 @@ $bar = [
         $absentHint = 'Le rendez-vous passe « Client absent » ; le bureau recontacte le client.';
         include __DIR__ . '/_absent.php';
         ?>
+        <dialog class="tk-sheet" id="tk-agsheet" aria-label="Rendez-vous"></dialog>
     <?php endif; ?>
 </body>
 </html>

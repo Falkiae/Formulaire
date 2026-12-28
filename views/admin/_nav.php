@@ -238,7 +238,10 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
         </div>
     <?php endforeach; ?>
 
-    <div class="kn-side-user">
+    <?php if ($_knMine = !empty($_SESSION['user_is_tech'])): ?>
+        <a class="kn-side-mine" href="/tech"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><?= $_knIcons['list'] ?></svg><span>Ma journée</span><span aria-hidden="true">›</span></a>
+    <?php endif; ?>
+    <div class="kn-side-user<?= $_knMine ? ' has-mine' : '' ?>">
         <span class="kn-side-avatar" aria-hidden="true"><?= $e(mb_strtoupper(mb_substr($_knUser !== '' ? $_knUser : '?', 0, 1))) ?></span>
         <span class="kn-side-who">
             <span class="kn-side-name"><?= $e($_knUser !== '' ? explode(' ', $_knUser)[0] : 'Connecté') ?></span>

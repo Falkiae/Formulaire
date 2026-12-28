@@ -5,7 +5,9 @@
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
+use Keepnew\Support\TechColor;
 
 $k = $data['kpis'];
 $first = explode(' ', trim((string) ($data['user_name'] ?? '')))[0] ?? '';
@@ -50,6 +52,12 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
 
         .kn-home-cols { display: grid; gap: var(--kn-space-5); }
         @media (min-width: 1100px) { .kn-home-cols { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; } }
+        .kn-home-side { display: grid; gap: var(--kn-space-5); min-width: 0; }
+        .kn-home-moved li { align-items: flex-start; }
+        .kn-home-moved s, .kn-home-moved time { color: var(--kn-muted); }
+        .kn-home-moved time { font-size: var(--kn-fs-small); white-space: nowrap; }
+        .kn-home-moved a { color: var(--kn-ink); text-decoration: none; }
+        .kn-home-moved a:hover { text-decoration: underline; }
         .kn-home-panel { background: var(--kn-surface); border: 1px solid var(--kn-line); border-radius: 14px; overflow: hidden; }
         .kn-home-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--kn-space-3); padding: var(--kn-space-4) var(--kn-space-4) var(--kn-space-3); }
         .kn-home-panel-head h2 { margin: 0; font-size: 1.25rem; }
@@ -180,6 +188,34 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                 <?php endif; ?>
             </section>
 
+            <div class="kn-home-side">
+            <?php if ($data['moved'] !== []): ?>
+                <section class="kn-home-panel" aria-labelledby="h-moved">
+                    <div class="kn-home-panel-head">
+                        <h2 id="h-moved">Déplacés par l'équipe</h2>
+                        <span>Depuis hier</span>
+                    </div>
+                    <ul class="kn-home-list kn-home-moved">
+                        <?php foreach (array_slice($data['moved'], 0, 6) as $m): ?>
+                            <?php
+                            $c = TechColor::of($m['by_tech']);
+                            $at = Clock::toDisplay(new DateTimeImmutable($m['at'], new DateTimeZone('UTC')));
+                            $assign = $m['action'] === 'tech.assign';
+                            ?>
+                            <li>
+                                <span class="kn-avatar" style="background:<?= $c['bg'] ?>;color:<?= $c['fg'] ?>" aria-hidden="true"><?= $e(TechColor::initials($m['by'], $m['by_last'])) ?></span>
+                                <span class="kn-home-main">
+                                    <a class="kn-home-title" href="/admin/job/<?= $m['job_id'] ?>"><?= $e($m['customer']) ?></a>
+                                    <span><s><?= $e($assign ? $m['from_name'] : $m['from']) ?></s> → <b><?= $e($assign ? $m['to_name'] : $m['to']) ?></b></span>
+                                    <span class="kn-home-detail"><?= $e(($assign ? $m['to'] . ' · ' : '') . 'Par ' . $m['by'] . ($m['reason'] !== '' ? ' · ' . mb_strtolower($m['reason']) : '')) ?></span>
+                                </span>
+                                <time><?= $e($at->format('Y-m-d') === $data['today'] ? $at->format('H:i') : 'Hier ' . $at->format('H:i')) ?></time>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                    <?php if (count($data['moved']) > 6): ?><div class="kn-home-foot">+ <?= count($data['moved']) - 6 ?> autre<?= count($data['moved']) > 7 ? 's' : '' ?></div><?php endif; ?>
+                </section>
+            <?php endif; ?>
             <section class="kn-home-panel kn-home-route" aria-labelledby="h-route">
                 <div class="kn-home-panel-head">
                     <h2 id="h-route">Sur la route</h2>
@@ -202,6 +238,7 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                 <?php endif; ?>
                 <div class="kn-home-foot"><a href="/admin/dispatch">Voir le planning du jour ›</a></div>
             </section>
+            </div>
         </div>
     </main>
 </body>

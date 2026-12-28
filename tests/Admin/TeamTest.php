@@ -54,6 +54,45 @@ final class TeamTest extends TestCase
         self::assertSame(['1 07:00-09:00 temp', '1 08:00-12:00', '1 13:00-17:00', '2 09:00-16:00'], $flat);
     }
 
+    public function testAgendaRightsAreSavedAndKeptWhenAbsentFromTheForm(): void
+    {
+        $repo = new TechnicianRepository($this->db);
+        $id = $repo->create(['first_name' => 'Test', 'last_name' => 'Droits']);
+        $read = fn (): array => array_values($this->db->selectOne('SELECT sees_team, can_move FROM technicians WHERE id = :i', ['i' => $id]));
+        self::assertSame([1, 'team'], $read(), 'Départ : voit et déplace toute l\'équipe.');
+
+        $repo->update($id, ['first_name' => 'Test', 'last_name' => 'Droits', 'sees_team' => false, 'can_move' => 'own']);
+        self::assertSame([0, 'own'], $read());
+
+        $repo->update($id, ['first_name' => 'Test', 'last_name' => 'Droits', 'sees_team' => null, 'can_move' => null]);
+        self::assertSame([0, 'own'], $read(), 'Un formulaire sans ces champs ne change rien.');
+    }
+
+    public function testManagerAccountsCanBeLinkedToATechnicianSheet(): void
+    {
+        $repo = new TechnicianRepository($this->db);
+        $ids = [];
+        foreach (['admin', 'dispatcher', 'technician', 'accountant'] as $role) {
+            $ids[$role] = $this->db->insert('users', [
+                'email' => 'lien.' . $role . '.' . bin2hex(random_bytes(4)) . '@example.test', 'password_hash' => 'x',
+                'first_name' => 'Lien', 'last_name' => $role, 'role' => $role, 'is_active' => 1,
+            ]);
+        }
+        $listed = array_column($repo->linkableUsers(), 'role', 'id');
+        self::assertSame('admin', $listed[$ids['admin']] ?? null);
+        self::assertSame('dispatcher', $listed[$ids['dispatcher']] ?? null);
+        self::assertSame('technician', $listed[$ids['technician']] ?? null);
+        self::assertArrayNotHasKey($ids['accountant'], $listed);
+
+        $tech = $repo->create(['first_name' => 'Lien', 'last_name' => 'Gérant', 'user_id' => $ids['admin']]);
+        self::assertTrue($repo->existsForUser($ids['admin']));
+        self::assertArrayNotHasKey($ids['admin'], array_column($repo->linkableUsers(), 'role', 'id'), 'Déjà relié : plus proposé ailleurs.');
+        self::assertArrayHasKey($ids['admin'], array_column($repo->linkableUsers($tech), 'role', 'id'));
+
+        $this->db->run('DELETE FROM technicians WHERE id = :i', ['i' => $tech]);
+        $this->db->run('DELETE FROM users WHERE id IN (' . implode(',', $ids) . ')');
+    }
+
     public function testOverviewShowsWorkRestAndTimeOff(): void
     {
         $repo = new TechnicianRepository($this->db);

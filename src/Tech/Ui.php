@@ -34,6 +34,11 @@ final class Ui
         'rug' => '<rect x="4" y="5" width="16" height="14" rx="1"/><path d="M4 9h16M4 15h16M2 7v10M22 7v10"/>',
         'car' => '<path d="M5 16V12l2-5h10l2 5v4M3 16h18v3H3zM7 19v1M17 19v1"/>',
         'timer' => '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',
+        'calendar' => '<rect x="4" y="5" width="16" height="16" rx="2"/><path d="M4 10h16M8 3v4M16 3v4"/>',
+        'list' => '<path d="M9 6h11M9 12h11M9 18h11M4 6v.01M4 12v.01M4 18v.01"/>',
+        'swap' => '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>',
+        'out' => '<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>',
+        'euro' => '<path d="M18 6a7 7 0 1 0 0 12M4 10h9M4 14h9"/>',
         'msg' => '<path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8"/>',
     ];
 

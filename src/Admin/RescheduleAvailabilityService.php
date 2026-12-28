@@ -53,11 +53,12 @@ final class RescheduleAvailabilityService
      * les jours impossibles du mini-calendrier). Une invocation légère du
      * moteur par jour, plafonnée à 1 créneau (on ne veut savoir que "oui/non").
      *
+     * @param int|null $technicianId seulement les créneaux de ce technicien (app)
      * @return list<string> dates "Y-m-d"
      */
-    public function datesWithSlots(int $jobId, string $monthYm, ?string $targetMode = null, ?int $addressId = null): array
+    public function datesWithSlots(int $jobId, string $monthYm, ?string $targetMode = null, ?int $addressId = null, ?int $technicianId = null): array
     {
-        $job = $this->loadJob($jobId, $targetMode, $addressId);
+        $job = $this->loadJob($jobId, $targetMode, $addressId, $technicianId);
         if ($job === null) {
             return [];
         }
@@ -86,11 +87,12 @@ final class RescheduleAvailabilityService
      * Créneaux libres d'un jour donné, groupés par heure avec la liste des
      * techniciens réellement disponibles à chacun.
      *
+     * @param int|null $technicianId seulement les créneaux de ce technicien (app)
      * @return array<string, list<array{id:int, name:string, bay_id:?int}>> "H:i" => [{id,name,bay_id}, ...]
      */
-    public function slotsForDate(int $jobId, string $date, ?string $targetMode = null, ?int $addressId = null): array
+    public function slotsForDate(int $jobId, string $date, ?string $targetMode = null, ?int $addressId = null, ?int $technicianId = null): array
     {
-        $job = $this->loadJob($jobId, $targetMode, $addressId);
+        $job = $this->loadJob($jobId, $targetMode, $addressId, $technicianId);
         if ($job === null) {
             return [];
         }
@@ -136,12 +138,12 @@ final class RescheduleAvailabilityService
     }
 
     /**
-     * @return array{id:int, draft:JobDraft, mode:string, locationId:?int, point:?GeoPoint}|null
+     * @return array{id:int, draft:JobDraft, mode:string, locationId:?int, point:?GeoPoint, technicianId:?int}|null
      */
-    private function loadJob(int $jobId, ?string $targetMode = null, ?int $addressId = null): ?array
+    private function loadJob(int $jobId, ?string $targetMode = null, ?int $addressId = null, ?int $technicianId = null): ?array
     {
         $job = $this->db->selectOne(
-            'SELECT j.mode, j.active_duration_min, j.occupancy_duration_min, j.location_id,
+            'SELECT j.mode, j.technician_id, j.active_duration_min, j.occupancy_duration_min, j.location_id,
                     b.customer_id, a.lat, a.lng, a.postal_code
              FROM jobs j
              JOIN bookings b ON b.id = j.booking_id
@@ -197,12 +199,20 @@ final class RescheduleAvailabilityService
             return null;
         }
 
+        $draft = $this->buildDraft($jobId, $mode, $point, (int) $job['active_duration_min'], (int) $job['occupancy_duration_min']);
+        if ($technicianId !== null && (int) $job['technician_id'] === $technicianId) {
+            // Il a déjà ce rendez-vous : le bureau le lui a confié, avec ou
+            // sans la compétence dans sa fiche. Seule la date change.
+            $draft = new JobDraft($draft->mode, $draft->activeDurationMin, $draft->occupancyDurationMin, [], $draft->point);
+        }
+
         return [
             'id' => $jobId,
-            'draft' => $this->buildDraft($jobId, $mode, $point, (int) $job['active_duration_min'], (int) $job['occupancy_duration_min']),
+            'draft' => $draft,
             'mode' => $mode,
             'locationId' => $locationId,
             'point' => $point,
+            'technicianId' => $technicianId,
         ];
     }
 
@@ -263,12 +273,14 @@ final class RescheduleAvailabilityService
     }
 
     /**
-     * @param array{id:int, draft:JobDraft, mode:string, locationId:?int, point:?GeoPoint} $job
+     * @param array{id:int, draft:JobDraft, mode:string, locationId:?int, point:?GeoPoint, technicianId:?int} $job
      * @return list<TimeSlot>
      */
     private function computeSlots(array $job, \DateTimeImmutable $from, \DateTimeImmutable $to, EngineConfig $config): array
     {
         $engine = new AvailabilityEngine($config, $this->geo);
+        $only = static fn (array $contexts): array => $job['technicianId'] === null ? $contexts
+            : array_values(array_filter($contexts, static fn ($ctx): bool => $ctx->technicianId === $job['technicianId']));
 
         if ($job['mode'] === 'workshop') {
             if ($job['locationId'] === null) {
@@ -277,13 +289,13 @@ final class RescheduleAvailabilityService
 
             // NB: on exclut le job lui-même (dernier paramètre) — sinon il se
             // bloquerait sur son propre créneau actuel.
-            $contexts = $this->repo->technicianContexts($from, $to, 'workshop', $job['id'], $job['locationId']);
+            $contexts = $only($this->repo->technicianContexts($from, $to, 'workshop', $job['id'], $job['locationId']));
             $bays = $this->repo->bayContexts($job['locationId'], $from, $to, $job['id']);
 
             return $engine->workshopSlots($job['draft'], $contexts, $bays, $from, $to, Clock::nowUtc(), $this->repo->locationPoint($job['locationId']));
         }
 
-        $contexts = $this->repo->technicianContexts($from, $to, 'onsite', $job['id']);
+        $contexts = $only($this->repo->technicianContexts($from, $to, 'onsite', $job['id']));
 
         // Filtrage par zone si l'adresse résout à une zone connue — repli
         // volontairement permissif si le filtrage ne laisse plus AUCUN

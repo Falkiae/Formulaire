@@ -31,20 +31,83 @@
         setInterval(tick, 20000);
     });
 
-    // ---- Fenêtre « Client absent ou problème » ---------------------------
+    // ---- Fenêtres du bas ---------------------------------------------------
     $$("[data-open]").forEach(function (b) {
         b.addEventListener("click", function () { document.getElementById(b.dataset.open).showModal(); });
     });
     $$("dialog.tk-sheet").forEach(function (d) {
-        $("[data-close]", d).addEventListener("click", function () { d.close(); });
-        d.addEventListener("click", function (ev) { if (ev.target === d) d.close(); });
+        d.addEventListener("click", function (ev) { if (ev.target === d || ev.target.closest("[data-close]")) d.close(); });
         var other = $("[data-other]", d);
+        if (!other) return;
         d.addEventListener("change", function () {
             var r = $('input[name="reason"]:checked', d);
             var on = !!r && r.value === "Autre raison";
             show(other, on);
             $("input", other).required = on;
         });
+    });
+
+    // ---- Agenda : un rendez-vous s'ouvre dans la fenêtre du bas ------------
+    // Sans réseau, session expirée ou autre souci : on suit simplement le lien.
+    var part = function (url, done) {
+        fetch(url, { credentials: "same-origin", cache: "no-store", headers: { "X-Tech-Sheet": "1" } })
+            .then(function (r) { if (!r.ok || r.redirected) throw 0; return r.text(); })
+            .then(done)
+            .catch(function () { location.href = url; });
+    };
+    var sheet = $("#tk-agsheet");
+    if (sheet) document.addEventListener("click", function (ev) {
+        var a = ev.target.closest("a[data-sheet]");
+        if (!a || ev.ctrlKey || ev.metaKey) return;
+        ev.preventDefault();
+        part(a.href, function (html) {
+            sheet.innerHTML = html;
+            sheet.scrollTop = 0;
+            if (!sheet.open) sheet.showModal();
+        });
+    });
+    // « Confier » : le bouton dit à qui.
+    document.addEventListener("change", function (ev) {
+        var f = ev.target.closest("form[data-assign]");
+        if (f) $("[data-assign-go]", f).textContent = "Confier à " + ev.target.dataset.name;
+    });
+    // La personne affichée reste visible dans la rangée de noms.
+    var picked = $(".tk-who [aria-current]");
+    if (picked) picked.parentNode.scrollLeft = Math.max(0, picked.offsetLeft - 90);
+
+    // ---- « Votre planning a changé » : J'ai vu ----------------------------
+    $$("[data-seen]").forEach(function (b) {
+        b.addEventListener("click", function () {
+            var box = b.closest("[data-changes]");
+            document.cookie = "kn_vu=" + encodeURIComponent(box.dataset.changes) + "; path=/tech; max-age=259200; SameSite=Lax";
+            box.remove();
+        });
+    });
+
+    // ---- Déplacer : jour, heure, confirmation -----------------------------
+    $$("form[data-move]").forEach(function (f) {
+        var hours = $("[data-hours]", f), next = $("[data-next]", f);
+        var refresh = function () {
+            var h = $('input[name="heure"]:checked', f), d = $('input[name="jour"]', f);
+            next.disabled = !h;
+            if (h) $("[data-new]", f).textContent = d.dataset.label + ", " + h.value;
+        };
+        f.addEventListener("change", refresh);
+        f.addEventListener("click", function (ev) {
+            var a = ev.target.closest("a[data-day]");
+            if (!a) return;
+            ev.preventDefault();
+            hours.style.opacity = ".4";
+            part(a.href, function (html) {
+                hours.innerHTML = html;
+                hours.style.opacity = "";
+                $$("a[data-day]", f).forEach(function (x) { if (x === a) x.setAttribute("aria-current", "date"); else x.removeAttribute("aria-current"); });
+                history.replaceState(null, "", a.href);
+                refresh();
+                hours.scrollIntoView({ block: "nearest", behavior: "smooth" });
+            });
+        });
+        refresh();
     });
 
     // ---- Photos ----------------------------------------------------------

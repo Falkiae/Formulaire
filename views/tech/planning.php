@@ -26,29 +26,12 @@ if ($isToday && $n > 0 && count($done) === count($stops)) {
     $summary = 'Tous les arrêts sont terminés';
 }
 $first = trim((string) ($tech['first_name'] ?? ''));
-$initials = mb_strtoupper(mb_substr($first, 0, 1) . mb_substr((string) ($tech['last_name'] ?? ''), 0, 1));
 $prev = (new DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d');
 $next = (new DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d');
-$stLabel = ['en_route' => 'En route', 'in_progress' => 'En cours', 'completed' => 'Terminé', 'no_show' => 'Client absent'];
-$row = static function (array $s, bool $isDone = false) use ($e, $stLabel): void { ?>
-    <a class="tk-row is-<?= $s['type'] ?><?= $isDone ? ' is-done' : '' ?>" href="<?= $e($s['href']) ?>">
-        <b class="tk-time"><?= $e($s['start_local'] ?? '—') ?></b>
-        <span class="tk-row-body">
-            <span class="tk-row-top"><?= Ui::type($s['type']) ?><?php if (isset($stLabel[$s['status']])): ?><span class="tk-st <?= $e($s['status']) ?>"><?= $e($stLabel[$s['status']]) ?></span><?php endif; ?></span>
-            <b><?= $e($s['customer']) ?></b>
-            <span><?= $e(trim($s['services'] . ($s['place'] !== '' && $s['type'] !== 'atl' ? ' · ' . $s['place'] : ''))) ?></span>
-            <?php if (!$isDone && !empty($s['locked'])): ?><span class="tk-note">Tournée à valider par le bureau</span><?php endif; ?>
-            <?php if (!$isDone && $s['rugs'] > 0): ?><span><?= (int) $s['rugs'] ?> tapis à emporter</span><?php endif; ?>
-            <?php if (!$isDone && $s['notes'] !== ''): ?><span class="tk-note"><?= $e($s['notes']) ?></span><?php endif; ?>
-        </span>
-        <?= Ui::icon('chev', 18) ?>
-    </a>
-<?php };
-
 $title = 'Ma journée';
 include __DIR__ . '/_head.php';
 ?>
-<body>
+<body class="has-tabs">
     <header class="tk-day-head">
         <div class="tk-day-top">
             <nav class="tk-day-nav" aria-label="Changer de jour">
@@ -57,14 +40,7 @@ include __DIR__ . '/_head.php';
                 <a href="/tech?date=<?= $e($next) ?>" aria-label="Jour suivant"><?= Ui::icon('chev', 18) ?></a>
                 <?php if (!$isToday): ?><a class="tk-today" href="/tech">Aujourd'hui</a><?php endif; ?>
             </nav>
-            <details class="tk-menu">
-                <summary class="tk-avatar" aria-label="Mon compte"><?= $e($initials ?: '?') ?></summary>
-                <div class="tk-menu-pop">
-                    <span><?= $e(trim($first . ' ' . ($tech['last_name'] ?? ''))) ?></span>
-                    <?php if ($data['cash']): ?><a href="/tech/cash">Mon cash</a><?php endif; ?>
-                    <a href="/admin/deconnexion">Se déconnecter</a>
-                </div>
-            </details>
+            <?php include __DIR__ . '/_menu.php'; ?>
         </div>
         <h1 class="tk-hello"><?= $isToday ? 'Bonjour ' . $e($first) : $e(ucfirst(DateFmt::long($date, false))) ?></h1>
         <span class="tk-sub"><?= $e($summary) ?></span>
@@ -72,6 +48,20 @@ include __DIR__ . '/_head.php';
 
     <main class="tk-main">
         <?php include __DIR__ . '/_flash.php'; ?>
+
+        <?php if ($data['changes'] !== []): ?>
+            <section class="tk-card tk-changes" aria-labelledby="h-chg" data-changes="<?= $e(max(array_column($data['changes'], 'at'))) ?>">
+                <div class="tk-sighead"><h2 id="h-chg">Votre planning a changé</h2><button type="button" class="tk-link" data-seen>J'ai vu</button></div>
+                <?php foreach ($data['changes'] as $c): ?>
+                    <?php $mineNow = $c['to_tech'] === (int) $tech['id']; ?>
+                    <p><b><?= $e($c['customer']) ?></b> : <?= match (true) {
+                        $c['action'] === 'tech.assign' && $mineNow => 'pour vous, ' . $e($c['to']) . ' (avant : ' . $e($c['from_name']) . ')',
+                        $c['action'] === 'tech.assign' => $e($c['to']) . ', confié à ' . $e($c['to_name']),
+                        default => '<s>' . $e($c['from']) . '</s> → ' . $e($c['to']),
+                    } ?><small>Par <?= $e($c['by']) ?><?= $c['reason'] !== '' ? ' · ' . $e(mb_strtolower($c['reason'])) : '' ?></small></p>
+                <?php endforeach; ?>
+            </section>
+        <?php endif; ?>
 
         <?php $wd = $data['work_day'] ?? null; ?>
         <?php if ($wd !== null): ?>
@@ -132,13 +122,13 @@ include __DIR__ . '/_head.php';
 
         <?php if ($todo !== []): ?>
             <h2 class="tk-label"><?= $current !== null ? 'Ensuite' : 'Arrêts' ?></h2>
-            <?php foreach ($todo as $s) { $row($s); } ?>
+            <?php foreach ($todo as $s) { $stopHref = $s['href']; $stopSheet = false; $stopMine = true; include __DIR__ . '/_stop.php'; } ?>
         <?php endif; ?>
 
         <?php if ($done !== []): ?>
             <details class="tk-donelist"<?= $current === null && $todo === [] ? ' open' : '' ?>>
                 <summary><?= $isToday ? "Terminés aujourd'hui" : 'Terminés' ?> : <?= count($done) ?></summary>
-                <?php foreach ($done as $s) { $row($s, true); } ?>
+                <?php foreach ($done as $s) { $stopHref = $s['href']; $stopSheet = false; $stopMine = true; include __DIR__ . '/_stop.php'; } ?>
             </details>
         <?php endif; ?>
 
@@ -148,5 +138,6 @@ include __DIR__ . '/_head.php';
             <?php if ($data['cash']): ?><a href="/tech/cash">Mon cash<?= Ui::icon('chev', 16) ?></a><?php endif; ?>
         </nav>
     </main>
+    <?php $tab = 'day'; include __DIR__ . '/_tabs.php'; ?>
 </body>
 </html>

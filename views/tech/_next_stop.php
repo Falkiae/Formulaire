@@ -2,7 +2,7 @@
 /**
  * Carte « Maintenant » / « Prochain arrêt » avec son action.
  *
- * @var array<string,mixed> $stop  arrêt de TechController::agenda()
+ * @var array<string,mixed> $stop  arrêt de AgendaService::stops()
  * @var string $stopTitle
  * @var array<string,mixed> $data
  * @var callable $e

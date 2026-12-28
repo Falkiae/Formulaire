@@ -370,6 +370,20 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Invoice\AccountableBridge::class),
         $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
     ));
+    $container->singleton(\Keepnew\Tech\AgendaService::class, static fn (Container $c): \Keepnew\Tech\AgendaService => new \Keepnew\Tech\AgendaService(
+        $c->get(Database::class),
+        $c->get(DispatchService::class),
+        $c->get(RescheduleAvailabilityService::class),
+        $c->get(BookingService::class),
+    ));
+    $container->singleton(\Keepnew\Tech\AgendaController::class, static fn (Container $c): \Keepnew\Tech\AgendaController => new \Keepnew\Tech\AgendaController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Tech\AgendaService::class),
+        $c->get(\Keepnew\Cash\CashService::class),
+    ));
     $container->singleton(TechController::class, static fn (Container $c): TechController => new TechController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -381,6 +395,7 @@ return static function (Router $router, Container $container): void {
         $c->get(BookingService::class),
         $c->get(BillingProfile::class),
         $c->get(\Keepnew\Tech\FieldEditService::class),
+        $c->get(\Keepnew\Tech\AgendaService::class),
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
         $c->get(\Keepnew\TimeClock\WorkDayService::class),
         $c->get(\Keepnew\Rug\RugTourService::class),
@@ -745,6 +760,7 @@ return static function (Router $router, Container $container): void {
         $c->get(View::class),
         $c->get(Session::class),
         new \Keepnew\Admin\HomeService($c->get(Database::class)),
+        $c->get(TechnicianRepository::class),
     ));
     $container->singleton(\Keepnew\Admin\JobListController::class, static fn (Container $c): \Keepnew\Admin\JobListController => new \Keepnew\Admin\JobListController(
         $c->get(View::class),
@@ -1266,6 +1282,13 @@ return static function (Router $router, Container $container): void {
         $r->get('/job/{id}/modifier', [TechController::class, 'editForm']);
         $r->post('/job/{id}/modifier', [TechController::class, 'applyEdit'], [CsrfMiddleware::class]);
         $r->post('/job/{id}/terminer', [TechController::class, 'complete'], [CsrfMiddleware::class]);
+        // Agenda de l'équipe
+        $r->get('/agenda', [\Keepnew\Tech\AgendaController::class, 'index']);
+        $r->get('/agenda/rdv/{id}', [\Keepnew\Tech\AgendaController::class, 'sheet']);
+        $r->get('/agenda/rdv/{id}/confier', [\Keepnew\Tech\AgendaController::class, 'assignForm']);
+        $r->post('/agenda/rdv/{id}/confier', [\Keepnew\Tech\AgendaController::class, 'assign'], [CsrfMiddleware::class]);
+        $r->get('/job/{id}/deplacer', [\Keepnew\Tech\AgendaController::class, 'moveForm']);
+        $r->post('/job/{id}/deplacer', [\Keepnew\Tech\AgendaController::class, 'move'], [CsrfMiddleware::class]);
         // Tournées tapis
         $r->get('/tapis/{id}', [\Keepnew\Tech\TechRugController::class, 'tour']);
         $r->get('/tapis/arret/{id}', [\Keepnew\Tech\TechRugController::class, 'stop']);

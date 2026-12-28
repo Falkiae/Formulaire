@@ -76,6 +76,8 @@ final class AuthController
         $this->session->login((int) $user['id']);
         $this->session->set('user_role', $user['role']);
         $this->session->set('user_name', $user['first_name'] . ' ' . $user['last_name']);
+        // Gérant ou planificateur qui va aussi sur la route : bouton « Ma journée » dans le menu.
+        $this->session->set('user_is_tech', $this->technicians->existsForUser((int) $user['id']));
 
         // Chacun arrive sur son écran. Tout le monde était envoyé sur le
         // catalogue, réservé à l'admin : un compte dispatch ou compta voyait

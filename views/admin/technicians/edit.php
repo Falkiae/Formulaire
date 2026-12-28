@@ -232,12 +232,41 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
                             <label for="user_id">Compte de connexion</label>
                             <select id="user_id" name="user_id">
                                 <option value="0">Aucun : pas d'accès à l'application</option>
+                                <?php $boss = false; ?>
                                 <?php foreach ($data['linkable_users'] as $u): ?>
-                                    <option value="<?= (int) $u['id'] ?>"<?= (int) ($tech['user_id'] ?? 0) === (int) $u['id'] ? ' selected' : '' ?>><?= $e(trim($u['first_name'] . ' ' . $u['last_name'])) ?> · <?= $e($u['email']) ?></option>
+                                    <?php
+                                    $isBoss = in_array($u['role'], ['admin', 'dispatcher'], true);
+                                    $selected = (int) ($tech['user_id'] ?? 0) === (int) $u['id'];
+                                    $boss = $boss || ($selected && $isBoss);
+                                    ?>
+                                    <option value="<?= (int) $u['id'] ?>"<?= $isBoss ? ' data-boss' : '' ?><?= $selected ? ' selected' : '' ?>><?= $e(trim($u['first_name'] . ' ' . $u['last_name'])) ?> · <?= ['admin' => 'administrateur', 'dispatcher' => 'planification'][$u['role']] ?? 'technicien' ?> · <?= $e($u['email']) ?></option>
                                 <?php endforeach; ?>
                             </select>
-                            <span class="kn-cf-hint">Seuls les comptes « technicien » libres apparaissent. <a href="/admin/utilisateurs">Créer un compte</a>.</span>
+                            <span class="kn-cf-hint">Un gérant ou un planificateur qui va aussi sur la route peut choisir son propre compte : un seul mot de passe pour le bureau et l'app. <a href="/admin/utilisateurs">Créer un compte</a>.</span>
                         </div>
+                        <?php if ($isNew || array_key_exists('can_move', $tech)): ?>
+                            <?php $canMove = (string) ($tech['can_move'] ?? 'team'); ?>
+                            <div class="kn-tf-right" id="tf-boss"<?= $boss ? '' : ' hidden' ?>>
+                                <b>Voit et déplace les rendez-vous de l'équipe</b>
+                                <small>Toujours oui pour un compte administrateur ou planification.</small>
+                            </div>
+                            <div id="tf-rights"<?= $boss ? ' hidden' : '' ?>>
+                                <label class="kn-tf-right is-switch">
+                                    <span><b>Voit l'agenda de l'équipe</b><small>Si vous coupez, l'agenda ne montre plus que ses propres rendez-vous.</small></span>
+                                    <input type="checkbox" name="sees_team" value="1" role="switch" id="tf-sees"<?= (int) ($tech['sees_team'] ?? 1) === 1 ? ' checked' : '' ?>>
+                                </label>
+                                <div class="kn-tf-right">
+                                    <b id="tf-move">Peut déplacer des rendez-vous</b>
+                                    <div class="kn-me-seg" role="radiogroup" aria-labelledby="tf-move">
+                                        <?php foreach (['none' => 'Non', 'own' => 'Les siens', 'team' => 'Toute l\'équipe'] as $v => $l): ?>
+                                            <label><input type="radio" name="can_move" value="<?= $v ?>"<?= $canMove === $v ? ' checked' : '' ?>><span><?= $e($l) ?></span></label>
+                                        <?php endforeach; ?>
+                                    </div>
+                                    <small>Sur les créneaux libres seulement. Le client est prévenu.</small>
+                                    <small id="tf-blind" hidden>Sans l'agenda de l'équipe, il ne déplace que les siens.</small>
+                                </div>
+                            </div>
+                        <?php endif; ?>
                         <?php if (!$isNew): ?>
                             <label class="kn-tf-active">
                                 <input type="checkbox" name="is_active" value="1"<?= $active ? ' checked' : '' ?>>
@@ -368,6 +397,19 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
         window.addEventListener("beforeunload", function (ev) {
             if (dirty) { ev.preventDefault(); ev.returnValue = ""; }
         });
+
+        // Compte gérant ou planification : les droits d'équipe sont toujours là.
+        var account = document.getElementById("user_id"), rights = document.getElementById("tf-rights");
+        if (rights) {
+            var syncRights = function () {
+                var o = account.options[account.selectedIndex], boss = !!o && o.hasAttribute("data-boss");
+                document.getElementById("tf-boss").hidden = !boss;
+                rights.hidden = boss;
+                document.getElementById("tf-blind").hidden = document.getElementById("tf-sees").checked || !form.querySelector("[name=can_move][value=team]").checked;
+            };
+            form.addEventListener("change", syncRights);
+            syncRights();
+        }
 
         // Plages d'un jour : + plage (3 au plus), ✕, choix Route / Atelier,
         // et la petite barre de la journée (7 h – 19 h).

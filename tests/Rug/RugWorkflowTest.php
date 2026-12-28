@@ -761,6 +761,7 @@ final class RugWorkflowTest extends RugTestCase
             'tomorrow' => ['date' => $this->today(1), 'count' => 0],
             'flash' => null, 'flash_error' => null, 'rugs_taken' => [], 'work_day' => null,
             'now_ts' => time(), 'rug_atelier' => [], 'cash' => false,
+            'role' => 'technician', 'changes' => [],
         ])->body();
     }
 }

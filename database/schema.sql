@@ -539,6 +539,8 @@ CREATE TABLE technicians (
     home_postal   VARCHAR(12)     NULL,
     max_jobs_per_day SMALLINT     NOT NULL DEFAULT 6,
     weekly_hours  DECIMAL(4,2)    NOT NULL DEFAULT 37.00, -- heures prévues au contrat (pointage)
+    sees_team     TINYINT(1)      NOT NULL DEFAULT 1,     -- app : voit l'agenda de l'équipe
+    can_move      ENUM('none','own','team') NOT NULL DEFAULT 'team', -- app : déplace des rendez-vous
     is_active     TINYINT(1)      NOT NULL DEFAULT 1,
     created_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at    DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
