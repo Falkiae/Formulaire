@@ -11,6 +11,7 @@ use Keepnew\Core\Database;
 use Keepnew\Geo\GeoPoint;
 use Keepnew\Geo\GeoProviderInterface;
 use Keepnew\Support\Clock;
+use Keepnew\Tests\Support\Sandbox;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -19,15 +20,15 @@ use PHPUnit\Framework\TestCase;
  */
 final class RouteCheckTest extends TestCase
 {
-    private const DAY = '2027-06-08'; // un mardi
+    use Sandbox;
 
-    private ?Database $db = null;
+    private const DAY = '2031-06-10'; // un mardi
+
+    private Database $db;
 
     protected function tearDown(): void
     {
-        if ($this->db !== null && $this->db->pdo()->inTransaction()) {
-            $this->db->pdo()->rollBack();
-        }
+        $this->closeSandbox();
     }
 
     // --- Le verdict ----------------------------------------------------------
@@ -150,20 +151,7 @@ final class RouteCheckTest extends TestCase
     /** 25 minutes entre deux lieux différents, en secondes un peu en dessous. */
     private function dispatch(): DispatchService
     {
-        $dsn = getenv('KN_TEST_DSN');
-        if ($dsn === false || $dsn === '') {
-            self::markTestSkipped('KN_TEST_DSN non défini : test d\'intégration ignoré.');
-        }
-        try {
-            $pdo = new \PDO($dsn, getenv('KN_TEST_USER') ?: 'root', getenv('KN_TEST_PASSWORD') ?: '', [
-                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
-                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
-            ]);
-        } catch (\PDOException $e) {
-            self::markTestSkipped('Base indisponible : ' . $e->getMessage());
-        }
-        $this->db = new Database($pdo);
-        $pdo->beginTransaction(); // tout est annulé à la fin du test
+        $this->db = $this->sandbox();
         $geo = new class () implements GeoProviderInterface {
             public function name(): string
             {
@@ -184,29 +172,20 @@ final class RouteCheckTest extends TestCase
         return Clock::fromDisplay(self::DAY . ' ' . $time)->format('Y-m-d H:i:s');
     }
 
-    /** Un rendez-vous de la démo, posé comme voulu le jour du test. */
-    private function job(int $offset, ?int $tech, ?string $from, int $minutes, string $postal, bool $workshop = false): int
+    /** Un rendez-vous, chez le client ou à l'atelier ; sans heure : à placer. */
+    private function job(?int $tech, ?string $from, int $minutes, string $postal, bool $workshop = false): int
     {
-        $row = $this->db->selectOne("SELECT id, address_id FROM jobs WHERE mode = 'onsite' AND address_id IS NOT NULL ORDER BY id LIMIT 1 OFFSET " . $offset);
-        self::assertNotNull($row);
+        $customer = $this->db->insert('customers', ['email' => bin2hex(random_bytes(5)) . '@example.test', 'first_name' => 'Claire', 'last_name' => 'Route']);
+        $booking = $this->db->insert('bookings', ['reference' => 'T-' . bin2hex(random_bytes(5)), 'customer_id' => $customer]);
+        $address = $workshop ? null : $this->db->insert('addresses', ['customer_id' => $customer, 'street' => 'Rue', 'number' => '1', 'postal_code' => $postal, 'city' => 'Ville ' . $postal]);
         $start = $from !== null ? $this->utc($from) : null;
-        $address = $this->db->insert('addresses', ['customer_id' => $this->db->scalar('SELECT customer_id FROM addresses WHERE id = :a', ['a' => $row['address_id']]), 'street' => 'Rue', 'number' => '1', 'postal_code' => $postal, 'city' => 'Ville ' . $postal]);
-        $this->db->run(
-            'UPDATE jobs SET mode = :m, address_id = :a, location_id = :l, bay_id = NULL, technician_id = :t, status = :s, scheduled_start = :f, scheduled_end = :e, active_duration_min = :d WHERE id = :id',
-            [
-                'm' => $workshop ? 'workshop' : 'onsite', 'a' => $workshop ? null : $address, 'l' => $workshop ? $this->location() : null,
-                't' => $tech, 's' => $from !== null ? 'scheduled' : 'unscheduled', 'f' => $start,
-                'e' => $start !== null ? (new \DateTimeImmutable($start))->modify("+{$minutes} minutes")->format('Y-m-d H:i:s') : null,
-                'd' => $minutes, 'id' => $row['id'],
-            ],
-        );
 
-        return (int) $row['id'];
-    }
-
-    private function location(): int
-    {
-        return (int) $this->db->scalar('SELECT id FROM locations WHERE is_active = 1 ORDER BY sort_order, id LIMIT 1');
+        return $this->db->insert('jobs', [
+            'booking_id' => $booking, 'mode' => $workshop ? 'workshop' : 'onsite', 'address_id' => $address, 'location_id' => $workshop ? $this->location : null,
+            'technician_id' => $tech, 'status' => $from !== null ? 'scheduled' : 'unscheduled', 'scheduled_start' => $start,
+            'scheduled_end' => $start !== null ? (new \DateTimeImmutable($start))->modify("+{$minutes} minutes")->format('Y-m-d H:i:s') : null,
+            'active_duration_min' => $minutes, 'occupancy_duration_min' => $minutes,
+        ]);
     }
 
     /** @return array<string, mixed> */
@@ -218,11 +197,11 @@ final class RouteCheckTest extends TestCase
     public function testNothingIsSavedWhenTheRoadDoesNotFit(): void
     {
         $dispatch = $this->dispatch();
-        $this->job(0, 6, '8:30', 375, '', true);
-        $id = $this->job(1, null, null, 120, '4430');
+        $this->job($this->tech['nadia'], '8:30', 375, '', true);
+        $id = $this->job(null, null, 120, '4430');
         $before = $this->placed($id);
 
-        $r = $dispatch->reassign($id, 6, $this->utc('14:45') . ' UTC', null);
+        $r = $dispatch->reassign($id, $this->tech['nadia'], $this->utc('14:45') . ' UTC', null);
         self::assertFalse($r['ok']);
         self::assertTrue($r['too_tight']);
         self::assertFalse($r['conflict']);
@@ -231,7 +210,7 @@ final class RouteCheckTest extends TestCase
         self::assertStringStartsWith('l\'atelier', $r['route']['prev']['place']);
         self::assertSame($before, $this->placed($id), 'rien n\'est enregistré');
 
-        self::assertTrue($dispatch->reassign($id, 6, $this->utc('15:15') . ' UTC', null)['ok']);
+        self::assertTrue($dispatch->reassign($id, $this->tech['nadia'], $this->utc('15:15') . ' UTC', null)['ok']);
         self::assertSame($this->utc('15:15'), $this->placed($id)['scheduled_start']);
         self::assertSame(25, (int) $this->placed($id)['travel_in_min']);
     }
@@ -239,13 +218,13 @@ final class RouteCheckTest extends TestCase
     public function testPlaceAnywayWorksButNeverOverAnotherJob(): void
     {
         $dispatch = $this->dispatch();
-        $this->job(0, 6, '9:00', 60, '4600');
-        $id = $this->job(1, null, null, 60, '4430');
+        $this->job($this->tech['nadia'], '9:00', 60, '4600');
+        $id = $this->job(null, null, 60, '4430');
 
-        self::assertTrue($dispatch->reassign($id, 6, $this->utc('10:00') . ' UTC', null, true)['ok']);
+        self::assertTrue($dispatch->reassign($id, $this->tech['nadia'], $this->utc('10:00') . ' UTC', null, true)['ok']);
         self::assertSame($this->utc('10:00'), $this->placed($id)['scheduled_start']);
 
-        $r = $dispatch->reassign($id, 6, $this->utc('9:30') . ' UTC', null, true);
+        $r = $dispatch->reassign($id, $this->tech['nadia'], $this->utc('9:30') . ' UTC', null, true);
         self::assertFalse($r['ok']);
         self::assertTrue($r['conflict']);
         self::assertSame($this->utc('10:00'), $this->placed($id)['scheduled_start']);
@@ -254,29 +233,26 @@ final class RouteCheckTest extends TestCase
     public function testARugTourOccupiesTheDayAndEndsAtTheWorkshop(): void
     {
         $dispatch = $this->dispatch();
-        if ($this->db->scalar("SHOW TABLES LIKE 'rug_tours'") === null) {
-            self::markTestSkipped('Module tapis absent.');
-        }
-        $tour = $this->db->insert('rug_tours', ['tour_date' => self::DAY, 'window_from' => '09:00', 'window_to' => '12:30', 'technician_id' => 6, 'status' => 'open']);
-        $id = $this->job(1, null, null, 60, '4430');
+        $tour = $this->db->insert('rug_tours', ['tour_date' => self::DAY, 'window_from' => '09:00', 'window_to' => '12:30', 'technician_id' => $this->tech['nadia'], 'status' => 'open']);
+        $id = $this->job(null, null, 60, '4430');
 
-        self::assertTrue($dispatch->reassign($id, 6, $this->utc('10:00') . ' UTC', null, true)['conflict'], 'jamais dans une tournée');
-        self::assertTrue($dispatch->reassign($id, 6, $this->utc('12:30') . ' UTC', null)['too_tight'], 'le retour à l\'atelier compte');
-        self::assertTrue($dispatch->reassign($id, 6, $this->utc('13:00') . ' UTC', null)['ok']);
+        self::assertTrue($dispatch->reassign($id, $this->tech['nadia'], $this->utc('10:00') . ' UTC', null, true)['conflict'], 'jamais dans une tournée');
+        self::assertTrue($dispatch->reassign($id, $this->tech['nadia'], $this->utc('12:30') . ' UTC', null)['too_tight'], 'le retour à l\'atelier compte');
+        self::assertTrue($dispatch->reassign($id, $this->tech['nadia'], $this->utc('13:00') . ' UTC', null)['ok']);
 
         // Fermée sans aucun client : la place est libre.
         $this->db->run("UPDATE rug_tours SET status = 'closed' WHERE id = :id", ['id' => $tour]);
-        self::assertTrue($dispatch->reassign($id, 6, $this->utc('10:00') . ' UTC', null)['ok']);
+        self::assertTrue($dispatch->reassign($id, $this->tech['nadia'], $this->utc('10:00') . ' UTC', null)['ok']);
     }
 
     public function testTheMovedJobIsNotItsOwnNeighbour(): void
     {
         $dispatch = $this->dispatch();
-        $id = $this->job(1, 6, '10:00', 60, '4430');
+        $id = $this->job($this->tech['nadia'], '10:00', 60, '4430');
 
-        self::assertTrue($dispatch->reassign($id, 6, $this->utc('10:15') . ' UTC', null)['ok']);
-        $data = $dispatch->routeDays($id, [6], self::DAY, self::DAY);
-        self::assertSame([], $data['days'][6][self::DAY]['blocks']);
-        self::assertNull($dispatch->routeDays(999999999, [6], self::DAY, self::DAY));
+        self::assertTrue($dispatch->reassign($id, $this->tech['nadia'], $this->utc('10:15') . ' UTC', null)['ok']);
+        $data = $dispatch->routeDays($id, [$this->tech['nadia']], self::DAY, self::DAY);
+        self::assertSame([], $data['days'][$this->tech['nadia']][self::DAY]['blocks']);
+        self::assertNull($dispatch->routeDays(999999999, [$this->tech['nadia']], self::DAY, self::DAY));
     }
 }

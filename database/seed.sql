@@ -570,6 +570,37 @@ INSERT INTO service_delivery_modes (service_id, mode, price_cents, active_durati
   SELECT s.id, 'onsite', 0, 0, 1 FROM services s WHERE s.slug = 'keepnew-tapis'
      AND NOT EXISTS (SELECT 1 FROM service_delivery_modes m WHERE m.service_id = s.id AND m.mode = 'onsite');
 
+-- ----------------------------------------------------------------------------
+-- Rendez-vous récurrents : un seul e-mail pour toutes les dates (migration 031)
+-- ----------------------------------------------------------------------------
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'series_confirmed', 'Rendez-vous récurrents : toutes les dates', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'series_confirmed');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'series_updated', 'Rendez-vous récurrents : dates modifiées', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'series_updated');
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'series_stopped', 'Rendez-vous récurrents : série arrêtée', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'series_stopped');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, '{{series.fixed_label}} · {{series.services}}', '{{series.fixed_label}}', 'Toutes vos dates, réunies dans un seul e-mail.', 'Bonjour {{customer.first_name}}, voici les dates prévues pour **{{series.services}}**, {{series.place}}.', 1
+    FROM notification_events e
+   WHERE e.event_key = 'series_confirmed'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Vos nouvelles dates · {{series.services}}', 'Vos dates ont changé, {{customer.first_name}}', 'Voici vos prochains rendez-vous à jour.', 'Nous avons mis à jour vos rendez-vous. Voici vos prochaines dates : elles remplacent les précédentes.', 1
+    FROM notification_events e
+   WHERE e.event_key = 'series_updated'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Vos rendez-vous récurrents sont arrêtés', 'C''est noté, {{customer.first_name}}', 'Vos prochains rendez-vous sont annulés.', 'Vos rendez-vous récurrents sont arrêtés : les prochaines dates sont annulées, vous n''avez rien à régler pour celles-ci.\n\nEnvie de reprendre plus tard ? Répondez simplement à cet e-mail.', 1
+    FROM notification_events e
+   WHERE e.event_key = 'series_stopped'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- =============================================================================

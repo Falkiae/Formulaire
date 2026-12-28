@@ -28,42 +28,30 @@ use Keepnew\Pricing\CartPricer;
 use Keepnew\Pricing\PriceCalculator;
 use Keepnew\Support\Clock;
 use Keepnew\Tech\AgendaService;
+use Keepnew\Tests\Support\Sandbox;
 use PHPUnit\Framework\TestCase;
 
 /**
  * Agenda de l'équipe (app technicien) : droits, temps libre, déplacer, confier.
  *
  * Les droits et le calcul du temps libre se testent sans base ; le reste
- * demande KN_TEST_DSN (démo : 1 « Karim », 2 « Lucas », 3 « Sofia », 5 « Elena »).
+ * demande KN_TEST_DSN (équipe et prestations du test : voir Sandbox).
  */
 final class AgendaServiceTest extends TestCase
 {
-    /** Un mardi dans moins de 90 jours (au-delà, aucun créneau), sans rendez-vous de démo cette semaine-là. */
+    use Sandbox;
+
+    /** Un mardi dans moins de 90 jours (au-delà, aucun créneau), samedi du même mois. */
     private string $day = '';
 
     private Database $db;
     private AgendaService $agenda;
     private BookingService $bookings;
     private DispatchService $dispatch;
-    private bool $connected = false;
 
     private function connect(): void
     {
-        $dsn = getenv('KN_TEST_DSN');
-        if ($dsn === false || $dsn === '') {
-            self::markTestSkipped('KN_TEST_DSN non défini : test d\'intégration ignoré.');
-        }
-        try {
-            $pdo = new \PDO($dsn, getenv('KN_TEST_USER') ?: 'root', getenv('KN_TEST_PASSWORD') ?: '', [
-                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
-                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
-            ]);
-        } catch (\PDOException $e) {
-            self::markTestSkipped('Base indisponible : ' . $e->getMessage());
-        }
-        $this->db = new Database($pdo);
-        $this->connected = true;
-        $this->cleanUp();
+        $this->db = $this->sandbox();
         $catalog = new CatalogRepository($this->db);
         $resolver = new LineResolver($catalog);
         $calc = new PriceCalculator();
@@ -78,42 +66,28 @@ final class AgendaServiceTest extends TestCase
         $slots = new RescheduleAvailabilityService($this->db, $repo, $catalog, $zones, $geo, new AvailabilityService($repo, $catalog, $resolver, $calc, $zones, $geo, $this->db));
         $this->agenda = new AgendaService($this->db, $this->dispatch, $slots, $this->bookings);
 
-        for ($d = new \DateTimeImmutable('tuesday +4 weeks'), $n = 0; $n < 7; $n++, $d = $d->modify('+7 days')) {
-            $busy = (int) $this->db->scalar(
-                "SELECT COUNT(*) FROM jobs WHERE technician_id IN (1,2,3,5,6) AND status IN ('scheduled','en_route','in_progress') AND scheduled_start BETWEEN :a AND :b",
-                ['a' => $d->modify('-1 day')->format('Y-m-d'), 'b' => $d->modify('+5 days')->format('Y-m-d')],
-            );
-            if ($busy === 0 && $d->format('m') === $d->modify('+4 days')->format('m')) {
-                $this->day = $d->format('Y-m-d');
-                break;
-            }
+        $d = new \DateTimeImmutable('tuesday +4 weeks');
+        while ($d->format('m') !== $d->modify('+4 days')->format('m')) {
+            $d = $d->modify('+7 days');
         }
-        self::assertNotSame('', $this->day, 'Pas de semaine libre dans le planning de démo.');
+        $this->day = $d->format('Y-m-d');
     }
 
     protected function tearDown(): void
     {
-        if ($this->connected) {
-            $this->cleanUp();
-        }
+        $this->closeSandbox();
     }
 
-    private function cleanUp(): void
+    /** Un rendez-vous confirmé, 1 h 30 : canapé à domicile, sauf autre prestation. */
+    private function book(string $who, string $time, ?string $day = null, string $mode = 'onsite', ?int $service = null): int
     {
-        $this->db->run("DELETE al FROM audit_log al JOIN jobs j ON al.entity_type = 'job' AND j.id = al.entity_id JOIN bookings b ON b.id = j.booking_id JOIN customers c ON c.id = b.customer_id WHERE c.email LIKE 'agenda-%@example.test'");
-        $this->db->run("UPDATE jobs j JOIN bookings b ON b.id = j.booking_id JOIN customers c ON c.id = b.customer_id SET j.status = 'cancelled', b.status = 'cancelled' WHERE c.email LIKE 'agenda-%@example.test'");
-        $this->db->run("DELETE FROM technician_time_off WHERE reason = 'test-agenda'");
-    }
-
-    /** Un rendez-vous confirmé ; service 6 « canapé » (domicile) ou 9 (atelier possible). */
-    private function book(int $tech, string $time, ?string $day = null, string $mode = 'onsite', int $service = 6): int
-    {
+        $tech = $this->tech[$who];
         $r = $this->bookings->createByAdmin(null, ['first_name' => 'Claire', 'last_name' => 'Agenda', 'email' => 'agenda-' . bin2hex(random_bytes(5)) . '@example.test', 'phone' => '0470 00 00 00'],
-            $mode, $mode === 'workshop' ? 1 : null, $mode === 'workshop' ? [] : ['street' => 'Rue Haute', 'number' => '3', 'postal_code' => '4000', 'city' => 'Liège'], [['service_id' => $service, 'quantity' => 1]]);
+            $mode, null, $mode === 'workshop' ? [] : ['street' => 'Rue Haute', 'number' => '3', 'postal_code' => '4000', 'city' => 'Liège'], [['service_id' => $service ?? $this->sofa, 'quantity' => 1]]);
         $id = (int) $this->db->scalar('SELECT id FROM jobs WHERE booking_id = :b ORDER BY id LIMIT 1', ['b' => $r['booking_id']]);
         $start = Clock::fromDisplay(($day ?? $this->day) . ' ' . $time)->format('c');
         $done = $mode === 'workshop'
-            ? $this->dispatch->reschedule($id, $tech, 'workshop', 1, null, $start, null)
+            ? $this->dispatch->reschedule($id, $tech, 'workshop', $this->bay, null, $start, null)
             : $this->dispatch->reassign($id, $tech, $start, null);
         self::assertTrue($done['ok']);
         $this->bookings->afterScheduleChange($r['booking_id'], null);
@@ -202,33 +176,35 @@ final class AgendaServiceTest extends TestCase
     public function testStopsAndSchedulesOfSeveralPeople(): void
     {
         $this->connect();
-        $this->book(1, '09:00');
-        $this->book(2, '10:00');
-        $this->book(2, '13:00', $this->plus(1));
-        $stops = $this->agenda->stops($this->day, $this->plus(1), [1, 2]);
-        self::assertSame([[$this->plus(0), 1, '09:00'], [$this->plus(0), 2, '10:00'], [$this->plus(1), 2, '13:00']], array_map(static fn (array $s): array => [$s['date'], $s['tech'], $s['start_local']], $stops));
+        ['karim' => $karim, 'lucas' => $lucas] = $this->tech;
+        $this->book('karim', '09:00');
+        $this->book('lucas', '10:00');
+        $this->book('lucas', '13:00', $this->plus(1));
+        $stops = $this->agenda->stops($this->day, $this->plus(1), [$karim, $lucas]);
+        self::assertSame([[$this->plus(0), $karim, '09:00'], [$this->plus(0), $lucas, '10:00'], [$this->plus(1), $lucas, '13:00']], array_map(static fn (array $s): array => [$s['date'], $s['tech'], $s['start_local']], $stops));
         self::assertSame('Liège', $stops[0]['place']);
-        self::assertCount(1, $this->agenda->stops($this->day, $this->day, [1]));
+        self::assertCount(1, $this->agenda->stops($this->day, $this->day, [$karim]));
 
         // Congé d'un jour et demi : matin libre, puis absent le lendemain.
-        $this->db->insert('technician_time_off', ['technician_id' => 1, 'reason' => 'test-agenda',
+        $this->db->insert('technician_time_off', ['technician_id' => $karim, 'reason' => 'test-agenda',
             'starts_at' => Clock::fromDisplay($this->plus(0) . ' 12:00')->format('Y-m-d H:i:s'), 'ends_at' => Clock::fromDisplay($this->plus(2) . ' 00:00')->format('Y-m-d H:i:s')]);
-        $sched = $this->agenda->schedules($this->day, $this->plus(4), [1, 2]);
-        self::assertSame([[480, 720]], $sched[1][$this->plus(0)]['windows']);
-        self::assertFalse($sched[1][$this->plus(0)]['off']);
-        self::assertTrue($sched[1][$this->plus(1)]['off']);
-        self::assertSame($this->plus(1), $sched[1][$this->plus(1)]['until']);
-        self::assertSame([[480, 1020]], $sched[1][$this->plus(2)]['windows']);
-        self::assertSame([], $sched[1][$this->plus(4)]['windows']); // samedi
-        self::assertFalse($sched[1][$this->plus(4)]['off']);
-        self::assertSame([[510, 1050]], $sched[2][$this->plus(1)]['windows']);
+        $sched = $this->agenda->schedules($this->day, $this->plus(4), [$karim, $lucas]);
+        self::assertSame([[480, 720]], $sched[$karim][$this->plus(0)]['windows']);
+        self::assertFalse($sched[$karim][$this->plus(0)]['off']);
+        self::assertTrue($sched[$karim][$this->plus(1)]['off']);
+        self::assertSame($this->plus(1), $sched[$karim][$this->plus(1)]['until']);
+        self::assertSame([[480, 1020]], $sched[$karim][$this->plus(2)]['windows']);
+        self::assertSame([], $sched[$karim][$this->plus(4)]['windows']); // samedi
+        self::assertFalse($sched[$karim][$this->plus(4)]['off']);
+        self::assertSame([[510, 1050]], $sched[$lucas][$this->plus(1)]['windows']);
     }
 
     public function testMovingUsesOnlyThatPersonsFreeSlotsAndTellsTheCustomer(): void
     {
         $this->connect();
-        $id = $this->book(1, '09:00');
-        $this->book(1, '14:00', $this->plus(2));
+        $karim = $this->tech['karim'];
+        $id = $this->book('karim', '09:00');
+        $this->book('karim', '14:00', $this->plus(2));
         $job = $this->job($id);
         self::assertContains($this->plus(2), $this->agenda->freeDays($job, substr($this->day, 0, 7)));
         self::assertNotContains($this->plus(4), $this->agenda->freeDays($job, substr($this->day, 0, 7)));
@@ -243,34 +219,34 @@ final class AgendaServiceTest extends TestCase
         self::assertSame($this->day, $this->job($id)['stop']['date']);
 
         $bookingId = (int) $job['booking_id'];
-        $yes = $this->agenda->move($job, $this->plus(2), '09:00', 'Demande du client', 4);
+        $yes = $this->agenda->move($job, $this->plus(2), '09:00', 'Demande du client', $this->user['karim']);
         self::assertTrue($yes['ok']);
         self::assertTrue($yes['told']);
         self::assertSame(1, $this->messages($bookingId, 'booking_rescheduled'));
         $after = $this->job($id);
-        self::assertSame([$this->plus(2), '09:00', 1], [$after['stop']['date'], $after['stop']['start_local'], (int) $after['technician_id']]);
-        self::assertTrue($this->agenda->stops($this->plus(2), $this->plus(2), [1])[0]['moved']);
+        self::assertSame([$this->plus(2), '09:00', $karim], [$after['stop']['date'], $after['stop']['start_local'], (int) $after['technician_id']]);
+        self::assertTrue($this->agenda->stops($this->plus(2), $this->plus(2), [$karim])[0]['moved']);
 
         $changes = array_values(array_filter(AgendaService::changes($this->db), static fn (array $c): bool => $c['job_id'] === $id));
         self::assertCount(1, $changes);
-        self::assertSame(['tech.move', 'Karim', 'Demande du client', 1], [$changes[0]['action'], $changes[0]['by'], $changes[0]['reason'], $changes[0]['by_tech']]);
+        self::assertSame(['tech.move', 'Karim', 'Demande du client', $karim], [$changes[0]['action'], $changes[0]['by'], $changes[0]['reason'], $changes[0]['by_tech']]);
         self::assertStringStartsWith('mardi ', $changes[0]['from']);
         self::assertStringStartsWith('jeudi ', $changes[0]['to']);
         // Ses propres déplacements ne lui sont pas rappelés.
-        self::assertNotContains($id, array_column(AgendaService::changes($this->db, 1, 4), 'job_id'));
-        self::assertContains($id, array_column(AgendaService::changes($this->db, 1, 5), 'job_id'));
-        self::assertNotContains($id, array_column(AgendaService::changes($this->db, 2, 5), 'job_id'));
+        self::assertNotContains($id, array_column(AgendaService::changes($this->db, $karim, $this->user['karim']), 'job_id'));
+        self::assertContains($id, array_column(AgendaService::changes($this->db, $karim, $this->user['lucas']), 'job_id'));
+        self::assertNotContains($id, array_column(AgendaService::changes($this->db, $this->tech['lucas'], $this->user['lucas']), 'job_id'));
         self::assertStringContainsString('Déplacé par Karim', (string) $this->db->scalar('SELECT note FROM booking_status_history WHERE job_id = :j ORDER BY id DESC LIMIT 1', ['j' => $id]));
     }
 
     public function testMovingWhileOnTheRoadPutsItBackInThePlan(): void
     {
         $this->connect();
-        $id = $this->book(1, '09:00');
+        $id = $this->book('karim', '09:00');
         $bookingId = (int) $this->job($id)['booking_id'];
         $this->db->run("UPDATE jobs SET status = 'en_route' WHERE id = :id", ['id' => $id]);
         $this->bookings->syncStatusFromJobs($bookingId);
-        $r = $this->agenda->move($this->job($id), $this->plus(2), '10:00', 'Panne ou matériel', 4);
+        $r = $this->agenda->move($this->job($id), $this->plus(2), '10:00', 'Panne ou matériel', $this->user['karim']);
         self::assertTrue($r['ok'] && $r['told']);
         self::assertSame('scheduled', $this->job($id)['status']);
         self::assertSame('confirmed', $this->db->scalar('SELECT status FROM bookings WHERE id = :b', ['b' => $bookingId]));
@@ -279,11 +255,11 @@ final class AgendaServiceTest extends TestCase
     public function testMovingAtTheWorkshopKeepsABay(): void
     {
         $this->connect();
-        $id = $this->book(3, '09:00', $this->day, 'workshop', 9);
+        $id = $this->book('sofia', '09:00', $this->day, 'workshop', $this->seats);
         $times = $this->agenda->freeTimes($this->job($id), $this->plus(2));
         self::assertNotSame([], $times);
         $time = (string) array_key_first($times);
-        self::assertTrue($this->agenda->move($this->job($id), $this->plus(2), $time, '', 4)['ok']);
+        self::assertTrue($this->agenda->move($this->job($id), $this->plus(2), $time, '', $this->user['karim'])['ok']);
         $after = $this->job($id);
         self::assertSame(['workshop', $this->plus(2), $time], [$after['mode'], $after['stop']['date'], $after['stop']['start_local']]);
         self::assertGreaterThan(0, (int) $after['bay_id']);
@@ -296,20 +272,21 @@ final class AgendaServiceTest extends TestCase
     public function testProposedTimesFollowTheRealDurationAndAlwaysFit(): void
     {
         $this->connect();
-        $this->book(2, '14:00');
-        $id = $this->book(2, '9:00');
+        $lucas = $this->tech['lucas'];
+        $this->book('lucas', '14:00');
+        $id = $this->book('lucas', '9:00');
         $this->db->run('UPDATE jobs SET active_duration_min = 240, occupancy_duration_min = 240, scheduled_end = scheduled_start + INTERVAL 240 MINUTE WHERE id = :id', ['id' => $id]);
 
         $free = array_keys($this->agenda->freeTimes($this->job($id), $this->day));
         self::assertNotSame([], $free);
         self::assertNotContains('10:30', $free, '4 h dès 10:30 débordent sur 14:00');
-        $day = $this->dispatch->routeDays($id, [2], $this->day, $this->day)['days'][2][$this->day];
+        $day = $this->dispatch->routeDays($id, [$lucas], $this->day, $this->day)['days'][$lucas][$this->day];
         foreach ($free as $time) {
             [$h, $m] = array_map('intval', explode(':', (string) $time));
             self::assertSame('ok', \Keepnew\Admin\RouteCheck::verdict($day, $h * 60 + $m, 240)['kind'], $time . ' est proposé');
         }
 
-        $shop = $this->book(3, '09:00', null, 'workshop', 9);
+        $shop = $this->book('sofia', '09:00', null, 'workshop', $this->seats);
         $this->db->run('UPDATE jobs SET active_duration_min = 200, occupancy_duration_min = 200, scheduled_end = scheduled_start + INTERVAL 200 MINUTE WHERE id = :id', ['id' => $shop]);
         $times = $this->agenda->freeTimes($this->job($shop), $this->plus(2));
         self::assertNotSame([], $times);
@@ -320,46 +297,48 @@ final class AgendaServiceTest extends TestCase
     public function testHandingOverKeepsTheTimeAndStaysSilent(): void
     {
         $this->connect();
-        $id = $this->book(1, '10:00');
-        $clash = $this->book(2, '10:00');
-        $this->db->insert('technician_time_off', ['technician_id' => 6, 'reason' => 'test-agenda',
+        ['karim' => $karim, 'lucas' => $lucas, 'elena' => $elena, 'nadia' => $nadia] = $this->tech;
+        $userId = $this->user['karim'];
+        $id = $this->book('karim', '10:00');
+        $clash = $this->book('lucas', '10:00');
+        $this->db->insert('technician_time_off', ['technician_id' => $nadia, 'reason' => 'test-agenda',
             'starts_at' => Clock::fromDisplay($this->plus(0) . ' 00:00')->format('Y-m-d H:i:s'), 'ends_at' => Clock::fromDisplay($this->plus(1) . ' 00:00')->format('Y-m-d H:i:s')]);
         $job = $this->job($id);
         $by = array_column($this->agenda->candidates($job), null, 'id');
-        self::assertArrayNotHasKey(1, $by);
-        self::assertSame('busy', $by[2]['level']);
-        self::assertStringStartsWith('Occupé de 10:00', $by[2]['note']);
-        self::assertSame(['busy', 'Absent'], [$by[6]['level'], $by[6]['note']]);
-        self::assertSame('free', $by[5]['level']);
+        self::assertArrayNotHasKey($karim, $by);
+        self::assertSame('busy', $by[$lucas]['level']);
+        self::assertStringStartsWith('Occupé de 10:00', $by[$lucas]['note']);
+        self::assertSame(['busy', 'Absent'], [$by[$nadia]['level'], $by[$nadia]['note']]);
+        self::assertSame('free', $by[$elena]['level']);
 
-        self::assertFalse($this->agenda->assign($job, 2, 4)['ok']);
-        self::assertFalse($this->agenda->assign($job, 1, 4)['ok']);
-        self::assertTrue($this->agenda->assign($job, 5, 4)['ok']);
+        self::assertFalse($this->agenda->assign($job, $lucas, $userId)['ok']);
+        self::assertFalse($this->agenda->assign($job, $karim, $userId)['ok']);
+        self::assertTrue($this->agenda->assign($job, $elena, $userId)['ok']);
         $after = $this->job($id);
-        self::assertSame([5, $job['scheduled_start'], $job['scheduled_end']], [(int) $after['technician_id'], $after['scheduled_start'], $after['scheduled_end']]);
+        self::assertSame([$elena, $job['scheduled_start'], $job['scheduled_end']], [(int) $after['technician_id'], $after['scheduled_start'], $after['scheduled_end']]);
         self::assertSame(0, $this->messages((int) $job['booking_id'], 'booking_rescheduled'));
-        self::assertSame(2, (int) $this->job($clash)['technician_id']);
+        self::assertSame($lucas, (int) $this->job($clash)['technician_id']);
         // Celle qui reçoit et celui qui n'a plus le rendez-vous sont prévenus.
-        self::assertContains($id, array_column(AgendaService::changes($this->db, 5, 8), 'job_id'));
-        self::assertContains($id, array_column(AgendaService::changes($this->db, 1, 1), 'job_id'));
+        self::assertContains($id, array_column(AgendaService::changes($this->db, $elena, $this->user['elena']), 'job_id'));
+        self::assertContains($id, array_column(AgendaService::changes($this->db, $karim, $this->user['lucas']), 'job_id'));
     }
 
     public function testASkillMissingIsAWarningNotAWall(): void
     {
         $this->connect();
-        $id = $this->book(1, '10:00', $this->day, 'onsite', 8); // compétence 1, que Elena n'a pas
+        $id = $this->book('karim', '10:00', $this->day, 'onsite', $this->seats); // compétence que Elena n'a pas
         $by = array_column($this->agenda->candidates($this->job($id)), null, 'id');
-        self::assertSame('check', $by[5]['level']);
-        self::assertSame('free', $by[2]['level']);
+        self::assertSame('check', $by[$this->tech['elena']]['level']);
+        self::assertSame('free', $by[$this->tech['lucas']]['level']);
         // Confié par le bureau à quelqu'un sans la compétence : la date peut quand même bouger.
-        self::assertTrue($this->agenda->assign($this->job($id), 5, 4)['ok']);
+        self::assertTrue($this->agenda->assign($this->job($id), $this->tech['elena'], $this->user['karim'])['ok']);
         self::assertNotSame([], $this->agenda->freeTimes($this->job($id), $this->plus(2)));
     }
 
     public function testAColleaguesSheetHidesAddressPhoneAndPriceFromTechnicians(): void
     {
         $this->connect();
-        $id = $this->book(2, '09:00');
+        $id = $this->book('lucas', '09:00');
         $view = new \Keepnew\Core\View(dirname(__DIR__, 2) . '/views');
         $sheet = fn (string $role): string => $view->render('tech/agenda-job', [
             'job' => $this->job($id), 'access' => AgendaService::access(['id' => 1], $role), 'can_move' => true, 'partial' => true, 'back' => '/tech/agenda',

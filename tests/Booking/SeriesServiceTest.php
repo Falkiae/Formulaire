@@ -24,41 +24,29 @@ use Keepnew\Notification\TemplateRenderer;
 use Keepnew\Pricing\CartPricer;
 use Keepnew\Pricing\PriceCalculator;
 use Keepnew\Subscription\SubscriptionService;
+use Keepnew\Tests\Support\Sandbox;
 use PHPUnit\Framework\TestCase;
 
 /**
  * Rendez-vous récurrents (hors abonnement).
  *
  * Les dates (rythme) se testent sans base ; le reste demande KN_TEST_DSN
- * (démo : technicien 1 « Karim », prestation 8 « Shampoing des sièges »).
+ * (équipe et prestations du test : voir Sandbox).
  */
 final class SeriesServiceTest extends TestCase
 {
-    private const YEAR = 2031; // assez loin pour que le planning de démo soit vide
+    use Sandbox;
+
+    private const YEAR = 2031;
 
     private Database $db;
     private BookingService $bookings;
     private SeriesService $series;
     private NotificationService $notifications;
-    private bool $connected = false;
 
     private function connect(): void
     {
-        $dsn = getenv('KN_TEST_DSN');
-        if ($dsn === false || $dsn === '') {
-            self::markTestSkipped('KN_TEST_DSN non défini : test d\'intégration ignoré.');
-        }
-        try {
-            $pdo = new \PDO($dsn, getenv('KN_TEST_USER') ?: 'root', getenv('KN_TEST_PASSWORD') ?: '', [
-                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
-                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
-            ]);
-        } catch (\PDOException $e) {
-            self::markTestSkipped('Base indisponible : ' . $e->getMessage());
-        }
-        $this->db = new Database($pdo);
-        $this->connected = true;
-        $this->cleanUp();
+        $this->db = $this->sandbox();
         $catalog = new CatalogRepository($this->db);
         $resolver = new LineResolver($catalog);
         $calc = new PriceCalculator();
@@ -73,20 +61,7 @@ final class SeriesServiceTest extends TestCase
 
     protected function tearDown(): void
     {
-        if ($this->connected) {
-            $this->cleanUp();
-        }
-    }
-
-    /** Libère le planning : les tests se rejouent sans se gêner. */
-    private function cleanUp(): void
-    {
-        $this->db->run(
-            "UPDATE jobs j JOIN bookings b ON b.id = j.booking_id JOIN customers c ON c.id = b.customer_id
-                SET j.status = 'cancelled', b.status = 'cancelled' WHERE c.email LIKE 'serie-%@example.test'",
-        );
-        $this->db->run("UPDATE booking_series s JOIN customers c ON c.id = s.customer_id SET s.status = 'cancelled' WHERE c.email LIKE 'serie-%@example.test'");
-        $this->db->run("DELETE FROM technician_time_off WHERE reason = 'test-serie'");
+        $this->closeSandbox();
     }
 
     /** @return array<string, mixed> */
@@ -95,7 +70,7 @@ final class SeriesServiceTest extends TestCase
         return $this->series->validate($over + [
             'every_n' => 2, 'every_unit' => 'month', 'month_mode' => 'nth',
             // 2ᵉ mardi de janvier 2031.
-            'first_date' => self::YEAR . '-01-14', 'arrival_time' => '09:00', 'technician_id' => 1,
+            'first_date' => self::YEAR . '-01-14', 'arrival_time' => '09:00', 'technician_id' => $this->tech['karim'],
             'end_mode' => 'count', 'count' => 4,
         ]);
     }
@@ -106,7 +81,7 @@ final class SeriesServiceTest extends TestCase
         $rule = $this->rule($over);
         $r = $this->bookings->createByAdmin(null, [
             'first_name' => 'Julie', 'last_name' => 'Série', 'email' => 'serie-' . bin2hex(random_bytes(5)) . '@example.test', 'phone' => '0470 00 00 00',
-        ], $mode, null, ['street' => 'Rue Haute', 'number' => '3', 'postal_code' => '4600', 'city' => 'Visé'], [['service_id' => 8, 'quantity' => 1]]);
+        ], $mode, null, ['street' => 'Rue Haute', 'number' => '3', 'postal_code' => '4600', 'city' => 'Visé'], [['service_id' => $this->seats, 'quantity' => 1]]);
 
         return $this->series->createFrom($r['booking_id'], $rule, SeriesService::rowsFrom((string) $rowsJson, SeriesService::datesFor($rule)), null);
     }
@@ -150,7 +125,7 @@ final class SeriesServiceTest extends TestCase
     public function testValidation(): void
     {
         $this->connect();
-        foreach ([['every_n' => 0], ['first_date' => '2020-01-01'], ['first_date' => ''], ['arrival_time' => '25:00'], ['count' => 0], ['count' => 61], ['end_mode' => 'date', 'end_date' => '2030-01-01'], ['technician_id' => 7]] as $bad) {
+        foreach ([['every_n' => 0], ['first_date' => '2020-01-01'], ['first_date' => ''], ['arrival_time' => '25:00'], ['count' => 0], ['count' => 61], ['end_mode' => 'date', 'end_date' => '2030-01-01'], ['technician_id' => $this->tech['ancien']]] as $bad) {
             try {
                 $this->rule($bad);
                 self::fail('Accepté : ' . json_encode($bad));
@@ -174,19 +149,14 @@ final class SeriesServiceTest extends TestCase
         self::assertCount(4, array_unique(array_column($visits, 'reference')));
         foreach ($visits as $v) {
             self::assertSame('confirmed', $v['status']);
-            self::assertSame(1, (int) $v['technician_id']);
+            self::assertSame($this->tech['karim'], (int) $v['technician_id']);
             self::assertStringStartsWith('KN-', $v['reference']);
             self::assertSame(1, (int) $this->db->scalar('SELECT COUNT(*) FROM booking_items WHERE booking_id = :b', ['b' => (int) $v['booking_id']]));
         }
 
         // Une hausse de tarif ne touche pas la série, dates ajoutées comprises.
-        $before = $this->db->scalar("SELECT price_cents FROM service_delivery_modes WHERE service_id = 8 AND mode = 'onsite'");
-        try {
-            $this->db->run("UPDATE service_delivery_modes SET price_cents = price_cents + 5000 WHERE service_id = 8 AND mode = 'onsite'");
-            $this->series->addDates($r['id'], SeriesService::rowsFrom('', $this->series->nextDates($this->series->find($r['id']), 2)), null);
-        } finally {
-            $this->db->run("UPDATE service_delivery_modes SET price_cents = :p WHERE service_id = 8 AND mode = 'onsite'", ['p' => $before]);
-        }
+        $this->db->run('UPDATE service_delivery_modes SET price_cents = price_cents + 5000 WHERE service_id = :s', ['s' => $this->seats]);
+        $this->series->addDates($r['id'], SeriesService::rowsFrom('', $this->series->nextDates($this->series->find($r['id']), 2)), null);
         self::assertSame(['2031-09-09 09:00', '2031-11-11 09:00'], array_slice($this->days($r['id']), 4));
         self::assertCount(1, array_unique(array_column($this->series->visits($r['id']), 'total_cents')));
     }
@@ -201,11 +171,11 @@ final class SeriesServiceTest extends TestCase
     public function testHolidayProposesAColleagueAndAFullDayTheNextOne(): void
     {
         $this->connect();
-        $this->db->insert('technician_time_off', ['technician_id' => 1, 'starts_at' => '2031-03-10 22:00:00', 'ends_at' => '2031-03-11 22:00:00', 'reason' => 'test-serie']);
+        $this->db->insert('technician_time_off', ['technician_id' => $this->tech['karim'], 'starts_at' => '2031-03-10 22:00:00', 'ends_at' => '2031-03-11 22:00:00', 'reason' => 'test-serie']);
         $r = $this->create();
         self::assertSame(1, $r['adapted']);
         $visits = $this->series->visits($r['id']);
-        self::assertNotSame(1, (int) $visits[1]['technician_id']);
+        self::assertSame($this->tech['lucas'], (int) $visits[1]['technician_id']);
         self::assertSame('2031-03-11', $visits[1]['series_date']);
 
         // Tout le monde absent le 13 mai : jour suivant, le rythme ne bouge pas.
@@ -213,12 +183,12 @@ final class SeriesServiceTest extends TestCase
         foreach ($this->db->select('SELECT id FROM technicians WHERE is_active = 1') as $t) {
             $this->db->insert('technician_time_off', ['technician_id' => (int) $t['id'], 'starts_at' => '2031-08-11 22:00:00', 'ends_at' => '2031-08-12 22:00:00', 'reason' => 'test-serie']);
         }
-        $plan = $this->series->plan([['date' => '2031-08-12']], '09:00', $work, 1);
+        $plan = $this->series->plan([['date' => '2031-08-12']], '09:00', $work, $this->tech['karim']);
         self::assertSame('2031-08-13', $plan[0]['date']);
         self::assertSame('2031-08-12', $plan[0]['series_date']);
         self::assertSame('Mardi 12 août complet : jour suivant', $plan[0]['note']);
         // Date choisie à la main : jamais déplacée dans le dos du bureau.
-        $fixed = $this->series->plan([['date' => '2031-08-12', 'fixed' => true]], '09:00', $work, 1);
+        $fixed = $this->series->plan([['date' => '2031-08-12', 'fixed' => true]], '09:00', $work, $this->tech['karim']);
         self::assertSame(['2031-08-12', 'none', null], [$fixed[0]['date'], $fixed[0]['state'], $fixed[0]['tech_id']]);
     }
 
