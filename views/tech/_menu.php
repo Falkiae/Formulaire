@@ -18,6 +18,7 @@ $menuBoss = AgendaService::isManager((string) $data['role']);
     <div class="tk-menu-pop">
         <span><b><?= $e(trim($menuFirst . ' ' . $menuLast)) ?></b><?= $menuBoss ? $data['role'] === 'admin' ? 'Administrateur' : 'Planification' : 'Technicien' ?></span>
         <?php if ($menuBoss): ?><a class="is-main" href="/admin/accueil"><?= Ui::icon('building', 20) ?> Passer au bureau</a><?php endif; ?>
+        <?php if (!empty($data['push'])): ?><a href="/tech/notifications"><?= Ui::icon('bell', 20) ?> Mes notifications</a><?php endif; ?>
         <?php if ($data['cash']): ?><a href="/tech/cash"><?= Ui::icon('cash', 20) ?> Mon cash</a><?php endif; ?>
         <a href="/admin/deconnexion"><?= Ui::icon('out', 20) ?> Se déconnecter</a>
     </div>

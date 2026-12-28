@@ -29,6 +29,7 @@
 
             <form method="post" action="/admin/connexion" class="kn-card">
                 <?= $data['csrf'] ?>
+                <?php if (($data['back'] ?? '') !== ''): ?><input type="hidden" name="vers" value="<?= $e($data['back']) ?>"><?php endif; ?>
                 <div class="kn-field">
                     <label for="email">Adresse e-mail</label>
                     <input type="email" id="email" name="email"

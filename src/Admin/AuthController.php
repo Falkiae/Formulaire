@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Http\Middleware\AuthMiddleware;
 use Keepnew\Http\Middleware\RoleMiddleware;
 use Keepnew\Auth\UserRepository;
 use Keepnew\Core\Csrf;
@@ -12,6 +13,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Push\PushDevices;
 use Keepnew\Support\Clock;
 use Keepnew\Technician\TechnicianRepository;
 
@@ -37,10 +39,11 @@ final class AuthController
     public function showLogin(Request $request): Response
     {
         if ($this->session->isAuthenticated()) {
-            return Response::redirect(RoleMiddleware::landingFor((string) $this->session->get('user_role')));
+            return Response::redirect(AuthMiddleware::safeReturn($request->string('vers')) ?: RoleMiddleware::landingFor((string) $this->session->get('user_role')));
         }
 
         return $this->view->render('admin/login', [
+            'back'    => AuthMiddleware::safeReturn($request->string('vers')),
             'csrf'    => $this->csrf->field(),
             'error'   => $this->session->pullFlash('login_error'),
             'expired' => $request->bool('expired'),
@@ -49,6 +52,8 @@ final class AuthController
 
     public function login(Request $request): Response
     {
+        $back = AuthMiddleware::safeReturn($request->string('vers'));
+        $again = '/admin/connexion' . ($back !== '' ? '?vers=' . rawurlencode($back) : '');
         $email = $request->string('email');
         $password = $request->string('password');
 
@@ -56,7 +61,7 @@ final class AuthController
         if ($user === null) {
             $this->session->flash('login_error', 'Identifiants incorrects.');
 
-            return Response::redirect('/admin/connexion');
+            return Response::redirect($again);
         }
 
         // Un compte technicien sans fiche rattachée n'a rien à afficher dans
@@ -82,7 +87,7 @@ final class AuthController
         // Chacun arrive sur son écran. Tout le monde était envoyé sur le
         // catalogue, réservé à l'admin : un compte dispatch ou compta voyait
         // « Vous n'avez pas accès à cette section » dès la connexion.
-        return Response::redirect(RoleMiddleware::landingFor((string) $user['role']));
+        return Response::redirect($back !== '' && self::opens((string) $user['role'], $back) ? $back : RoleMiddleware::landingFor((string) $user['role']));
     }
 
     /**
@@ -94,8 +99,19 @@ final class AuthController
         return Response::redirect(RoleMiddleware::landingFor((string) $this->session->get('user_role')));
     }
 
+    /** Un technicien ne retourne pas vers une page du bureau, réservée à d'autres. */
+    private static function opens(string $role, string $page): bool
+    {
+        return $role !== 'technician' || str_starts_with($page, '/tech');
+    }
+
     public function logout(Request $request): Response
     {
+        // Ce téléphone ne doit plus rien recevoir pour cette personne.
+        $userId = $this->session->userId();
+        if ($userId !== null) {
+            (new PushDevices($this->db))->forget($userId, $request->cookie(PushDevices::COOKIE));
+        }
         $this->session->logout();
 
         return Response::redirect('/admin/connexion');

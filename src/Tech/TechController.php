@@ -118,6 +118,7 @@ final class TechController
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
             'rugs_taken' => $this->rugsTaken((int) $tech['id']),
+            'push' => \Keepnew\Push\PushDevices::enabled($this->db),
             'to_rate' => $date === $today ? $this->satisfaction()->toRate((int) $tech['id']) : [],
             'work_day' => $date === $today ? $this->workDays()?->day((int) $tech['id'], $date) : null,
             'now_ts' => Clock::nowUtc()->getTimestamp(),

@@ -59,6 +59,14 @@ final class RugService
         return SchemaStatus::hasColumn($db, 'rug_orders', 'id');
     }
 
+    private ?\Keepnew\Push\OfficeNews $news = null;
+
+    /** Prévient le bureau des commandes passées en ligne. */
+    public function setNews(\Keepnew\Push\OfficeNews $news): void
+    {
+        $this->news = $news;
+    }
+
     /** Branche l'envoi des messages (NotificationService::triggerEntity('rug', …)). */
     public function onNotify(callable $notify): void
     {
@@ -479,6 +487,9 @@ final class RugService
             $this->schedulePickup($orderId, $tourId, $userId, $force);
         }
         $this->notify('rug_received', $orderId);
+        if ($userId === null) {
+            $this->news?->rugsOrdered($orderId);
+        }
 
         return $orderId;
     }

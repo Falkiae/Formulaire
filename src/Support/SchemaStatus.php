@@ -44,6 +44,7 @@ final class SchemaStatus
         '031_rdv_recurrents.sql' => ['bookings', 'series_id'],
         '032_agenda_equipe.sql' => ['technicians', 'can_move'],
         '033_satisfaction_client.sql' => ['booking_satisfaction', null],
+        '034_notifications_telephone.sql' => ['push_devices', null],
     ];
 
     /** @var array<string, bool> */

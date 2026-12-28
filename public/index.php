@@ -18,4 +18,8 @@ use Keepnew\Core\Request;
 /** @var Container $container */
 $container = require dirname(__DIR__) . '/config/bootstrap.php';
 
-$container->get(Kernel::class)->handle(Request::fromGlobals())->send();
+$request = Request::fromGlobals();
+$container->get(Kernel::class)->handle($request)->send();
+
+// La page est servie : le temps de prévenir l'équipe, si quelque chose a changé.
+$container->get(\Keepnew\Push\PushAfterRequest::class)->run($request);

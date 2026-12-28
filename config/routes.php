@@ -180,9 +180,57 @@ return static function (Router $router, Container $container): void {
         // Tapis emportés pendant un rendez-vous : résolus à l'usage (les tapis
         // dépendent eux-mêmes des réservations, via les demandes).
         $service->setRugs(static fn (): \Keepnew\Rug\RugService => $c->get(\Keepnew\Rug\RugService::class));
+        $service->setNews($c->get(\Keepnew\Push\OfficeNews::class));
 
         return $service;
     });
+
+    // --- Notifications sur le téléphone (équipe et bureau) -------------------
+    $container->singleton(\Keepnew\Push\PushDevices::class, static fn (Container $c): \Keepnew\Push\PushDevices => new \Keepnew\Push\PushDevices($c->get(Database::class)));
+    $container->singleton(\Keepnew\Push\PushTransport::class, static fn (): \Keepnew\Push\PushTransport => new \Keepnew\Push\CurlPushTransport());
+    $container->singleton(\Keepnew\Push\WebPush::class, static fn (Container $c): \Keepnew\Push\WebPush => new \Keepnew\Push\WebPush(
+        $c->get(Database::class),
+        (string) $c->get(Config::class)->get('app.url', ''),
+    ));
+    $container->singleton(\Keepnew\Push\PushQueue::class, static fn (Container $c): \Keepnew\Push\PushQueue => new \Keepnew\Push\PushQueue(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Push\WebPush::class),
+        $c->get(\Keepnew\Push\PushTransport::class),
+        $c->get(\Keepnew\Push\PushDevices::class),
+    ));
+    $container->singleton(\Keepnew\Push\OfficeNews::class, static fn (Container $c): \Keepnew\Push\OfficeNews => new \Keepnew\Push\OfficeNews(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Push\PushDevices::class),
+        $c->get(\Keepnew\Push\PushQueue::class),
+    ));
+    $container->singleton(\Keepnew\Push\JobWatcher::class, static fn (Container $c): \Keepnew\Push\JobWatcher => new \Keepnew\Push\JobWatcher(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Push\PushDevices::class),
+        $c->get(\Keepnew\Push\PushQueue::class),
+    ));
+    $container->singleton(\Keepnew\Push\PushAfterRequest::class, static fn (Container $c): \Keepnew\Push\PushAfterRequest => new \Keepnew\Push\PushAfterRequest(
+        $c->get(\Keepnew\Push\PushDevices::class),
+        $c->get(\Keepnew\Push\JobWatcher::class),
+        $c->get(\Keepnew\Push\PushQueue::class),
+    ));
+    $container->singleton(\Keepnew\Push\DailyPush::class, static fn (Container $c): \Keepnew\Push\DailyPush => new \Keepnew\Push\DailyPush(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Push\PushDevices::class),
+        $c->get(\Keepnew\Push\PushQueue::class),
+        $c->get(\Keepnew\Tech\AgendaService::class),
+        $c->get(\Keepnew\TimeClock\WorkDayService::class),
+        $c->get(\Keepnew\Review\SatisfactionService::class),
+    ));
+    $container->singleton(\Keepnew\Push\PushController::class, static fn (Container $c): \Keepnew\Push\PushController => new \Keepnew\Push\PushController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Push\PushDevices::class),
+        $c->get(\Keepnew\Push\PushQueue::class),
+        $c->get(\Keepnew\Push\JobWatcher::class),
+        $c->get(\Keepnew\Push\WebPush::class),
+    ));
 
     // --- Contrôleurs API ---------------------------------------------------
     // Derniers posts Instagram de l'écran de fin (copies dans public/uploads).
@@ -615,6 +663,7 @@ return static function (Router $router, Container $container): void {
         $c->get(BookingService::class),
         $c->get(\Keepnew\Booking\BookingEditService::class),
         $c->get(ImageUpload::class),
+        $c->get(\Keepnew\Push\OfficeNews::class),
     ));
     $container->singleton(\Keepnew\Request\QuoteService::class, static fn (Container $c): \Keepnew\Request\QuoteService => new \Keepnew\Request\QuoteService(
         $c->get(Database::class),
@@ -691,6 +740,7 @@ return static function (Router $router, Container $container): void {
         );
         // Résolu à l'envoi : NotificationService dépend lui-même des tapis.
         $service->onNotify(static fn (string $event, int $id): int => $c->get(NotificationService::class)->triggerEntity('rug', $event, $id));
+        $service->setNews($c->get(\Keepnew\Push\OfficeNews::class));
 
         return $service;
     });
@@ -724,6 +774,7 @@ return static function (Router $router, Container $container): void {
     $container->singleton(\Keepnew\Review\SatisfactionService::class, static fn (Container $c): \Keepnew\Review\SatisfactionService => new \Keepnew\Review\SatisfactionService(
         $c->get(Database::class),
         $c->get(NotificationService::class),
+        $c->get(\Keepnew\Push\OfficeNews::class),
     ));
     $container->singleton(\Keepnew\Tech\TechSatisfactionController::class, static fn (Container $c): \Keepnew\Tech\TechSatisfactionController => new \Keepnew\Tech\TechSatisfactionController(
         $c->get(View::class),
@@ -960,6 +1011,16 @@ return static function (Router $router, Container $container): void {
     $router->post('/admin/connexion', [AuthController::class, 'login'], [CsrfMiddleware::class]);
     $router->get('/admin/deconnexion', [AuthController::class, 'logout']);
 
+    // --- Notifications sur le téléphone : communes au bureau et à l'app ----
+    $router->group('/mes-notifications', [AuthMiddleware::class], static function (Router $r): void {
+        $r->get('/installer', [\Keepnew\Push\PushController::class, 'install']);
+        $r->get('/etat', [\Keepnew\Push\PushController::class, 'state']);
+        $r->post('/appareil', [\Keepnew\Push\PushController::class, 'subscribe'], [CsrfMiddleware::class]);
+        $r->post('/test', [\Keepnew\Push\PushController::class, 'test'], [CsrfMiddleware::class]);
+        $r->post('/choix', [\Keepnew\Push\PushController::class, 'choose'], [CsrfMiddleware::class]);
+        $r->post('/retirer', [\Keepnew\Push\PushController::class, 'remove'], [CsrfMiddleware::class]);
+    });
+
     // --- Contrôle d'accès par rôle (RBAC) ----------------------------------
     // Instancié une fois puis appliqué en middleware additionnel aux sous-groupes.
     $session = $container->get(Session::class);
@@ -1110,6 +1171,9 @@ return static function (Router $router, Container $container): void {
 
         // ===== Opérationnel (admin + dispatcher) =====
         $r->group('', [$ops], static function (Router $r): void {
+            // Mes notifications (nom de la personne, en bas du menu)
+            $r->get('/mes-notifications', [\Keepnew\Push\PushController::class, 'office']);
+
             // Pointages des techniciens
             $r->get('/pointages', [\Keepnew\Admin\TimeClockController::class, 'index']);
             $r->post('/pointages/corriger', [\Keepnew\Admin\TimeClockController::class, 'correct'], [CsrfMiddleware::class]);
@@ -1313,6 +1377,7 @@ return static function (Router $router, Container $container): void {
     $router->group('/tech', [AuthMiddleware::class], static function (Router $r): void {
         $r->get('', [TechController::class, 'planning']);
         $r->get('/journee', [TechController::class, 'workDay']);
+        $r->get('/notifications', [\Keepnew\Push\PushController::class, 'phone']);
         $r->post('/journee/{action}', [TechController::class, 'workDayPunch'], [CsrfMiddleware::class]);
         $r->get('/job/{id}', [TechController::class, 'job']);
         $r->get('/photo/{id}', [TechController::class, 'servePhoto']);

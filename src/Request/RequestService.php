@@ -63,6 +63,7 @@ final class RequestService
         private readonly BookingService $bookings,
         private readonly BookingEditService $edits,
         private readonly ?ImageUpload $uploads = null,
+        private readonly ?\Keepnew\Push\OfficeNews $news = null,
     ) {
     }
 
@@ -341,6 +342,9 @@ final class RequestService
 
         foreach (array_slice($photoFiles, 0, 5) as $file) {
             $this->attachPhotoFile($id, $file);
+        }
+        if ($userId === null) {
+            $this->news?->asked($id); // arrivée du site, pas notée par le bureau
         }
 
         return $id;

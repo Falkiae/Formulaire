@@ -16,6 +16,7 @@ use Keepnew\Form\FormRepository;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Pricing\CartQuote;
+use Keepnew\Push\OfficeNews;
 use Keepnew\Rug\RugService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\Money;
@@ -61,6 +62,14 @@ final class BookingService
         } else {
             $this->rugResolver = $rugs;
         }
+    }
+
+    private ?OfficeNews $news = null;
+
+    /** Prévient le bureau de ce que fait un client en ligne. */
+    public function setNews(OfficeNews $news): void
+    {
+        $this->news = $news;
     }
 
     private function rugs(): ?RugService
@@ -288,7 +297,7 @@ final class BookingService
             $fieldIdByKey[$f['field_key']] = $f['id'];
         }
 
-        return $this->db->transaction(function (Database $db) use ($cart, $lines, $customer, $address, $slots, $answers, $quote, $jobDurations, $fieldIdByKey, $isQuote, $coupon, $rugLine): array {
+        $result = $this->db->transaction(function (Database $db) use ($cart, $lines, $customer, $address, $slots, $answers, $quote, $jobDurations, $fieldIdByKey, $isQuote, $coupon, $rugLine): array {
             // 1. Verrou : vérifier que les créneaux choisis sont toujours libres.
             foreach (['onsite', 'workshop'] as $mode) {
                 if (!isset($slots[$mode], $jobDurations[$mode])) {
@@ -383,6 +392,9 @@ final class BookingService
                 'is_quote' => $isQuote,
             ];
         });
+        $this->news?->booked($result['booking_id'], $isQuote);
+
+        return $result;
     }
 
     /**
@@ -705,6 +717,7 @@ final class BookingService
 
         // Changement fait par le client lui-même : le message part tout de suite.
         $this->notifyScheduleChange((int) $booking['id'], (string) $booking['status'], $previousStart, true);
+        $this->news?->changedByCustomer((int) $booking['id'], $previousStart === null ? 'pick' : 'move', $previousStart);
     }
 
     /**
@@ -818,7 +831,9 @@ final class BookingService
         $booking = $this->findByManageToken($manageToken);
         $this->assertWithinSelfServiceWindow((int) $booking['id']);
         $reason = trim(mb_substr($reason, 0, 120));
+        $previousStart = $this->nextAppointmentStart((int) $booking['id']);
         $this->cancelBookingRow($booking, null, 'Annulée par le client' . ($reason !== '' ? ' — raison : ' . $reason : ''));
+        $this->news?->changedByCustomer((int) $booking['id'], 'cancel', $previousStart);
     }
 
     /**

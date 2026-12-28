@@ -80,6 +80,7 @@ final class CronTasks
             }
             // Rendez-vous récurrents « sans fin » : les 6 prochains mois restent
             // remplis. Sans e-mail : le rappel habituel part avant chaque date.
+            $lastJob = (int) $container->get(Database::class)->scalar('SELECT COALESCE(MAX(id), 0) FROM jobs');
             try {
                 $added = $container->get(\Keepnew\Booking\SeriesService::class)->extendEndless();
                 $log("Rendez-vous récurrents : {$added} date(s) ajoutée(s)");
@@ -98,6 +99,23 @@ final class CronTasks
             if (!$paused) {
                 $sent = $notifications->dispatchDue();
                 $log("Notifications expédiées : {$sent}");
+            }
+            // Notifications de l'équipe (téléphone) : ce qui attendait la fin de
+            // la nuit, le programme du lendemain, « terminez votre journée ».
+            // Messages internes : la pause des envois aux clients ne les arrête pas.
+            try {
+                if ($container->get(\Keepnew\Push\PushDevices::class)->hasAny()) {
+                    $watcher = $container->get(\Keepnew\Push\JobWatcher::class);
+                    $watcher->absorb($lastJob);
+                    $watcher->sweep(null, true);
+                    $container->get(\Keepnew\Push\DailyPush::class)->run();
+                    $queue = $container->get(\Keepnew\Push\PushQueue::class);
+                    $push = $queue->flush();
+                    $queue->prune();
+                    $log("Notifications de l'équipe : {$push['sent']} envoyée(s), {$push['failed']} sans suite");
+                }
+            } catch (\Throwable $e) {
+                $log('Notifications de l\'équipe : ÉCHEC ' . $e->getMessage());
             }
             // Dernier passage, affiché dans Messages aux clients : sans cron,
             // rappels, déplacements et demandes d'avis ne partent jamais.

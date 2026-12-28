@@ -3,6 +3,7 @@
  * En-tête HTML commun de l'app technicien. La version (?v=) force le
  * téléphone à prendre la dernière feuille de style et le dernier script.
  * @var string $title
+ * @var string|null $manifest app installée depuis cette page (par défaut : celle du technicien)
  * @var callable $e
  */
 $tkAsset = static function (string $path): string {
@@ -19,9 +20,13 @@ $tkAsset = static function (string $path): string {
     <meta name="theme-color" content="#24355C">
     <meta name="robots" content="noindex">
     <title><?= $e($title) ?> — Keepnew</title>
-    <link rel="manifest" href="/tech.webmanifest">
+    <link rel="manifest" href="<?= $e($manifest ?? '/tech.webmanifest') ?>">
     <link rel="icon" href="/assets/tech-icon.svg">
+    <link rel="apple-touch-icon" href="/assets/app-180.png">
+    <meta name="apple-mobile-web-app-title" content="Keepnew">
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="<?= $e($tkAsset('/assets/tech.css')) ?>">
+    <link rel="stylesheet" href="<?= $e($tkAsset('/assets/push.css')) ?>">
     <script src="<?= $e($tkAsset('/assets/tech.js')) ?>" defer></script>
+    <script src="<?= $e($tkAsset('/assets/push.js')) ?>" defer></script>
 </head>

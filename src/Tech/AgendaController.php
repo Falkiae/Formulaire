@@ -93,6 +93,7 @@ final class AgendaController
             'tech' => $tech,
             'access' => $access,
             'role' => (string) $this->session->get('user_role', ''),
+            'push' => \Keepnew\Push\PushDevices::enabled($this->db),
             'cash' => CashService::enabled($this->db) && $this->cash->startDate() !== null,
             'date' => $date,
             'today' => $today,

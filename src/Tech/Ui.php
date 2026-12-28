@@ -39,6 +39,13 @@ final class Ui
         'swap' => '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>',
         'out' => '<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>',
         'euro' => '<path d="M18 6a7 7 0 1 0 0 12M4 10h9M4 14h9"/>',
+        'bell' => '<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/>',
+        'bell-off' => '<path d="M6 16V11a6 6 0 0 1 9-5.2M18 11v5l2 2H8"/><path d="M10 21h4M4 4l16 16"/>',
+        'mobile' => '<rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18.5h2"/>',
+        'screen' => '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/>',
+        'share' => '<path d="M12 3v12M8 7l4-4 4 4"/><path d="M7 11H5v10h14V11h-2"/>',
+        'add-box' => '<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8v8M8 12h8"/>',
+        'dots' => '<circle cx="12" cy="5" r="1.7" fill="currentColor"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><circle cx="12" cy="19" r="1.7" fill="currentColor"/>',
         'msg' => '<path d="M4 5h16v11H8l-4 4z"/><path d="M8 10h8"/>',
     ];
 

@@ -242,11 +242,14 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
         <a class="kn-side-mine" href="/tech"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><?= $_knIcons['list'] ?></svg><span>Ma journée</span><span aria-hidden="true">›</span></a>
     <?php endif; ?>
     <div class="kn-side-user<?= $_knMine ? ' has-mine' : '' ?>">
-        <span class="kn-side-avatar" aria-hidden="true"><?= $e(mb_strtoupper(mb_substr($_knUser !== '' ? $_knUser : '?', 0, 1))) ?></span>
-        <span class="kn-side-who">
-            <span class="kn-side-name"><?= $e($_knUser !== '' ? explode(' ', $_knUser)[0] : 'Connecté') ?></span>
-            <?php if ($_knRoleLabel !== ''): ?><span class="kn-side-role"><?= $e($_knRoleLabel) ?></span><?php endif; ?>
-        </span>
+        <?php $_knMe = in_array($_knRole, $_knOps, true) ? 'a' : 'span'; // « Mes notifications » : pas pour la compta ?>
+        <<?= $_knMe ?> class="kn-side-me"<?= $_knMe === 'a' ? ' href="/admin/mes-notifications" title="Mes notifications"' : '' ?>>
+            <span class="kn-side-avatar" aria-hidden="true"><?= $e(mb_strtoupper(mb_substr($_knUser !== '' ? $_knUser : '?', 0, 1))) ?></span>
+            <span class="kn-side-who">
+                <span class="kn-side-name"><?= $e($_knUser !== '' ? explode(' ', $_knUser)[0] : 'Connecté') ?></span>
+                <?php if ($_knRoleLabel !== ''): ?><span class="kn-side-role"><?= $e($_knRoleLabel) ?></span><?php endif; ?>
+            </span>
+        </<?= $_knMe ?>>
         <a href="/admin/deconnexion" class="kn-side-quit">Quitter</a>
     </div>
 </nav>
@@ -379,3 +382,4 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
     }
 })();
 </script>
+<?php if (in_array($_knRole, $_knOps, true)): ?><script src="/assets/push.js" defer></script><?php endif; ?>

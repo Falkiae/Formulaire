@@ -80,6 +80,13 @@ final class DevResetService
                 $db->run("DELETE FROM {$t}");
             }
 
+            // Notifications sur le téléphone : sans ça, chaque rendez-vous effacé
+            // serait annoncé comme annulé.
+            if (\Keepnew\Push\PushDevices::enabled($db)) {
+                $db->run('DELETE FROM push_queue');
+                $db->run('DELETE FROM push_job_state');
+            }
+
             // Pointages et journées des techniciens.
             $db->run('DELETE FROM time_entries');
             $db->run('DELETE FROM work_day_events');

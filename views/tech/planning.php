@@ -48,6 +48,7 @@ include __DIR__ . '/_head.php';
 
     <main class="tk-main">
         <?php include __DIR__ . '/_flash.php'; ?>
+        <?php if ($isToday && !empty($data['push'])) { include dirname(__DIR__) . '/push/_card.php'; } ?>
 
         <?php if ($data['changes'] !== []): ?>
             <section class="tk-card tk-changes" aria-labelledby="h-chg" data-changes="<?= $e(max(array_column($data['changes'], 'at'))) ?>">

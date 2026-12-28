@@ -36,6 +36,7 @@ final class SatisfactionService
     public function __construct(
         private readonly Database $db,
         private readonly NotificationService $notifications,
+        private readonly ?\Keepnew\Push\OfficeNews $news = null,
     ) {
     }
 
@@ -88,6 +89,7 @@ final class SatisfactionService
         } else {
             $this->cancel($bookingId, 'Client noté « ' . Face::LABELS[$face] . ' »');
         }
+        $this->news?->rated($bookingId, $face, $row['reason'], $userId);
     }
 
     /** « C'est réglé » : le client a été rappelé. */
