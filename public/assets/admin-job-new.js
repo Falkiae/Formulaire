@@ -44,6 +44,8 @@
   var catalog = null;
   var vatBp = 2100;
   var currentService = null;
+  var wasRepeat = $("kn-new-page").classList.contains("is-repeat");
+  var priceEl = form.querySelector("[data-sp-price]");
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
@@ -159,6 +161,12 @@
     if (!email) chE.checked = false;
     chS.disabled = !phone;
     if (!phone) chS.checked = false;
+    var mail = form.querySelector("[data-sp-mail]");
+    if (mail) {
+      mail.hidden = !email;
+      mail.querySelector("input").disabled = !email;
+      form.querySelector("[data-sp-nomail]").hidden = !!email || (!customer && newCustomerBlock.hidden);
+    }
   }
   ["c_email", "c_phone"].forEach(function (id) {
     $(id).addEventListener("input", syncChannels);
@@ -382,6 +390,8 @@
   var totalSeq = 0;
   function renderLines() {
     linesInput.value = JSON.stringify(lines);
+    if (priceEl) priceEl.textContent = "—";
+    refreshSeries();
     var body = linesTable.tBodies[0];
     body.innerHTML = "";
     linesTable.hidden = !lines.length;
@@ -411,6 +421,7 @@
         if (cell) cell.textContent = ql.line_price_cents ? euro(tvac(ql.line_price_cents)) : "Sur devis";
       });
       totalEl.textContent = q.total_tvac_formatted;
+      if (priceEl) priceEl.textContent = q.total_tvac_formatted;
       var parts = [];
       if (q.cumul_discount_cents > 0) parts.push("remise groupée − " + euro(tvac(q.cumul_discount_cents)));
       if (q.total_active_duration_min) {
@@ -426,8 +437,18 @@
   }
 
   // --- 5. Envoi ------------------------------------------------------------------
+  // Rendez-vous récurrents : l'aperçu des dates (admin-series.js) dépend du
+  // lieu et de la durée des prestations.
+  function refreshSeries() {
+    document.dispatchEvent(new CustomEvent("kn:series-refresh"));
+  }
   function syncSubmit() {
     var a = form.querySelector('input[name="action"]:checked');
+    var repeat = !!a && a.value === "repeat";
+    if ($("kn-new-page").classList.toggle("is-repeat", repeat) !== wasRepeat) {
+      wasRepeat = repeat;
+      if (repeat) refreshSeries();
+    }
     submitBtn.textContent = a && a.value === "plan" ? "Créer et choisir la date" : "Créer et envoyer le lien";
   }
   form.querySelectorAll('input[name="action"]').forEach(function (r) {
@@ -448,8 +469,11 @@
       serviceSelect.focus();
       return;
     }
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Création…";
+    [submitBtn, form.querySelector("[data-sp-submit]")].forEach(function (b) {
+      if (!b) return;
+      b.disabled = true;
+      b.textContent = "Création…";
+    });
   });
 
   // --- Démarrage -----------------------------------------------------------------

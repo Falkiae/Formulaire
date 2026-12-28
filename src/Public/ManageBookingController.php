@@ -67,6 +67,35 @@ final class ManageBookingController
     }
 
     /**
+     * Rendez-vous récurrents : les autres dates à venir de la même série,
+     * chacune avec sa page.
+     *
+     * @param array<string, mixed> $booking
+     * @return list<array{label:string, hour:string, url:string}>
+     */
+    private function otherDates(array $booking): array
+    {
+        if (empty($booking['series_id'])) {
+            return [];
+        }
+
+        return array_map(static function (array $r): array {
+            $d = Clock::toDisplay(new \DateTimeImmutable((string) $r['scheduled_start'], new \DateTimeZone('UTC')));
+
+            return [
+                'label' => \Keepnew\Booking\SeriesService::ucfirst(\Keepnew\Support\DateFmt::long($d->format('Y-m-d'))),
+                'hour' => \Keepnew\Booking\SeriesService::hour($d->format('H:i')),
+                'url' => '/rdv/' . $r['manage_token'],
+            ];
+        }, $this->db->select(
+            "SELECT b.manage_token, j.scheduled_start FROM bookings b JOIN jobs j ON j.booking_id = b.id
+              WHERE b.series_id = :s AND b.id <> :b AND b.status IN ('pending','confirmed') AND j.status = 'scheduled' AND j.scheduled_start > :now
+              ORDER BY j.scheduled_start LIMIT 24",
+            ['s' => (int) $booking['series_id'], 'b' => (int) $booking['id'], 'now' => Clock::nowUtc()->format('Y-m-d H:i:s')],
+        ));
+    }
+
+    /**
      * Tout ce que la page affiche : prénom, rendez-vous, lieu, prestations TVAC, conseils.
      *
      * @return array<string, mixed>|null
@@ -178,8 +207,9 @@ final class ManageBookingController
             'pay_note' => $workshop ? 'À régler à la reprise : cash, QR code ou virement.' : 'À régler après l\'intervention : cash, QR code ou virement.',
             'tips' => in_array($status, ['pending', 'confirmed'], true) ? $this->notifications->prepTips($items) : [],
             'calendar_url' => $start !== null && $status === 'confirmed' ? '/rdv/' . $token . '/agenda' : '',
-            'rebook_url' => $portalUrl !== '' ? '' : $rebookUrl,
+            'rebook_url' => $portalUrl !== '' || !empty($booking['series_id']) ? '' : $rebookUrl,
             'subscription_url' => $portalUrl,
+            'other_dates' => $this->otherDates($booking),
         ];
     }
 

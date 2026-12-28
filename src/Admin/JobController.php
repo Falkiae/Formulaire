@@ -52,6 +52,7 @@ final class JobController
         private readonly InvoiceDispatcher $dispatcher,
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
         private readonly ?\Keepnew\Coupon\BookingCouponService $bookingCoupons = null,
+        private readonly ?\Keepnew\Booking\SeriesService $series = null,
     ) {
     }
 
@@ -149,6 +150,8 @@ final class JobController
             'csrf' => $this->csrf->field(),
             'csrf_token' => $this->csrf->token(),
             'passage' => $this->subscriptions?->passageInfo((int) $job['booking_id']),
+            // Rendez-vous récurrent : repère, et « celui-ci et les suivants ».
+            'series' => $this->series?->infoFor((int) $job['booking_id']),
             'link' => $link,
             'job' => $job,
             'statuses' => self::STATUSES,
@@ -994,11 +997,38 @@ final class JobController
         }
 
         try {
+            if ($request->string('scope') === 'following' && $this->series !== null && ($series = $this->series->seriesOf((int) $job['booking_id'])) !== null) {
+                $n = $this->series->cancelWithFollowing((int) $job['booking_id'], $this->session->userId());
+                $event = $this->series->upcomingIds((int) $series['id']) !== [] ? 'series_updated' : 'series_stopped';
+                $this->session->flash('job_ok', $n . ' rendez-vous annulé' . ($n > 1 ? 's' : '') . ', la série s\'arrête là.' . SeriesController::told($this->series, $event, (int) $series['id']));
+
+                return $this->finish($request, $id);
+            }
             $this->bookings->cancelById((int) $job['booking_id'], $this->session->userId());
             $this->session->flash('job_ok', 'Commande annulée (toutes ses prestations non terminées ont été annulées).');
         } catch (HttpException $e) {
             $this->session->flash('job_ok', $e->getMessage());
         }
+
+        return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/serie-appliquer — prestations, prix et adresse de
+     * ce rendez-vous récurrent repris par les dates suivantes.
+     */
+    public function applyToSeries(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]) ?? 0);
+        $series = $this->series?->seriesOf($bookingId);
+        if ($series === null) {
+            throw new NotFoundException('Ce rendez-vous ne fait pas partie d\'une série.');
+        }
+        $r = $this->series->applyToFollowing($bookingId, $this->session->userId());
+        $this->session->flash('job_ok', 'Changement appliqué aux ' . $r['count'] . ' rendez-vous suivants.'
+            . ($r['tight'] > 0 ? ' Attention : ' . $r['tight'] . ' déborde' . ($r['tight'] > 1 ? 'nt' : '') . ' sur un autre rendez-vous, vérifiez le planning.' : '')
+            . ($request->bool('send_email') ? SeriesController::told($this->series, 'series_updated', (int) $series['id']) : ''));
 
         return $this->finish($request, $id);
     }
@@ -1032,6 +1062,34 @@ final class JobController
         $targetMode = $request->string('mode');
         if (!in_array($targetMode, ['onsite', 'workshop'], true)) {
             $targetMode = (string) $job['mode'];
+        }
+
+        // Rendez-vous récurrent, « celui-ci et les suivants » : le rythme
+        // repart de la nouvelle date, un seul e-mail pour toutes les dates.
+        if ($request->string('scope') === 'following' && $this->series !== null && ($series = $this->series->seriesOf($bookingId)) !== null) {
+            $bay = $request->int('bay_id');
+            $address = $request->int('address_id');
+            $sameMode = $targetMode === (string) $job['mode'];
+            if (!$sameMode && (($targetMode === 'workshop' && $bay <= 0) || ($targetMode === 'onsite' && $address <= 0))) {
+                $this->session->flash('job_ok', $targetMode === 'workshop' ? 'Passage en atelier : choisissez un poste de travail.' : 'Passage à domicile : choisissez une adresse.');
+
+                return $this->finish($request, $id);
+            }
+            $r = $this->series->moveWithFollowing($bookingId, fn (): array => $sameMode
+                ? $this->dispatch->reassign($id, $technicianId, $startUtc, $userId)
+                : $this->dispatch->reschedule($id, $technicianId, $targetMode, $targetMode === 'workshop' ? $bay : null, $targetMode === 'onsite' ? $address : null, $startUtc, $userId), $userId);
+            if (!($r['result']['ok'] ?? false)) {
+                $this->session->flash('job_error', !empty($r['result']['unsupported_mode'])
+                    ? 'Une prestation de ce rendez-vous n\'est pas proposée dans ce lieu. Rien n\'a changé.'
+                    : 'Ce créneau n\'est pas libre. Rien n\'a changé, ni ce rendez-vous ni les suivants.');
+
+                return $this->finish($request, $id);
+            }
+            $this->session->flash('job_ok', 'Rendez-vous déplacé, avec les ' . $r['count'] . ' suivants.'
+                . SeriesController::adapted($r['adapted'])
+                . SeriesController::told($this->series, 'series_updated', (int) $series['id']));
+
+            return $this->finish($request, $id);
         }
 
         // Mode inchangé → simple réassignation (conserve poste/adresse).

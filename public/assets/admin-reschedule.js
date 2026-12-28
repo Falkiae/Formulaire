@@ -47,6 +47,12 @@
     var today = new Date();
     var viewYear = today.getFullYear();
     var viewMonth = today.getMonth(); // 0-indexed
+    // Rendez-vous déjà fixé plus tard : le calendrier s'ouvre sur son mois.
+    var month = (picker.getAttribute("data-month") || "").split("-");
+    if (month.length === 2 && new Date(+month[0], +month[1] - 1, 1) > today) {
+      viewYear = +month[0];
+      viewMonth = +month[1] - 1;
+    }
     var selectedDate = null;
     var lastSlots = {}; // "H:i" => [{id,name,bay_id?}, ...]
     var targetMode = picker.getAttribute("data-current-mode") || "onsite";

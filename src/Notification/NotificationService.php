@@ -81,7 +81,7 @@ final class NotificationService
     private ?\Keepnew\Subscription\SubscriptionService $subscriptions = null;
 
     /** Colonnes de notifications_log par type d'objet (demandes, tapis). */
-    private const ENTITY_COLUMNS = ['request' => 'request_id', 'rug' => 'rug_order_id'];
+    private const ENTITY_COLUMNS = ['request' => 'request_id', 'rug' => 'rug_order_id', 'series' => 'series_id'];
 
     /** @var array<string, EntityNotifier> */
     private array $entityNotifiers = [];
@@ -370,6 +370,14 @@ final class NotificationService
             "SELECT COUNT(*) FROM notifications_log WHERE booking_id = :b AND event_key = :k AND status IN ('queued', 'sent')",
             ['b' => $bookingId, 'k' => self::REVIEW_REQUEST],
         );
+        // Rendez-vous récurrents : un seul avis demandé pour toute la série.
+        if ((int) $already === 0 && SchemaStatus::hasColumn($this->db, 'bookings', 'series_id')) {
+            $already = $this->db->scalar(
+                "SELECT COUNT(*) FROM notifications_log n JOIN bookings o ON o.id = n.booking_id JOIN bookings b ON b.series_id = o.series_id
+                  WHERE b.id = :b AND n.event_key = :k AND n.status IN ('queued', 'sent')",
+                ['b' => $bookingId, 'k' => self::REVIEW_REQUEST],
+            );
+        }
         if ((int) $already === 0) {
             $this->trigger(self::REVIEW_REQUEST, $bookingId);
         }
@@ -2294,7 +2302,7 @@ final class NotificationService
             return $context === null ? null : [$context, 'Abonnement n° ' . $id, $samples, $id, $bookingId];
         }
 
-        if ($scope === 'request' || $scope === 'rug') {
+        if ($scope === 'request' || $scope === 'rug' || $scope === 'series') {
             $notifier = $this->entityNotifiers[$scope] ?? null;
             if ($notifier === null) {
                 return null;
@@ -2307,6 +2315,12 @@ final class NotificationService
                 }
                 $samples = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'label' => $short('Demande n° ' . $r['id'] . ' · ' . $r['title'] . ' · ' . $r['first_name'], 60)], $rows);
                 $noun = 'Demande n° ';
+            } elseif ($scope === 'series') {
+                $rows = SchemaStatus::hasColumn($this->db, 'bookings', 'series_id')
+                    ? $this->db->select("SELECT s.id, s.label, c.first_name FROM booking_series s JOIN customers c ON c.id = s.customer_id ORDER BY s.status = 'cancelled', s.id DESC LIMIT 6")
+                    : [];
+                $samples = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'label' => $short($r['first_name'] . ' · ' . $r['label'], 60)], $rows);
+                $noun = 'Série n° ';
             } else {
                 $rows = $this->db->select('SELECT o.id, c.first_name FROM rug_orders o JOIN customers c ON c.id = o.customer_id ORDER BY o.id DESC LIMIT 6');
                 $samples = array_map(static fn (array $r): array => ['id' => (int) $r['id'], 'label' => 'Tapis n° ' . $r['id'] . ' · ' . $r['first_name']], $rows);

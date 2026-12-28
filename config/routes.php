@@ -316,6 +316,10 @@ return static function (Router $router, Container $container): void {
         $service->registerEntityNotifier('rug', new \Keepnew\Notification\LazyEntityNotifier(
             static fn (): \Keepnew\Notification\EntityNotifier => $c->get(\Keepnew\Rug\RugNotifier::class),
         ));
+        // Rendez-vous récurrents : un seul e-mail pour toutes les dates.
+        $service->registerEntityNotifier('series', new \Keepnew\Notification\LazyEntityNotifier(
+            static fn (): \Keepnew\Notification\EntityNotifier => $c->get(\Keepnew\Booking\SeriesNotifier::class),
+        ));
 
         return $service;
     });
@@ -539,6 +543,7 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
         $c->get(\Keepnew\Coupon\BookingCouponService::class),
+        $c->get(\Keepnew\Booking\SeriesService::class),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -557,6 +562,7 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Customer\CustomerDirectory::class),
         $c->get(\Keepnew\Brevo\BrevoSync::class),
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
+        $c->get(\Keepnew\Booking\SeriesService::class),
     ));
     $container->singleton(\Keepnew\Admin\SubscriptionController::class, static fn (Container $c): \Keepnew\Admin\SubscriptionController => new \Keepnew\Admin\SubscriptionController(
         $c->get(View::class),
@@ -747,6 +753,26 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Admin\DispatchService::class),
     ));
 
+    $container->singleton(\Keepnew\Booking\SeriesService::class, static fn (Container $c): \Keepnew\Booking\SeriesService => new \Keepnew\Booking\SeriesService(
+        $c->get(Database::class),
+        $c->get(BookingService::class),
+        $c->get(\Keepnew\Subscription\SubscriptionService::class),
+        $c->get(NotificationService::class),
+    ));
+    $container->singleton(\Keepnew\Booking\SeriesNotifier::class, static fn (Container $c): \Keepnew\Booking\SeriesNotifier => new \Keepnew\Booking\SeriesNotifier(
+        $c->get(\Keepnew\Booking\SeriesService::class),
+        $c->get(Database::class),
+        rtrim((string) $c->get(Config::class)->get('app.url', ''), '/'),
+    ));
+    $container->singleton(\Keepnew\Admin\SeriesController::class, static fn (Container $c): \Keepnew\Admin\SeriesController => new \Keepnew\Admin\SeriesController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Booking\SeriesService::class),
+        $c->get(BookingService::class),
+        $c->get(DispatchService::class),
+    ));
     $container->singleton(\Keepnew\Admin\JobCreateController::class, static fn (Container $c): \Keepnew\Admin\JobCreateController => new \Keepnew\Admin\JobCreateController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -754,6 +780,8 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         $c->get(BookingService::class),
         $c->get(NotificationService::class),
+        $c->get(\Keepnew\Booking\SeriesService::class),
+        $c->get(DispatchService::class),
     ));
     $container->singleton(\Keepnew\Http\Api\BookingLinkApiController::class, static fn (Container $c): \Keepnew\Http\Api\BookingLinkApiController => new \Keepnew\Http\Api\BookingLinkApiController(
         $c->get(BookingService::class),
@@ -1045,6 +1073,7 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/note-de-credit', [JobController::class, 'creditNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/note', [JobController::class, 'addNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/planifier', [JobController::class, 'updateSchedule'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/serie-appliquer', [JobController::class, 'applyToSeries'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/annuler-commande', [JobController::class, 'cancelBooking'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/demande-avis', [JobController::class, 'requestReview'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/lien', [JobController::class, 'sendLink'], [CsrfMiddleware::class]);
@@ -1087,6 +1116,14 @@ return static function (Router $router, Container $container): void {
             $r->post('/tapis/reglages', [\Keepnew\Admin\RugController::class, 'settingsSave'], [CsrfMiddleware::class]);
             $r->post('/tapis/reglages/cle', [\Keepnew\Admin\RugController::class, 'rotateSiteKey'], [CsrfMiddleware::class]);
             // Abonnements auto prépayés (création, solde, passages).
+            // Rendez-vous récurrents (hors abonnement)
+            $r->post('/series/apercu', [\Keepnew\Admin\SeriesController::class, 'preview'], [CsrfMiddleware::class]);
+            $r->get('/serie/{id}/modifier', [\Keepnew\Admin\SeriesController::class, 'editForm']);
+            $r->post('/serie/{id}/modifier', [\Keepnew\Admin\SeriesController::class, 'update'], [CsrfMiddleware::class]);
+            $r->get('/serie/{id}/ajouter', [\Keepnew\Admin\SeriesController::class, 'addForm']);
+            $r->post('/serie/{id}/ajouter', [\Keepnew\Admin\SeriesController::class, 'add'], [CsrfMiddleware::class]);
+            $r->post('/serie/{id}/arreter', [\Keepnew\Admin\SeriesController::class, 'stop'], [CsrfMiddleware::class]);
+            $r->post('/serie/{id}/terminer', [\Keepnew\Admin\SeriesController::class, 'close'], [CsrfMiddleware::class]);
             $r->get('/abonnements/nouveau', [\Keepnew\Admin\SubscriptionController::class, 'createForm']);
             $r->post('/abonnements/apercu', [\Keepnew\Admin\SubscriptionController::class, 'preview'], [CsrfMiddleware::class]);
             $r->post('/abonnements', [\Keepnew\Admin\SubscriptionController::class, 'create'], [CsrfMiddleware::class]);
@@ -1190,6 +1227,8 @@ return static function (Router $router, Container $container): void {
             $r->get('/demande/{id}', [\Keepnew\Admin\RequestController::class, 'show']);
             $r->get('/demande/{id}/devis/{quote}/pdf', [\Keepnew\Admin\RequestController::class, 'pdf']);
             $r->get('/abonnement/{id}', [\Keepnew\Admin\SubscriptionController::class, 'show']);
+            $r->get('/series', [\Keepnew\Admin\SeriesController::class, 'index']);
+            $r->get('/serie/{id}', [\Keepnew\Admin\SeriesController::class, 'show']);
             $r->get('/tapis', [\Keepnew\Admin\RugController::class, 'index']);
             $r->get('/tapis/commande/{id}', [\Keepnew\Admin\RugController::class, 'show']);
             $r->get('/tapis/photo/{id}', [\Keepnew\Admin\RugController::class, 'photo']);

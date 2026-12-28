@@ -314,7 +314,7 @@ final class SubscriptionService
         return $out;
     }
 
-    private static function sameDayOfMonth(\DateTimeImmutable $first, int $i): \DateTimeImmutable
+    public static function sameDayOfMonth(\DateTimeImmutable $first, int $i): \DateTimeImmutable
     {
         $month = $first->modify('first day of this month')->modify('+' . $i . ' months');
         $day = min((int) $first->format('j'), (int) $month->format('t'));
@@ -322,7 +322,7 @@ final class SubscriptionService
         return $month->setDate((int) $month->format('Y'), (int) $month->format('n'), $day);
     }
 
-    private static function nthWeekday(\DateTimeImmutable $monthStart, string $weekday, int $nth, bool $last): \DateTimeImmutable
+    public static function nthWeekday(\DateTimeImmutable $monthStart, string $weekday, int $nth, bool $last): \DateTimeImmutable
     {
         if ($last || $nth >= 5) {
             return $monthStart->modify('last ' . $weekday . ' of this month');
@@ -399,7 +399,7 @@ final class SubscriptionService
     }
 
     /** Pourquoi ce technicien ne peut pas prendre ce créneau (null = libre). */
-    public function unavailableReason(int $techId, \DateTimeImmutable $startUtc, \DateTimeImmutable $endUtc, ?int $ignoreBookingId = null): ?string
+    public function unavailableReason(int $techId, \DateTimeImmutable $startUtc, \DateTimeImmutable $endUtc, ?int $ignoreBookingId = null, string $mode = 'onsite', array $ignoreBookings = []): ?string
     {
         $off = $this->db->scalar(
             'SELECT 1 FROM technician_time_off WHERE technician_id = :t AND starts_at < :e AND ends_at > :s LIMIT 1',
@@ -412,20 +412,24 @@ final class SubscriptionService
         $localEnd = Clock::toDisplay($endUtc);
         $works = $this->db->scalar(
             "SELECT 1 FROM technician_availability
-              WHERE technician_id = :t AND weekday = :w AND mode IN ('onsite', 'both')
+              WHERE technician_id = :t AND weekday = :w AND mode IN (:m, 'both')
                 AND start_time <= :s AND end_time >= :e
                 AND (valid_from IS NULL OR valid_from <= :d) AND (valid_until IS NULL OR valid_until >= :d)
               LIMIT 1",
-            ['t' => $techId, 'w' => (int) $localStart->format('w'), 's' => $localStart->format('H:i:s'), 'e' => $localEnd->format('H:i:s'), 'd' => $localStart->format('Y-m-d')],
+            ['t' => $techId, 'm' => $mode === 'workshop' ? 'workshop' : 'onsite', 'w' => (int) $localStart->format('w'), 's' => $localStart->format('H:i:s'), 'e' => $localEnd->format('H:i:s'), 'd' => $localStart->format('Y-m-d')],
         );
         if ($works === null) {
             return 'ne travaille pas à cette heure';
         }
+        if ($ignoreBookingId !== null) {
+            $ignoreBookings[] = $ignoreBookingId;
+        }
+        $ignore = implode(',', array_map('intval', $ignoreBookings));
         $busy = $this->db->scalar(
             "SELECT 1 FROM jobs WHERE technician_id = :t AND status NOT IN ('cancelled')
                 AND scheduled_start IS NOT NULL AND scheduled_end IS NOT NULL
-                AND scheduled_start < :e AND scheduled_end > :s" . ($ignoreBookingId !== null ? ' AND booking_id <> :b' : '') . ' LIMIT 1',
-            ['t' => $techId, 's' => $startUtc->format('Y-m-d H:i:s'), 'e' => $endUtc->format('Y-m-d H:i:s')] + ($ignoreBookingId !== null ? ['b' => $ignoreBookingId] : []),
+                AND scheduled_start < :e AND scheduled_end > :s" . ($ignore !== '' ? " AND booking_id NOT IN ({$ignore})" : '') . ' LIMIT 1',
+            ['t' => $techId, 's' => $startUtc->format('Y-m-d H:i:s'), 'e' => $endUtc->format('Y-m-d H:i:s')],
         );
 
         return $busy !== null ? 'déjà pris' : null;

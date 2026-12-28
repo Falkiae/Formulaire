@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Admin;
 
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\SeriesService;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
@@ -29,6 +30,8 @@ final class JobCreateController
         private readonly Database $db,
         private readonly BookingService $bookings,
         private readonly NotificationService $notifications,
+        private readonly SeriesService $series,
+        private readonly DispatchService $dispatch,
     ) {
     }
 
@@ -43,7 +46,12 @@ final class JobCreateController
             $customer = $this->customerPayload($clientId);
         }
 
-        return $this->render(['customer' => $customer, 'old' => [], 'errors' => []]);
+        return $this->render([
+            'customer' => $customer,
+            'old' => [],
+            'errors' => [],
+            'repeat' => $request->bool('repeter') && SeriesService::enabled($this->db),
+        ]);
     }
 
     /**
@@ -107,25 +115,57 @@ final class JobCreateController
             ],
             'lines_json' => $request->string('lines_json'),
             'note' => trim($request->string('note')),
-            'action' => $request->string('action') === 'link' ? 'link' : 'plan',
+            'action' => match (true) {
+                $request->string('action') === 'link' => 'link',
+                $request->string('action') === 'repeat' && SeriesService::enabled($this->db) => 'repeat',
+                default => 'plan',
+            },
+            'series' => SeriesController::ruleInput($request),
+            'rows_json' => $request->string('rows_json'),
             'channels' => array_values(array_intersect(['email', 'sms'], array_map('strval', $request->array('channels')))),
         ];
 
         $lines = json_decode($old['lines_json'], true);
         $lines = is_array($lines) ? array_values(array_filter($lines, 'is_array')) : [];
 
+        $extraErrors = [];
+        if ($old['action'] === 'link' && $old['channels'] === []) {
+            $extraErrors = ['channels' => 'Cochez au moins un moyen d\'envoi du lien (e-mail ou SMS), ou choisissez « Je fixe la date moi-même ».'];
+        }
+        $rule = null;
+        if ($old['action'] === 'repeat') {
+            try {
+                $rule = $this->series->validate($old['series']);
+            } catch (ValidationException $e) {
+                $extraErrors = $e->errors();
+            }
+        }
+
+        $created = null;
         try {
-            $result = $this->bookings->createByAdmin(
-                $old['customer_id'] > 0 ? $old['customer_id'] : null,
-                $old['customer'],
-                $old['mode'],
-                $old['address_id'] > 0 ? $old['address_id'] : null,
-                $old['address'],
-                $lines,
-                $old['action'] === 'link' && $old['channels'] === []
-                    ? ['channels' => 'Cochez au moins un moyen d\'envoi du lien (e-mail ou SMS), ou choisissez « Je fixe la date moi-même ».']
-                    : [],
-            );
+            // Rendez-vous récurrents : la première commande et toutes ses
+            // copies sont créées ensemble, ou pas du tout.
+            $result = $this->db->transaction(function () use ($old, $lines, $extraErrors, $rule, &$created): array {
+                $result = $this->bookings->createByAdmin(
+                    $old['customer_id'] > 0 ? $old['customer_id'] : null,
+                    $old['customer'],
+                    $old['mode'],
+                    $old['address_id'] > 0 ? $old['address_id'] : null,
+                    $old['address'],
+                    $lines,
+                    $extraErrors,
+                );
+                if ($rule !== null) {
+                    $created = $this->series->createFrom(
+                        $result['booking_id'],
+                        $rule,
+                        SeriesService::rowsFrom($old['rows_json'], SeriesService::datesFor($rule)),
+                        $this->session->userId(),
+                    );
+                }
+
+                return $result;
+            });
         } catch (ValidationException $e) {
             return $this->render([
                 'customer' => $old['customer_id'] > 0 ? $this->customerPayload($old['customer_id']) : null,
@@ -146,6 +186,19 @@ final class JobCreateController
                 'author_id' => $this->session->userId(),
                 'body' => $old['note'],
             ]);
+        }
+
+        if ($created !== null) {
+            foreach ($this->series->upcomingIds($created['id']) as $bookingId) {
+                $this->notifications->reconcileReminders($bookingId);
+            }
+            $n = $created['count'];
+            $this->session->flash('series_ok', ($n > 1 ? $n . ' rendez-vous créés.' : 'Rendez-vous créé.')
+                . SeriesController::adapted($created['adapted'])
+                . ($result['reused_customer'] ? ' Cet e-mail correspondait à un client existant : la série lui a été rattachée.' : '')
+                . ($request->bool('send_email') ? SeriesController::told($this->series, 'series_confirmed', $created['id']) : ''));
+
+            return Response::redirect('/admin/serie/' . $created['id']);
         }
 
         $message = 'Prestation ' . $result['reference'] . ' créée.';
@@ -219,6 +272,8 @@ final class JobCreateController
     private function render(array $data, int $status = 200): Response
     {
         return $this->view->render('admin/job/new', $data + [
+            'series_enabled' => SeriesService::enabled($this->db),
+            'technicians' => $this->dispatch->activeTechnicians(),
             'csrf' => $this->csrf->field(),
             'user_name' => $this->session->get('user_name'),
         ], $status);

@@ -78,6 +78,14 @@ final class CronTasks
                     $log("Devis : {$q['reminded']} relance(s), {$q['last']} dernière(s) relance(s), {$q['no_answer']} sans réponse");
                 }
             }
+            // Rendez-vous récurrents « sans fin » : les 6 prochains mois restent
+            // remplis. Sans e-mail : le rappel habituel part avant chaque date.
+            try {
+                $added = $container->get(\Keepnew\Booking\SeriesService::class)->extendEndless();
+                $log("Rendez-vous récurrents : {$added} date(s) ajoutée(s)");
+            } catch (\Throwable $e) {
+                $log('Rendez-vous récurrents : ÉCHEC ' . $e->getMessage());
+            }
             // Tapis : tournées des semaines à venir, fermeture J-2, rappel
             // « choisissez votre retour » aux clients qui n'ont pas répondu.
             if (\Keepnew\Rug\RugService::enabled($container->get(Database::class))) {

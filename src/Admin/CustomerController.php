@@ -31,6 +31,7 @@ final class CustomerController
         private readonly CustomerDirectory $directory,
         private readonly ?BrevoSync $brevo = null,
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
+        private readonly ?\Keepnew\Booking\SeriesService $series = null,
     ) {
     }
 
@@ -81,6 +82,7 @@ final class CustomerController
             'profile' => $this->directory->profile($id),
             'addresses' => $this->customers->addressesFor($id),
             'notes' => $this->customers->notesFor($id),
+            'series' => $this->series?->all($id) ?? [],
             'subscriptions' => $this->subscriptions?->forCustomer($id) ?? [],
             'can_edit' => $this->canEdit() && $customer['anonymized_at'] === null,
             'flash' => $this->session->pullFlash('customer_ok'),

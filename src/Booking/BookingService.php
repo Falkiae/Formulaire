@@ -825,13 +825,13 @@ final class BookingService
      * Annulation depuis l'admin (fiche prestation → « Annuler toute la
      * commande »), même logique/cascade que l'annulation client.
      */
-    public function cancelById(int $bookingId, ?int $userId): void
+    public function cancelById(int $bookingId, ?int $userId, bool $notify = true, string $note = 'Annulée depuis l\'admin'): void
     {
         $booking = $this->db->selectOne('SELECT * FROM bookings WHERE id = :id', ['id' => $bookingId]);
         if ($booking === null) {
             throw new NotFoundException('Réservation introuvable.');
         }
-        $this->cancelBookingRow($booking, $userId, 'Annulée depuis l\'admin');
+        $this->cancelBookingRow($booking, $userId, $note, $notify);
     }
 
     /**
@@ -884,7 +884,7 @@ final class BookingService
     /**
      * @param array<string, mixed> $booking
      */
-    private function cancelBookingRow(array $booking, ?int $userId, string $note): void
+    private function cancelBookingRow(array $booking, ?int $userId, string $note, bool $notify = true): void
     {
         if (in_array($booking['status'], ['cancelled', 'completed'], true)) {
             throw new HttpException(409, 'Cette réservation ne peut plus être annulée.');
@@ -912,7 +912,10 @@ final class BookingService
             $this->rugs()->cancelForVisit((int) $booking['id'], $userId);
         }
         (new CouponService($this->db))->releaseForBooking((int) $booking['id']);
-        $this->notifications->trigger('booking_cancelled', (int) $booking['id']);
+        // Série de rendez-vous arrêtée : un seul e-mail pour toutes les dates.
+        if ($notify) {
+            $this->notifications->trigger('booking_cancelled', (int) $booking['id']);
+        }
         // Les rappels déjà programmés sont écartés tout de suite (le cron le
         // ferait aussi, et l'envoi lui-même revérifie, mais autant ne rien
         // laisser traîner dans la file).
@@ -1124,6 +1127,29 @@ final class BookingService
         if ($errors !== []) {
             throw new ValidationException($errors, 'Merci de corriger les champs signalés.');
         }
+    }
+
+    /**
+     * Durée et compétences d'une commande pas encore créée (aperçu des dates
+     * d'un rendez-vous récurrent).
+     *
+     * @return array{mode:string, active:int, occupancy:int, location_id:?int, skills:list<int>}
+     */
+    public function workOf(array $lines, string $mode): array
+    {
+        $clean = [];
+        foreach ($lines as $l) {
+            if ((int) ($l['service_id'] ?? 0) > 0) {
+                $clean[] = [
+                    'service_id' => (int) $l['service_id'], 'mode' => $mode,
+                    'variant_id' => !empty($l['variant_id']) ? (int) $l['variant_id'] : null,
+                    'quantity' => max(1, min(99, (int) ($l['quantity'] ?? 1))),
+                ];
+            }
+        }
+        $d = $this->jobDurations($clean)[$mode] ?? ['active' => 60, 'occupancy' => 60, 'skills' => []];
+
+        return ['mode' => $mode, 'location_id' => null, 'skills' => array_map('intval', $d['skills'])] + $d;
     }
 
     /**

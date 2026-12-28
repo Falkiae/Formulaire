@@ -175,3 +175,7 @@ button.rdv-d.is-on { background: var(--navy); border-color: var(--navy); color: 
 .rdv-q-pick input { width: 22px; height: 22px; margin: 0; accent-color: var(--navy); flex-shrink: 0; }
 .rdv-q-pick em { font-style: normal; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: #3E7A2D; margin-left: 4px; }
 .rdv-q-trust { text-align: center; margin: 0; }
+
+/* Rendez-vous récurrents : les autres dates */
+.rdv-line-link { min-height: 44px; align-items: center; color: inherit; text-decoration: none; }
+.rdv-line-link:hover span { text-decoration: underline; }

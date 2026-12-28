@@ -278,7 +278,7 @@ $toPlace = $data['unassigned'];
                                                     <span class="kn-plan-job-time"><?= $e(($j['start_local'] ?? '') . ($chipLabel === '' ? ' – ' . ($j['end_local'] ?? '') : '')) ?></span>
                                                     <?php if ($chipLabel !== ''): ?><span class="kn-plan-chip kn-plan-chip-<?= $e($chipKind) ?>"><?= $e($chipLabel) ?></span><?php endif; ?>
                                                 </span>
-                                                <span class="kn-plan-job-who"><?= $e($j['customer']) ?></span>
+                                                <span class="kn-plan-job-who"><?= $e($j['customer']) ?><?php if (!empty($j['recurring'])): ?> <span class="kn-rec-ic" title="Rendez-vous récurrent" aria-label="Rendez-vous récurrent">↻</span><?php endif; ?></span>
                                                 <span class="kn-plan-job-where"><?= $e($place($j)) ?></span>
                                                 <?php if ($h >= 90): ?><span class="kn-plan-job-what"><?= $e($j['services']) ?></span><?php endif; ?>
                                             </a>
@@ -314,7 +314,7 @@ $toPlace = $data['unassigned'];
                                     <a class="kn-plan-list-job<?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--fg: <?= $e($c['tint']['fg']) ?>">
                                         <span class="kn-plan-list-time"><?= $e($j['start_local'] ?? '') ?><small><?= $e($j['end_local'] ?? '') ?></small></span>
                                         <span class="kn-plan-list-body">
-                                            <strong><?= $e($j['customer']) ?></strong>
+                                            <strong><?= $e($j['customer']) ?><?php if (!empty($j['recurring'])): ?> <span class="kn-rec-ic" title="Rendez-vous récurrent" aria-label="Rendez-vous récurrent">↻</span><?php endif; ?></strong>
                                             <span><?= $e(trim($place($j) . ' · ' . $j['services'], ' ·')) ?></span>
                                         </span>
                                         <?php if ($chipLabel !== ''): ?><span class="kn-plan-chip kn-plan-chip-<?= $e($chipKind) ?>"><?= $e($chipLabel) ?></span><?php endif; ?>

@@ -41,6 +41,7 @@ final class SchemaStatus
         '026_envois_en_pause.sql' => ['setting', 'messages.paused'],
         '027_tapis_rdv_codes_promo.sql' => ['rug_orders', 'visit_booking_id'],
         '030_suivi_cash.sql' => ['cash_movements', null],
+        '031_rdv_recurrents.sql' => ['bookings', 'series_id'],
     ];
 
     /** @var array<string, bool> */

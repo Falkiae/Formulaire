@@ -58,8 +58,9 @@ $_knSections = [
             ['label' => 'Semaine', 'href' => '/admin/calendrier/semaine', 'match' => '/admin/calendrier/semaine', 'roles' => $_knAll],
             ['label' => 'Mois',    'href' => '/admin/calendrier',         'match' => '/admin/calendrier',         'roles' => $_knAll],
         ]],
-        ['label' => 'Prestations', 'icon' => 'list', 'badge' => 'prestations', 'also' => ['/admin/job'], 'children' => [
+        ['label' => 'Prestations', 'icon' => 'list', 'badge' => 'prestations', 'also' => ['/admin/job', '/admin/serie/'], 'children' => [
             ['label' => 'Toutes les prestations', 'href' => '/admin/prestations',          'match' => '/admin/prestations',          'roles' => $_knAll],
+            ['label' => 'Récurrents',             'href' => '/admin/series',               'match' => '/admin/serie',                'roles' => $_knAll],
             ['label' => 'Nouvelle prestation',    'href' => '/admin/prestations/nouvelle', 'match' => '/admin/prestations/nouvelle', 'roles' => $_knOps],
         ]],
         ['label' => 'Demandes', 'icon' => 'inbox', 'badge' => 'demandes', 'badge_title' => 'à traiter', 'also' => ['/admin/demande'], 'children' => [

@@ -112,6 +112,17 @@ final class HomeService
                 $todoTotal++;
             }
         }
+        // Rendez-vous récurrents : le dernier de la série est fait.
+        foreach (array_reverse(\Keepnew\Booking\SeriesService::finished($this->db)) as $r) {
+            array_unshift($todo, [
+                'kind' => 'series', 'variant' => 'todo', 'label' => 'Récurrent',
+                'title' => \Keepnew\Subscription\SubscriptionService::customerName($r),
+                'detail' => 'Série terminée : prolonger ? (' . $r['label'] . ')',
+                'action' => 'Voir', 'href' => '/admin/serie/' . (int) $r['id'],
+                'job_id' => 0, 'phone' => '',
+            ]);
+            $todoTotal++;
+        }
         // Pointage : journées à vérifier et heures hors contrat sur le trimestre.
         if (\Keepnew\TimeClock\WorkDayService::enabled($this->db)) {
             $workDays = new \Keepnew\TimeClock\WorkDayService($this->db);

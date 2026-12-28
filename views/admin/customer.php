@@ -185,6 +185,19 @@ $addressFields = static function (array $a, callable $e): string {
             </section>
 
             <div class="kn-cf-side">
+                <?php if (!empty($data['series'])): ?>
+                    <section class="kn-cf-card" aria-labelledby="cf-series">
+                        <div class="kn-cf-card-head"><h2 id="cf-series">Rendez-vous récurrents</h2></div>
+                        <ul class="kn-ab-ledger">
+                            <?php foreach ($data['series'] as $sr): ?>
+                                <li>
+                                    <span><a href="/admin/serie/<?= (int) $sr['id'] ?>"><b><?= $e(\Keepnew\Booking\SeriesService::ucfirst(\Keepnew\Booking\SeriesService::every($sr))) ?></b></a><small><?= $e((string) $sr['label']) ?></small></span>
+                                    <span class="kn-muted"><?= $e($sr['sum']['state_label']) ?></span>
+                                </li>
+                            <?php endforeach; ?>
+                        </ul>
+                    </section>
+                <?php endif; ?>
                 <?php if (!empty($data['subscriptions']) || $canEdit): ?>
                     <section class="kn-cf-card" aria-labelledby="cf-subs">
                         <div class="kn-cf-card-head">

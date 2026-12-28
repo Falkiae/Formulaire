@@ -83,6 +83,8 @@ $billBlock = static function (string $id) use ($bill, $billSummary, $e): string 
 };
 $pay = $data['payment'] ?? null;
 $passage = $data['passage'] ?? null;
+$series = $data['series'] ?? null;
+$followers = (int) ($series['following'] ?? 0);
 $isPaid = $pay !== null && $pay['status'] === 'paid';
 $hasEmail = trim((string) ($j['email'] ?? '')) !== '';
 $totalDue = (int) ($j['booking_total_cents'] ?? 0);
@@ -106,6 +108,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
         <div class="kn-jf-id">
             <p class="kn-jf-ref"><?= $e($j['reference']) ?> · créée le <?= $e(DateFmt::utc((string) $j['booking_created_at'], false)) ?></p>
             <?php if ($passage !== null): ?><p class="kn-jf-ref"><a class="kn-cl-tag" href="/admin/abonnement/<?= (int) $passage['id'] ?>">Abonnement · solde <?= (int) $passage['balance'] ?></a></p><?php endif; ?>
+            <?php if ($series !== null): ?><p class="kn-jf-ref"><a class="kn-rec" href="/admin/serie/<?= (int) $series['id'] ?>" title="<?= $e(ucfirst($series['rhythm'])) ?>">↻ Récurrent<?= $series['position'] > 0 ? ' · ' . (int) $series['position'] . ($series['endless'] ? 'ᵉ rendez-vous' : ' sur ' . (int) $series['total']) : '' ?></a></p><?php endif; ?>
             <h2 class="kn-jf-name"><?= $e($customerName) ?></h2>
             <p class="kn-jf-when">
                 <strong><?= $e($whenLine) ?></strong>
@@ -189,8 +192,16 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         <form method="post" action="/admin/job/<?= $jobId ?>/annuler-commande"
                               onsubmit="return confirm('Annuler la prestation de <?= $e($customerName) ?> ? Le client en est prévenu.');">
                             <?= $data['csrf'] ?>
-                            <button type="submit" class="kn-jf-menu-item is-danger">Annuler la prestation</button>
+                            <button type="submit" class="kn-jf-menu-item is-danger"><?= $followers > 0 ? 'Annuler ce rendez-vous seulement' : 'Annuler la prestation' ?></button>
                         </form>
+                        <?php if ($followers > 0): ?>
+                            <form method="post" action="/admin/job/<?= $jobId ?>/annuler-commande"
+                                  onsubmit="return confirm('Annuler ce rendez-vous et les <?= $followers ?> suivants de <?= $e($customerName) ?> ? La série s\'arrête là. Le client reçoit un seul e-mail.');">
+                                <?= $data['csrf'] ?>
+                                <input type="hidden" name="scope" value="following">
+                                <button type="submit" class="kn-jf-menu-item is-danger">Annuler celui-ci et les <?= $followers ?> suivants</button>
+                            </form>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </div>
             </details>
@@ -200,6 +211,16 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
 
     <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
     <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error" role="alert"><?= $e($data['error']) ?></p><?php endif; ?>
+    <?php if (!empty($series['changed'])): ?>
+        <div class="kn-alert kn-alert-warning kn-scope-apply">
+            <p><b>Ce rendez-vous diffère du reste de la série</b> (prestations, prix ou adresse). Les autres dates ne bougent pas.</p>
+            <form method="post" action="/admin/job/<?= $jobId ?>/serie-appliquer">
+                <?= $data['csrf'] ?>
+                <?php if ($hasEmail): ?><label class="kn-check" style="margin:0;"><input type="checkbox" name="send_email" value="1" checked> Prévenir le client</label><?php endif; ?>
+                <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Appliquer aussi <?= $followers > 1 ? 'aux ' . $followers . ' suivants' : 'au suivant' ?></button>
+            </form>
+        </div>
+    <?php endif; ?>
     <?php if ($isException): ?>
         <p class="kn-alert"><?= $j['status'] === 'cancelled' ? 'Prestation annulée.' : 'Le client était absent.' ?></p>
     <?php elseif ($late): ?>
@@ -301,7 +322,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <?php endif; ?>
             </div>
 
-            <div class="kn-resched-picker" id="kn-resched-picker" data-job-id="<?= (int) $j['id'] ?>" data-current-tech="<?= (int) ($j['technician_id'] ?? 0) ?>" data-current-mode="<?= $e($j['mode']) ?>" data-default-address-id="<?= (int) ($data['customer_addresses'][0]['id'] ?? 0) ?>"<?= !empty($data['autoopen_schedule']) ? ' data-autoopen="1"' : '' ?>>
+            <div class="kn-resched-picker" id="kn-resched-picker" data-month="<?= $j['scheduled_start'] !== null ? $e(\Keepnew\Support\Clock::format(new \DateTimeImmutable((string) $j['scheduled_start'], new \DateTimeZone('UTC')), 'Y-m')) : '' ?>" data-job-id="<?= (int) $j['id'] ?>" data-current-tech="<?= (int) ($j['technician_id'] ?? 0) ?>" data-current-mode="<?= $e($j['mode']) ?>" data-default-address-id="<?= (int) ($data['customer_addresses'][0]['id'] ?? 0) ?>"<?= !empty($data['autoopen_schedule']) ? ' data-autoopen="1"' : '' ?>>
                 <div class="kn-resched-cal">
                     <div class="kn-resched-cal-head">
                         <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" id="kn-resched-prev">←</button>
@@ -316,6 +337,13 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         Ne montrer que les disponibilités de <?= $j['tech_first'] ? $e($j['tech_first']) : 'ce technicien' ?>
                     </label>
                     <div id="kn-resched-slot-list"></div>
+                    <?php if ($followers > 0): ?>
+                        <fieldset class="kn-scope">
+                            <legend>Appliquer à</legend>
+                            <label><input type="radio" name="scope" value="one" form="kn-resched-form" checked><span><b>Ce rendez-vous seulement</b><small>Les autres dates ne bougent pas.</small></span></label>
+                            <label><input type="radio" name="scope" value="following" form="kn-resched-form"><span><b>Celui-ci et les suivants</b><small><?= $followers > 1 ? 'Les ' . $followers . ' suivants prennent' : 'Le suivant prend' ?> le même jour, la même heure et le même technicien.</small></span></label>
+                        </fieldset>
+                    <?php endif; ?>
                     <button type="button" class="kn-btn kn-btn-primary kn-btn-full" id="kn-resched-confirm" style="margin-top:10px;" disabled>Confirmer la replanification</button>
                 </div>
             </div>

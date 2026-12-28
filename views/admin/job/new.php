@@ -12,7 +12,8 @@ $customer = $data['customer'] ?? null;
 $oc = $old['customer'] ?? [];
 $oa = $old['address'] ?? [];
 $mode = $old['mode'] ?? 'onsite';
-$action = $old['action'] ?? 'link';
+$action = $old['action'] ?? (!empty($data['repeat']) ? 'repeat' : 'link');
+$canRepeat = !empty($data['series_enabled']);
 $channels = $old['channels'] ?? ['email'];
 $err = static fn (string $k): ?string => $errors[$k] ?? null;
 $init = [
@@ -33,6 +34,13 @@ $init = [
     <link rel="stylesheet" href="/assets/admin.css">
     <style>
         .kn-new { max-width: 820px; }
+        .kn-new.is-repeat { max-width: 1240px; }
+        .kn-new:not(.is-repeat) .kn-two-side, .kn-new:not(.is-repeat) [data-new-repeat] { display: none; }
+        .kn-new:not(.is-repeat) .kn-two-col { display: block; }
+        .kn-new.is-repeat .kn-actions { display: none; }
+        .kn-new .kn-two-side .kn-card h2 { margin: 0; font-size: 1.1rem; }
+        .kn-new .kn-two-col { margin-top: 0; }
+        .kn-new [data-new-repeat] { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--kn-line); }
         .kn-new .kn-card { margin-top: var(--kn-space-4); }
         .kn-new h2 { font-size: 1.15rem; margin: 0 0 var(--kn-space-3); }
         .kn-new .kn-step-n { display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 8px; border-radius: 50%; background: var(--kn-navy); color: #fff; font-size: .85rem; font-weight: 600; vertical-align: 2px; }
@@ -67,7 +75,7 @@ $init = [
 <body>
     <?php include dirname(__DIR__) . '/_nav.php'; ?>
 
-    <main class="kn-wrap kn-new">
+    <main class="kn-wrap kn-new<?= $action === 'repeat' ? ' is-repeat' : '' ?>" id="kn-new-page">
         <p><a href="/admin/prestations">← Prestations</a></p>
         <h1>Nouvelle prestation</h1>
         <p class="kn-muted">Pour une commande prise au téléphone ou après un devis. Ensuite, vous fixez la date vous-même, ou vous envoyez au client un lien pour qu'il la choisisse.</p>
@@ -81,11 +89,12 @@ $init = [
             </div>
         <?php endif; ?>
 
-        <form method="post" action="/admin/prestations/nouvelle" id="kn-new-form" data-init="<?= $e(json_encode($init, JSON_UNESCAPED_UNICODE)) ?>" novalidate>
+        <form method="post" action="/admin/prestations/nouvelle" id="kn-new-form" class="kn-two-col" data-init="<?= $e(json_encode($init, JSON_UNESCAPED_UNICODE)) ?>" novalidate>
             <?= $data['csrf'] ?>
             <input type="hidden" name="customer_id" id="kn-customer-id" value="<?= (int) ($customer['id'] ?? 0) ?>">
             <input type="hidden" name="lines_json" id="kn-lines-json" value="<?= $e((string) ($old['lines_json'] ?? '[]')) ?>">
 
+            <div>
             <section class="kn-card">
                 <h2><span class="kn-step-n">1</span>Client</h2>
                 <div id="kn-chosen" class="kn-chosen" hidden>
@@ -189,15 +198,43 @@ $init = [
                 <label class="kn-choice"><input type="radio" name="action" value="plan" <?= $action === 'plan' ? 'checked' : '' ?>>
                     <span><strong>Je fixe la date moi-même</strong><small>Le choix du créneau s'ouvre sur la fiche, juste après. Le client reçoit sa confirmation.</small></span>
                 </label>
+                <?php if ($canRepeat): ?>
+                    <div class="kn-choice"><input type="radio" name="action" value="repeat" id="kn-act-repeat" <?= $action === 'repeat' ? 'checked' : '' ?>>
+                        <div style="flex:1;min-width:0;"><label for="kn-act-repeat" style="cursor:pointer;"><strong>Le rendez-vous se répète</strong><small>Vous fixez le rythme, les dates se calculent toutes seules.</small></label>
+                            <div data-new-repeat>
+                                <?php
+                                $tomorrow = new \DateTimeImmutable('tomorrow', new \DateTimeZone('Europe/Brussels'));
+                                $sr = $old['series'] ?? ['first_date' => $tomorrow->modify($tomorrow->format('w') === '0' ? '+1 day' : '+0 day')->format('Y-m-d')];
+                                $srErrors = $errors;
+                                $srTechs = $data['technicians'];
+                                include dirname(__DIR__) . '/series/_rhythm.php';
+                                ?>
+                            </div>
+                        </div>
+                    </div>
+                <?php endif; ?>
             </section>
 
             <div class="kn-actions">
                 <a class="kn-btn kn-btn-ghost" href="/admin/prestations">Annuler</a>
                 <button type="submit" class="kn-btn kn-btn-primary" id="kn-submit">Créer et envoyer le lien</button>
             </div>
+            </div>
+            <?php if ($canRepeat): ?>
+                <aside class="kn-two-side">
+                    <?php
+                    $spKind = 'create';
+                    $spSeries = 0;
+                    $spRows = (string) ($old['rows_json'] ?? '');
+                    $spEmail = 'Envoyer au client <b>un seul e-mail</b> avec toutes les dates';
+                    include dirname(__DIR__) . '/series/_preview.php';
+                    ?>
+                </aside>
+            <?php endif; ?>
         </form>
     </main>
 
     <script src="/assets/admin-job-new.js"></script>
+    <script src="/assets/admin-series.js"></script>
 </body>
 </html>

@@ -151,6 +151,16 @@ $intro = match (true) {
         </section>
     <?php endif; ?>
 
+    <?php if (!empty($p['other_dates'])): ?>
+        <section class="rdv-card" aria-label="Vos autres dates">
+            <span class="rdv-label">Vos autres dates</span>
+            <?php foreach ($p['other_dates'] as $o): ?>
+                <a class="rdv-line rdv-line-link" href="<?= $e($o['url']) ?>"><span><?= $e($o['label']) ?></span><b><?= $e($o['hour']) ?> ›</b></a>
+            <?php endforeach; ?>
+            <p class="rdv-note">Touchez une date pour la changer ou l'annuler : les autres ne bougent pas. Pour tout arrêter, <?= $phone !== '' ? 'appelez-nous au ' . $e($phone) : 'contactez-nous' ?>.</p>
+        </section>
+    <?php endif; ?>
+
     <?php if ($p['tips'] !== []): ?>
         <section class="rdv-tips" aria-label="Conseils de préparation">
             <span class="rdv-label"><?= $p['workshop'] ? 'Avant votre visite' : 'Avant notre passage' ?></span>

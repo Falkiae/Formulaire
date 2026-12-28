@@ -22,6 +22,7 @@ final class MessageCatalog
         'Avant et pendant le rendez-vous' => ['summary' => 'Rappel, en route, déplacé, annulé', 'events' => ['appointment_reminder', 'technician_en_route', 'booking_rescheduled', 'booking_cancelled']],
         'Après la prestation' => ['summary' => 'Terminé, avis, entretien conseillé, relance 18 mois', 'events' => ['job_completed', 'review_request', 'maintenance_reminder', 'winback']],
         'Factures' => ['summary' => 'Facture, note de crédit', 'events' => ['invoice_issued', 'credit_note_issued']],
+        'Rendez-vous récurrents' => ['summary' => 'Toutes les dates, dates modifiées, série arrêtée', 'events' => ['series_confirmed', 'series_updated', 'series_stopped']],
         'Abonnements' => ['summary' => 'Bienvenue, décompte, bientôt la fin, terminé', 'events' => ['subscription_welcome', 'subscription_usage', 'subscription_low', 'subscription_ended']],
         'Demandes et devis' => ['summary' => 'Reçue, réponse, devis, relances, accepté', 'events' => ['request_received', 'request_reply', 'quote_sent', 'quote_reminder', 'quote_reminder_last', 'quote_accepted']],
         'Tapis' => ['summary' => 'Reçue, passage, collectés, prêts, retour', 'events' => ['rug_received', 'rug_pickup_time', 'rug_collected', 'rug_ready', 'rug_return_reminder', 'rug_return_time']],
@@ -46,6 +47,7 @@ final class MessageCatalog
         'request_received' => 'immediate', 'request_reply' => 'immediate', 'quote_sent' => 'immediate',
         'quote_reminder' => 'immediate', 'quote_reminder_last' => 'immediate', 'quote_accepted' => 'immediate',
         'rug_received' => 'immediate', 'rug_pickup_time' => 'immediate', 'rug_collected' => 'immediate',
+        'series_confirmed' => 'immediate', 'series_updated' => 'immediate', 'series_stopped' => 'immediate',
         'rug_ready' => 'immediate', 'rug_return_reminder' => 'immediate', 'rug_return_time' => 'immediate',
     ];
 
@@ -79,6 +81,9 @@ final class MessageCatalog
         'quote_reminder' => '3 jours après le devis, s\'il n\'est pas accepté',
         'quote_reminder_last' => '10 jours après le devis, dernière relance',
         'quote_accepted' => 'Quand le client accepte le devis',
+        'series_confirmed' => 'Quand vous créez des rendez-vous récurrents',
+        'series_updated' => 'Quand vous changez plusieurs dates d\'une série',
+        'series_stopped' => 'Quand vous arrêtez une série',
         'rug_received' => 'Quand la commande de tapis arrive',
         'rug_pickup_time' => 'Quand la tournée d\'enlèvement est validée',
         'rug_collected' => 'Quand les tapis sont enlevés',
@@ -173,6 +178,14 @@ final class MessageCatalog
         'quote.note' => ['Note du devis', 'Devis'],
         'quote.url' => ['Voir le devis', 'Devis'],
 
+        'series.fixed_label' => ['« Vos 6 rendez-vous sont fixés »', 'Série'],
+        'series.count' => ['Nombre de dates à venir', 'Série'],
+        'series.services' => ['Prestations', 'Série'],
+        'series.rhythm' => ['Rythme', 'Série'],
+        'series.place' => ['Lieu', 'Série'],
+        'series.price' => ['Prix par rendez-vous', 'Série'],
+        'series.url' => ['Gérer mes rendez-vous', 'Série'],
+
         'rug.count' => ['Nombre de tapis', 'Tapis'],
         'rug.numbers' => ['N° des tapis', 'Tapis'],
         'rug.total' => ['Montant', 'Tapis'],
@@ -191,6 +204,7 @@ final class MessageCatalog
         'subscription' => ['Client', 'Abonnement', 'Rendez-vous', 'Entreprise'],
         'request' => ['Client', 'Demande', 'Devis', 'Entreprise'],
         'rug' => ['Client', 'Tapis', 'Entreprise'],
+        'series' => ['Client', 'Série', 'Entreprise'],
     ];
 
     /** Longueur maximale prise en compte pour le compteur des SMS. */
@@ -200,7 +214,7 @@ final class MessageCatalog
         'rug.sms_amount' => 12, 'rugs.sms' => 30,
     ];
 
-    /** booking | cart | subscription | request | rug */
+    /** booking | cart | subscription | request | rug | series */
     public static function scope(string $event): string
     {
         return match (true) {
@@ -208,6 +222,7 @@ final class MessageCatalog
             str_starts_with($event, 'subscription_') => 'subscription',
             str_starts_with($event, 'request_'), str_starts_with($event, 'quote_') => 'request',
             str_starts_with($event, 'rug_') => 'rug',
+            str_starts_with($event, 'series_') => 'series',
             default => 'booking',
         };
     }

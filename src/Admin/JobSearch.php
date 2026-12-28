@@ -72,6 +72,7 @@ final class JobSearch
         $rows = $this->db->select(
             "SELECT j.id, j.status, j.mode, j.scheduled_start, j.scheduled_end, j.arrival_to, j.created_at,
                     j.active_duration_min, j.technician_id,
+                    " . (\Keepnew\Support\SchemaStatus::hasColumn($this->db, 'bookings', 'series_id') ? 'b.series_id' : 'NULL AS series_id') . ",
                     b.id AS booking_id, b.reference, b.status AS booking_status, b.total_cents, b.link_sent_at,
                     c.id AS customer_id, c.type AS customer_type, c.first_name, c.last_name, c.company_name, c.email, c.phone,
                     a.street, a.number, a.box, a.postal_code, a.city,

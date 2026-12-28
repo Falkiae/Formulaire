@@ -250,7 +250,7 @@ $activeFilters = ($data['filters']['technician_id'] > 0 ? 1 : 0) + ($data['filte
                                 <?php endif; ?>
                             </span>
                             <span class="kn-jl-who" role="cell">
-                                <b><?= $e($name ?: (string) $r['email']) ?></b>
+                                <b><?= $e($name ?: (string) $r['email']) ?><?php if ($r['series_id'] !== null): ?> <span class="kn-rec-ic" title="Rendez-vous récurrent" aria-label="Rendez-vous récurrent">↻</span><?php endif; ?></b>
                                 <small><?= $e((string) ($r['phone'] ?: $r['email'])) ?></small>
                             </span>
                             <span class="kn-jl-what" role="cell">

@@ -3460,3 +3460,113 @@ form:has(select[name="method"] option[value="cash"]:checked) .kn-cash-holder { d
     .kn-cash-table.is-ledger td[data-l="Détail"] { grid-column: 1 / -1; }
     .kn-cash-table.is-ledger td[data-l="Solde"]:not(:empty)::before { content: "Solde "; color: var(--kn-muted); }
 }
+
+/* --- Rendez-vous récurrents ------------------------------------------------ */
+.kn-rec { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; background: var(--kn-royal-soft); color: #2A3C9E; font-family: var(--kn-font-body); font-size: 12.5px; font-weight: 600; line-height: 1.4; white-space: nowrap; vertical-align: middle; text-decoration: none; }
+a.kn-rec:hover { background: #D6DDF8; }
+.kn-rec-ic { color: #2A3C9E; font-weight: 700; }
+
+.kn-two-col { display: grid; gap: var(--kn-space-4); align-items: start; margin-top: var(--kn-space-4); }
+.kn-two-col > *, .kn-two-side { min-width: 0; }
+.kn-two-side > .kn-card + .kn-card { margin-top: var(--kn-space-4); }
+@media (min-width: 1080px) {
+    .kn-two-col { grid-template-columns: minmax(0, 1.65fr) minmax(330px, 1fr); }
+    .kn-two-side { position: sticky; top: var(--kn-space-4); }
+    .kn-two-side .kn-sp-list { max-height: calc(100vh - 380px); min-height: 200px; overflow-y: auto; }
+}
+
+.kn-rh { display: grid; gap: var(--kn-space-4); }
+.kn-rh [hidden] { display: none !important; }
+.kn-rh-f { min-width: 0; }
+.kn-rh-l { display: block; margin-bottom: 6px; font-weight: 600; font-size: var(--kn-fs-small); }
+.kn-rh-row { display: grid; gap: var(--kn-space-3); grid-template-columns: 1fr; }
+.kn-rh input:not([type=radio]), .kn-rh select, .kn-rh-endrow input { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--kn-line-strong); border-radius: 8px; background: var(--kn-surface); color: var(--kn-ink); font: inherit; }
+.kn-rh-every { display: grid; grid-template-columns: 90px 1fr; gap: 10px; }
+.kn-rh-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border-radius: 10px; background: #EFECE3; }
+.kn-rh-seg label { position: relative; display: block; cursor: pointer; }
+.kn-rh-seg input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.kn-rh-seg span { display: grid; place-items: center; min-height: 40px; padding: 4px 8px; border-radius: 8px; color: var(--kn-muted); font-weight: 600; text-align: center; line-height: 1.2; }
+.kn-rh-seg input:checked + span { background: var(--kn-surface); color: var(--kn-ink); box-shadow: 0 1px 4px rgba(27, 42, 74, .18); }
+.kn-rh-seg input:focus-visible + span { outline: 2px solid var(--kn-accent); outline-offset: 1px; }
+.kn-rh-endrow { margin: 0; }
+.kn-rh-endrow label { display: inline-flex; align-items: center; gap: 10px; }
+.kn-rh-endrow input[type=number] { width: 90px; text-align: center; font-weight: 600; }
+.kn-rh-endrow input[type=date] { width: 180px; }
+.kn-rh-endrow p { margin: 0; }
+@media (min-width: 640px) {
+    .kn-rh-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kn-rh-row3 { grid-template-columns: 1.3fr .8fr 1.3fr; }
+    .kn-rh-seg { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-columns: none; }
+}
+
+.kn-sp-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: var(--kn-space-3); }
+.kn-sp-head h2, .kn-sp-h { margin: 0; font-family: var(--kn-font-body); font-size: 1.15rem; font-weight: 700; }
+h2.kn-sp-h { margin-bottom: var(--kn-space-3); }
+.kn-sp-head h2.kn-sp-h { margin-bottom: 0; }
+.kn-sp.is-loading .kn-sp-list { opacity: .45; }
+.kn-sp-list { margin: 0; padding: 0; list-style: none; }
+.kn-sp-list li { border-top: 1px solid var(--kn-line); }
+.kn-sp-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 8px; align-items: center; width: 100%; padding: 12px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.kn-sp-row:hover b { text-decoration: underline; }
+.kn-sp-row:focus-visible { outline: 2px solid var(--kn-accent); outline-offset: -2px; border-radius: 6px; }
+.kn-sp-n { color: var(--kn-muted); font-weight: 600; }
+.kn-sp-txt { display: grid; }
+.kn-sp-txt small { color: var(--kn-muted); font-size: 14px; }
+.kn-sp-txt em, .kn-sl em { display: block; color: #6B4800; font-style: normal; font-size: 13.5px; font-weight: 600; }
+.kn-sp-pill { padding: 4px 11px; border-radius: 999px; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.kn-sp-pill.is-ok { background: #DDEFE1; color: #23603A; }
+.kn-sp-pill.is-adapt { background: #FBEFD5; color: #6B4800; }
+.kn-sp-pill.is-bad { background: #FCE7DA; color: #A3360A; }
+.kn-sp-edit { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; padding: 4px 0 14px 34px; }
+.kn-sp-edit[hidden] { display: none; }
+.kn-sp-edit label { font-size: 14px; }
+.kn-sp-edit input { min-height: 40px; padding: 6px 10px; border: 1px solid var(--kn-line-strong); border-radius: 8px; font: inherit; }
+.kn-sp-foot { margin: 0; padding-top: 12px; border-top: 1px solid var(--kn-line); font-size: 14px; }
+.kn-sp-send { display: grid; gap: 12px; }
+.kn-sp-send [hidden] { display: none !important; }
+.kn-sp-line { display: flex; justify-content: space-between; gap: 12px; }
+.kn-sp-send .kn-check { align-items: flex-start; margin: 0; }
+.kn-sp-send p { margin: 0; }
+
+.kn-sl { border: 1px solid var(--kn-line); border-radius: 12px; background: var(--kn-surface); overflow: hidden; }
+.kn-sl-row { display: grid; grid-template-columns: 1.2fr 1.5fr 1.2fr 1.2fr .8fr 1fr 16px; gap: 14px; align-items: center; padding: 13px 16px; border-top: 1px solid var(--kn-line); color: var(--kn-ink); text-decoration: none; }
+.kn-sl-row:first-child { border-top: 0; }
+a.kn-sl-row:hover { background: var(--kn-paper-raised); color: var(--kn-ink); }
+.kn-sl-th { color: var(--kn-muted); font-size: 12.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }
+.kn-sl-row.is-off { color: var(--kn-muted); }
+.kn-sl-row.is-cancelled b { text-decoration: line-through; }
+.kn-sl-num { text-align: right; font-variant-numeric: tabular-nums; }
+.kn-sl-link { color: var(--kn-accent-ink); font-weight: 700; text-align: right; }
+.kn-sl-visits { border: 0; border-radius: 0; }
+.kn-sl-visits .kn-sl-row { grid-template-columns: 1.7fr .7fr 1.3fr .7fr 1.1fr .8fr; }
+@media (max-width: 860px) {
+    .kn-sl-th { display: none; }
+    .kn-sl-row, .kn-sl-visits .kn-sl-row { grid-template-columns: 1fr auto; gap: 3px 12px; }
+    .kn-sl-row > :last-child:not(.kn-sl-link) { display: none; }
+    .kn-sl-visits .kn-sl-num { text-align: left; }
+    .kn-sl-visits .kn-sl-row > :nth-child(2), .kn-sl-visits .kn-sl-row > :nth-child(5) { justify-self: end; }
+}
+
+.kn-sh-h1 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.kn-sh-h1 .kn-st { font-family: var(--kn-font-body); font-weight: 600; }
+.kn-sh-h1 a { color: inherit; text-decoration: none; }
+.kn-sh-h1 a:hover { text-decoration: underline; }
+.kn-sh-stop { color: var(--kn-alert); }
+.kn-sh-kpis { display: grid; gap: var(--kn-space-3); margin-bottom: var(--kn-space-4); }
+@media (min-width: 640px) { .kn-sh-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.kn-sh-kpis h2 { margin: 0; color: var(--kn-muted); font-family: var(--kn-font-body); font-size: 14.5px; font-weight: 600; }
+.kn-sh-kpis b { display: block; margin: 6px 0 2px; font-family: var(--kn-font-display); font-size: 1.8rem; line-height: 1.2; }
+.kn-sh-kpis small { color: var(--kn-muted); font-size: 14px; }
+
+.kn-card + .kn-alert { margin-top: var(--kn-space-4); }
+
+/* Fiche prestation : « ce rendez-vous » ou « celui-ci et les suivants » */
+.kn-scope { display: grid; gap: 8px; margin: 14px 0 0; padding: 0; border: 0; }
+.kn-scope legend { margin-bottom: 6px; font-weight: 700; }
+.kn-scope label { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--kn-line); border-radius: 10px; background: var(--kn-paper-raised); cursor: pointer; }
+.kn-scope label:has(input:checked) { border-color: var(--kn-ink); box-shadow: inset 0 0 0 1px var(--kn-ink); background: var(--kn-surface); }
+.kn-scope input { margin-top: 5px; }
+.kn-scope small { display: block; color: var(--kn-muted); font-size: 14px; }
+.kn-scope-apply { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; }
+.kn-scope-apply p { margin: 0; flex: 1 1 260px; }
+.kn-scope-apply form { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

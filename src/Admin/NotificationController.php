@@ -682,6 +682,9 @@ final class NotificationController
         if ($scope === 'rug') {
             $blocks[] = ['title' => 'Récapitulatif des tapis', 'text' => 'Numéros, montant, passage prévu'];
         }
+        if ($scope === 'series' && $event !== 'series_stopped') {
+            $blocks[] = ['title' => 'Liste des dates', 'text' => 'Toutes les dates à venir, l\'heure et le prix par rendez-vous'];
+        }
         if ($scope === 'request') {
             $blocks[] = ['title' => 'Récapitulatif de la demande', 'text' => 'Ce que le client a demandé, devis s\'il y en a un'];
         }
@@ -693,7 +696,8 @@ final class NotificationController
             str_starts_with($event, 'quote_') => 'Voir le devis',
             $scope === 'subscription' => 'Gérer mon abonnement',
             $scope === 'rug' => 'Suivre mes tapis',
-            $scope === 'request' => '',
+            $scope === 'request', $event === 'series_stopped' => '',
+            $scope === 'series' => 'Gérer mes rendez-vous',
             in_array($event, ['invoice_issued', 'credit_note_issued', 'booking_cancelled', 'job_completed'], true) => '',
             default => 'Gérer mon rendez-vous',
         };

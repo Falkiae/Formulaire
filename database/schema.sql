@@ -689,6 +689,8 @@ CREATE TABLE bookings (
     reference          VARCHAR(20)     NOT NULL,   -- ex. 'KN-2026-000123'
     customer_id        BIGINT UNSIGNED NOT NULL,
     subscription_id    BIGINT UNSIGNED NULL,     -- passage d'un abonnement (subscriptions)
+    series_id          BIGINT UNSIGNED NULL,     -- rendez-vous récurrent (booking_series)
+    series_date        DATE            NULL,     -- date prévue par le rythme, avant décalage
     address_id         BIGINT UNSIGNED NULL,       -- adresse d'intervention (onsite)
     source_cart_id     BIGINT UNSIGNED NULL,
     booking_mode       ENUM('instant','request') NOT NULL DEFAULT 'instant',
@@ -727,6 +729,7 @@ CREATE TABLE bookings (
     UNIQUE KEY uq_bookings_manage_token (manage_token),
     KEY idx_bookings_customer (customer_id),
     KEY idx_bookings_subscription (subscription_id),
+    KEY idx_bookings_series (series_id, series_date),
     KEY idx_bookings_status (status, created_at),
     CONSTRAINT fk_bookings_customer FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE RESTRICT,
     CONSTRAINT fk_bookings_address  FOREIGN KEY (address_id)  REFERENCES addresses(id) ON DELETE SET NULL,
@@ -1194,6 +1197,7 @@ CREATE TABLE notifications_log (
     cart_id        BIGINT UNSIGNED NULL,       -- relance de panier (sans réservation)
     followup_id    BIGINT UNSIGNED NULL,       -- relance (customer_followups)
     subscription_id BIGINT UNSIGNED NULL,      -- message d'un abonnement
+    series_id      BIGINT UNSIGNED NULL,       -- message d'une série de rendez-vous
     request_id     BIGINT UNSIGNED NULL,       -- message d'une demande / d'un devis
     rug_order_id   BIGINT UNSIGNED NULL,       -- message d'une demande tapis
     event_key      VARCHAR(80)     NOT NULL,
@@ -1212,6 +1216,7 @@ CREATE TABLE notifications_log (
     PRIMARY KEY (id),
     KEY idx_notiflog_booking (booking_id),
     KEY idx_notiflog_subscription (subscription_id),
+    KEY idx_notiflog_series (series_id),
     KEY idx_notiflog_request (request_id),
     KEY idx_notiflog_rug (rug_order_id),
     KEY idx_notiflog_booking_event (booking_id, event_key),
@@ -1717,4 +1722,28 @@ CREATE TABLE cash_movements (
     PRIMARY KEY (id),
     KEY idx_cash_date (moved_on),
     KEY idx_cash_tech (technician_id, moved_on)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Rendez-vous récurrents (hors abonnement) : le rythme et la commande type.
+CREATE TABLE booking_series (
+    id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    customer_id    BIGINT UNSIGNED NOT NULL,
+    label          VARCHAR(255)    NOT NULL DEFAULT '',   -- « Voiture, intérieur »
+    every_n        SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+    every_unit     ENUM('week','month') NOT NULL DEFAULT 'month',
+    month_mode     ENUM('nth','day') NOT NULL DEFAULT 'nth', -- 2ᵉ mardi / le 12
+    anchor_date    DATE            NOT NULL,              -- date dont part le rythme
+    arrival_time   TIME            NOT NULL,              -- heure belge
+    technician_id  BIGINT UNSIGNED NULL,                  -- technicien habituel
+    end_mode       ENUM('count','date','endless') NOT NULL DEFAULT 'count',
+    end_date       DATE            NULL,
+    status         ENUM('active','cancelled') NOT NULL DEFAULT 'active',
+    template       MEDIUMTEXT      NOT NULL,              -- commande type (JSON)
+    closed_at      DATETIME        NULL,                  -- « ne pas prolonger »
+    created_by     BIGINT UNSIGNED NULL,
+    created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY idx_series_customer (customer_id),
+    KEY idx_series_status (status, end_mode)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
