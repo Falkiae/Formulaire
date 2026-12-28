@@ -53,6 +53,7 @@ final class JobController
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
         private readonly ?\Keepnew\Coupon\BookingCouponService $bookingCoupons = null,
         private readonly ?\Keepnew\Booking\SeriesService $series = null,
+        private readonly ?\Keepnew\Invoice\PaymentCorrection $paymentFix = null,
     ) {
     }
 
@@ -173,9 +174,10 @@ final class JobController
             'review_sent_at' => $this->reviewRequestSentAt($bookingId),
             // Encadré client : depuis quand, combien de prestations faites.
             'payment' => $this->db->selectOne(
-                'SELECT method, amount_cents, status, paid_at FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1',
+                'SELECT * FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1',
                 ['b' => (int) $job['booking_id']],
             ),
+            'payment_trace' => \Keepnew\Invoice\PaymentCorrection::traceSentence(\Keepnew\Invoice\PaymentCorrection::trace($this->db, $bookingId)),
             'customer_stats' => $this->db->selectOne(
                 "SELECT MIN(b.created_at) AS since,
                         COALESCE(SUM(j.status = 'completed'), 0) AS done
@@ -232,6 +234,7 @@ final class JobController
             'history' => $this->db->select('SELECT old_status, new_status, note, created_at FROM booking_status_history WHERE booking_id = :b ORDER BY id DESC', ['b' => $bookingId]),
             'notes' => $this->db->select('SELECT n.body, n.created_at, u.first_name FROM customer_notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.customer_id = :c ORDER BY n.id DESC', ['c' => (int) $job['customer_id']]),
             'cash_holders' => \Keepnew\Cash\CashService::holderChoices($this->db),
+            'can_fix_payment' => $this->paymentFix !== null,
             'ticket_max' => InvoiceService::threshold($this->db),
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('job_ok'),
@@ -417,6 +420,39 @@ final class JobController
         $received = $request->bool('received') ? true : null;
         $outcome = $this->finance->recordPayment((int) $job['booking_id'], $method, $this->amountFrom($request, (int) $job['total_cents']), $this->session->userId(), $received, $this->cashHolder($request));
         $this->session->flash('job_ok', $this->paymentMessage($outcome, $method));
+
+        return $this->finish($request, $id);
+    }
+
+    /** GET /admin/job/{id}/paiement/corriger — la fenêtre « Corriger le paiement ». */
+    public function paymentFixForm(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = $this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]);
+        $fix = $bookingId !== null ? $this->paymentFix?->screen((int) $bookingId) : null;
+        if ($fix === null) {
+            throw new NotFoundException('Aucun paiement à corriger.');
+        }
+
+        return Response::html($this->view->capture('admin/_payment_fix', [
+            'fix' => $fix, 'action' => "/admin/job/{$id}/paiement/corriger", 'back' => '', 'csrf' => $this->csrf->field(),
+        ]));
+    }
+
+    /** POST /admin/job/{id}/paiement/corriger */
+    public function paymentFix(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = $this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]);
+        if ($bookingId === null || $this->paymentFix === null) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        try {
+            $r = $this->paymentFix->apply((int) $bookingId, null, \Keepnew\Invoice\PaymentCorrection::read($request), $this->session->userId());
+            $this->session->flash('job_ok', $r['message']);
+        } catch (\DomainException $e) {
+            $this->session->flash('job_error', $e->getMessage());
+        }
 
         return $this->finish($request, $id);
     }

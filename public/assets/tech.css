@@ -559,6 +559,16 @@ form.tk-inline { margin: 0; min-width: 0; }
 .tk-changes s { color: #6B5A2C; }
 .tk-changes small { display: block; color: #6B5A2C; }
 
+/* Corriger un paiement */
+.tk-done .tk-btn { width: 100%; margin-top: 4px; }
+.tk-done-pay { font-size: 16px; }
+.tk-done-late { width: 100%; margin-top: 4px; padding: 12px 14px; border-radius: 12px; background: var(--kn-paper); font-size: 15px; line-height: 1.45; }
+.tk-pf-noted, .tk-pf-hint { padding: 0 2px; font-size: 15px; line-height: 1.45; }
+.tk-pf-changes ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 9px; }
+.tk-pf-changes li { display: flex; gap: 10px; font-size: 15px; line-height: 1.4; }
+.tk-pf-changes svg { flex: none; margin-top: 1px; color: var(--kn-accent-ink); }
+.tk-flash.is-warn { background: #FFF4DA; border-color: #EED9A4; color: #5F4310; }
+
 /* Très petits téléphones */
 @media (max-width: 359px) {
     .tk-ag-top { padding: 0; gap: 2px; }

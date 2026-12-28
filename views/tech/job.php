@@ -78,7 +78,7 @@ $bar = [
         <?php include __DIR__ . '/_flash.php'; ?>
 
         <?php if ($s === 'completed'): ?>
-            <?php $doneTitle = 'Prestation terminée'; $doc = $data['document']; $payment = $data['payment']; include __DIR__ . '/_done.php'; ?>
+            <?php $doneTitle = 'Prestation terminée'; $doc = $data['document']; $payment = $data['payment']; $fix = $data['payment_fix']; include __DIR__ . '/_done.php'; ?>
         <?php elseif ($open && !$working): ?>
             <?php $day = (string) $local($j['scheduled_start'] ?? null, 'Y-m-d'); ?>
             <?php if ($day !== ''): ?>

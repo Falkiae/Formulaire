@@ -216,6 +216,32 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                     <?php if (count($data['moved']) > 6): ?><div class="kn-home-foot">+ <?= count($data['moved']) - 6 ?> autre<?= count($data['moved']) > 7 ? 's' : '' ?></div><?php endif; ?>
                 </section>
             <?php endif; ?>
+            <?php if ($data['payments_fixed'] !== []): ?>
+                <section class="kn-home-panel" aria-labelledby="h-payfix">
+                    <div class="kn-home-panel-head">
+                        <h2 id="h-payfix">Paiements corrigés par l'équipe</h2>
+                        <span>Depuis hier</span>
+                    </div>
+                    <ul class="kn-home-list kn-home-moved">
+                        <?php foreach (array_slice($data['payments_fixed'], 0, 6) as $m): ?>
+                            <?php
+                            $c = TechColor::of($m['by_tech']);
+                            $at = Clock::toDisplay(new DateTimeImmutable($m['at'], new DateTimeZone('UTC')));
+                            ?>
+                            <li>
+                                <span class="kn-avatar" style="background:<?= $c['bg'] ?>;color:<?= $c['fg'] ?>" aria-hidden="true"><?= $e(TechColor::initials($m['by'], $m['by_last'])) ?></span>
+                                <span class="kn-home-main">
+                                    <a class="kn-home-title" href="/admin/job/<?= $m['job_id'] ?>#paiement"><?= $e($m['customer'] . ' · ' . $m['amount']) ?></a>
+                                    <span><s><?= $e($m['before']) ?></s> → <b><?= $e($m['after']) ?></b></span>
+                                    <span class="kn-home-detail"><?= $e('Par ' . $m['by'] . ($m['effect'] !== '' ? ' · ' . $m['effect'] : '')) ?></span>
+                                </span>
+                                <time><?= $e($at->format('Y-m-d') === $data['today'] ? $at->format('H:i') : 'Hier ' . $at->format('H:i')) ?></time>
+                            </li>
+                        <?php endforeach; ?>
+                    </ul>
+                    <?php if (count($data['payments_fixed']) > 6): ?><div class="kn-home-foot">+ <?= count($data['payments_fixed']) - 6 ?> autre<?= count($data['payments_fixed']) > 7 ? 's' : '' ?></div><?php endif; ?>
+                </section>
+            <?php endif; ?>
             <section class="kn-home-panel kn-home-route" aria-labelledby="h-route">
                 <div class="kn-home-panel-head">
                     <h2 id="h-route">Sur la route</h2>

@@ -170,6 +170,7 @@ final class HomeService
             'todo_more' => $todoMore,
             'route' => $this->route($from, $to, $nowUtc),
             'moved' => AgendaService::changes($this->db),
+            'payments_fixed' => \Keepnew\Invoice\PaymentCorrection::recent($this->db),
         ];
     }
 

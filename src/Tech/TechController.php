@@ -15,6 +15,8 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Invoice\InvoiceDispatcher;
+use Keepnew\Invoice\PaymentCorrection;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\ImageUpload;
@@ -40,7 +42,7 @@ final class TechController
         private readonly ?\Keepnew\Subscription\SubscriptionService $subscriptions = null,
         private readonly ?\Keepnew\TimeClock\WorkDayService $workDays = null,
         private readonly ?\Keepnew\Rug\RugTourService $rugTours = null,
-        private readonly ?\Keepnew\Invoice\InvoiceDispatcher $dispatcher = null,
+        private readonly ?InvoiceDispatcher $dispatcher = null,
         private readonly ?CashService $cash = null,
     ) {
     }
@@ -306,6 +308,7 @@ final class TechController
         $job = $this->loadJob((int) $request->attribute('id'), (int) $tech['id']);
 
         $bookingId = (int) $job['booking_id'];
+        $payment = $this->lastPayment($bookingId);
         $access = AgendaService::access($tech, (string) $this->session->get('user_role', ''));
 
         return $this->view->render('tech/job', [
@@ -318,13 +321,14 @@ final class TechController
             'vat_bp' => (int) $this->db->scalar('SELECT vat_rate_bp FROM bookings WHERE id = :id', ['id' => $bookingId]),
             'is_abo' => $this->subscriptions?->passageInfo($bookingId) !== null,
             'en_route_sms' => $this->enRouteSms($bookingId),
-            'document' => $job['status'] === 'completed' ? $this->documentFor($bookingId) : null,
+            'document' => $job['status'] === 'completed' ? InvoiceDispatcher::document($this->db, $bookingId) : null,
             'flash_error' => $this->session->pullFlash('tech_error'),
             'started_at' => $this->startedAt((int) $job['id']),
             'answers' => $this->db->select('SELECT field_key, value_text FROM booking_answers WHERE booking_id = :b', ['b' => $bookingId]),
             // Les signatures partagent la table (kind « intake ») : on ne montre ici que les photos.
             'photos' => $this->db->select("SELECT id, kind FROM booking_photos WHERE job_id = :j AND kind IN ('before','after') ORDER BY id", ['j' => (int) $job['id']]),
-            'payment' => $this->db->selectOne('SELECT status, method, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => $bookingId]),
+            'payment' => $payment,
+            'payment_fix' => $this->paymentFix($job, $payment),
             'visit_rank' => (int) $this->db->scalar(
                 "SELECT COUNT(*) FROM jobs j2 JOIN bookings b2 ON b2.id = j2.booking_id
                  WHERE b2.customer_id = :c AND j2.status NOT IN ('cancelled','no_show')
@@ -337,6 +341,39 @@ final class TechController
         ]);
     }
 
+    /** @return array<string, mixed>|null */
+    private function lastPayment(int $bookingId): ?array
+    {
+        return $this->db->selectOne('SELECT id, status, method, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => $bookingId]);
+    }
+
+    /**
+     * « Corriger le paiement » sous un rendez-vous terminé (pas pour un
+     * passage d'abonnement : rien n'y est encaissé).
+     *
+     * @param array<string, mixed> $job
+     * @param array<string, mixed>|null $payment
+     * @return array<string, mixed>|null
+     */
+    private function paymentFix(array $job, ?array $payment): ?array
+    {
+        $id = (int) $job['id'];
+        if ($job['status'] !== 'completed' || $this->subscriptions?->passageInfo((int) $job['booking_id']) !== null) {
+            return null;
+        }
+
+        return PaymentCorrection::techOffer(
+            $this->db,
+            (int) $job['booking_id'],
+            $payment,
+            '/tech/job/' . $id . '/paiement',
+            $id,
+            PaymentCorrection::closedToday($this->db, $id),
+            AgendaService::isManager((string) $this->session->get('user_role', '')),
+            (int) $this->session->userId(),
+        );
+    }
+
     /** Heure du dernier SMS « en route » vraiment parti pour cette commande, ou null. */
     private function enRouteSms(int $bookingId): ?string
     {
@@ -347,37 +384,6 @@ final class TechController
         );
 
         return $at !== null ? Clock::format(new \DateTimeImmutable((string) $at, new \DateTimeZone('UTC')), 'H:i') : null;
-    }
-
-    /**
-     * Le document d'une commande terminée, relu dans la base (écran rouvert
-     * plus tard) : mêmes clés que InvoiceDispatcher::settle().
-     *
-     * @return array<string, mixed>
-     */
-    private function documentFor(int $bookingId): array
-    {
-        $out = ['kind' => 'none', 'number' => '', 'status' => '', 'recipient' => '', 'error' => ''];
-        if ($this->db->scalar('SELECT status FROM bookings WHERE id = :b', ['b' => $bookingId]) !== 'completed') {
-            return ['kind' => 'later'] + $out;
-        }
-        $i = $this->db->selectOne('SELECT number, status FROM invoices WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => $bookingId]);
-        if ($i === null) {
-            return $out;
-        }
-        if ($i['status'] === 'draft') {
-            return ['kind' => 'draft'] + $out;
-        }
-        if (!str_starts_with((string) $i['number'], 'T')) {
-            return ['kind' => 'issued', 'number' => (string) $i['number']] + $out;
-        }
-        $log = $this->db->selectOne(
-            "SELECT status, recipient FROM notifications_log
-              WHERE booking_id = :b AND event_key = :k AND channel = 'email' ORDER BY id DESC LIMIT 1",
-            ['b' => $bookingId, 'k' => NotificationService::INVOICE_ISSUED],
-        );
-
-        return ['kind' => 'ticket', 'number' => (string) $i['number'], 'status' => (string) ($log['status'] ?? 'none'), 'recipient' => (string) ($log['recipient'] ?? '')] + $out;
     }
 
     /** Tapis du rendez-vous ni mesurés, ni notés « pas emporté ». */
@@ -565,15 +571,24 @@ final class TechController
 
             if (!$alreadyPaid && $amount > 0) {
                 // Pas encore reçu : en attente, à pointer par la comptabilité.
-                $db->insert('payments', [
-                    'booking_id' => $bookingId,
-                    'gateway' => 'null',
+                $row = [
                     'method' => $method,
                     'amount_cents' => $amount,
                     'status' => $paidNow ? 'paid' : 'pending',
                     'paid_at' => $paidNow ? Clock::nowUtc()->format('Y-m-d H:i:s') : null,
                     'collected_by' => $this->session->userId(),
-                ] + CashService::holderColumn($db, $method, (int) $tech['id']));
+                ] + CashService::holderColumn($db, $method, (int) $tech['id']);
+                // Rendez-vous rouvert puis terminé à nouveau : le paiement déjà
+                // attendu est mis à jour, pas noté une deuxième fois.
+                $waiting = $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'pending' ORDER BY id DESC LIMIT 1", ['b' => $bookingId]);
+                if ($waiting !== null) {
+                    $db->run('UPDATE payments SET ' . implode(', ', array_map(static fn (string $k): string => $k . ' = :' . $k, array_keys($row))) . ' WHERE id = :id', $row + ['id' => (int) $waiting]);
+                    if ($paidNow) {
+                        $db->run("UPDATE invoices i JOIN payments p ON p.invoice_id = i.id SET i.status = 'paid' WHERE p.id = :id AND i.status = 'issued'", ['id' => (int) $waiting]);
+                    }
+                } else {
+                    $db->insert('payments', ['booking_id' => $bookingId, 'gateway' => 'null'] + $row);
+                }
                 $db->run('UPDATE bookings SET payment_status = :p WHERE id = :id', ['p' => $paidNow ? 'paid' : 'pending', 'id' => $bookingId]);
             }
 
@@ -611,6 +626,7 @@ final class TechController
             return Response::redirect('/tech/job/' . (int) $job['id']);
         }
         $bookingId = (int) $job['booking_id'];
+        $payment = $this->lastPayment($bookingId);
         $doc = $this->session->pullFlash('tech_done');
         $passage = $this->subscriptions?->passageInfo($bookingId);
         $today = Clock::format(Clock::nowUtc(), 'Y-m-d');
@@ -620,8 +636,9 @@ final class TechController
             'csrf' => $this->csrf->field(),
             'title' => $passage !== null ? 'Passage terminé' : 'Prestation terminée',
             'customer' => trim((string) ($job['company_name'] ?? '')) ?: trim($job['first_name'] . ' ' . $job['last_name']),
-            'document' => is_array($doc) ? $doc : $this->documentFor($bookingId),
-            'payment' => $this->db->selectOne('SELECT status, method, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => $bookingId]),
+            'document' => is_array($doc) ? $doc : InvoiceDispatcher::document($this->db, $bookingId),
+            'payment' => $payment,
+            'payment_fix' => $this->paymentFix($job, $payment),
             'balance' => $passage !== null ? (int) $passage['balance'] : null,
             'next' => self::currentStop($stops),
             'next_label' => 'Prochain arrêt',

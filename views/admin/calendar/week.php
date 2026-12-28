@@ -325,6 +325,7 @@ $trayDraggable = $canDrag;
     <script>window.KN_PLAN = <?= json_encode(['date' => $data['current'], 'start' => $startMin, 'end' => $endMin, 'hour' => $pxPerHour], JSON_UNESCAPED_UNICODE) ?>;</script>
     <script src="/assets/vendor/leaflet/leaflet.js"></script>
     <script src="/assets/admin-job-panel.js"></script>
+    <script src="/assets/payment-fix.js" defer></script>
     <script src="/assets/admin-reschedule.js"></script>
     <script src="/assets/admin-planning.js"></script>
 </body>

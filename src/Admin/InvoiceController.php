@@ -42,6 +42,7 @@ final class InvoiceController
         private readonly NotificationService $notifications,
         private readonly AccountableBridge $accountable,
         private readonly InvoiceDispatcher $dispatcher,
+        private readonly ?\Keepnew\Invoice\PaymentCorrection $paymentFix = null,
     ) {
     }
 
@@ -271,6 +272,40 @@ final class InvoiceController
             $this->session->flash('inv_ok', 'Facture ' . $number . ' marquée payée (' . ($method === 'qr' ? $label : mb_strtolower($label)) . ').');
         } else {
             $this->session->flash('inv_error', 'Cette facture ne peut pas être marquée payée.');
+        }
+        $back = $request->string('back');
+
+        return Response::redirect(str_starts_with($back, '/admin/factures') ? $back : '/admin/factures');
+    }
+
+    /** GET /admin/factures/{id}/paiement — la fenêtre « Corriger le paiement ». */
+    public function paymentFixForm(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = $this->paymentFix?->bookingOf($id);
+        $fix = $this->paymentFix?->screen($bookingId, $bookingId === null ? $id : null);
+        if ($fix === null) {
+            throw new NotFoundException('Aucun paiement à corriger.');
+        }
+
+        return Response::html($this->view->capture('admin/_payment_fix', [
+            'fix' => $fix, 'action' => "/admin/factures/{$id}/paiement", 'back' => $request->string('back'), 'csrf' => $this->csrf->field(),
+        ]));
+    }
+
+    /** POST /admin/factures/{id}/paiement */
+    public function paymentFix(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        if ($this->paymentFix === null) {
+            throw new NotFoundException('Facture introuvable.');
+        }
+        $bookingId = $this->paymentFix->bookingOf($id);
+        try {
+            $r = $this->paymentFix->apply($bookingId, $bookingId === null ? $id : null, \Keepnew\Invoice\PaymentCorrection::read($request), $this->session->userId());
+            $this->session->flash('inv_ok', $r['message']);
+        } catch (\DomainException $e) {
+            $this->session->flash('inv_error', $e->getMessage());
         }
         $back = $request->string('back');
 

@@ -29,6 +29,7 @@ $data['as_page'] = true;
 
     <script src="/assets/vendor/leaflet/leaflet.js"></script>
     <script src="/assets/admin-job-panel.js"></script>
+    <script src="/assets/payment-fix.js" defer></script>
     <script src="/assets/admin-reschedule.js"></script>
 </body>
 </html>

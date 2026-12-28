@@ -335,6 +335,7 @@ $toPlace = $data['unassigned'];
     <script src="/assets/vendor/leaflet/leaflet.js"></script>
     <script src="/assets/admin-schedule-map.js"></script>
     <script src="/assets/admin-job-panel.js"></script>
+    <script src="/assets/payment-fix.js" defer></script>
     <script src="/assets/admin-reschedule.js"></script>
     <script src="/assets/admin-planning.js"></script>
 </body>

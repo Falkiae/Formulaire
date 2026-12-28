@@ -376,6 +376,20 @@ return static function (Router $router, Container $container): void {
         $c->get(NotificationService::class),
         $c->get(\Keepnew\Invoice\AccountableBridge::class),
         $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
+        $c->get(\Keepnew\Invoice\PaymentCorrection::class),
+    ));
+    $container->singleton(\Keepnew\Invoice\PaymentCorrection::class, static fn (Container $c): \Keepnew\Invoice\PaymentCorrection => new \Keepnew\Invoice\PaymentCorrection(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
+        $c->get(BillingProfile::class),
+    ));
+    $container->singleton(\Keepnew\Tech\TechPaymentController::class, static fn (Container $c): \Keepnew\Tech\TechPaymentController => new \Keepnew\Tech\TechPaymentController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Invoice\PaymentCorrection::class),
+        $c->get(BillingProfile::class),
     ));
     $container->singleton(\Keepnew\Tech\AgendaService::class, static fn (Container $c): \Keepnew\Tech\AgendaService => new \Keepnew\Tech\AgendaService(
         $c->get(Database::class),
@@ -566,6 +580,7 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
         $c->get(\Keepnew\Coupon\BookingCouponService::class),
         $c->get(\Keepnew\Booking\SeriesService::class),
+        $c->get(\Keepnew\Invoice\PaymentCorrection::class),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -1092,6 +1107,8 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/statut', [JobController::class, 'updateStatus'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/terminer', [JobController::class, 'complete'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/paiement', [JobController::class, 'recordPayment'], [CsrfMiddleware::class]);
+            $r->get('/job/{id}/paiement/corriger', [JobController::class, 'paymentFixForm']);
+            $r->post('/job/{id}/paiement/corriger', [JobController::class, 'paymentFix'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/facture', [JobController::class, 'invoice'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/facturation', [JobController::class, 'billing'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/note-de-credit', [JobController::class, 'creditNote'], [CsrfMiddleware::class]);
@@ -1234,6 +1251,8 @@ return static function (Router $router, Container $container): void {
             $r->post('/factures/{id}/brouillon', [InvoiceController::class, 'saveDraft'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/brouillon/supprimer', [InvoiceController::class, 'deleteDraft'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/payee', [InvoiceController::class, 'markPaid'], [CsrfMiddleware::class]);
+            $r->get('/factures/{id}/paiement', [InvoiceController::class, 'paymentFixForm']);
+            $r->post('/factures/{id}/paiement', [InvoiceController::class, 'paymentFix'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/envoyer', [InvoiceController::class, 'resend'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/accountable', [InvoiceController::class, 'pushAccountable'], [CsrfMiddleware::class]);
             $r->get('/factures/{id}/ubl', [InvoiceController::class, 'ubl']);
@@ -1286,6 +1305,10 @@ return static function (Router $router, Container $container): void {
         $r->post('/job/{id}/encaisser', [TechController::class, 'collect'], [CsrfMiddleware::class]);
         $r->get('/job/{id}/fin', [TechController::class, 'finish']);
         $r->get('/job/{id}/termine', [TechController::class, 'done']);
+        $r->get('/job/{id}/paiement', [\Keepnew\Tech\TechPaymentController::class, 'form']);
+        $r->post('/job/{id}/paiement', [\Keepnew\Tech\TechPaymentController::class, 'save'], [CsrfMiddleware::class]);
+        $r->get('/tapis/arret/{id}/paiement', [\Keepnew\Tech\TechPaymentController::class, 'rugForm']);
+        $r->post('/tapis/arret/{id}/paiement', [\Keepnew\Tech\TechPaymentController::class, 'rugSave'], [CsrfMiddleware::class]);
         $r->get('/cash', [TechController::class, 'myCash']);
         $r->get('/job/{id}/modifier', [TechController::class, 'editForm']);
         $r->post('/job/{id}/modifier', [TechController::class, 'applyEdit'], [CsrfMiddleware::class]);

@@ -228,10 +228,11 @@
 
     var MENTION = { qr: ["payé par QR code", "pas encore payé (QR code)"], transfer: ["payé par virement", "à payer par virement"], cash: ["payé en cash", ""], invoice: ["", "à payer, sur facture"] };
     var SHORT = { qr: "QR code", transfer: "virement", cash: "cash", invoice: "sur facture" };
-    var touched = val("received") !== null;
+    // « bill » : correction vers « sur facture », il ne manque que le nom et l'adresse.
+    var bill = C.kind === "bill", touched = bill || val("received") !== null;
 
     var refreshEnd = function () {
-        var m = val("method");
+        var m = bill ? "invoice" : val("method");
         var noMethod = !m && !C.paid && C.due > 0;
         if (m && !touched) {
             // QR code : le client vient de payer. Virement : l'argent arrive plus tard.
@@ -275,11 +276,11 @@
             hint.textContent = "Ensuite : ticket ou facture";
         } else if (missing) {
             var bad = missing.value.trim() !== "";
-            submit.textContent = (bad ? "Vérifiez " : "Ajoutez ") + missing.dataset.need + " pour terminer";
+            submit.textContent = (bad ? "Vérifiez " : "Ajoutez ") + missing.dataset.need + (bill ? "" : " pour terminer");
             hint.textContent = missing.name === "client_email" ? "Ou « pas d'e-mail » : le ticket est créé, le bureau l'imprime" : "Ensuite : la facture part au bureau";
         } else {
             tail = C.due === 0 || C.later ? "" : full ? " · facture au bureau" : noMail ? " · ticket sans e-mail" : (rug ? " · envoyer le ticket" : " et envoyer le ticket");
-            submit.textContent = label + tail;
+            submit.textContent = bill ? "Enregistrer la correction" : label + tail;
             hint.textContent = C.due === 0 ? "Aucun document à envoyer" : C.later ? "Le document part après le dernier rendez-vous" : full ? "La facture attend dans Finances → Factures" : "Rien à valider au bureau";
         }
     };

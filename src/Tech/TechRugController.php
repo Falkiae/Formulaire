@@ -13,6 +13,8 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Invoice\InvoiceDispatcher;
+use Keepnew\Invoice\PaymentCorrection;
 use Keepnew\Rug\RugService;
 use Keepnew\Rug\RugTourService;
 
@@ -29,7 +31,7 @@ final class TechRugController
         private readonly Database $db,
         private readonly RugService $rugs,
         private readonly RugTourService $tours,
-        private readonly \Keepnew\Invoice\InvoiceDispatcher $dispatcher,
+        private readonly InvoiceDispatcher $dispatcher,
         private readonly \Keepnew\Customer\BillingProfile $billing,
     ) {
     }
@@ -75,16 +77,30 @@ final class TechRugController
             }
         }
         $done = $this->session->pullFlash('tech_done');
+        $payment = !empty($order['booking_id'])
+            ? $this->db->selectOne('SELECT method, status, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => (int) $order['booking_id']])
+            : null;
         $setting = fn (string $k): string => (string) ($this->db->scalar('SELECT value FROM settings WHERE `key` = :k', ['k' => $k]) ?? '');
 
         return $this->view->render('tech/rug-stop', [
             'next' => $next,
-            'document' => is_array($done) ? $done : null,
+            // Tapis rendus : le ticket ou la facture, et de quoi corriger le paiement.
+            'document' => is_array($done) ? $done : (!empty($order['booking_id']) ? InvoiceDispatcher::document($this->db, (int) $order['booking_id']) : ['kind' => 'none', 'number' => '']),
             'doc' => $stop['kind'] === 'return' && $order !== null
                 ? (new EndDocument($this->db, $this->billing))->view((int) $order['customer_id'], $order['address_id'] !== null ? (int) $order['address_id'] : null, false)
                 : null,
-            'payment' => !empty($order['booking_id'])
-                ? $this->db->selectOne('SELECT method, status, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => (int) $order['booking_id']])
+            'payment' => $payment,
+            'payment_fix' => $stop['kind'] === 'return' && $stop['status'] === 'done' && (int) ($stop['tour_technician_id'] ?? 0) === (int) $tech['id']
+                ? PaymentCorrection::techOffer(
+                    $this->db,
+                    (int) $order['booking_id'],
+                    $payment,
+                    '/tech/tapis/arret/' . (int) $stop['id'] . '/paiement',
+                    (int) $this->db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b', ['b' => (int) $order['booking_id']]),
+                    TechPaymentController::isToday($stop['done_at']),
+                    AgendaService::isManager((string) $this->session->get('user_role', '')),
+                    (int) $this->session->userId(),
+                )
                 : null,
             'company' => ['name' => $setting('company.name') ?: 'Keepnew', 'iban' => $setting('company.iban'), 'bic' => $setting('company.bic')],
             'old' => (array) $this->session->pullFlash('tech_old', []),

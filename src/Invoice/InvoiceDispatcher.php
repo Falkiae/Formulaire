@@ -17,6 +17,8 @@ use Keepnew\Support\SchemaStatus;
  */
 final class InvoiceDispatcher
 {
+    private const FULL_BY_METHOD = 'invoice.full_by_method';
+
     public function __construct(
         private readonly Database $db,
         private readonly NotificationService $notifications,
@@ -58,6 +60,11 @@ final class InvoiceDispatcher
         $mustBeFull = !empty($booking['subscription_id'])
             || $this->db->scalar("SELECT 1 FROM payments WHERE booking_id = :b AND method = 'invoice' AND status IN ('pending', 'paid') LIMIT 1", ['b' => $bookingId]) !== null;
         if ($mustBeFull && (int) $booking['total_cents'] > 0 && SchemaStatus::hasColumn($this->db, 'bookings', 'bill_full')) {
+            if ((int) $booking['bill_full'] === 0) {
+                // Imposée par le mode, pas demandée par le client : une
+                // correction du paiement doit pouvoir revenir au ticket.
+                $this->db->insert('audit_log', ['action' => self::FULL_BY_METHOD, 'entity_type' => 'booking', 'entity_id' => $bookingId]);
+            }
             $this->db->run('UPDATE bookings SET bill_full = 1 WHERE id = :b', ['b' => $bookingId]);
             $service->syncDraft($bookingId);
         }
@@ -85,6 +92,50 @@ final class InvoiceDispatcher
         }
 
         return $this->sendToClient($bookingId) + $out;
+    }
+
+    /**
+     * La facture complète est-elle voulue par le client, ou seulement due au
+     * mode « sur facture » ? Dans le doute (commandes d'avant ce suivi) : oui.
+     */
+    public function fullWantedByClient(int $bookingId): bool
+    {
+        return (int) ($this->db->scalar('SELECT bill_full FROM bookings WHERE id = :b', ['b' => $bookingId]) ?? 0) === 1
+            && $this->db->scalar(
+                "SELECT 1 FROM audit_log WHERE entity_type = 'booking' AND entity_id = :b AND action = :a LIMIT 1",
+                ['b' => $bookingId, 'a' => self::FULL_BY_METHOD],
+            ) === null;
+    }
+
+    /**
+     * Le document d'une commande terminée, relu dans la base (écran rouvert
+     * plus tard) : mêmes clés que settle().
+     *
+     * @return array<string, mixed>
+     */
+    public static function document(Database $db, int $bookingId): array
+    {
+        $out = ['kind' => 'none', 'number' => '', 'status' => '', 'recipient' => '', 'error' => ''];
+        if ($db->scalar('SELECT status FROM bookings WHERE id = :b', ['b' => $bookingId]) !== 'completed') {
+            return ['kind' => 'later'] + $out;
+        }
+        $i = $db->selectOne('SELECT number, status FROM invoices WHERE booking_id = :b AND ' . InvoiceService::ACTIVE . ' ORDER BY id DESC LIMIT 1', ['b' => $bookingId]);
+        if ($i === null) {
+            return $out;
+        }
+        if ($i['status'] === 'draft') {
+            return ['kind' => 'draft'] + $out;
+        }
+        if (!str_starts_with((string) $i['number'], 'T')) {
+            return ['kind' => 'issued', 'number' => (string) $i['number']] + $out;
+        }
+        $log = $db->selectOne(
+            "SELECT status, recipient FROM notifications_log
+              WHERE booking_id = :b AND event_key = :k AND channel = 'email' ORDER BY id DESC LIMIT 1",
+            ['b' => $bookingId, 'k' => NotificationService::INVOICE_ISSUED],
+        );
+
+        return ['kind' => 'ticket', 'number' => (string) $i['number'], 'status' => (string) ($log['status'] ?? 'none'), 'recipient' => (string) ($log['recipient'] ?? '')] + $out;
     }
 
     /**

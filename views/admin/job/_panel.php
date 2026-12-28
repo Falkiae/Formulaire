@@ -555,13 +555,21 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         <?php
                         $payState = match ($pay['status']) {
                             'paid' => ['payé', 'kn-st-done'],
-                            'pending' => [$pay['method'] === 'invoice' ? 'sur facture, en attente' : 'virement attendu', 'kn-st-todo'],
+                            'pending' => [match ($pay['method']) { 'invoice' => 'sur facture, en attente', 'transfer' => 'virement attendu', default => 'pas encore payé' }, 'kn-st-todo'],
                             'refunded' => ['remboursé', 'kn-st-off'],
                             default => [(string) $pay['status'], 'kn-st-off'],
                         };
+                        // Cash : qui a l'argent (suivi du cash).
+                        $heldBy = $pay['method'] === 'cash' && $pay['status'] === 'paid' && ($data['cash_holders'] ?? []) !== []
+                            ? ((int) ($pay['cash_technician_id'] ?? 0) === 0 ? ', à la caisse du bureau' : (isset($data['cash_holders'][(int) $pay['cash_technician_id']]) ? ', chez ' . $data['cash_holders'][(int) $pay['cash_technician_id']] : ''))
+                            : '';
                         ?>
-                        <span><?= $e($eur((int) $pay['amount_cents'])) ?> € <?= $e($payLabels[$pay['method']] ?? (string) $pay['method']) ?></span>
+                        <span><?= $e($eur((int) $pay['amount_cents'])) ?> € <?= $e(($payLabels[$pay['method']] ?? (string) $pay['method']) . $heldBy) ?></span>
                         <span class="kn-st <?= $payState[1] ?>"><?= $e($payState[0]) ?></span>
+                        <?php if (!empty($data['can_fix_payment']) && in_array($pay['status'], ['paid', 'pending'], true)): ?>
+                            <button type="button" class="kn-linkbtn" data-payfix-open="/admin/job/<?= $jobId ?>/paiement/corriger">Corriger le paiement</button>
+                        <?php endif; ?>
+                        <?php if (($data['payment_trace'] ?? '') !== ''): ?><span class="kn-pf-trace"><?= $e($data['payment_trace']) ?></span><?php endif; ?>
                     <?php else: ?>
                         <span class="kn-muted">Pas encore noté</span>
                     <?php endif; ?>

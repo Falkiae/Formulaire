@@ -44,7 +44,7 @@ $eventLabels = [
     'price_changed' => 'Prix ajusté', 'partner' => 'Remis au partenaire', 'back' => 'Revenu du partenaire',
     'ready' => 'Contrôle OK', 'ready_notified' => 'Client prévenu', 'return_planned' => 'Retour planifié',
     'returned' => 'Rendu', 'absent' => 'Client absent', 'absent_decision' => 'Absence', 'edited' => 'Modifié',
-    'status' => 'Étape corrigée', 'stop_removed' => 'Retiré de la tournée', 'cancelled' => 'Annulée',
+    'status' => 'Étape corrigée', 'payment_fixed' => 'Paiement corrigé', 'stop_removed' => 'Retiré de la tournée', 'cancelled' => 'Annulée',
 ];
 $msgLabels = [
     'rug_received' => 'Demande reçue', 'rug_pickup_time' => 'Heure de passage (enlèvement)', 'rug_collected' => 'Tapis réceptionnés',

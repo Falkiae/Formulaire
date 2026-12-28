@@ -403,8 +403,11 @@ $to = min($total, $from + count($data['invoices']) - 1);
                                         <?php if ($i['peppol_status'] !== 'not_applicable'): ?>
                                             <a href="/admin/factures/<?= (int) $i['id'] ?>/ubl">Fichier Peppol (UBL)</a>
                                         <?php endif; ?>
+                                        <?php if (in_array($state, ['paid', 'pending'], true)): ?>
+                                            <button type="button" data-payfix-open="/admin/factures/<?= (int) $i['id'] ?>/paiement?back=<?= $e(rawurlencode($back)) ?>">Corriger le paiement…</button>
+                                        <?php endif; ?>
                                         <?php if (!in_array($state, ['credit', 'credited'], true) && $i['job_id'] !== null): ?>
-                                            <a href="/admin/job/<?= (int) $i['job_id'] ?>#paiement">Corriger (note de crédit)…</a>
+                                            <a href="/admin/job/<?= (int) $i['job_id'] ?>#paiement">Corriger la facture…</a>
                                         <?php endif; ?>
                                         <a href="/admin/client/<?= (int) $i['customer_id'] ?>">Fiche client</a>
                                     </div>
@@ -428,6 +431,7 @@ $to = min($total, $from + count($data['invoices']) - 1);
             <?php endif; ?>
         </section>
     </main>
+    <script src="/assets/payment-fix.js" defer></script>
     <script>
         // Un seul petit menu ouvert à la fois ; un clic ailleurs le referme.
         document.addEventListener("click", function (ev) {

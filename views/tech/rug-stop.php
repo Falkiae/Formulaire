@@ -50,11 +50,7 @@ $bar = [
         <?php if ($s['status'] === 'cancelled'): ?><p class="tk-flash is-error" role="status">Ce client a été retiré de la tournée : ne passez pas chez lui.</p><?php endif; ?>
 
         <?php if (!$isPickup && $closedStop): ?>
-            <?php if ($data['document'] !== null): ?>
-                <?php $doneTitle = 'Tapis rendus'; $doc = $data['document']; $payment = $data['payment']; include __DIR__ . '/_done.php'; ?>
-            <?php else: ?>
-                <p class="tk-flash">Tapis rendus.<?php if ($data['payment'] !== null): ?> <?= $e(Ui::eur((int) $data['payment']['amount_cents']) . ' · ' . (Ui::METHODS[$data['payment']['method']] ?? $data['payment']['method']) . ' · ' . ($data['payment']['status'] === 'paid' ? 'payé' : 'pas encore payé')) ?><?php endif; ?></p>
-            <?php endif; ?>
+            <?php $doneTitle = 'Tapis rendus'; $doc = $data['document']; $payment = $data['payment']; $fix = $data['payment_fix']; include __DIR__ . '/_done.php'; ?>
         <?php endif; ?>
         <?php if ($isPickup && $collected !== []): ?>
             <?php include __DIR__ . '/_rug_numbers.php'; ?>
