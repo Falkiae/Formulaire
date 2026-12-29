@@ -5,7 +5,10 @@ declare(strict_types=1);
 namespace Keepnew\Tests\Admin;
 
 use Keepnew\Core\Database;
+use Keepnew\Booking\BookingEditService;
+use Keepnew\Booking\BookingService;
 use Keepnew\Customer\CustomerDirectory;
+use Keepnew\Request\RequestService;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -104,5 +107,58 @@ final class CustomerMergeTest extends TestCase
         self::assertSame('0471 00 11 22', $kept['phone']);
         self::assertNotNull($kept['unsubscribed_at'], 'un désabonnement n\'est jamais perdu');
         self::assertSame(12100, $this->dir->profile($keep)['spent_cents']);
+    }
+
+    /** Toute table qui a une colonne customer_id doit suivre : la liste vient de la base, pas du code. */
+    public function testMergeLeavesNothingOnTheDeletedCard(): void
+    {
+        $keep = $this->customer(['first_name' => 'Noé', 'email' => "noe.{$this->tag}@exemple.be"]);
+        $dup = $this->customer(['first_name' => 'Noé', 'email' => "noe2.{$this->tag}@exemple.be", 'billing_email' => "compta.{$this->tag}@exemple.be"]);
+        $service = (int) $this->db->scalar('SELECT MIN(id) FROM services');
+        $token = static fn (): string => bin2hex(random_bytes(24));
+        $this->db->insert('requests', ['kind' => 'quote', 'customer_id' => $dup, 'title' => 'Terrasse', 'status' => 'accepted', 'created_at' => '2026-03-01 10:00:00', 'updated_at' => '2026-03-02 10:00:00']);
+        $this->db->insert('subscriptions', ['customer_id' => $dup, 'service_id' => $service, 'label' => 'Voiture', 'total_cleanings' => 10, 'start_date' => '2026-01-01', 'manage_token' => $token()]);
+        $this->db->insert('rug_orders', ['customer_id' => $dup, 'manage_token' => $token()]);
+        $this->db->insert('booking_series', ['customer_id' => $dup, 'anchor_date' => '2026-01-01', 'arrival_time' => '09:00', 'template' => '{}']);
+        $this->db->insert('short_links', ['code' => substr($token(), 0, 10), 'kind' => 'test', 'customer_id' => $dup]);
+        foreach ([$keep, $dup] as $c) { // la même relance sur les deux fiches
+            $this->db->insert('customer_followups', ['customer_id' => $c, 'kind' => 'winback', 'last_service_on' => '2025-01-01']);
+        }
+        $this->db->insert('customer_followups', ['customer_id' => $dup, 'kind' => 'maintenance', 'last_service_on' => '2025-02-01']);
+
+        self::assertSame(1, $this->dir->merge($keep, [$dup], null));
+
+        $tables = array_column($this->db->select(
+            "SELECT TABLE_NAME AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'customer_id'",
+        ), 't');
+        self::assertContains('requests', $tables);
+        foreach ($tables as $t) {
+            self::assertSame(0, (int) $this->db->scalar("SELECT COUNT(*) FROM {$t} WHERE customer_id = :c", ['c' => $dup]), "{$t} : lignes restées sur la fiche supprimée");
+        }
+        foreach (['requests' => 1, 'subscriptions' => 1, 'rug_orders' => 1, 'booking_series' => 1, 'short_links' => 1, 'customer_followups' => 2] as $t => $n) {
+            self::assertSame($n, (int) $this->db->scalar("SELECT COUNT(*) FROM {$t} WHERE customer_id = :c", ['c' => $keep]), $t);
+        }
+        self::assertSame('2026-03-02 10:00:00', $this->db->scalar('SELECT updated_at FROM requests WHERE customer_id = :c', ['c' => $keep]), 'date d\'acceptation gardée');
+        self::assertSame("compta.{$this->tag}@exemple.be", $this->db->scalar('SELECT billing_email FROM customers WHERE id = :c', ['c' => $keep]));
+    }
+
+    /** Le compteur et la liste parlent des mêmes demandes, même si une fiche a disparu. */
+    public function testRequestWithoutCardIsCountedAndListed(): void
+    {
+        $requests = new RequestService(
+            $this->db,
+            (new \ReflectionClass(BookingService::class))->newInstanceWithoutConstructor(), // pas sollicités par la liste
+            (new \ReflectionClass(BookingEditService::class))->newInstanceWithoutConstructor(),
+        );
+        $before = $requests->counts()['todo'];
+        $c = $this->customer(['first_name' => 'Zoé', 'email' => "zoe.{$this->tag}@exemple.be"]);
+        $id = $this->db->insert('requests', ['kind' => 'quote', 'customer_id' => $c, 'title' => 'Orphelin ' . $this->tag, 'status' => 'new', 'created_at' => gmdate('Y-m-d H:i:s')]);
+        $this->db->run('DELETE FROM customers WHERE id = :c', ['c' => $c]);
+
+        self::assertSame($before + 1, $requests->counts()['todo']);
+        $rows = $requests->list('todo', '', 'Orphelin ' . $this->tag);
+        self::assertSame([$id], array_map('intval', array_column($rows, 'id')));
+        self::assertTrue((bool) $rows[0]['customer_gone']);
+        $this->db->run('DELETE FROM requests WHERE id = :r', ['r' => $id]);
     }
 }

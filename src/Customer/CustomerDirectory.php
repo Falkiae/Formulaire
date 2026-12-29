@@ -17,6 +17,12 @@ use Keepnew\Support\Clock;
  */
 final class CustomerDirectory
 {
+    /** Tables qui portent le client dans customer_id : une table oubliée ici se retrouve sans fiche après une fusion. */
+    private const OWNED = [
+        'bookings', 'booking_series', 'subscriptions', 'rug_orders', 'invoices', 'coupon_redemptions',
+        'addresses', 'customer_notes', 'consents', 'carts', 'short_links', 'brevo_sync_queue',
+    ];
+
     public const FILTERS = [
         'tous' => 'Tous',
         'a-venir' => 'RDV à venir',
@@ -355,9 +361,8 @@ final class CustomerDirectory
 
     /**
      * Fusionne $others dans $keepId : tout ce qui pointait vers les doublons
-     * (commandes, adresses, notes, factures, consentements, paniers, Brevo)
-     * passe sur la fiche gardée, ses champs vides sont complétés, puis les
-     * doublons sont supprimés. Une note retrace la fusion.
+     * passe sur la fiche gardée (self::OWNED), ses champs vides sont complétés,
+     * puis les doublons sont supprimés. Une note retrace la fusion.
      *
      * @param list<int> $others
      */
@@ -379,17 +384,22 @@ final class CustomerDirectory
                 if ($other === null) {
                     continue;
                 }
-                foreach (['bookings', 'addresses', 'customer_notes', 'carts', 'invoices', 'consents', 'brevo_sync_queue'] as $table) {
+                foreach (self::OWNED as $table) {
                     $db->run("UPDATE {$table} SET customer_id = :k WHERE customer_id = :o", ['k' => $keepId, 'o' => $otherId]);
                 }
+                // « Devis accepté le … » se lit dans updated_at : changer de fiche n'y touche pas.
+                $db->run('UPDATE requests SET customer_id = :k, updated_at = updated_at WHERE customer_id = :o', ['k' => $keepId, 'o' => $otherId]);
                 $db->run('INSERT IGNORE INTO brevo_rebook_signals (customer_id, category_id, last_service_on, signaled_at)
                           SELECT :k, category_id, last_service_on, signaled_at FROM brevo_rebook_signals WHERE customer_id = :o',
                     ['k' => $keepId, 'o' => $otherId]);
                 $db->run('DELETE FROM brevo_rebook_signals WHERE customer_id = :o', ['o' => $otherId]);
+                // Même relance déjà notée sur les deux fiches : une seule suffit.
+                $db->run('UPDATE IGNORE customer_followups SET customer_id = :k WHERE customer_id = :o', ['k' => $keepId, 'o' => $otherId]);
+                $db->run('DELETE FROM customer_followups WHERE customer_id = :o', ['o' => $otherId]);
 
                 // Complète les champs vides de la fiche gardée.
                 $fill = [];
-                foreach (['first_name', 'last_name', 'company_name', 'vat_number', 'phone', 'segment'] as $f) {
+                foreach (['first_name', 'last_name', 'company_name', 'vat_number', 'billing_email', 'billing_address_id', 'phone', 'segment'] as $f) {
                     if (trim((string) ($keep[$f] ?? '')) === '' && trim((string) ($other[$f] ?? '')) !== '') {
                         $fill[$f] = $other[$f];
                         $keep[$f] = $other[$f];

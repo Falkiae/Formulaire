@@ -222,7 +222,7 @@ final class EraseService
     public function requestCard(int $requestId): ?array
     {
         $r = $this->db->selectOne(
-            'SELECT r.*, c.first_name, c.last_name, c.company_name FROM requests r JOIN customers c ON c.id = r.customer_id WHERE r.id = :r',
+            'SELECT r.*, c.id IS NULL AS customer_gone, c.first_name, c.last_name, c.company_name FROM requests r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id = :r',
             ['r' => $requestId],
         );
         if ($r === null) {
@@ -245,7 +245,7 @@ final class EraseService
             $card['notes'][] = 'La prestation créée depuis cette demande n\'est pas supprimée.';
         }
         $card['notes'][] = 'Le client n\'est pas prévenu.';
-        if ($this->onlyThing((int) $r['customer_id'], null, $requestId)) {
+        if (!$r['customer_gone'] && $this->onlyThing((int) $r['customer_id'], null, $requestId)) {
             $card['checks'][] = ['with_customer', 'Supprimer aussi la fiche ' . self::of($name), 'Rien d\'autre à son nom'];
         }
 

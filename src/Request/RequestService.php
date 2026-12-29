@@ -99,6 +99,8 @@ final class RequestService
 
     /**
      * Liste d'un onglet, la plus ancienne demande à traiter en premier.
+     * Une demande dont la fiche client n'existe plus reste dans la liste
+     * (customer_gone) : sinon elle serait comptée sans être visible.
      *
      * @return list<array<string, mixed>>
      */
@@ -119,12 +121,12 @@ final class RequestService
         $order = $tab === 'todo' ? 'r.created_at ASC' : 'r.updated_at DESC';
 
         return $this->db->select(
-            'SELECT r.*, c.first_name, c.last_name, c.company_name, c.phone, c.email,
+            'SELECT r.*, c.id IS NULL AS customer_gone, c.first_name, c.last_name, c.company_name, c.phone, c.email,
                     a.city AS address_city,
                     q.id AS quote_id, q.number AS quote_number, q.status AS quote_status, q.total_cents AS quote_total,
                     q.sent_at, q.reminded1_at, q.reminded2_at, q.viewed_at, q.views, q.valid_until, q.question_at
                FROM requests r
-               JOIN customers c ON c.id = r.customer_id
+               LEFT JOIN customers c ON c.id = r.customer_id
                LEFT JOIN addresses a ON a.id = r.address_id
                LEFT JOIN quotes q ON q.id = (SELECT MAX(q2.id) FROM quotes q2 WHERE q2.request_id = r.id)
               WHERE ' . implode(' AND ', $where) . "

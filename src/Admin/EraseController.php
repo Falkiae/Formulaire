@@ -108,8 +108,9 @@ final class EraseController
                     break;
                 case 'demande':
                     $customer = (int) ($this->db->scalar('SELECT customer_id FROM requests WHERE id = :r', ['r' => $id]) ?? 0);
+                    $orphan = $this->gone($customer);
                     $this->erase->eraseRequest($id, $withCustomer);
-                    $done = $this->gone($customer) ? 'Demande et fiche client supprimées.' : 'Demande supprimée.';
+                    $done = !$orphan && $this->gone($customer) ? 'Demande et fiche client supprimées.' : 'Demande supprimée.';
                     break;
                 default:
                     $customer = 0;

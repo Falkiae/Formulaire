@@ -133,16 +133,20 @@ $short = static fn (?string $utc): string => $utc === null ? '' : Clock::toDispl
                         in_array($status, ['new', 'accepted', 'to_schedule'], true) => 'Appeler · Planifier',
                         default => 'Voir',
                     };
+                    $gone = (bool) $r['customer_gone'];
+                    if ($gone) {
+                        $todo = 'Supprimer';
+                    }
                     $place = trim((string) ($r['address_city'] ?? $r['city'] ?? ''));
                     ?>
-                    <a class="kn-rq-row" role="row" href="/admin/demande/<?= (int) $r['id'] ?>">
+                    <a class="kn-rq-row" role="row" href="<?= $gone ? '/admin/supprimer/demande/' . (int) $r['id'] . '" data-ask="' : '/admin/demande/' . (int) $r['id'] ?>">
                         <span role="cell"><b><?= $e($short($r['created_at'])) ?></b><small><?= $e($r['source'] === 'phone' ? 'Téléphone' : 'Site') ?></small></span>
                         <span role="cell">
                             <b><?= $e((string) $r['title']) ?></b>
                             <small><?= $e(RS::KINDS[$r['kind']] ?? '') ?><?= $place !== '' ? ' · ' . $e($place) : '' ?></small>
                         </span>
                         <span role="cell">
-                            <b><?= $e(RS::customerName($r)) ?></b>
+                            <b><?= $e($gone ? 'Fiche client supprimée' : RS::customerName($r)) ?></b>
                             <small><?= $e((string) ($r['phone'] ?: $r['email'])) ?></small>
                         </span>
                         <span role="cell"><?= $amount !== null ? '<b>' . $e(Money::format($amount)) . '</b>' . ($r['quote_number'] !== null && $r['quote_status'] !== 'draft' ? '<small>' . $e((string) $r['quote_number']) . '</small>' : '<small>estimation</small>') : '<span class="kn-jl-none">—</span>' ?></span>
