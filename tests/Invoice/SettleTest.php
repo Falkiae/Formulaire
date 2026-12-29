@@ -52,8 +52,8 @@ final class SettleTest extends InvoicingTestCase
         if (!FullInvoiceRule::enabled($this->db)) {
             self::markTestSkipped('Migration 037 non importée.');
         }
-        $terrace = (int) $this->db->scalar("SELECT id FROM services WHERE slug LIKE '%terrasse%' LIMIT 1");
-        $sofa = (int) $this->db->scalar("SELECT id FROM services WHERE slug LIKE '%canape%' AND is_active = 1 LIMIT 1");
+        // Deux services quelconques : le catalogue de départ (seed.sql) n'a pas de terrasse.
+        [$sofa, $terrace] = array_map('intval', array_column($this->db->select("SELECT id FROM services WHERE is_active = 1 AND kind = 'standard' ORDER BY id LIMIT 2"), 'id'));
         $this->db->run('UPDATE services SET always_invoice = (id = :t)', ['t' => $terrace]);
 
         // Un canapé et une terrasse : la terrasse suffit, même pour 110 €.
