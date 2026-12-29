@@ -5,6 +5,7 @@
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Rug\RugService;
 use Keepnew\Rug\RugTourService;
 use Keepnew\Tech\Ui;
 
@@ -35,7 +36,9 @@ $bar = [
     <?php include __DIR__ . '/_bar.php'; ?>
     <main class="tk-main<?= $todo !== [] && $locked === null ? ' has-foot' : '' ?>">
         <?php include __DIR__ . '/_flash.php'; ?>
-        <?php if ($locked !== null): ?><p class="tk-flash is-error" role="status"><?= $e($locked) ?></p><?php endif; ?>
+        <?php if (array_filter($todo, static fn (array $s): bool => RugService::isEarly($s + ['tour_date' => $tour['tour_date']])) !== []): ?>
+            <p class="tk-flash is-info" role="status">Tournée prévue le <?= $e(lcfirst(RugTourService::dayLabel((string) $tour['tour_date']))) ?><?= $tour['status'] !== 'validated' ? ', pas encore validée par le bureau' : '' ?>. Un client donne ses tapis plus tôt ? Ouvrez-le, puis « Prendre en avance ».</p>
+        <?php elseif ($locked !== null): ?><p class="tk-flash is-error" role="status"><?= $e($locked) ?></p><?php endif; ?>
         <?php if ($stops !== []): ?>
             <section class="tk-card">
                 <div class="tk-sighead"><h2><?= $doneN ?> arrêt<?= $doneN > 1 ? 's' : '' ?> sur <?= count($stops) ?> fait<?= $doneN > 1 ? 's' : '' ?></h2><span class="tk-muted"><?= $returns ?> retour<?= $returns > 1 ? 's' : '' ?> · <?= $pickups ?> enlèvement<?= $pickups > 1 ? 's' : '' ?></span></div>

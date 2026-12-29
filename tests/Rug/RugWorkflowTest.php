@@ -340,6 +340,75 @@ final class RugWorkflowTest extends RugTestCase
         }
     }
 
+    /** « Prendre en avance » : confirmé, le client sort de la tournée ; les autres gardent leur heure. */
+    public function testRugsCanBeTakenBeforeTheTourDay(): void
+    {
+        $early = $this->newOrder();
+        $other = $this->newOrder();
+        $tour = $this->newTour(3);
+        $this->rugs->schedulePickup($early, $tour, 1, true);
+        $this->rugs->schedulePickup($other, $tour, 1, true);
+        $this->rugs->validateTour($tour, 1);
+        $stop = (int) $this->rugs->stop($early, 'pickup')['id'];
+        $otherStop = $this->rugs->stop($other, 'pickup');
+        $rug = (int) $this->rugs->rugs($early)[0]['id'];
+        $measures = ['rug' => [$rug => ['length' => 300, 'width' => 200]]];
+
+        // Sans confirmation : rien ne bouge, même « Client absent ».
+        self::assertStringContainsString('Prendre en avance', $this->get('stop', $stop));
+        self::assertStringNotContainsString('/collecter', $this->get('stop', $stop));
+        $this->post('collect', $stop, $measures);
+        self::assertStringContainsString('prévue le', (string) $this->flashError());
+        $this->post('absent', $stop, ['reason' => 'Personne sur place', 'avance' => '1']);
+        self::assertNotNull($this->flashError());
+        self::assertSame('planned', $this->stopStatus($stop));
+
+        // Aucun tapis donné : l'enlèvement reste prévu, l'écran de mesure revient.
+        $res = $this->post('collect', $stop, ['avance' => '1', 'rug' => [$rug => ['absent' => '1']]]);
+        self::assertStringContainsString('reste prévu dans la tournée', (string) $this->flashError());
+        self::assertStringContainsString('avance=1', (string) json_encode($res->headers(), JSON_UNESCAPED_SLASHES));
+        self::assertSame(['to_collect'], $this->rugStatuses($early));
+
+        $this->post('collect', $stop, $measures + ['avance' => '1']);
+        self::assertNull($this->flashError());
+        self::assertSame(['taken'], $this->rugStatuses($early));
+        self::assertSame($this->tech['id'], (int) $this->rugs->rugs($early)[0]['taken_by']);
+        self::assertContains('pickup_early', array_column($this->rugs->events($early), 'kind'));
+        $page = $this->get('stop', $stop);
+        self::assertStringContainsString((string) $this->rugs->rugs($early)[0]['number'], $page);
+        self::assertStringNotContainsString('ne passez pas chez lui', $page);
+
+        // La tournée garde l'autre client, à la même heure, et reste ouverte au travail.
+        self::assertSame([(int) $otherStop['id']], array_map(static fn (array $s): int => (int) $s['id'], $this->tours->stops($tour)));
+        self::assertSame($otherStop['eta'], $this->rugs->stop($other, 'pickup')['eta']);
+        self::assertSame([], $this->tours->changedSlots($tour));
+        self::assertSame('validated', $this->tourStatus($tour));
+
+        // Deux fois de suite : refusé, sans second numéro.
+        $this->post('collect', $stop, $measures + ['avance' => '1']);
+        self::assertStringContainsString('déjà terminé', (string) $this->flashError());
+
+        // Un retour ne se fait pas en avance.
+        self::assertFalse(\Keepnew\Rug\RugService::isEarly(['kind' => 'return', 'status' => 'planned', 'tour_date' => '2026-12-31'], '2026-12-29'));
+        self::assertFalse(\Keepnew\Rug\RugService::isEarly(['kind' => 'pickup', 'status' => 'planned', 'tour_date' => '2026-12-29'], '2026-12-29'));
+    }
+
+    /** Seul client d'une tournée pas encore validée : elle n'est pas « terminée » avant son jour. */
+    public function testEarlyPickupOfTheOnlyClientLeavesTheTourUsable(): void
+    {
+        $order = $this->newOrder();
+        $tour = $this->newTour(3);
+        $this->db->run("UPDATE rug_tours SET status = 'closed' WHERE id = :t", ['t' => $tour]);
+        $this->rugs->schedulePickup($order, $tour, 1, true);
+        $rug = (int) $this->rugs->rugs($order)[0]['id'];
+        $this->post('collect', (int) $this->rugs->stop($order, 'pickup')['id'], ['avance' => '1', 'rug' => [$rug => ['length' => 300, 'width' => 200]]]);
+        self::assertSame(['taken'], $this->rugStatuses($order));
+        self::assertSame('closed', $this->tourStatus($tour));
+        $later = $this->newOrder();
+        $this->rugs->schedulePickup($later, $tour, 1, true);
+        self::assertSame('planned', $this->stopStatus((int) $this->rugs->stop($later, 'pickup')['id']));
+    }
+
     // --- 5. Parcours complet à domicile, par le technicien ---------------------------
 
     public function testFullHomeFlowThroughTheTechnicianApp(): void

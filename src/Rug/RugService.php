@@ -164,6 +164,17 @@ final class RugService
         );
     }
 
+    /**
+     * Enlèvement encore prévu, dans une tournée d'un jour à venir.
+     *
+     * @param array<string, mixed> $stop
+     */
+    public static function isEarly(array $stop, ?string $today = null): bool
+    {
+        return $stop['kind'] === 'pickup' && $stop['status'] === 'planned'
+            && (string) $stop['tour_date'] > ($today ?? Clock::toDisplay(Clock::nowUtc())->format('Y-m-d'));
+    }
+
     public function addEvent(int $orderId, ?int $rugId, string $kind, string $note, ?int $userId = null, ?int $techId = null): void
     {
         $this->db->insert('rug_events', [
@@ -741,8 +752,12 @@ final class RugService
         }
         $kept = array_filter($updates, static fn (array $u): bool => empty($u['cancel']));
         $already = array_filter($existing, static fn (array $r): bool => $r['status'] !== 'to_collect');
+        $stop = $this->stop($orderId, 'pickup');
+        $early = $stop !== null && self::isEarly($stop);
         if ($kept === [] && $newRugs === [] && $already === []) {
-            $errors['rugs'] = 'Aucun tapis collecté : utilisez « Client absent » si personne n\'était là.';
+            $errors['rugs'] = $early
+                ? 'Aucun tapis emporté : l\'enlèvement reste prévu dans la tournée.'
+                : 'Aucun tapis collecté : utilisez « Client absent » si personne n\'était là.';
         }
         if ($errors !== []) {
             throw new ValidationException($errors, (string) reset($errors));
@@ -760,7 +775,7 @@ final class RugService
         $inVan = $techId !== null && $this->hasCouponColumns();
         $status = $inVan ? 'taken' : 'atelier';
         $takenBy = $inVan ? $techId : null;
-        $how = $visit ? 'Emporté pendant le rendez-vous : ' : ($inVan ? 'Emporté (tournée) : ' : 'Reçu à l\'atelier : ');
+        $how = $visit ? 'Emporté pendant le rendez-vous : ' : ($inVan ? ($early ? 'Emporté en avance : ' : 'Emporté (tournée) : ') : 'Reçu à l\'atelier : ');
         $this->db->transaction(function (Database $db) use ($orderId, $existing, $updates, $newRugs, $pricing, $now, $userId, $techId, $photos, &$numbers, $status, $takenBy, $inVan, $how): void {
             foreach ($updates as $id => $u) {
                 if (!empty($u['cancel'])) {
@@ -806,8 +821,16 @@ final class RugService
         if ($newTotal !== $oldTotal) {
             $this->addEvent($orderId, null, 'price_changed', 'Prix revu selon les mesures réelles : ' . Money::format($oldTotal) . ' → ' . Money::format($newTotal) . ' (prix annoncé : ' . Money::format((int) $order['announced_cents']) . ')', $userId, $techId);
         }
-        $stop = $this->stop($orderId, 'pickup');
-        if ($stop !== null && $stop['status'] === 'planned') {
+        if ($early) {
+            // Pris avant le jour de la tournée : le client en sort (plus de SMS
+            // de passage, sa place se libère). done_at garde la trace. Dans une
+            // tournée validée, les heures déjà envoyées aux autres ne bougent pas.
+            $this->db->run("UPDATE rug_tour_stops SET status = 'cancelled', done_at = :n WHERE id = :id", ['n' => $now, 'id' => (int) $stop['id']]);
+            if ($stop['tour_status'] !== 'validated') {
+                $this->tours->optimize((int) $stop['tour_id'], false);
+            }
+            $this->addEvent($orderId, null, 'pickup_early', 'Pris en avance : la tournée était prévue le ' . lcfirst(RugTourService::dayLabel((string) $stop['tour_date'])), $userId, $techId);
+        } elseif ($stop !== null && $stop['status'] === 'planned') {
             $this->db->run("UPDATE rug_tour_stops SET status = 'done', done_at = :n WHERE id = :id", ['n' => $now, 'id' => (int) $stop['id']]);
             $this->tours->markDoneIfFinished((int) $stop['tour_id']);
         }

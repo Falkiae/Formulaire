@@ -78,6 +78,13 @@ final class TechRugController
                 break;
             }
         }
+        // Avant le jour de la tournée : « Prendre en avance » (offer), les
+        // mesures après confirmation (taking), puis les étiquettes (taken).
+        $early = match (true) {
+            RugService::isEarly($stop) => $request->string('avance') === '1' ? 'taking' : 'offer',
+            $stop['kind'] === 'pickup' && $stop['status'] === 'cancelled' && $stop['done_at'] !== null => 'taken',
+            default => null,
+        };
         $done = $this->session->pullFlash('tech_done');
         $payment = !empty($order['booking_id'])
             ? $this->db->selectOne('SELECT method, status, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => (int) $order['booking_id']])
@@ -112,7 +119,8 @@ final class TechRugController
             'company' => ['name' => $setting('company.name') ?: 'Keepnew', 'iban' => $setting('company.iban'), 'bic' => $setting('company.bic')],
             'old' => (array) $this->session->pullFlash('tech_old', []),
             'stop' => $stop,
-            'locked' => $stop['status'] === 'planned' ? self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']) : null,
+            'locked' => $stop['status'] === 'planned' && $early !== 'taking' ? self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']) : null,
+            'early' => $early,
             'order' => $order,
             'rugs' => $rugs,
             'photos' => $photos,
@@ -149,7 +157,9 @@ final class TechRugController
         if ($stop['kind'] !== 'pickup') {
             throw new NotFoundException('Arrêt introuvable.');
         }
-        if (($blocked = $this->guard($stop)) !== null) {
+        // « Prendre en avance » : confirmé à l'écran, pour ce jour à venir.
+        $early = $request->string('avance') === '1' && RugService::isEarly($stop);
+        if (!$early && ($blocked = $this->guard($stop)) !== null) {
             return $blocked;
         }
         $rugs = [];
@@ -174,7 +184,7 @@ final class TechRugController
         } catch (ValidationException $e) {
             $this->session->flash('tech_error', $e->getMessage());
 
-            return Response::redirect('/tech/tapis/arret/' . (int) $stop['id']);
+            return Response::redirect('/tech/tapis/arret/' . (int) $stop['id'] . ($early ? '?avance=1' : ''));
         }
         $this->session->flash('tech_ok', ($r['old_total'] !== $r['new_total']
             ? 'Tapis pris. Le nouveau prix est envoyé au client par e-mail.'
@@ -362,7 +372,7 @@ final class TechRugController
     private function guard(array $stop): ?Response
     {
         $why = $stop['status'] !== 'planned'
-            ? ($stop['status'] === 'cancelled' ? 'Ce client a été retiré de la tournée : ne passez pas chez lui.' : 'Cet arrêt est déjà terminé.')
+            ? ($stop['status'] === 'cancelled' && $stop['done_at'] === null ? 'Ce client a été retiré de la tournée : ne passez pas chez lui.' : 'Cet arrêt est déjà terminé.')
             : self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']);
         if ($why === null) {
             return null;
