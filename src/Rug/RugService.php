@@ -165,6 +165,32 @@ final class RugService
     }
 
     /**
+     * Tapis à rapporter dont le retour n'a pas de date : tous prêts, aucun
+     * passage prévu. Un client absent attend d'abord la décision du bureau
+     * (frais) ; les dépôts à l'atelier viennent se faire rendre à l'atelier.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function readyWithoutDate(Database $db, ?int $orderId = null): array
+    {
+        return $db->select(
+            "SELECT o.id, o.ready_notified_at, o.total_cents + o.fee_cents AS due_cents,
+                    c.first_name, c.last_name, c.company_name, c.phone,
+                    a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes,
+                    (SELECT COUNT(*) FROM rugs r WHERE r.order_id = o.id AND r.status = 'ready') AS rugs
+               FROM rug_orders o
+               JOIN customers c ON c.id = o.customer_id
+               LEFT JOIN addresses a ON a.id = o.address_id
+              WHERE o.status = 'open' AND o.mode = 'home' AND COALESCE(o.absent_status, '') <> 'pending'
+                AND EXISTS (SELECT 1 FROM rugs r WHERE r.order_id = o.id AND r.status = 'ready')
+                AND NOT EXISTS (SELECT 1 FROM rugs r WHERE r.order_id = o.id AND r.status NOT IN ('ready', 'returned', 'cancelled'))
+                AND NOT EXISTS (SELECT 1 FROM rug_tour_stops s WHERE s.order_id = o.id AND s.kind = 'return' AND s.status = 'planned')"
+                . ($orderId !== null ? ' AND o.id = :o' : '') . ' ORDER BY o.ready_notified_at IS NULL, o.ready_notified_at, o.id',
+            $orderId !== null ? ['o' => $orderId] : [],
+        );
+    }
+
+    /**
      * Arrêt encore prévu, dans une tournée d'un jour à venir.
      *
      * @param array<string, mixed> $stop

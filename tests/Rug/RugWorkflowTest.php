@@ -455,6 +455,76 @@ final class RugWorkflowTest extends RugTestCase
         self::assertSame((int) $o['booking_id'], (int) $this->rugs->find($order)['booking_id']);
     }
 
+    /** Tapis prêts sans date de retour : listés, rendus et encaissés sans tournée. */
+    public function testReadyRugsWithoutAReturnDateCanBeReturned(): void
+    {
+        $listed = fn (int $id): bool => \Keepnew\Rug\RugService::readyWithoutDate($this->db, $id) !== [];
+        $order = $this->newOrder();
+        $rug = (int) $this->rugs->rugs($order)[0]['id'];
+        $this->rugs->collect($order, [$rug => ['length' => 300, 'width' => 200]], [], [], 1);
+        $pay = ['method' => 'cash', 'received' => '1'];
+
+        // Pas encore prêts : ni listés, ni rendus par l'adresse directe.
+        self::assertFalse($listed($order));
+        $this->post('giveBackOrder', $order, $pay);
+        self::assertStringContainsString('ne sont pas prêts', (string) $this->flashError());
+        self::assertSame('open', $this->rugs->find($order)['status']);
+
+        $this->makeReady($order);
+        self::assertTrue($listed($order));
+        self::assertStringContainsString('/tech/tapis/commande/' . $order . '"', $this->get('ready', $order));
+        $page = $this->get('order', $order);
+        self::assertStringContainsString('Rendre maintenant', $page);
+        self::assertStringContainsString('aucune date de retour prévue', $page);
+        self::assertStringNotContainsString('/rendre"', $page);
+        self::assertStringNotContainsString('/absent"', $page);
+
+        // Une date choisie : il quitte la liste, l'arrêt de la tournée prend le relais.
+        $tour = $this->newTour(3, $this->otherTech['id']);
+        $this->rugs->scheduleReturn($order, $tour, 1, true);
+        $stop = (int) $this->rugs->stop($order, 'return')['id'];
+        self::assertFalse($listed($order));
+        $this->post('giveBackOrder', $order, $pay);
+        self::assertStringContainsString('a maintenant une date', (string) $this->flashError());
+        self::assertSame('open', $this->rugs->find($order)['status']);
+        $this->rugs->removeStop($stop, 1);
+        self::assertTrue($listed($order));
+
+        // Client absent, frais à décider : le bureau d'abord.
+        $this->db->run("UPDATE rug_orders SET absent_status = 'pending' WHERE id = :o", ['o' => $order]);
+        self::assertFalse($listed($order));
+        $this->post('giveBackOrder', $order, $pay);
+        self::assertStringContainsString('décider des frais', (string) $this->flashError());
+        $this->rugs->decideAbsence($order, false, 1);
+        self::assertTrue($listed($order));
+
+        // Moyen de paiement oublié : l'écran de paiement revient.
+        $res = $this->post('giveBackOrder', $order, []);
+        self::assertStringContainsString('payé', (string) $this->flashError());
+        self::assertSame('/tech/tapis/commande/' . $order . '?maintenant=1', $res->headers()['location'] ?? null);
+
+        $res = $this->post('giveBackOrder', $order, $pay);
+        self::assertNull($this->flashError());
+        $o = $this->rugs->find($order);
+        self::assertSame('returned', $o['status']);
+        self::assertSame(['returned'], $this->rugStatuses($order));
+        $job = $this->db->selectOne('SELECT id, technician_id, status FROM jobs WHERE booking_id = :b', ['b' => (int) $o['booking_id']]);
+        self::assertSame([$this->tech['id'], 'completed'], [(int) $job['technician_id'], $job['status']]);
+        self::assertSame('/tech/job/' . (int) $job['id'] . '/termine', $res->headers()['location'] ?? null);
+        self::assertSame('paid', (string) $this->db->scalar('SELECT payment_status FROM bookings WHERE id = :b', ['b' => (int) $o['booking_id']]));
+
+        // Deux fois de suite : refusé, une seule commande facturée.
+        self::assertFalse($listed($order));
+        $this->post('giveBackOrder', $order, $pay);
+        self::assertStringContainsString('déjà été rendus', (string) $this->flashError());
+        self::assertSame((int) $o['booking_id'], (int) $this->rugs->find($order)['booking_id']);
+
+        // Dépôt à l'atelier : le client vient les reprendre, pas de liste.
+        $atelier = $this->newOrder('atelier');
+        $this->db->run("UPDATE rugs SET status = 'ready' WHERE order_id = :o", ['o' => $atelier]);
+        self::assertFalse($listed($atelier));
+    }
+
     /** Rendus au bureau avant la tournée : elle reste à faire, sans ce client. */
     public function testOfficeReturnBeforeTheTourDayDoesNotCloseTheTour(): void
     {

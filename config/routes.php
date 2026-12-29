@@ -1449,6 +1449,10 @@ return static function (Router $router, Container $container): void {
         $r->get('/job/{id}/deplacer', [\Keepnew\Tech\AgendaController::class, 'moveForm']);
         $r->post('/job/{id}/deplacer', [\Keepnew\Tech\AgendaController::class, 'move'], [CsrfMiddleware::class]);
         // Tournées tapis
+        // Tapis prêts dont le retour n'a pas de date (avant /tapis/{id})
+        $r->get('/tapis/prets', [\Keepnew\Tech\TechRugController::class, 'ready']);
+        $r->get('/tapis/commande/{id}', [\Keepnew\Tech\TechRugController::class, 'order']);
+        $r->post('/tapis/commande/{id}/rendre', [\Keepnew\Tech\TechRugController::class, 'giveBackOrder'], [CsrfMiddleware::class]);
         $r->get('/tapis/{id}', [\Keepnew\Tech\TechRugController::class, 'tour']);
         $r->get('/tapis/arret/{id}', [\Keepnew\Tech\TechRugController::class, 'stop']);
         $r->get('/tapis/photo/{id}', [\Keepnew\Tech\TechRugController::class, 'photo']);

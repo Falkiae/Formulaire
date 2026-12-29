@@ -150,6 +150,7 @@ a.tk-stop:hover .tk-stop-card { background: var(--tk-field); }
 /* Lignes de la tournée tapis */
 .tk-row { padding: 12px 12px 12px 0; background: #fff; border: 1px solid var(--kn-line); border-left: 4px solid var(--tk-strong); border-radius: 14px; display: flex; align-items: center; gap: 10px; color: var(--kn-ink); text-decoration: none; }
 .tk-row.is-tap { border-left-color: #C87D3A; }
+.tk-row.tk-ready { padding-left: 14px; }
 .tk-row > svg { color: var(--kn-muted); }
 .tk-time { flex: 0 0 58px; text-align: center; font-size: 15px; font-variant-numeric: tabular-nums; }
 .tk-row-body { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 14px; }

@@ -119,6 +119,7 @@ final class TechController
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
             'rugs_taken' => $this->rugsTaken((int) $tech['id']),
+            'rugs_ready' => $date === $today ? $this->rugsReady() : 0,
             'push' => \Keepnew\Push\PushDevices::enabled($this->db),
             'bell' => \Keepnew\Push\Bell::badge($this->db, (int) $this->session->userId()),
             'to_rate' => $date === $today ? $this->satisfaction()->toRate((int) $tech['id']) : [],
@@ -158,6 +159,18 @@ final class TechController
               WHERE r.status = 'taken' AND r.taken_by = :t ORDER BY r.taken_at, r.id",
             ['t' => $techId],
         ) : [];
+    }
+
+    /** Clients dont les tapis sont prêts et le retour sans date. */
+    private function rugsReady(): int
+    {
+        return \Keepnew\Rug\RugService::enabled($this->db) ? count(\Keepnew\Rug\RugService::readyWithoutDate($this->db)) : 0;
+    }
+
+    private function isRugReturn(int $bookingId): bool
+    {
+        return \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rug_orders', 'booking_id')
+            && $this->db->scalar('SELECT 1 FROM rug_orders WHERE booking_id = :b LIMIT 1', ['b' => $bookingId]) !== null;
     }
 
     /**
@@ -645,7 +658,12 @@ final class TechController
 
         return $this->view->render('tech/done', [
             'csrf' => $this->csrf->field(),
-            'title' => $passage !== null ? 'Passage terminé' : 'Prestation terminée',
+            'title' => match (true) {
+                $passage !== null => 'Passage terminé',
+                $this->isRugReturn($bookingId) => 'Tapis rendus',
+                default => 'Prestation terminée',
+            },
+            'flash_error' => $this->session->pullFlash('tech_error'),
             'customer' => trim((string) ($job['company_name'] ?? '')) ?: trim($job['first_name'] . ' ' . $job['last_name']),
             'document' => is_array($doc) ? $doc : InvoiceDispatcher::document($this->db, $bookingId),
             'payment' => $payment,

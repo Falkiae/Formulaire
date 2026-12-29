@@ -138,6 +138,7 @@ include __DIR__ . '/_head.php';
         <?php $t = $data['tomorrow']; ?>
         <nav class="tk-links" aria-label="Aller à">
             <a href="/tech?date=<?= $e($t['date']) ?>"><?= $isToday ? 'Demain' : 'Jour suivant' ?> : <?= $t['count'] === 0 ? 'aucun arrêt' : (int) $t['count'] . ' arrêt' . ($t['count'] > 1 ? 's' : '') ?><?= Ui::icon('chev', 16) ?></a>
+            <?php $ready = (int) ($data['rugs_ready'] ?? 0); if ($ready > 0): ?><a href="/tech/tapis/prets">Tapis prêts, sans date : <?= $ready ?> client<?= $ready > 1 ? 's' : '' ?><?= Ui::icon('chev', 16) ?></a><?php endif; ?>
             <?php if ($data['cash']): ?><a href="/tech/cash">Mon cash<?= Ui::icon('chev', 16) ?></a><?php endif; ?>
         </nav>
     </main>
