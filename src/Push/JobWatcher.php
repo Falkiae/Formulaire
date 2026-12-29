@@ -21,6 +21,9 @@ final class JobWatcher
 {
     private const LIVE = "'scheduled','en_route','in_progress'";
 
+    /** Réglage : depuis quand le planning est suivi pour la cloche. */
+    private const SINCE = 'cloche.since';
+
     public function __construct(
         private readonly Database $db,
         private readonly PushDevices $devices,
@@ -59,17 +62,41 @@ final class JobWatcher
      */
     public function sweep(?int $actor = null, bool $settled = false): int
     {
-        if (!$this->devices->hasAny()) {
+        if (!$this->devices->watching()) {
             return 0;
         }
         if ((int) $this->db->scalar("SELECT GET_LOCK(CONCAT(DATABASE(), '.push_jobs'), 5)") !== 1) {
             return 0;
         }
         try {
+            if ($this->starting()) {
+                $this->seed();
+
+                return 0;
+            }
+
             return $this->compare($actor, $settled);
         } finally {
             $this->db->scalar("SELECT RELEASE_LOCK(CONCAT(DATABASE(), '.push_jobs'))");
         }
+    }
+
+    /**
+     * Premier passage avec la cloche : personne n'avait activé de téléphone,
+     * donc rien n'était suivi. On part du planning tel qu'il est, sinon chaque
+     * rendez-vous à venir serait annoncé comme nouveau.
+     */
+    private function starting(): bool
+    {
+        if (!Bell::enabled($this->db) || $this->db->scalar('SELECT 1 FROM settings WHERE `key` = :k', ['k' => self::SINCE]) !== null) {
+            return false;
+        }
+        $this->db->run(
+            "INSERT IGNORE INTO settings (`key`, `value`, value_type, `group`, label) VALUES (:k, :v, 'string', 'system', 'Cloche : planning suivi depuis')",
+            ['k' => self::SINCE, 'v' => Clock::nowUtc()->format('Y-m-d H:i:s')],
+        );
+
+        return !$this->devices->hasAny();
     }
 
     private function compare(?int $actor, bool $settled): int
@@ -145,7 +172,7 @@ final class JobWatcher
     }
 
     /**
-     * @param array<int, array{quiet:bool, tech:int}> $to
+     * @param array<int, array{quiet:bool, tech:int, push:bool}> $to
      * @param array<string, mixed>|null $job null : le rendez-vous n'existe plus
      * @param ?string $from horaire que la personne avait (null : pas à elle avant)
      * @param ?string $start horaire actuel (null : plus à elle)
@@ -162,8 +189,9 @@ final class JobWatcher
 
             return;
         }
-        // Une première notification attend encore (la nuit) : on repart de ce
-        // que la personne sait vraiment, pas de l'étape intermédiaire.
+        // Une première notification attend encore (la nuit), ou une ligne de la
+        // cloche n'a pas été vue : on repart de ce que la personne sait
+        // vraiment, pas de l'étape intermédiaire.
         $waiting = $this->queue->waiting($userId, $tag);
         if ($waiting !== null) {
             $from = $waiting['known_start'];
@@ -173,7 +201,7 @@ final class JobWatcher
                 return;
             }
         }
-        if ($job !== null && $this->alreadyTold($userId, (int) $job['booking_id'], $start !== null)) {
+        if ($job !== null && $this->alreadyTold($userId, $to[$userId]['push'], (int) $job['booking_id'], $start !== null)) {
             return;
         }
         $who = $job === null ? '' : Words::who($job['first_name'], $job['company_name'], Words::place($job['city'], $job['mode']));
@@ -195,14 +223,18 @@ final class JobWatcher
      * bureau (réservation en ligne, changement par le client) : une seule
      * notification, qui dit que c'est pour lui.
      */
-    private function alreadyTold(int $userId, int $bookingId, bool $still): bool
+    private function alreadyTold(int $userId, bool $rings, int $bookingId, bool $still): bool
     {
-        $office = $this->queue->waiting($userId, 'commande-' . $bookingId);
+        $tag = 'commande-' . $bookingId;
+        $office = $this->queue->waiting($userId, $tag);
         if ($office === null || $office['created_at'] < Clock::nowUtc()->modify('-1 minute')->format('Y-m-d H:i:s')) {
             return false;
         }
+        if ($rings && !$office['rings']) {
+            return false; // Côté bureau, son téléphone reste muet : son planning doit sonner.
+        }
         if ($still && !str_ends_with((string) $office['body'], OfficeNews::FOR_YOU)) {
-            $this->db->run('UPDATE push_queue SET body = CONCAT(body, :more) WHERE id = :id', ['more' => OfficeNews::FOR_YOU, 'id' => (int) $office['id']]);
+            $this->queue->append($userId, $tag, OfficeNews::FOR_YOU);
         }
 
         return true;

@@ -19,10 +19,12 @@ final class PushQueue
     public const QUIET_TO = 7;
 
     /** À partir de trois du même type, une seule notification les résume. */
-    private const GROUP_FROM = 3;
+    public const GROUP_FROM = 3;
 
     /** Minutes avant de réessayer quand un service ne répond pas. */
     private const RETRY = [1, 5, 15, 60];
+
+    private readonly Bell $bell;
 
     public function __construct(
         private readonly Database $db,
@@ -30,10 +32,14 @@ final class PushQueue
         private readonly PushTransport $transport,
         private readonly PushDevices $devices,
     ) {
+        $this->bell = new Bell($db);
     }
 
     /**
-     * @param array<int, array{quiet:bool}> $to comptes (PushDevices::listeners)
+     * Écrit la nouvelle dans la cloche de chacun, et la prépare pour le
+     * téléphone de ceux qui l'ont activé.
+     *
+     * @param array<int, array{quiet:bool, push:bool}> $to comptes (PushDevices::listeners)
      * @param array{dedupe?:string, known_start?:?string, delay?:int} $opts
      *   dedupe : une seule fois par personne · known_start : horaire que la
      *   personne connaît déjà · delay : attendre quelques secondes
@@ -45,28 +51,60 @@ final class PushQueue
             // La version d'avant, pas encore partie, n'a plus lieu d'être.
             $this->drop((int) $userId, $tag);
             $at = $now->modify('+' . (int) ($opts['delay'] ?? 0) . ' seconds');
-            $this->db->run(
-                'INSERT IGNORE INTO push_queue (user_id, type, title, body, url, tag, dedupe, known_start, not_before, created_at)
-                 VALUES (:u, :type, :title, :body, :url, :tag, :dedupe, :known, :at, :now)',
-                [
-                    'u' => (int) $userId, 'type' => $type, 'title' => mb_strimwidth($title, 0, 120, '…'), 'body' => mb_strimwidth($body, 0, 250, '…'),
-                    'url' => $url, 'tag' => $tag, 'dedupe' => $opts['dedupe'] ?? null, 'known' => $opts['known_start'] ?? null,
-                    'at' => ($who['quiet'] ? self::afterNight($at) : $at)->format('Y-m-d H:i:s'), 'now' => $now->format('Y-m-d H:i:s'),
-                ],
-            );
+            $n = [
+                'type' => $type, 'title' => mb_strimwidth($title, 0, 120, '…'), 'body' => mb_strimwidth($body, 0, 250, '…'),
+                'url' => $url, 'tag' => $tag, 'dedupe' => $opts['dedupe'] ?? null, 'known' => $opts['known_start'] ?? null,
+            ];
+            $pushId = null;
+            if ($who['push']) {
+                $done = $this->db->run(
+                    'INSERT IGNORE INTO push_queue (user_id, type, title, body, url, tag, dedupe, known_start, not_before, created_at)
+                     VALUES (:u, :type, :title, :body, :url, :tag, :dedupe, :known, :at, :now)',
+                    $n + ['u' => (int) $userId, 'at' => ($who['quiet'] ? self::afterNight($at) : $at)->format('Y-m-d H:i:s'), 'now' => $now->format('Y-m-d H:i:s')],
+                );
+                $pushId = $done->rowCount() === 1 ? (int) $this->db->pdo()->lastInsertId() : null;
+            }
+            // Dans la cloche tout de suite, même la nuit.
+            $this->bell->add((int) $userId, $n + ['at' => $at->format('Y-m-d H:i:s')], $pushId);
         }
     }
 
-    /** Retire une notification pas encore partie. */
+    /** Retire une notification pas encore partie, et pas encore vue dans la cloche. */
     public function drop(int $userId, string $tag): void
     {
+        $this->bell->drop($userId, $tag);
         $this->db->run("DELETE FROM push_queue WHERE user_id = :u AND tag = :t AND status = 'waiting' AND dedupe IS NULL", ['u' => $userId, 't' => $tag]);
     }
 
-    /** @return array<string, mixed>|null la notification qui attend encore */
+    /**
+     * Ce que la personne ne sait pas encore : la notification qui attend, ou la
+     * ligne de la cloche qu'elle n'a ni entendue ni ouverte.
+     *
+     * @return array<string, mixed>|null « rings » : elle va sonner
+     */
     public function waiting(int $userId, string $tag): ?array
     {
-        return $this->db->selectOne("SELECT * FROM push_queue WHERE user_id = :u AND tag = :t AND status = 'waiting' ORDER BY id DESC LIMIT 1", ['u' => $userId, 't' => $tag]);
+        $push = $this->db->selectOne("SELECT * FROM push_queue WHERE user_id = :u AND tag = :t AND status = 'waiting' ORDER BY id DESC LIMIT 1", ['u' => $userId, 't' => $tag]);
+        if ($push !== null) {
+            return $push + ['rings' => true];
+        }
+        $news = $this->bell->unheard($userId, $tag);
+
+        return $news === null ? null : $news + ['rings' => false];
+    }
+
+    /** Ajoute une précision à ce qui attend encore. */
+    public function append(int $userId, string $tag, string $more): void
+    {
+        $this->db->run("UPDATE push_queue SET body = LEFT(CONCAT(body, :more), 255) WHERE user_id = :u AND tag = :t AND status = 'waiting'", ['more' => $more, 'u' => $userId, 't' => $tag]);
+        $this->bell->append($userId, $tag, $more);
+    }
+
+    /** Ce message « une fois par jour » a-t-il déjà été écrit pour cette personne ? */
+    public function done(int $userId, string $dedupe): bool
+    {
+        return $this->bell->has($userId, $dedupe)
+            || $this->db->scalar('SELECT 1 FROM push_queue WHERE user_id = :u AND dedupe = :d', ['u' => $userId, 'd' => $dedupe]) !== null;
     }
 
     /** Le même instant, ou 7 h du matin s'il tombe la nuit. */
@@ -144,7 +182,7 @@ final class PushQueue
             $batches[$r['user_id'] . '/' . $r['type']][] = $r;
         }
         $messages = $of = [];
-        $byUser = [];
+        $byUser = $unseen = [];
         $n = 0;
         foreach ($batches as $batch) {
             // Beaucoup d'un coup (une série de rendez-vous, un retour de nuit) :
@@ -153,10 +191,12 @@ final class PushQueue
                 $first = $group[0];
                 $userId = (int) $first['user_id'];
                 $byUser[$userId] ??= $this->devices->of($userId);
+                // Le chiffre sur l'icône de l'app.
+                $unseen[$userId] ??= Bell::enabled($this->db) ? $this->bell->count($userId, $at) : -1;
                 [, $ttl, $many, $list] = Kinds::TYPES[$first['type']];
                 $payload = count($group) > 1
-                    ? self::payload(sprintf($many, count($group)), rtrim((string) $first['body'], '.') . '. Et ' . (count($group) - 1) . ' autres.', $list, $first['type'])
-                    : self::payload((string) $first['title'], (string) $first['body'], (string) $first['url'], (string) $first['tag']);
+                    ? self::payload(sprintf($many, count($group)), rtrim((string) $first['body'], '.') . '. Et ' . (count($group) - 1) . ' autres.', $list, $first['type'], $unseen[$userId])
+                    : self::payload((string) $first['title'], (string) $first['body'], (string) $first['url'], (string) $first['tag'], $unseen[$userId]);
                 foreach ($byUser[$userId] as $d) {
                     try {
                         $messages[$n . ':' . $d['id']] = $this->push->message($d, $payload, count($group) > 1 ? (string) $first['type'] : (string) $first['tag'], $ttl);
@@ -206,8 +246,8 @@ final class PushQueue
         }
     }
 
-    private static function payload(string $title, string $body, string $url, string $tag): string
+    private static function payload(string $title, string $body, string $url, string $tag, int $unseen = -1): string
     {
-        return (string) json_encode(['title' => $title, 'body' => $body, 'url' => $url, 'tag' => $tag], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        return (string) json_encode(['title' => $title, 'body' => $body, 'url' => $url, 'tag' => $tag] + ($unseen >= 0 ? ['count' => $unseen] : []), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 }

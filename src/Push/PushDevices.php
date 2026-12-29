@@ -31,6 +31,12 @@ final class PushDevices
         return self::enabled($this->db) && $this->db->scalar("SELECT 1 FROM push_devices WHERE status = 'on' LIMIT 1") !== null;
     }
 
+    /** Quelqu'un à prévenir ? Avec la cloche, toujours ; sans elle, dès qu'un appareil est activé. */
+    public function watching(): bool
+    {
+        return self::enabled($this->db) && (Bell::enabled($this->db) || $this->hasAny());
+    }
+
     /**
      * Enregistre cet appareil pour cette personne. Un appareil n'est qu'à une
      * personne : la dernière qui l'active.
@@ -125,26 +131,29 @@ final class PushDevices
     }
 
     /**
-     * Ceux qui veulent recevoir cette famille : compte actif, au moins un
-     * appareil, famille pas coupée.
+     * Ceux que cette famille concerne, par compte. « push » : leur téléphone
+     * sonne (au moins un appareil, famille pas coupée). Les autres ne la
+     * verront que dans la cloche ; sans cloche, ils ne sont pas dans la liste.
      *
-     * @return array<int, array{quiet:bool, tech:int}> par compte (tech = fiche technicien, 0 sans)
+     * @return array<int, array{quiet:bool, tech:int, push:bool}> (tech = fiche technicien, 0 sans)
      */
     public function listeners(string $kind): array
     {
         [$who] = Kinds::ALL[$kind];
+        $bell = Bell::enabled($this->db);
         $out = [];
         foreach ($this->db->select(
-            "SELECT u.id, t.id AS tech_id, s.muted, s.quiet
+            "SELECT u.id, t.id AS tech_id, s.muted, s.quiet,
+                    EXISTS (SELECT 1 FROM push_devices d WHERE d.user_id = u.id AND d.status = 'on') AS has_device
                FROM users u
                LEFT JOIN technicians t ON t.user_id = u.id AND t.is_active = 1
                LEFT JOIN push_settings s ON s.user_id = u.id
-              WHERE u.is_active = 1 AND " . ($who === 'office' ? "u.role IN ('admin','dispatcher')" : 't.id IS NOT NULL') . "
-                AND EXISTS (SELECT 1 FROM push_devices d WHERE d.user_id = u.id AND d.status = 'on')
-              ORDER BY u.id",
+              WHERE u.is_active = 1 AND " . ($who === 'office' ? "u.role IN ('admin','dispatcher')" : 't.id IS NOT NULL') . '
+              ORDER BY u.id',
         ) as $r) {
-            if (!in_array($kind, explode(',', (string) $r['muted']), true)) {
-                $out[(int) $r['id']] = ['quiet' => $r['quiet'] === null || (int) $r['quiet'] === 1, 'tech' => (int) $r['tech_id']];
+            $push = (int) $r['has_device'] === 1 && !in_array($kind, explode(',', (string) $r['muted']), true);
+            if ($push || $bell) {
+                $out[(int) $r['id']] = ['quiet' => $r['quiet'] === null || (int) $r['quiet'] === 1, 'tech' => (int) $r['tech_id'], 'push' => $push];
             }
         }
 

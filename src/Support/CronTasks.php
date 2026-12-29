@@ -100,11 +100,11 @@ final class CronTasks
                 $sent = $notifications->dispatchDue();
                 $log("Notifications expédiées : {$sent}");
             }
-            // Notifications de l'équipe (téléphone) : ce qui attendait la fin de
+            // Notifications de l'équipe (téléphone et cloche) : ce qui attendait la fin de
             // la nuit, le programme du lendemain, « terminez votre journée ».
             // Messages internes : la pause des envois aux clients ne les arrête pas.
             try {
-                if ($container->get(\Keepnew\Push\PushDevices::class)->hasAny()) {
+                if ($container->get(\Keepnew\Push\PushDevices::class)->watching()) {
                     $watcher = $container->get(\Keepnew\Push\JobWatcher::class);
                     $watcher->absorb($lastJob);
                     $watcher->sweep(null, true);
@@ -112,6 +112,7 @@ final class CronTasks
                     $queue = $container->get(\Keepnew\Push\PushQueue::class);
                     $push = $queue->flush();
                     $queue->prune();
+                    $container->get(\Keepnew\Push\Bell::class)->prune();
                     $log("Notifications de l'équipe : {$push['sent']} envoyée(s), {$push['failed']} sans suite");
                 }
             } catch (\Throwable $e) {

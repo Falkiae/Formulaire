@@ -19,7 +19,7 @@ $team = $data['team'];
 $d = new DateTimeImmutable($date);
 $quiParam = $view === 'equipe' ? '&qui=equipe' : ($person !== null ? '&qui=' . (int) $person['id'] : '');
 $url = static fn (string $day, string $q): string => '/tech/agenda?date=' . $day . $q;
-$month = implode(' ', array_slice(explode(' ', DateFmt::long($date)), 2));
+$month = [1 => 'janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'][(int) $d->format('n')] . ' ' . $d->format('Y');
 $heading = static fn (string $day): string => ($day === $today ? 'Aujourd\'hui, ' : '') . ($day === $today ? AgendaService::day($day) : ucfirst(AgendaService::day($day)));
 $stopsLabel = static fn (int $n): string => $n === 0 ? 'Aucun arrêt' : $n . ' arrêt' . ($n > 1 ? 's' : '');
 $avatar = static function (array $t) use ($e): string {
@@ -41,6 +41,7 @@ include __DIR__ . '/_head.php';
                 <span><?= $e(ucfirst($month)) ?></span>
                 <a href="<?= $e($url($d->modify('+7 days')->format('Y-m-d'), $quiParam)) ?>" aria-label="Semaine suivante"><?= Ui::icon('chev', 20) ?></a>
             </nav>
+            <?php $bellCount = $data['bell'] ?? null; $bellHref = '/mes-notifications/cloche'; include dirname(__DIR__) . '/push/_bell.php'; ?>
             <?php include __DIR__ . '/_menu.php'; ?>
         </div>
         <nav class="tk-week" aria-label="Choisir un jour">

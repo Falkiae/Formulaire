@@ -36,10 +36,10 @@ include __DIR__ . '/_head.php';
         <div class="tk-day-top">
             <nav class="tk-day-nav" aria-label="Changer de jour">
                 <a href="/tech?date=<?= $e($prev) ?>" aria-label="Jour précédent"><?= Ui::icon('back', 18) ?></a>
-                <span><?= $e(ucfirst(DateFmt::long($date, false))) ?></span>
+                <?php if ($isToday): ?><span><?= $e(ucfirst(DateFmt::long($date, false))) ?></span><?php else: ?><a class="tk-today" href="/tech">Aujourd'hui</a><?php endif; ?>
                 <a href="/tech?date=<?= $e($next) ?>" aria-label="Jour suivant"><?= Ui::icon('chev', 18) ?></a>
-                <?php if (!$isToday): ?><a class="tk-today" href="/tech">Aujourd'hui</a><?php endif; ?>
             </nav>
+            <?php $bellCount = $data['bell'] ?? null; $bellHref = '/mes-notifications/cloche'; include dirname(__DIR__) . '/push/_bell.php'; ?>
             <?php include __DIR__ . '/_menu.php'; ?>
         </div>
         <h1 class="tk-hello"><?= $isToday ? 'Bonjour ' . $e($first) : $e(ucfirst(DateFmt::long($date, false))) ?></h1>

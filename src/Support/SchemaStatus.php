@@ -46,6 +46,7 @@ final class SchemaStatus
         '033_satisfaction_client.sql' => ['booking_satisfaction', null],
         '034_notifications_telephone.sql' => ['push_devices', null],
         '035_rester_connecte.sql' => ['user_logins', null],
+        '036_cloche.sql' => ['user_news', null],
     ];
 
     /** @var array<string, bool> */

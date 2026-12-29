@@ -43,6 +43,9 @@ final class DailyPush
     private function tomorrow(\DateTimeImmutable $now, string $date): void
     {
         foreach ($this->devices->listeners('tomorrow') as $userId => $who) {
+            if ($this->queue->done($userId, 'demain-' . $date)) {
+                continue;
+            }
             $stops = array_values(array_filter($this->agenda->stops($date, $date, [$who['tech']]), AgendaService::counts(...)));
             if ($stops === []) {
                 continue;
@@ -65,6 +68,9 @@ final class DailyPush
     private function dayEnd(\DateTimeImmutable $now, string $date, int $minute): void
     {
         foreach ($this->devices->listeners('day_end') as $userId => $who) {
+            if ($this->queue->done($userId, 'fin-' . $date)) {
+                continue;
+            }
             $stops = array_values(array_filter($this->agenda->stops($date, $date, [$who['tech']]), AgendaService::counts(...)));
             // Encore chez un client : ce n'est pas le moment.
             if (array_filter($stops, static fn (array $s): bool => $s['type'] !== 'tap' && in_array($s['status'], ['en_route', 'in_progress'], true)) !== []) {

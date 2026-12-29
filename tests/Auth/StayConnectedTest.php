@@ -95,6 +95,19 @@ final class StayConnectedTest extends TestCase
         self::assertSame('dehors', $this->visit());
     }
 
+    public function testTheBellRefreshingItselfDoesNotKeepAnOfficeSessionOpen(): void
+    {
+        $this->device();
+        $before = time() - 7000;
+        $visit = fn (string $path): Response => (new AuthMiddleware($this->session, $this->stay))
+            ->handle(new Request('GET', $path, [], [], [], [], []), static fn (Request $q): Response => Response::html('ok'));
+        $this->session->set('last_activity', $before);
+        self::assertSame(200, $visit('/mes-notifications/compte')->status());
+        self::assertSame($before, $this->session->get('last_activity'), 'Personne n\'a touché l\'écran.');
+        $visit('/mes-notifications/cloche');
+        self::assertGreaterThan($before, $this->session->get('last_activity'));
+    }
+
     public function testNewPasswordDisabledAccountAndForgottenDeviceCutAccess(): void
     {
         $users = new UserRepository($this->db);

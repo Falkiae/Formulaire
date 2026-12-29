@@ -14,7 +14,8 @@ use Keepnew\Core\View;
 
 /**
  * « Mes notifications » : activer cet appareil, choisir ce qu'on reçoit,
- * installer l'app. Chacun ne voit et ne règle que les siennes.
+ * installer l'app. Et la cloche, qui garde tout pendant 30 jours. Chacun ne
+ * voit et ne règle que les siennes.
  */
 final class PushController
 {
@@ -27,7 +28,72 @@ final class PushController
         private readonly PushQueue $queue,
         private readonly JobWatcher $watcher,
         private readonly WebPush $push,
+        private readonly Bell $bell,
     ) {
+    }
+
+    /**
+     * GET /mes-notifications/cloche — la liste. L'ouvrir, c'est l'avoir vue.
+     *
+     * ?depuis=bureau : ouverte depuis le bureau · ?partial=1 : le contenu
+     * seul, pour le panneau à côté du menu sur ordinateur.
+     */
+    public function bell(Request $request): Response
+    {
+        $office = $this->isOffice();
+        $tech = $this->hasTechSheet();
+        $desk = $office && (!$tech || $request->string('depuis') === 'bureau');
+        if (!Bell::enabled($this->db) || $this->kinds() === []) {
+            return Response::redirect($tech && !$desk ? '/tech' : '/admin');
+        }
+        $lines = $this->bell->lines($this->userId(), $office && $tech);
+        if ($lines !== []) {
+            $this->bell->seen($this->userId(), max(array_column($lines, 'id')));
+        }
+        $this->session->set('cloche', 0);
+        $this->planningSeen($request, $lines);
+        $data = [
+            'lines' => $lines,
+            'settings' => $desk ? '/admin/mes-notifications' : '/tech/notifications',
+            'back' => $desk ? '/admin' : '/tech',
+            'who' => explode(' ', trim((string) $this->session->get('user_name')))[0] . ($office ? ($tech ? ' · bureau et planning' : ' · bureau') : ''),
+            'label' => PushDevices::label((string) $request->header('user-agent', '')),
+        ];
+
+        return ($request->bool('partial') ? Response::html($this->view->capture('push/_panel', $data)) : $this->view->render('push/bell', $data))
+            ->withHeader('cache-control', 'no-store');
+    }
+
+    /** GET /mes-notifications/compte : le chiffre sur la cloche. */
+    public function count(Request $request): Response
+    {
+        $n = $this->kinds() === [] ? null : Bell::badge($this->db, $this->userId());
+        // Gardé pour la page suivante du bureau, qui l'affiche sans attendre.
+        $this->session->set('cloche', $n);
+
+        return Response::json(['count' => $n])->withHeader('cache-control', 'no-store');
+    }
+
+    /** POST /mes-notifications/vu : « J'ai vu », sur « Votre planning a changé ». */
+    public function planningRead(Request $request): Response
+    {
+        $this->bell->seen($this->userId(), null, true);
+
+        return Response::json(['ok' => true]);
+    }
+
+    /**
+     * Ce qui vient d'être lu dans la cloche n'a plus à s'afficher dans « Votre
+     * planning a changé » : le même cookie que « J'ai vu » (tech.js).
+     *
+     * @param list<array<string, mixed>> $lines
+     */
+    private function planningSeen(Request $request, array $lines): void
+    {
+        $at = array_column(array_filter($lines, static fn (array $l): bool => (Kinds::TYPES[$l['type']][0] ?? '') === 'planning'), 'at');
+        if ($at !== [] && max($at) > (string) $request->cookie('kn_vu', '') && !headers_sent()) {
+            setcookie('kn_vu', max($at), ['expires' => time() + 259200, 'path' => '/tech', 'samesite' => 'Lax']);
+        }
     }
 
     /** GET /tech/notifications */
@@ -36,10 +102,9 @@ final class PushController
         if (!PushDevices::enabled($this->db) || !$this->hasTechSheet()) {
             return Response::redirect('/tech');
         }
-        $office = in_array((string) $this->session->get('user_role'), ['admin', 'dispatcher'], true);
 
         return $this->view->render('push/phone', $this->common($request) + [
-            'who' => explode(' ', trim((string) $this->session->get('user_name')))[0] . ($office ? ' · bureau et technicien' : ''),
+            'who' => explode(' ', trim((string) $this->session->get('user_name')))[0] . ($this->isOffice() ? ' · bureau et technicien' : ''),
         ]);
     }
 
@@ -83,7 +148,7 @@ final class PushController
     public function subscribe(Request $request): Response
     {
         $this->allowed();
-        $first = !$this->devices->hasAny();
+        $first = !$this->devices->watching();
         try {
             $d = $this->devices->subscribe(
                 $this->userId(),
@@ -178,6 +243,11 @@ final class PushController
     private function kinds(): array
     {
         return Kinds::forUser((string) $this->session->get('user_role', ''), $this->hasTechSheet());
+    }
+
+    private function isOffice(): bool
+    {
+        return in_array((string) $this->session->get('user_role'), ['admin', 'dispatcher'], true);
     }
 
     private function hasTechSheet(): bool

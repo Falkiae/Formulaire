@@ -26,7 +26,7 @@ final class PushAfterRequest
             return;
         }
         try {
-            if (!$this->devices->hasAny()) {
+            if (!$this->devices->watching()) {
                 return;
             }
             // Celui qui vient d'agir, s'il est connecté (l'API publique n'ouvre pas de session).

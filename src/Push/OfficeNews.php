@@ -190,7 +190,7 @@ final class OfficeNews
     private function safely(callable $do): void
     {
         try {
-            if ($this->devices->hasAny()) {
+            if ($this->devices->watching()) {
                 $do();
             }
         } catch (\Throwable $e) {

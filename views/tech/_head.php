@@ -27,6 +27,7 @@ $tkAsset = static function (string $path): string {
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="<?= $e($tkAsset('/assets/tech.css')) ?>">
     <link rel="stylesheet" href="<?= $e($tkAsset('/assets/push.css')) ?>">
+    <link rel="stylesheet" href="<?= $e($tkAsset('/assets/cloche.css')) ?>">
     <script src="<?= $e($tkAsset('/assets/tech.js')) ?>" defer></script>
     <script src="<?= $e($tkAsset('/assets/push.js')) ?>" defer></script>
 </head>

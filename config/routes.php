@@ -187,6 +187,7 @@ return static function (Router $router, Container $container): void {
 
     // --- Notifications sur le téléphone (équipe et bureau) -------------------
     $container->singleton(\Keepnew\Push\PushDevices::class, static fn (Container $c): \Keepnew\Push\PushDevices => new \Keepnew\Push\PushDevices($c->get(Database::class)));
+    $container->singleton(\Keepnew\Push\Bell::class, static fn (Container $c): \Keepnew\Push\Bell => new \Keepnew\Push\Bell($c->get(Database::class)));
     $container->singleton(\Keepnew\Push\PushTransport::class, static fn (): \Keepnew\Push\PushTransport => new \Keepnew\Push\CurlPushTransport());
     $container->singleton(\Keepnew\Push\WebPush::class, static fn (Container $c): \Keepnew\Push\WebPush => new \Keepnew\Push\WebPush(
         $c->get(Database::class),
@@ -230,6 +231,7 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Push\PushQueue::class),
         $c->get(\Keepnew\Push\JobWatcher::class),
         $c->get(\Keepnew\Push\WebPush::class),
+        $c->get(\Keepnew\Push\Bell::class),
     ));
 
     // --- Contrôleurs API ---------------------------------------------------
@@ -1018,6 +1020,10 @@ return static function (Router $router, Container $container): void {
     $router->group('/mes-notifications', [AuthMiddleware::class], static function (Router $r): void {
         $r->get('/installer', [\Keepnew\Push\PushController::class, 'install']);
         $r->get('/etat', [\Keepnew\Push\PushController::class, 'state']);
+        // La cloche : la liste, son chiffre, « J'ai vu »
+        $r->get('/cloche', [\Keepnew\Push\PushController::class, 'bell']);
+        $r->get('/compte', [\Keepnew\Push\PushController::class, 'count']);
+        $r->post('/vu', [\Keepnew\Push\PushController::class, 'planningRead'], [CsrfMiddleware::class]);
         $r->post('/appareil', [\Keepnew\Push\PushController::class, 'subscribe'], [CsrfMiddleware::class]);
         $r->post('/test', [\Keepnew\Push\PushController::class, 'test'], [CsrfMiddleware::class]);
         $r->post('/choix', [\Keepnew\Push\PushController::class, 'choose'], [CsrfMiddleware::class]);

@@ -28,6 +28,7 @@ use Keepnew\Notification\NullSmsProvider;
 use Keepnew\Notification\TemplateRenderer;
 use Keepnew\Pricing\CartPricer;
 use Keepnew\Pricing\PriceCalculator;
+use Keepnew\Push\Bell;
 use Keepnew\Push\DailyPush;
 use Keepnew\Push\JobWatcher;
 use Keepnew\Push\Kinds;
@@ -61,6 +62,7 @@ final class PushFlowTest extends TestCase implements PushTransport
     private OfficeNews $news;
     private SatisfactionService $satisfaction;
     private DailyPush $daily;
+    private Bell $bell;
     private string $day = '';
 
     /** @var list<string> adresses des appareils servis */
@@ -79,12 +81,14 @@ final class PushFlowTest extends TestCase implements PushTransport
     protected function setUp(): void
     {
         $this->db = $this->sandbox();
-        if (!PushDevices::enabled($this->db)) {
-            self::markTestSkipped('Migration 034 non importée.');
+        if (!PushDevices::enabled($this->db) || !Bell::enabled($this->db)) {
+            self::markTestSkipped('Migration 034 ou 036 non importée.');
         }
-        foreach (['push_queue', 'push_job_state', 'push_devices', 'push_settings'] as $t) {
+        foreach (['push_queue', 'push_job_state', 'push_devices', 'push_settings', 'user_news'] as $t) {
             $this->db->run('DELETE FROM ' . $t);
         }
+        $this->db->run("INSERT IGNORE INTO settings (`key`, `value`, `group`) VALUES ('cloche.since', '2026-01-01 00:00:00', 'system')");
+        $this->bell = new Bell($this->db);
         $catalog = new CatalogRepository($this->db);
         $resolver = new LineResolver($catalog);
         $calc = new PriceCalculator();
@@ -161,6 +165,20 @@ final class PushFlowTest extends TestCase implements PushTransport
         return array_map(static fn (array $r): string => $r['first_name'] . ' : ' . $r['title'], $this->db->select(
             "SELECT u.first_name, q.title FROM push_queue q JOIN users u ON u.id = q.user_id WHERE q.status = 'waiting' ORDER BY q.id",
         ));
+    }
+
+    /** @return list<string> ceux de ce test dont le téléphone sonne */
+    private function ringing(string $kind): array
+    {
+        $on = array_keys(array_filter($this->devices->listeners($kind), static fn (array $w): bool => $w['push']));
+
+        return array_values(array_keys(array_intersect($this->user, $on)));
+    }
+
+    /** @return list<string> la cloche de quelqu'un, « * » devant ce qui n'est pas encore vu */
+    private function bellOf(string $who, bool $manager = false): array
+    {
+        return array_map(static fn (array $l): string => ($l['new'] ? '* ' : '') . $l['title'] . ' | ' . $l['body'], $this->bell->lines($this->user[$who], $manager));
     }
 
     private function lastBody(): string
@@ -395,16 +413,212 @@ final class PushFlowTest extends TestCase implements PushTransport
     {
         $this->device('karim');
         $this->device('lucas');
-        self::assertSame([$this->user['karim'], $this->user['lucas']], array_keys($this->devices->listeners('planning')));
-        self::assertSame([$this->user['karim']], array_keys($this->devices->listeners('booking')), 'Lucas n\'est pas du bureau.');
+        self::assertSame(['karim', 'lucas'], $this->ringing('planning'), 'Elena n\'a rien activé.');
+        self::assertSame(['karim'], $this->ringing('booking'), 'Lucas n\'est pas du bureau.');
+        self::assertArrayHasKey($this->user['elena'], $this->devices->listeners('planning'), 'Elle le verra dans la cloche.');
+        self::assertArrayNotHasKey($this->user['lucas'], $this->devices->listeners('booking'));
         $this->devices->choose($this->user['karim'], ['booking', 'planning'], ['planning'], true);
-        self::assertSame([], $this->devices->listeners('booking'));
+        self::assertSame([], $this->ringing('booking'));
         self::assertTrue($this->devices->listeners('planning')[$this->user['karim']]['quiet']);
         // Un écran qui ne montre pas « réservation » ne la rallume pas.
         $this->devices->choose($this->user['karim'], ['planning'], ['planning'], true);
         self::assertSame(['booking'], $this->devices->choices($this->user['karim'])['muted']);
         $this->db->run('UPDATE users SET is_active = 0 WHERE id = :u', ['u' => $this->user['lucas']]);
         self::assertArrayNotHasKey($this->user['lucas'], $this->devices->listeners('planning'));
+    }
+
+    // ---- La cloche ---------------------------------------------------------
+
+    public function testTheBellTellsEvenWithoutAnyDevice(): void
+    {
+        $job = $this->book('lucas');
+        $this->watcher->sweep();
+        self::assertSame([], $this->waiting(), 'Aucun téléphone à faire sonner.');
+        self::assertSame(['* Nouveau rendez-vous pour vous | ' . ucfirst($this->label('09:00')) . ' · Nina, Visé · Prestation sofa'], $this->bellOf('lucas'));
+        self::assertSame('/tech/job/' . $job, $this->bell->lines($this->user['lucas'])[0]['url']);
+        self::assertSame(1, $this->bell->count($this->user['lucas']));
+        self::assertSame(0, $this->bell->count($this->user['elena']), 'Chacun la sienne.');
+
+        // Pas encore vue, puis déplacée : toujours « nouveau », à la bonne heure.
+        $this->place($job, 'lucas', '13:00');
+        $this->watcher->sweep();
+        self::assertSame(['* Nouveau rendez-vous pour vous | ' . ucfirst($this->label('13:00')) . ' · Nina, Visé · Prestation sofa'], $this->bellOf('lucas'));
+
+        // Vue : la suite s'ajoute.
+        $this->bell->seen($this->user['lucas']);
+        self::assertSame(0, $this->bell->count($this->user['lucas']));
+        $this->place($job, 'lucas', '15:00');
+        $this->watcher->sweep();
+        $moved = 'Rendez-vous déplacé | Nina, Visé : ' . AgendaService::day($this->day) . ', 13:00 devient 15:00.';
+        self::assertSame('* ' . $moved, $this->bellOf('lucas')[0]);
+        self::assertCount(2, $this->bellOf('lucas'));
+
+        // Remise à sa place avant d'être vue : rien à dire.
+        $this->place($job, 'lucas', '13:00');
+        $this->watcher->sweep();
+        self::assertSame(0, $this->bell->count($this->user['lucas']));
+        self::assertCount(1, $this->bellOf('lucas'));
+    }
+
+    public function testTheBellStartsFromThePlanningAsItIs(): void
+    {
+        $this->db->run("DELETE FROM settings WHERE `key` = 'cloche.since'");
+        $this->book('lucas');
+        self::assertSame(0, $this->watcher->sweep(), 'Les rendez-vous déjà prévus ne sont pas des nouveautés.');
+        self::assertSame([], $this->bellOf('lucas'));
+        $this->book('lucas', '14:00', null, 'Sofie');
+        self::assertSame(1, $this->watcher->sweep());
+        self::assertCount(1, $this->bellOf('lucas'));
+
+        // Quelqu'un avait déjà activé son téléphone : le suivi continue sans trou.
+        $this->db->run("DELETE FROM settings WHERE `key` = 'cloche.since'");
+        $this->device('elena');
+        $this->book('lucas', '16:00', null, 'Marc');
+        self::assertSame(1, $this->watcher->sweep());
+    }
+
+    public function testWhatRangStaysInTheBellAndOpeningItSilencesTheMorning(): void
+    {
+        $this->device('lucas', true);
+        $night = Clock::fromDisplay((new \DateTimeImmutable('+1 day'))->format('Y-m-d') . ' 23:00');
+        $this->queue->add($this->devices->listeners('planning'), 'job_new', 'Nouveau', 'x', '/tech', 'rdv-1', [], $night);
+        self::assertSame(1, $this->bell->count($this->user['lucas'], $night), 'Dans la cloche tout de suite, même la nuit.');
+        $this->bell->seen($this->user['lucas'], null, false, $night->modify('+10 minutes'));
+        self::assertSame(['sent' => 0, 'failed' => 0], $this->queue->flush($night->modify('+9 hours')), 'Déjà vue : le téléphone ne sonne plus à 7 h.');
+        self::assertSame([], $this->sent);
+
+        // A sonné, puis déplacé encore : la première reste, on ne l'a peut-être pas vue.
+        $this->devices->choose($this->user['lucas'], [], [], false);
+        $job = $this->book('lucas');
+        $this->watcher->sweep();
+        $this->queue->flush();
+        $this->place($job, 'lucas', '11:00');
+        $this->watcher->sweep();
+        self::assertSame(2, $this->bell->count($this->user['lucas']));
+    }
+
+    public function testMutedKindsAndOwnChangesInTheBell(): void
+    {
+        $this->device('lucas');
+        $this->devices->choose($this->user['lucas'], ['planning'], [], false);
+        $job = $this->book('lucas');
+        $this->watcher->sweep();
+        self::assertSame([], $this->waiting(), 'Coupée : pas de sonnerie.');
+        self::assertSame(1, $this->bell->count($this->user['lucas']), 'Mais dans la cloche.');
+        // Il le confie lui-même à Elena : il n'a plus rien à apprendre.
+        $this->place($job, 'elena', '09:00');
+        $this->watcher->sweep($this->user['lucas']);
+        self::assertSame([], $this->bellOf('lucas'));
+        self::assertSame(1, $this->bell->count($this->user['elena']));
+    }
+
+    public function testManagerOnTheRoadGetsOneLineAndTheOfficeKeepsEveryStep(): void
+    {
+        $job = $this->book('karim');
+        $this->news->booked($this->bookingOf($job), false);
+        $this->watcher->sweep();
+        self::assertCount(1, $this->bellOf('karim', true));
+        self::assertStringEndsWith(' · pour vous', $this->bellOf('karim', true)[0]);
+
+        // Le client la déplace : le bureau garde les deux étapes.
+        $before = $this->utc('09:00');
+        $this->db->run('UPDATE jobs SET scheduled_start = :s WHERE id = :id', ['s' => $this->utc('10:30'), 'id' => $job]);
+        $this->news->changedByCustomer($this->bookingOf($job), 'move', $before);
+        $this->watcher->sweep();
+        $lines = $this->bellOf('karim', true);
+        self::assertCount(2, $lines);
+        self::assertStringStartsWith('* Rendez-vous déplacé par le client | Nina, Visé', $lines[0]);
+        self::assertStringStartsWith('* Nouvelle réservation | Nina, Visé', $lines[1]);
+
+        // Déplacé par un collègue : on précise que c'est son planning à lui.
+        $this->db->run('UPDATE user_news SET created_at = created_at - INTERVAL 5 MINUTE');
+        $this->place($job, 'karim', '14:00');
+        $this->watcher->sweep();
+        self::assertStringStartsWith('* Rendez-vous déplacé | Votre planning. Nina, Visé', $this->bellOf('karim', true)[0]);
+        self::assertStringStartsWith('* Rendez-vous déplacé | Nina, Visé', $this->bellOf('karim')[0]);
+
+        // Réservations coupées, planning allumé : le téléphone sonne pour son planning.
+        $this->device('karim');
+        $this->devices->choose($this->user['karim'], ['booking', 'planning'], ['planning'], false);
+        $other = $this->book('karim', '16:00', null, 'Sofie');
+        $this->news->booked($this->bookingOf($other), false);
+        $this->watcher->sweep();
+        self::assertSame(['Karim : Nouveau rendez-vous pour vous'], $this->waiting());
+    }
+
+    public function testManyAtOnceAreOneLine(): void
+    {
+        foreach (['09:00', '11:00', '14:00'] as $i => $time) {
+            $this->book('lucas', $time, null, 'Client' . $i);
+        }
+        $this->watcher->sweep();
+        self::assertSame(1, $this->bell->count($this->user['lucas']));
+        $line = $this->bell->lines($this->user['lucas'])[0];
+        self::assertSame('3 nouveaux rendez-vous pour vous', $line['title']);
+        self::assertStringStartsWith(ucfirst($this->label('09:00')) . ' · Client0', $line['body']);
+        self::assertStringEndsWith('. Et 2 autres.', $line['body']);
+        self::assertSame('/tech/agenda', $line['url']);
+        $this->bell->seen($this->user['lucas'], $line['id']);
+        self::assertSame(0, $this->bell->count($this->user['lucas']), 'Les trois sont vus.');
+    }
+
+    public function testDailyMessagesAreInTheBellOnceAndYesterdayIsNoLongerNew(): void
+    {
+        $this->book('lucas', '09:00');
+        $next = (new \DateTimeImmutable($this->day))->modify('+1 day')->format('Y-m-d');
+        $this->book('lucas', '10:00', $next);
+        $eve = (new \DateTimeImmutable($this->day))->modify('-1 day')->format('Y-m-d');
+        $this->daily->run(Clock::fromDisplay($eve . ' 18:05'));
+        $this->daily->run(Clock::fromDisplay($eve . ' 18:20'));
+        self::assertSame(1, $this->bell->count($this->user['lucas'], Clock::fromDisplay($eve . ' 18:21')));
+        $this->daily->run(Clock::fromDisplay($this->day . ' 18:05'));
+        $lines = $this->bell->lines($this->user['lucas'], false, Clock::fromDisplay($this->day . ' 18:06'));
+        $tomorrow = array_values(array_filter($lines, static fn (array $l): bool => $l['type'] === 'tomorrow'));
+        self::assertSame([true, false], array_column($tomorrow, 'new'));
+        self::assertSame('/tech?date=' . $next, $tomorrow[0]['url']);
+    }
+
+    public function testCorrectedFaceLeavesTheBellEvenAfterItRang(): void
+    {
+        $this->device('karim');
+        $booking = $this->bookingOf($this->book('lucas'));
+        $this->news->rated($booking, 'ko', null, $this->user['lucas']);
+        self::assertSame(0, $this->bell->count($this->user['karim']), 'La raison peut encore arriver.');
+        $this->news->rated($booking, 'ko', array_key_first(SatisfactionService::REASONS), $this->user['lucas']);
+        self::assertSame(1, $this->bell->count($this->user['karim']));
+        $this->queue->flush();
+        $this->news->rated($booking, 'happy', null, $this->user['lucas']);
+        self::assertSame(0, $this->bell->count($this->user['karim']), 'Plus personne à rappeler.');
+    }
+
+    public function testReassignedJobOpensTheAgendaAndOldLinesAreErased(): void
+    {
+        $job = $this->book('lucas');
+        $this->watcher->sweep();
+        $this->bell->seen($this->user['lucas']);
+        $this->place($job, 'elena', '09:00');
+        $this->watcher->sweep();
+        $urls = array_column($this->bell->lines($this->user['lucas']), 'url');
+        self::assertSame(['/tech/agenda?date=' . $this->day, '/tech/agenda'], $urls, 'Sa fiche ne s\'ouvrirait plus chez lui.');
+
+        $this->db->run('UPDATE user_news SET created_at = UTC_TIMESTAMP() - INTERVAL 31 DAY WHERE user_id = :u', ['u' => $this->user['lucas']]);
+        self::assertSame([], $this->bellOf('lucas'));
+        $this->bell->prune();
+        self::assertSame(0, (int) $this->db->scalar('SELECT COUNT(*) FROM user_news WHERE user_id = :u', ['u' => $this->user['lucas']]));
+        self::assertSame(1, $this->bell->count($this->user['elena']));
+    }
+
+    public function testIHaveSeenOnlyClearsThePlanning(): void
+    {
+        $job = $this->book('lucas');
+        $this->news->booked($this->bookingOf($job), false);
+        $this->watcher->sweep();
+        $other = $this->book('karim', '11:00', null, 'Sofie');
+        $this->watcher->sweep();
+        self::assertGreaterThan(0, $other);
+        self::assertSame(2, $this->bell->count($this->user['karim']));
+        $this->bell->seen($this->user['karim'], null, true);
+        self::assertSame(1, $this->bell->count($this->user['karim']), 'La réservation reste à voir.');
     }
 
     public function testQuietNightWaitsUntilSeven(): void

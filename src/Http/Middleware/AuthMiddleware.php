@@ -25,6 +25,9 @@ final class AuthMiddleware implements Middleware
 
     private const INACTIVITY_LIMIT = 7200; // 2 heures en secondes
 
+    /** La cloche se met à jour toute seule : ce n'est pas quelqu'un qui travaille. */
+    private const BACKGROUND = '/mes-notifications/compte';
+
     public function handle(Request $request, callable $next): Response
     {
         // Accès coupé depuis (mot de passe changé, compte désactivé) : dehors.
@@ -51,7 +54,9 @@ final class AuthMiddleware implements Middleware
                 : Response::redirect('/admin/connexion?expired=1' . str_replace('?', '&', self::backTo($request)));
         }
 
-        $this->session->touchActivity();
+        if ($request->path() !== self::BACKGROUND) {
+            $this->session->touchActivity();
+        }
 
         return $next($request);
     }

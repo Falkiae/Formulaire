@@ -86,6 +86,9 @@ final class DevResetService
                 $db->run('DELETE FROM push_queue');
                 $db->run('DELETE FROM push_job_state');
             }
+            if (\Keepnew\Push\Bell::enabled($db)) {
+                $db->run('DELETE FROM user_news');
+            }
 
             // Pointages et journées des techniciens.
             $db->run('DELETE FROM time_entries');

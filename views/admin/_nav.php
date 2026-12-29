@@ -179,13 +179,20 @@ $_knTabLinks = $_knTabLinks ?? [];
 
 $_knIcon = static fn (string $name, int $size = 20): string =>
     '<svg width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . ($_knIcons[$name] ?? '') . '</svg>';
+
+// La cloche : le chiffre de la page précédente, mis à jour aussitôt par push.js.
+$_knBell = in_array($_knRole, $_knOps, true);
+$bellCount = $_SESSION['cloche'] ?? null;
+$bellHref = '/mes-notifications/cloche?depuis=bureau';
 ?>
-<div class="kn-topbar">
+<?php if ($_knBell): ?><link rel="stylesheet" href="/assets/cloche.css"><?php endif; ?>
+<div class="kn-topbar<?= $_knBell ? ' has-bell' : '' ?>">
     <button type="button" class="kn-topbar-btn" id="kn-side-open" aria-controls="kn-side" aria-expanded="false">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         <span class="kn-visually-hidden">Ouvrir le menu</span>
     </button>
     <a href="<?= $e($_knHome) ?>" class="kn-topbar-logo">Keepnew</a>
+    <?php if ($_knBell) { include dirname(__DIR__) . '/push/_bell.php'; } ?>
     <?php if ($_knCanCreate): ?>
         <a href="/admin/prestations/nouvelle" class="kn-topbar-btn" title="Nouvelle prestation">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -201,6 +208,7 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
 <nav class="kn-side" id="kn-side" aria-label="Navigation principale">
     <div class="kn-side-head">
         <a href="<?= $e($_knHome) ?>" class="kn-side-logo">Keepnew</a>
+        <?php if ($_knBell) { include dirname(__DIR__) . '/push/_bell.php'; } ?>
         <button type="button" class="kn-side-close" id="kn-side-close" aria-label="Fermer le menu">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
@@ -382,4 +390,4 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
     }
 })();
 </script>
-<?php if (in_array($_knRole, $_knOps, true)): ?><script src="/assets/push.js" defer></script><?php endif; ?>
+<?php if ($_knBell): ?><script src="/assets/push.js" defer></script><?php endif; ?>

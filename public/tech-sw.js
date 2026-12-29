@@ -5,8 +5,8 @@
  * données périmées sur le terrain. */
 "use strict";
 
-const CACHE = "kn-tech-v5";
-const SHELL = ["/assets/design-tokens.css", "/assets/tech.css", "/assets/tech.js", "/assets/push.css", "/assets/push.js", "/assets/vendor/qrcode/qrcode.js", "/tech.webmanifest"];
+const CACHE = "kn-tech-v6";
+const SHELL = ["/assets/design-tokens.css", "/assets/tech.css", "/assets/tech.js", "/assets/push.css", "/assets/cloche.css", "/assets/push.js", "/assets/vendor/qrcode/qrcode.js", "/tech.webmanifest"];
 
 self.addEventListener("install", function (event) {
   event.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }));
@@ -49,7 +49,7 @@ self.addEventListener("fetch", function (event) {
 self.addEventListener("push", function (event) {
   let m = {};
   try { m = event.data ? event.data.json() : {}; } catch (e) { /* message illisible : texte par défaut */ }
-  event.waitUntil(self.registration.showNotification(m.title || "Keepnew", {
+  const jobs = [self.registration.showNotification(m.title || "Keepnew", {
     body: m.body || "Du nouveau dans votre planning.",
     tag: m.tag || "keepnew",
     renotify: true,
@@ -57,7 +57,13 @@ self.addEventListener("push", function (event) {
     icon: "/assets/app-192.png",
     badge: "/assets/app-badge.png",
     data: { url: m.url || "/tech" },
+  })];
+  // Le chiffre sur l'icône de l'app, et sur la cloche d'une page ouverte.
+  if (typeof m.count === "number" && self.navigator.setAppBadge) jobs.push(self.navigator.setAppBadge(m.count).catch(function () {}));
+  jobs.push(self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(function (list) {
+    list.forEach(function (c) { c.postMessage("cloche"); });
   }));
+  event.waitUntil(Promise.all(jobs));
 });
 
 self.addEventListener("notificationclick", function (event) {

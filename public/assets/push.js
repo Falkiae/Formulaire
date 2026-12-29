@@ -1,6 +1,6 @@
 /* Keepnew — notifications sur le téléphone ou l'ordinateur : activation,
- * essai, choix, installation de l'app. Chargé dans l'app et au bureau ; ne
- * fait rien tant que la personne n'a rien activé. */
+ * essai, choix, installation de l'app, et la cloche. Chargé dans l'app et au
+ * bureau ; ne demande rien tant que la personne n'a rien activé. */
 (function () {
     "use strict";
 
@@ -82,6 +82,9 @@
     // ---- Carte de « Ma journée » et état de cet appareil --------------------
     $$("[data-push-card], [data-push-device]").forEach(function (box) {
         var card = box.hasAttribute("data-push-card");
+        // Dans la cloche, la carte dit simplement que ce téléphone est muet :
+        // elle reste là, même après « Plus tard » ou un refus.
+        var inBell = box.dataset.pushCard === "cloche";
         var error = box.querySelector("[data-push-error]");
         var set = function (name) {
             $$("[data-when]", box).forEach(function (el) { el.hidden = el.dataset.when !== name; });
@@ -95,12 +98,14 @@
 
         if (card) {
             var until = Number(store("kn-push-later") || 0);
-            if (old || until > Date.now() || (capable && Notification.permission === "denied")) return;
+            var refused = capable && Notification.permission === "denied";
+            if (old || (!inBell && (until > Date.now() || refused))) return;
+            if (refused) set("denied");
             getState().then(function (s) {
                 // Reconnecté après une déconnexion : cet appareil, déjà activé
                 // par la même personne, reprend sans rien demander.
                 if (s.ready && s.device === "" && capable && Notification.permission === "granted" && store("kn-push-user") === String(s.user)) return register(s);
-                box.hidden = !s.ready || s.device === "removed" || (s.device === "on" && capable && Notification.permission === "granted");
+                box.hidden = !s.ready || (s.device === "removed" && !inBell) || (s.device === "on" && capable && Notification.permission === "granted");
             }).catch(function () {});
         } else if (capable && !mustInstall && Notification.permission === "denied") {
             set("denied");
@@ -162,6 +167,95 @@
             });
         });
     });
+
+    // ---- La cloche -------------------------------------------------------------
+    var bells = $$("[data-bell]");
+    var badge = function (n) { // le chiffre sur l'icône de l'app
+        if (!navigator.setAppBadge) return;
+        (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(function () {});
+    };
+    var showCount = function (n) {
+        bells.forEach(function (b) {
+            var i = b.querySelector("i");
+            b.hidden = n === null;
+            i.hidden = !n;
+            i.textContent = n > 99 ? "99+" : String(n || 0);
+            b.setAttribute("aria-label", "Notifications" + (n ? ", " + n + " nouvelle" + (n > 1 ? "s" : "") : ""));
+        });
+        badge(n || 0);
+    };
+    var ask = function () {
+        if (document.visibilityState !== "visible") return;
+        api("compte").then(function (d) { showCount(d.count); }).catch(function () {});
+    };
+    if (bells.length) {
+        // À l'ouverture, au retour sur la page (même gardée en mémoire par le
+        // téléphone), puis chaque minute tant qu'on la regarde.
+        window.addEventListener("pageshow", ask);
+        document.addEventListener("visibilitychange", ask);
+        setInterval(ask, 60000);
+        if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("message", function (ev) { if (ev.data === "cloche") ask(); });
+    } else if (document.body.classList.contains("kb-page")) {
+        badge(0);
+        // Retour à la page d'où l'on vient, pas toujours à l'accueil.
+        document.querySelector(".tk-back").addEventListener("click", function (ev) {
+            if (history.length > 1 && document.referrer.indexOf(location.origin + "/") === 0 && document.referrer.indexOf("/admin/connexion") < 0) {
+                ev.preventDefault();
+                history.back();
+            }
+        });
+    }
+    $$('a[href="/admin/deconnexion"]').forEach(function (a) { a.addEventListener("click", function () { badge(0); }); });
+    // « J'ai vu », sur « Votre planning a changé » : vu dans la cloche aussi.
+    $$("[data-seen]").forEach(function (b) {
+        b.addEventListener("click", function () {
+            getState().then(function (s) { return api("vu", { go: "1" }, s.csrf); }).then(ask).catch(function () {});
+        });
+    });
+
+    // Sur ordinateur, un panneau à côté du menu plutôt qu'une page.
+    var panel = null, opener = null;
+    var closePanel = function (back) {
+        if (!panel) return;
+        document.body.removeChild(panel);
+        panel = null;
+        opener.setAttribute("aria-expanded", "false");
+        if (back) opener.focus();
+    };
+    var openPanel = function (b) {
+        var box = document.createElement("section");
+        box.className = "kb-panel is-loading";
+        box.setAttribute("role", "dialog");
+        box.setAttribute("aria-label", "Notifications");
+        box.tabIndex = -1;
+        document.body.appendChild(box);
+        panel = box;
+        opener = b;
+        b.setAttribute("aria-expanded", "true");
+        box.focus();
+        fetch(b.href + "&partial=1", { credentials: "same-origin" }).then(function (r) {
+            if (!r.ok || r.redirected) throw new Error();
+            return r.text();
+        }).then(function (html) {
+            box.classList.remove("is-loading");
+            box.innerHTML = html;
+            showCount(0);
+        }).catch(function () { location.href = b.href; }); // déconnecté : la page le dira
+    };
+    bells.forEach(function (b) {
+        if (!b.closest(".kn-side")) return;
+        b.setAttribute("aria-haspopup", "dialog");
+        b.setAttribute("aria-expanded", "false");
+        b.addEventListener("click", function (ev) {
+            if (ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+            ev.preventDefault();
+            if (panel) closePanel(true); else openPanel(b);
+        });
+    });
+    document.addEventListener("click", function (ev) {
+        if (panel && !panel.contains(ev.target) && !opener.contains(ev.target)) closePanel(false);
+    });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") closePanel(true); });
 
     // ---- Installer sur Android -----------------------------------------------
     var page = document.querySelector("[data-push-install]");

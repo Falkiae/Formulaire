@@ -39,6 +39,14 @@ final class Kinds
         'day_end' => ['day_end', 7200, '', ''],
     ];
 
+    /** Icône de chaque message dans la cloche (Tech\Ui::icon). */
+    public const ICONS = [
+        'booking' => 'calendar', 'request' => 'mail', 'quote_ok' => 'check-circle', 'callback' => 'phone',
+        'cust_cancel' => 'calendar-x', 'cust_move' => 'swap', 'cust_pick' => 'calendar',
+        'job_new' => 'calendar', 'job_moved' => 'swap', 'job_gone' => 'calendar-x',
+        'tomorrow' => 'list', 'day_end' => 'timer',
+    ];
+
     /**
      * Les familles proposées à quelqu'un, dans l'ordre d'affichage.
      *

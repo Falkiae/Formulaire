@@ -83,6 +83,11 @@
             box.remove();
         });
     });
+    // Lu entre-temps dans la cloche, puis retour sur cette page.
+    window.addEventListener("pageshow", function () {
+        var seen = decodeURIComponent((document.cookie.match(/(?:^|; )kn_vu=([^;]*)/) || ["", ""])[1]);
+        $$("[data-changes]").forEach(function (box) { if (seen >= box.dataset.changes) box.remove(); });
+    });
 
     // ---- Déplacer : jour, heure, confirmation -----------------------------
     $$("form[data-move]").forEach(function (f) {
