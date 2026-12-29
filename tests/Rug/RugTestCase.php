@@ -51,19 +51,7 @@ abstract class RugTestCase extends TestCase
 
     protected function setUp(): void
     {
-        $dsn = getenv('KN_TEST_DSN');
-        if ($dsn === false || $dsn === '') {
-            self::markTestSkipped('KN_TEST_DSN non défini : test d\'intégration ignoré.');
-        }
-        try {
-            $pdo = new \PDO($dsn, getenv('KN_TEST_USER') ?: 'root', getenv('KN_TEST_PASSWORD') ?: '', [
-                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
-                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
-            ]);
-        } catch (\PDOException $e) {
-            self::markTestSkipped('Base indisponible : ' . $e->getMessage());
-        }
-        $this->db = new Database($pdo);
+        $this->db = $this->connect();
         $catalog = new CatalogRepository($this->db);
         $resolver = new LineResolver($catalog);
         $calc = new PriceCalculator();
@@ -116,6 +104,25 @@ abstract class RugTestCase extends TestCase
         $this->rugs = new RugService($this->db, $this->settings, $this->tours, $requests);
         $this->rugs->onNotify(fn (string $ev, int $id): int => $this->notifications->triggerEntity('rug', $ev, $id));
         $this->notifications->registerEntityNotifier('rug', new RugNotifier($this->rugs, $this->notifications->links(), 'https://booking.test'));
+    }
+
+    /** Base de test (les tests qui nettoient derrière eux en donnent une autre). */
+    protected function connect(): Database
+    {
+        $dsn = getenv('KN_TEST_DSN');
+        if ($dsn === false || $dsn === '') {
+            self::markTestSkipped('KN_TEST_DSN non défini : test d\'intégration ignoré.');
+        }
+        try {
+            $pdo = new \PDO($dsn, getenv('KN_TEST_USER') ?: 'root', getenv('KN_TEST_PASSWORD') ?: '', [
+                \PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION,
+                \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC,
+            ]);
+        } catch (\PDOException $e) {
+            self::markTestSkipped('Base indisponible : ' . $e->getMessage());
+        }
+
+        return new Database($pdo);
     }
 
     protected function newOrder(string $mode = 'home', array $rugs = [[300, 200]]): int

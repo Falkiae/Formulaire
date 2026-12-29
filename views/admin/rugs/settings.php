@@ -49,7 +49,7 @@ $partnerNet = $s->partnerNetPerM2Cents();
             <?= $data['csrf'] ?>
             <fieldset<?= $isAdmin ? '' : ' disabled' ?>>
             <section class="kn-cf-card">
-                <h2>Tournées (enlèvements et retours à domicile)</h2>
+                <h2>Tournées : on va chez le client</h2>
                 <p class="kn-muted">Départ et retour à l'atelier. La plage est bloquée dans le planning du technicien.</p>
                 <table class="kn-rug-rules">
                     <thead><tr><th>Jour</th><th>De</th><th>À</th><th>Technicien</th></tr></thead>
@@ -77,7 +77,7 @@ $partnerNet = $s->partnerNetPerM2Cents();
             </section>
 
             <section class="kn-cf-card">
-                <h2>Créneaux à l'atelier</h2>
+                <h2>Le client vient à l'atelier</h2>
                 <p class="kn-muted">Un créneau n'est proposé que si un technicien a un horaire « atelier » qui le couvre en entier.</p>
                 <table class="kn-rug-rules">
                     <thead><tr><th>Jour</th><th>Pour</th><th>De</th><th>À</th></tr></thead>
@@ -85,7 +85,7 @@ $partnerNet = $s->partnerNetPerM2Cents();
                         <?php foreach ($atelierRules as $r): ?>
                             <tr>
                                 <td><?= $daySelect('atelier_day', $r['day']) ?></td>
-                                <td><select name="atelier_kind[]"><option value="dropoff"<?= $r['kind'] === 'dropoff' ? ' selected' : '' ?>>Dépôts</option><option value="pickup"<?= $r['kind'] === 'pickup' ? ' selected' : '' ?>>Retraits</option></select></td>
+                                <td><select name="atelier_kind[]"><option value="dropoff"<?= $r['kind'] === 'dropoff' ? ' selected' : '' ?>>Apporter</option><option value="pickup"<?= $r['kind'] === 'pickup' ? ' selected' : '' ?>>Reprendre</option></select></td>
                                 <td><input type="time" name="atelier_from[]" value="<?= $e($r['from']) ?>"></td>
                                 <td><input type="time" name="atelier_to[]" value="<?= $e($r['to']) ?>"></td>
                             </tr>
@@ -114,7 +114,7 @@ $partnerNet = $s->partnerNetPerM2Cents();
                 <div class="kn-ab-grid2">
                     <label class="kn-field"><span>Prix minimum par tapis (€)</span><input type="text" name="min_rug" inputmode="decimal" value="<?= $e($eur($s->int('rug.min_rug_cents', 3900))) ?>"></label>
                     <label class="kn-field"><span>Minimum de commande (€)</span><input type="text" name="min_order" inputmode="decimal" value="<?= $e($eur($s->int('rug.min_order_cents', 8900))) ?>"></label>
-                    <label class="kn-field"><span>Remise dépôt et retrait à l'atelier (€)</span><input type="text" name="atelier_discount" inputmode="decimal" value="<?= $e($eur($s->int('rug.atelier_discount_cents', 2000))) ?>"></label>
+                    <label class="kn-field"><span>Remise si le client vient à l'atelier (€)</span><input type="text" name="atelier_discount" inputmode="decimal" value="<?= $e($eur($s->int('rug.atelier_discount_cents', 2000))) ?>"></label>
                     <label class="kn-field"><span>Frais de déplacement si absent (€)</span><input type="text" name="absent_fee" inputmode="decimal" value="<?= $e($eur($s->int('rug.absent_fee_cents', 2500))) ?>"><small class="kn-muted">Jamais automatique : vous décidez au cas par cas.</small></label>
                     <label class="kn-field"><span>Relancer le choix du retour après (jours)</span><input type="number" name="return_reminder_days" min="1" max="30" value="<?= (int) $s->int('rug.return_reminder_days', 3) ?>"></label>
                 </div>

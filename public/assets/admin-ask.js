@@ -10,7 +10,7 @@
         if (link.dataset.busy) return;
         link.dataset.busy = "1";
         var url = link.getAttribute("href");
-        fetch(url + "?partial=1", { credentials: "same-origin", cache: "no-store" })
+        fetch(url + (url.indexOf("?") < 0 ? "?" : "&") + "partial=1", { credentials: "same-origin", cache: "no-store" })
             .then(function (r) { if (!r.ok || r.redirected) throw 0; return r.text(); })
             .then(function (html) {
                 var box = document.createElement("div");
@@ -29,6 +29,7 @@
                     if (s && !document.querySelector("dialog[open]")) s.focus();
                 });
                 d.showModal();
+                document.dispatchEvent(new CustomEvent("kn:ask", { detail: d }));
             })
             .catch(function () { location.href = url; })
             .then(function () { delete link.dataset.busy; });

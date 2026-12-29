@@ -32,7 +32,7 @@ include __DIR__ . '/_top.php';
         <header class="kn-ab-head">
             <div>
                 <h1>Nouvelle demande tapis</h1>
-                <p class="kn-cl-sub">Reçue par téléphone ou au comptoir. Si le client existe déjà (même e-mail ou téléphone), la commande est ajoutée à sa fiche.</p>
+                <p class="kn-cl-sub">Reçue par téléphone ou au comptoir. Si le client existe déjà (même e-mail ou téléphone), la demande est ajoutée à sa fiche.</p>
             </div>
         </header>
         <?php if ($errors !== []): ?>
@@ -44,7 +44,7 @@ include __DIR__ . '/_top.php';
             <div class="kn-cf-side">
                 <section class="kn-cf-card">
                     <h2>Les tapis</h2>
-                    <p class="kn-muted">Dimensions annoncées par le client. Elles seront mesurées à l'enlèvement.</p>
+                    <p class="kn-muted">Dimensions annoncées par le client. Vous mesurerez les tapis à leur arrivée.</p>
                     <div id="kn-rug-rows">
                         <?php foreach ($lengths as $i => $l): ?>
                             <div class="kn-rug-row kn-rug-line">
@@ -60,13 +60,13 @@ include __DIR__ . '/_top.php';
                     <button type="button" class="kn-btn kn-btn-sm kn-btn-ghost" id="kn-rug-add">+ Ajouter un tapis</button>
 
                     <fieldset class="kn-rq-kinds">
-                        <legend>Enlèvement et retour</legend>
-                        <label><input type="radio" name="mode" value="home"<?= $mode === 'home' ? ' checked' : '' ?>> À domicile (tournée)</label>
-                        <label><input type="radio" name="mode" value="atelier"<?= $mode === 'atelier' ? ' checked' : '' ?>> Dépôt et retrait à l'atelier (−<?= $e(Money::format($p->atelierDiscountCents())) ?>)</label>
+                        <legend>Qui se déplace ?</legend>
+                        <label><input type="radio" name="mode" value="home"<?= $mode === 'home' ? ' checked' : '' ?>> On va chez le client</label>
+                        <label><input type="radio" name="mode" value="atelier"<?= $mode === 'atelier' ? ' checked' : '' ?>> Le client vient à l'atelier (−<?= $e(Money::format($p->atelierDiscountCents())) ?>)</label>
                     </fieldset>
 
                     <div data-mode="home"<?= $mode === 'atelier' ? ' hidden' : '' ?>>
-                        <label class="kn-field"><span>Tournée d'enlèvement</span>
+                        <label class="kn-field"><span>Quand va-t-on les chercher ?</span>
                             <select name="tour_id">
                                 <option value="">Plus tard (à rappeler)</option>
                                 <?php foreach ($data['tours'] as $t): ?>
@@ -77,7 +77,7 @@ include __DIR__ . '/_top.php';
                         <label class="kn-check"><input type="checkbox" name="force" value="1"<?= $v('force') === '1' ? ' checked' : '' ?>> Passer outre (tournée complète ou adresse hors zone)</label>
                     </div>
                     <div data-mode="atelier"<?= $mode === 'home' ? ' hidden' : '' ?>>
-                        <label class="kn-field"><span>Créneau de dépôt</span>
+                        <label class="kn-field"><span>Quand les apporte-t-il ?</span>
                             <select name="dropoff">
                                 <option value="">À convenir</option>
                                 <?php foreach ($data['dropoffs'] as $s): $val = $s['date'] . '|' . $s['from'] . '|' . $s['to']; ?>
@@ -117,7 +117,7 @@ include __DIR__ . '/_top.php';
                     <?php endif; ?>
                 </section>
                 <section class="kn-cf-card" data-mode="home"<?= $mode === 'atelier' ? ' hidden' : '' ?>>
-                    <h2>Adresse d'enlèvement</h2>
+                    <h2>Adresse du client</h2>
                     <div class="kn-rq-addr">
                         <label class="kn-field"><span>Rue</span><input type="text" name="street" value="<?= $e($v('street')) ?>"><?= $err('address.street') ?></label>
                         <label class="kn-field"><span>N°</span><input type="text" name="number" value="<?= $e($v('number')) ?>"><?= $err('address.number') ?></label>
@@ -134,5 +134,4 @@ include __DIR__ . '/_top.php';
                 </section>
             </aside>
         </form>
-        <script src="/assets/admin-rug.js" defer></script>
 <?php include __DIR__ . '/_bottom.php'; ?>

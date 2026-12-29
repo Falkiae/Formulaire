@@ -800,6 +800,23 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Rug\RugSettings::class),
         $c->get(NotificationService::class),
         $c->get(\Keepnew\Invoice\InvoiceDispatcher::class),
+        $c->get(\Keepnew\Rug\RugFollowUp::class),
+        new \Keepnew\Rug\RugSheet($c->get(\Keepnew\Rug\RugFollowUp::class), $c->get(\Keepnew\Rug\RugSettings::class)),
+    ));
+    $container->singleton(\Keepnew\Rug\RugFollowUp::class, static fn (Container $c): \Keepnew\Rug\RugFollowUp => new \Keepnew\Rug\RugFollowUp(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Rug\RugSettings::class),
+    ));
+    $container->singleton(\Keepnew\Admin\RugDialogController::class, static fn (Container $c): \Keepnew\Admin\RugDialogController => new \Keepnew\Admin\RugDialogController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Rug\RugService::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Rug\RugSettings::class),
+        $c->get(\Keepnew\Rug\RugFollowUp::class),
     ));
     $container->singleton(\Keepnew\Tech\TechRugController::class, static fn (Container $c): \Keepnew\Tech\TechRugController => new \Keepnew\Tech\TechRugController(
         $c->get(View::class),
@@ -890,7 +907,7 @@ return static function (Router $router, Container $container): void {
     $container->singleton(\Keepnew\Admin\HomeController::class, static fn (Container $c): \Keepnew\Admin\HomeController => new \Keepnew\Admin\HomeController(
         $c->get(View::class),
         $c->get(Session::class),
-        new \Keepnew\Admin\HomeService($c->get(Database::class)),
+        new \Keepnew\Admin\HomeService($c->get(Database::class), $c->get(\Keepnew\Rug\RugFollowUp::class)),
         $c->get(TechnicianRepository::class),
         $c->get(Csrf::class),
     ));
@@ -1273,6 +1290,17 @@ return static function (Router $router, Container $container): void {
             $r->post('/demande/{id}/transformer', [\Keepnew\Admin\RequestController::class, 'convert'], [CsrfMiddleware::class]);
             // Tapis : commandes, réception, partenaire, tournées.
             $r->get('/tapis/nouvelle', [\Keepnew\Admin\RugController::class, 'createForm']);
+            // Fenêtres qui posent une question (la réponse part en POST plus bas).
+            $r->get('/tapis/commande/{id}/arrivee', [\Keepnew\Admin\RugDialogController::class, 'arrival']);
+            $r->get('/tapis/commande/{id}/prix', [\Keepnew\Admin\RugDialogController::class, 'price']);
+            $r->get('/tapis/commande/{id}/date', [\Keepnew\Admin\RugDialogController::class, 'date']);
+            $r->get('/tapis/commande/{id}/rendre', [\Keepnew\Admin\RugDialogController::class, 'handBack']);
+            $r->get('/tapis/commande/{id}/probleme', [\Keepnew\Admin\RugDialogController::class, 'problem']);
+            $r->get('/tapis/commande/{id}/annuler', [\Keepnew\Admin\RugDialogController::class, 'cancel']);
+            $r->get('/tapis/tapis/{rug}/mesures', [\Keepnew\Admin\RugDialogController::class, 'measures']);
+            $r->get('/tapis/tapis/{rug}/etape', [\Keepnew\Admin\RugDialogController::class, 'step']);
+            $r->get('/tapis/lot/{id}/facture', [\Keepnew\Admin\RugDialogController::class, 'lotInvoice']);
+            $r->get('/tapis/tournees/ajouter', [\Keepnew\Admin\RugDialogController::class, 'addTour']);
             $r->post('/tapis', [\Keepnew\Admin\RugController::class, 'create'], [CsrfMiddleware::class]);
             $r->post('/tapis/commande/{id}/collecter', [\Keepnew\Admin\RugController::class, 'collect'], [CsrfMiddleware::class]);
             $r->post('/tapis/commande/{id}/planifier', [\Keepnew\Admin\RugController::class, 'schedule'], [CsrfMiddleware::class]);
@@ -1280,12 +1308,16 @@ return static function (Router $router, Container $container): void {
             $r->post('/tapis/commande/{id}/absence', [\Keepnew\Admin\RugController::class, 'absence'], [CsrfMiddleware::class]);
             $r->post('/tapis/commande/{id}/annuler', [\Keepnew\Admin\RugController::class, 'cancel'], [CsrfMiddleware::class]);
             $r->post('/tapis/commande/{id}/note', [\Keepnew\Admin\RugController::class, 'note'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/deposer', [\Keepnew\Admin\RugController::class, 'deposit'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/controler', [\Keepnew\Admin\RugController::class, 'check'], [CsrfMiddleware::class]);
+            $r->post('/tapis/commande/{id}/probleme', [\Keepnew\Admin\RugController::class, 'problem'], [CsrfMiddleware::class]);
             $r->post('/tapis/commande/{id}/retirer-arret', [\Keepnew\Admin\RugController::class, 'removeStop'], [CsrfMiddleware::class]);
             $r->post('/tapis/tapis/{rug}/{action}', [\Keepnew\Admin\RugController::class, 'rugAction'], [CsrfMiddleware::class]);
             $r->post('/tapis/tournees/extra', [\Keepnew\Admin\RugController::class, 'addExtra'], [CsrfMiddleware::class]);
             $r->post('/tapis/tournees/supprimer', [\Keepnew\Admin\RugController::class, 'deleteTours'], [CsrfMiddleware::class]);
             $r->post('/tapis/tournee/{id}/{action}', [\Keepnew\Admin\RugController::class, 'tourAction'], [CsrfMiddleware::class]);
             $r->post('/tapis/partenaire/depart', [\Keepnew\Admin\RugController::class, 'partnerSend'], [CsrfMiddleware::class]);
+            $r->post('/tapis/partenaire/retour', [\Keepnew\Admin\RugController::class, 'partnerBack'], [CsrfMiddleware::class]);
             $r->post('/tapis/lot/{id}/retour', [\Keepnew\Admin\RugController::class, 'lotReturn'], [CsrfMiddleware::class]);
             $r->post('/tapis/lot/{id}/facture', [\Keepnew\Admin\RugController::class, 'lotInvoice'], [CsrfMiddleware::class]);
             $r->post('/tapis/reglages', [\Keepnew\Admin\RugController::class, 'settingsSave'], [CsrfMiddleware::class]);

@@ -1,151 +1,135 @@
 <?php
 /**
- * Vue : Tapis → Tournées (liste, charge, validation) et présence à l'atelier.
+ * Vue : Tapis → Tournées et atelier. À gauche on va chez le client, à droite
+ * le client vient à l'atelier.
  *
  * @var array<string,mixed> $data
  * @var callable $e
  */
-use Keepnew\Rug\RugTourService as RT;
+use Keepnew\Rug\RugService;
+use Keepnew\Rug\RugWords;
+use Keepnew\Support\TechColor;
+use Keepnew\Tech\Ui;
 
-$_rugTitle = 'Tournées tapis';
+$_rugTitle = 'Tournées et atelier';
 include __DIR__ . '/_top.php';
-if (!empty($data['missing'])) {
-    echo '<p class="kn-alert kn-alert-warning">Importez d\'abord la migration <b>023_tapis_demandes.sql</b>.</p>';
-    include __DIR__ . '/_bottom.php';
+$today = $data['today'];
+$csrf = $data['csrf'];
+$canEdit = !empty($data['can_edit']);
+$slots = $data['slots'];
+$place = trim(trim((string) ($data['atelier']['address_line'] ?? '')) . (trim((string) ($data['atelier']['city'] ?? '')) !== '' ? ', ' . $data['atelier']['city'] : ''), ', ');
+$check = static function (array $t) use ($e, $canEdit): string {
+    if (!$canEdit || empty($t['deletable'])) {
+        return '';
+    }
 
-    return;
-}
-$st = static fn (array $t): array => match ($t['status']) {
-    'open' => ['Ouverte à la réservation', 'kn-st-plan'],
-    'closed' => ((int) $t['pickups'] + (int) $t['returns']) > 0 ? ['À valider', 'kn-st-todo'] : ['Fermée', 'kn-st-off'],
-    'validated' => ['Validée · SMS envoyés', 'kn-st-live'],
-    default => ['Terminée', 'kn-st-done'],
+    return '<label class="kn-tp-pick"><input type="checkbox" name="tour[]" value="' . (int) $t['id'] . '" form="kn-rug-tours-form" data-clients="' . ((int) $t['pickups'] + (int) $t['returns']) . '" data-sms="' . ($t['status'] === 'validated' ? 1 : 0) . '"><span class="kn-visually-hidden">Sélectionner la tournée de ' . $e(RugWords::date((string) $t['tour_date'], null, true)) . '</span></label>';
 };
-$hm = static fn (string $t): string => str_replace(':', 'h', substr($t, 0, 5));
+$who = static function (array $t) use ($e, $csrf, $canEdit, $data): string {
+    $name = trim((string) ($t['tech_name'] ?? ''));
+    if ($name !== '') {
+        $c = TechColor::of((int) $t['technician_id']);
+        [$f, $l] = array_pad(explode(' ', $name, 2), 2, '');
+
+        return '<span class="kn-tp-who"><i style="background:' . $c['bg'] . ';color:' . $c['fg'] . '">' . $e(TechColor::initials($f, $l)) . '</i>' . $e($f) . '</span>';
+    }
+    if (!$canEdit || $t['status'] === 'done') {
+        return '<span class="kn-tp-who is-none">Personne</span>';
+    }
+    $opts = '<option value="">Choisir qui</option>';
+    foreach ($data['technicians'] as $x) {
+        $opts .= '<option value="' . (int) $x['id'] . '">' . $e($x['name']) . '</option>';
+    }
+
+    return '<form method="post" action="/admin/tapis/tournee/' . (int) $t['id'] . '/technicien" class="kn-tp-choose">' . $csrf . '<input type="hidden" name="back" value="/admin/tapis/tournees"><select name="technician_id" aria-label="Qui fait la tournée ?" data-rug-autosubmit>' . $opts . '</select><noscript><button type="submit" class="kn-btn kn-btn-sm">OK</button></noscript></form>';
+};
+$line = static function (array $x) use ($e): string {
+    $in = $x['kind'] === 'pickup';
+    $name = RugService::customerName($x);
+    $state = match ($x['status']) {
+        'done' => '<i class="kn-st kn-st-done">' . ($in ? 'Pris' : 'Rendu') . '</i>',
+        'absent' => '<i class="kn-st kn-st-late">Absent</i>',
+        default => '<i class="kn-st ' . ($in ? 'kn-st-plan">À prendre' : 'kn-st-route">À rapporter') . '</i>',
+    };
+
+    return '<li><div><a class="kn-tp-title" href="?fiche=' . (int) $x['order_id'] . '" data-rug-sheet="' . (int) $x['order_id'] . '">' . $e($name) . '</a><p>' . (int) $x['rugs'] . ' tapis'
+        . (trim((string) $x['city']) !== '' ? ' · ' . $e($x['city']) : '') . ($x['eta'] !== null ? ', vers ' . $e(RugWords::clock((string) $x['eta'])) : '')
+        . (!$in ? ' · ' . $e(Ui::eur((int) $x['total_cents'] + (int) $x['fee_cents'])) : '') . '</p></div>' . $state . '</li>';
+};
 ?>
-    <header class="kn-jl-head">
+    <header class="kn-tp-head is-long">
         <div>
-            <h1>Tournées tapis</h1>
-            <p class="kn-cl-sub">Les tournées se créent seules d'après les réglages et ferment à la réservation 2 jours avant. Validez-les pour envoyer l'heure de passage par SMS. Quand vous changez les réglages, les tournées encore vides disparaissent d'elles-mêmes ; cochez les autres pour les supprimer.</p>
+            <h1>Tournées et atelier</h1>
+            <p class="kn-tp-sub">Les clients attendus, selon qui se déplace</p>
         </div>
-        <?php if (!empty($data['can_edit'])): ?>
-            <details class="kn-ab-pop">
-                <summary class="kn-btn kn-btn-ghost">+ Tournée exceptionnelle</summary>
-                <form method="post" action="/admin/tapis/tournees/extra" class="kn-ab-popbox">
-                    <?= $data['csrf'] ?>
-                    <p class="kn-ab-pophead">Tournée exceptionnelle</p>
-                    <label class="kn-field"><span>Date</span><input type="date" name="date" min="<?= $e($data['today']) ?>" required></label>
-                    <div class="kn-rug-row">
-                        <label class="kn-field"><span>De</span><input type="time" name="from" value="09:00" required></label>
-                        <label class="kn-field"><span>À</span><input type="time" name="to" value="12:30" required></label>
-                    </div>
-                    <label class="kn-field"><span>Technicien</span>
-                        <select name="technician_id"><option value="">À choisir</option>
-                            <?php foreach ($data['technicians'] as $t): ?><option value="<?= (int) $t['id'] ?>"><?= $e($t['name']) ?></option><?php endforeach; ?>
-                        </select>
-                    </label>
-                    <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Ajouter</button>
-                </form>
-            </details>
-        <?php endif; ?>
+        <?php if ($canEdit): ?><a class="kn-btn kn-btn-ghost" href="/admin/tapis/tournees/ajouter?back=/admin/tapis/tournees" data-ask>+ Tournée exceptionnelle</a><?php endif; ?>
     </header>
 
-    <?php include __DIR__ . '/_site_status.php'; ?>
-    <?php $canDel = !empty($data['can_edit']); ?>
-    <form method="post" action="/admin/tapis/tournees/supprimer" id="kn-rug-tours-form" data-kn-tours-form>
-        <?= $data['csrf'] ?>
-    </form>
-    <?php if ($canDel): ?>
-        <div class="kn-rug-bulk" data-kn-tours-bulk hidden>
-            <span data-kn-tours-count></span>
-            <button type="submit" form="kn-rug-tours-form" class="kn-btn kn-btn-danger kn-btn-sm" data-kn-tours-del>Supprimer</button>
-        </div>
-    <?php endif; ?>
-    <div class="kn-jl-table kn-rug-tours<?= $canDel ? ' has-check' : '' ?>" role="table" aria-label="Tournées">
-        <div class="kn-jl-th" role="row">
-            <?php if ($canDel): ?><span role="columnheader"><span class="kn-visually-hidden">Sélection</span></span><?php endif; ?>
-            <span role="columnheader">Tournée</span><span role="columnheader">Arrêts</span><span role="columnheader">Charge</span><span role="columnheader">Technicien</span><span role="columnheader">État</span>
-        </div>
-        <?php if ($data['tours'] === []): ?>
-            <p class="kn-jl-empty">Aucune tournée. Réglez les jours de tournée dans Tapis → Réglages.</p>
-        <?php endif; ?>
-        <?php foreach ($data['tours'] as $t):
-            [$label, $cls] = $st($t);
-            $s = $t['summary'];
-            $pct = $s !== null && $t['window'] > 0 ? min(100, (int) round($s['minutes'] / $t['window'] * 100)) : 0;
-            $past = $t['tour_date'] < $data['today'];
-        ?>
-            <?php $clients = (int) $t['pickups'] + (int) $t['returns']; ?>
-            <div class="kn-rug-tour-row<?= $past ? ' is-past' : '' ?>" role="row">
-                <?php if ($canDel): ?>
-                    <span role="cell" class="kn-rug-tour-check">
-                        <?php if (!empty($t['deletable'])): ?>
-                            <input type="checkbox" name="tour[]" value="<?= (int) $t['id'] ?>" form="kn-rug-tours-form" data-clients="<?= $clients ?>" data-sms="<?= $t['status'] === 'validated' ? 1 : 0 ?>" aria-label="Sélectionner la tournée du <?= $e(RT::dayLabel((string) $t['tour_date'])) ?>">
-                        <?php endif; ?>
-                    </span>
-                <?php endif; ?>
-                <span role="cell"><a class="kn-rug-tour-link" href="/admin/tapis/tournee/<?= (int) $t['id'] ?>"><b><?= $e(RT::dayLabel((string) $t['tour_date'])) ?></b></a><br><small class="kn-muted"><?= $e($hm((string) $t['window_from']) . ' – ' . $hm((string) $t['window_to'])) ?><?= (int) $t['is_extra'] ? ' · exceptionnelle' : '' ?></small><?php if (!empty($t['off_rules'])): ?><br><small class="kn-rug-off">Plus dans les réglages</small><?php endif; ?></span>
-                <span role="cell"><?= (int) $t['pickups'] ?> enlèvement<?= (int) $t['pickups'] > 1 ? 's' : '' ?><br><small class="kn-muted"><?= (int) $t['returns'] ?> retour<?= (int) $t['returns'] > 1 ? 's' : '' ?></small></span>
-                <span role="cell">
-                    <?php if ($s !== null): ?>
-                        <span class="kn-rug-bar<?= $pct >= 100 ? ' is-full' : '' ?>" aria-hidden="true"><i style="width: <?= $pct ?>%"></i></span>
-                        <small><?= (int) $s['minutes'] ?> / <?= (int) $t['window'] ?> min · <?= $e(str_replace('.', ',', (string) $s['km'])) ?> km</small>
-                    <?php else: ?><small class="kn-muted">Vide</small><?php endif; ?>
-                </span>
-                <span role="cell"><?= $t['tech_name'] ? $e(trim((string) $t['tech_name'])) : '<em class="kn-muted">À choisir</em>' ?></span>
-                <span role="cell"><span class="kn-st <?= $cls ?>"><?= $e($label) ?></span></span>
-            </div>
-        <?php endforeach; ?>
-    </div>
-    <?php if ($canDel): ?>
-    <script>
-    (function () {
-        var form = document.querySelector('[data-kn-tours-form]');
-        var bar = document.querySelector('[data-kn-tours-bulk]');
-        if (!form || !bar) return;
-        var boxes = document.querySelectorAll('input[name="tour[]"][form="kn-rug-tours-form"]');
-        function sel() { return Array.prototype.filter.call(boxes, function (b) { return b.checked; }); }
-        function upd() {
-            var s = sel(), n = s.length;
-            bar.hidden = n === 0;
-            bar.querySelector('[data-kn-tours-count]').textContent = n + (n > 1 ? ' tournées sélectionnées' : ' tournée sélectionnée');
-        }
-        Array.prototype.forEach.call(boxes, function (b) { b.addEventListener('change', upd); });
-        form.addEventListener('submit', function (ev) {
-            var s = sel(), clients = 0, sms = 0;
-            s.forEach(function (b) { clients += +b.dataset.clients; if (+b.dataset.sms && +b.dataset.clients) sms++; });
-            var msg = 'Supprimer ' + (s.length > 1 ? 'ces ' + s.length + ' tournées' : 'cette tournée') + ' ?';
-            if (clients > 0) msg += '\n\n' + clients + ' client' + (clients > 1 ? 's passeront' : ' passera') + ' dans « à rappeler » : il faudra leur proposer un autre passage.';
-            if (sms > 0) msg += '\nAttention : certains ont déjà reçu leur heure de passage par SMS.';
-            if (!confirm(msg)) ev.preventDefault();
-        });
-    })();
-    </script>
+    <form method="post" action="/admin/tapis/tournees/supprimer" id="kn-rug-tours-form" data-kn-tours-form><?= $csrf ?></form>
+    <?php if ($canEdit): ?>
+        <div class="kn-rug-bulk" data-kn-tours-bulk hidden><span data-kn-tours-count></span><button type="submit" form="kn-rug-tours-form" class="kn-btn kn-btn-danger kn-btn-sm">Supprimer</button></div>
     <?php endif; ?>
 
-    <section class="kn-cf-card kn-rug-presence" id="atelier">
-        <h2>Présence à l'atelier</h2>
-        <p class="kn-muted">Créneaux de dépôt et de retrait des 3 prochaines semaines. Un créneau n'est proposé aux clients que si un technicien a un horaire « atelier » qui le couvre en entier (Équipe → horaires).</p>
-        <?php if ($data['presence'] === []): ?>
-            <p class="kn-jl-empty">Aucun créneau atelier. Réglez-les dans Tapis → Réglages.</p>
-        <?php else: ?>
-            <ul class="kn-rug-presence-list">
-                <?php foreach ($data['presence'] as $p):
-                    $names = array_map(static fn (array $w): string => (string) $w['name'], $p['who']);
-                    $warn = !$p['closed'] && $names === [];
-                ?>
-                    <li class="<?= $warn ? ($p['expected'] > 0 ? 'is-alert' : 'is-warn') : '' ?><?= $p['closed'] ? ' is-off' : '' ?>">
-                        <span class="kn-rug-presence-when"><b><?= $e($p['label']) ?></b> · <?= $p['kind'] === 'pickup' ? 'retraits' : 'dépôts' ?></span>
-                        <span><?= (int) $p['expected'] ?> client<?= (int) $p['expected'] > 1 ? 's' : '' ?> attendu<?= (int) $p['expected'] > 1 ? 's' : '' ?></span>
-                        <span>
-                            <?php if ($p['closed']): ?>Fermé
-                            <?php elseif ($names !== []): ?>✓ <?= $e(implode(', ', $names)) ?>
-                            <?php elseif ($p['partial'] !== []): ?>Personne sur tout le créneau (<?= $e(implode(', ', $p['partial'])) ?> en partie) : créneau masqué aux clients
-                            <?php else: ?>Personne à l'atelier : créneau masqué aux clients<?php endif; ?>
-                        </span>
-                    </li>
-                <?php endforeach; ?>
-            </ul>
-        <?php endif; ?>
-    </section>
+    <div class="kn-tp-two">
+        <section aria-labelledby="kn-tp-home">
+            <header class="kn-tp-colhead"><span class="kn-tp-round"><?= Ui::icon('van', 22) ?></span><div><h2 id="kn-tp-home">On va chez le client</h2><p>Les tournées</p></div></header>
+            <?php if ($data['tours'] === []): ?><p class="kn-tp-none is-card">Aucun client dans les tournées à venir.</p><?php endif; ?>
+            <?php foreach ($data['tours'] as $t):
+                $late = $t['tour_date'] < $today;
+                $act = $late || $t['status'] === 'closed' || ($t['changed'] ?? 0) > 0;
+                $over = $t['summary']['minutes'] > $t['window'];
+            ?>
+                <article class="kn-tp-card<?= $act ? ' is-act' : '' ?>">
+                    <header><?= !empty($t['off_rules']) ? $check($t) : '' ?><div><h3><?= $e(RugWords::day((string) $t['tour_date'], $today)) ?></h3><p><?= $e(RugWords::span((string) $t['window_from'], (string) $t['window_to'])) ?> · <?= $e(RugWords::minutes((int) $t['summary']['minutes'])) ?> de travail<?= (int) $t['is_extra'] ? ' · exceptionnelle' : '' ?></p></div><?= $who($t) ?></header>
+                    <?php if ($over): ?><p class="kn-tp-flag">Dépasse l'horaire prévu</p><?php endif; ?>
+                    <?php if (!empty($t['off_rules'])): ?><p class="kn-tp-flag">Ce jour n'est plus dans vos réglages : déplacez ces clients, puis supprimez la tournée.</p><?php endif; ?>
+                    <ul class="kn-tp-clients"><?php foreach ($t['stops'] as $x) { echo $line($x); } ?></ul>
+                    <a class="kn-btn kn-btn-full <?= $act ? 'kn-btn-primary' : 'kn-btn-ghost' ?>" href="/admin/tapis/tournee/<?= (int) $t['id'] ?>"><?= $late ? 'Encoder ce qui s\'est passé' : ($t['status'] === 'closed' ? 'Voir et valider' : (($t['changed'] ?? 0) > 0 ? 'Voir et prévenir les clients' : ($t['status'] === 'validated' ? 'Voir la tournée validée' : ($t['status'] === 'done' ? 'Voir la tournée terminée' : 'Voir la tournée')))) ?></a>
+                    <?php if ($t['status'] === 'open' && !$late): ?><p class="kn-tp-foot">Encore ouverte aux réservations en ligne</p><?php endif; ?>
+                </article>
+            <?php endforeach; ?>
+            <?php if ($data['empty'] !== []): $last = end($data['empty']); ?>
+                <details class="kn-tp-fold"><summary><span><b><?= count($data['empty']) ?> tournée<?= count($data['empty']) > 1 ? 's' : '' ?> encore vide<?= count($data['empty']) > 1 ? 's' : '' ?></b>Proposées en ligne jusqu'au <?= $e(RugWords::date((string) $last['tour_date'], $today, true)) ?></span><em>Afficher</em></summary>
+                    <ul class="kn-tp-foldlist"><?php foreach ($data['empty'] as $t): ?><li><?= $check($t) ?><a href="/admin/tapis/tournee/<?= (int) $t['id'] ?>"><b><?= $e(RugWords::day((string) $t['tour_date'], $today, true)) ?></b><?= $e(RugWords::span((string) $t['window_from'], (string) $t['window_to'])) ?><?= $t['status'] === 'closed' ? ' · fermée aux réservations' : '' ?><?= (int) $t['is_extra'] ? ' · exceptionnelle' : '' ?></a><?= $who($t) ?></li><?php endforeach; ?></ul></details>
+            <?php endif; ?>
+            <?php if ($data['past'] !== []): ?>
+                <details class="kn-tp-fold"><summary><span><b><?= count($data['past']) ?> tournée<?= count($data['past']) > 1 ? 's' : '' ?> passée<?= count($data['past']) > 1 ? 's' : '' ?></b>Ces 7 derniers jours</span><em>Afficher</em></summary>
+                    <ul class="kn-tp-foldlist"><?php foreach ($data['past'] as $t): ?><li><a href="/admin/tapis/tournee/<?= (int) $t['id'] ?>"><b><?= $e(ucfirst(RugWords::date((string) $t['tour_date'], $today, true))) ?></b><?= $e(RugWords::count((int) $t['pickups'] + (int) $t['returns'], 'client')) ?></a><?= $who($t) ?></li><?php endforeach; ?></ul></details>
+            <?php endif; ?>
+        </section>
+
+        <section id="atelier" aria-labelledby="kn-tp-shop">
+            <header class="kn-tp-colhead"><span class="kn-tp-round"><?= Ui::icon('shop', 22) ?></span><div><h2 id="kn-tp-shop">Le client vient à l'atelier</h2><p><?= $place !== '' ? $e($place) : 'Il apporte ou reprend ses tapis' ?></p></div></header>
+            <?php if ($slots['wait'] === []): ?><p class="kn-tp-none is-card">Aucun client attendu à l'atelier.</p><?php endif; ?>
+            <?php foreach ($slots['wait'] as $x):
+                $names = array_map(static fn (array $w): string => explode(' ', (string) $w['name'])[0], $x['who']);
+                $none = $names === [] || $x['closed'];
+            ?>
+                <article class="kn-tp-card<?= $none ? ' is-act' : '' ?>">
+                    <header><div><h3><?= $e(RugWords::day((string) $x['date'], $today)) ?></h3><p><?= $e(RugWords::span((string) $x['from'], (string) $x['to'])) ?></p></div>
+                        <?php if ($none): ?><a class="kn-btn kn-btn-sm kn-btn-ghost" href="/admin/techniciens">Horaires</a><?php else: $w = $x['who'][0]; $c = TechColor::of((int) $w['id']); [$f, $l] = array_pad(explode(' ', (string) $w['name'], 2), 2, ''); ?><span class="kn-tp-who"><i style="background:<?= $c['bg'] ?>;color:<?= $c['fg'] ?>"><?= $e(TechColor::initials($f, $l)) ?></i><?= $e(implode(', ', $names)) ?></span><?php endif; ?></header>
+                    <?php if ($none): ?><p class="kn-tp-flag"><?= $x['closed'] ? 'Jour de fermeture' : 'Personne à l\'atelier' ?> : déplacez <?= count($x['clients']) > 1 ? 'ces clients' : 'ce client' ?><?= $x['closed'] ? '' : ', ou ajoutez un horaire' ?>.</p><?php endif; ?>
+                    <ul class="kn-tp-clients">
+                        <?php foreach ($x['clients'] as $c): $o = $c['order']; $in = $c['leg'] === 'dropoff'; $n = count($in ? \Keepnew\Rug\RugFollowUp::in($o, ['to_collect']) : $o['rugs']); ?>
+                            <li><div><a class="kn-tp-title" href="?fiche=<?= (int) $o['id'] ?>" data-rug-sheet="<?= (int) $o['id'] ?>"><?= $e($o['name']) ?></a><p><?= $n ?> tapis<?= $in ? '' : ' · ' . $e(Ui::eur($o['due'])) ?></p></div><i class="kn-st <?= $in ? 'kn-st-plan">Apporte' : 'kn-st-route">Vient chercher' ?></i>
+                                <?php if ($canEdit && ($in || \Keepnew\Rug\RugFollowUp::allReady($o))): ?><a class="kn-btn kn-btn-full kn-btn-ghost" href="/admin/tapis/commande/<?= (int) $o['id'] ?>/<?= $in ? 'arrivee' : 'rendre' ?>?back=/admin/tapis/tournees" data-ask><?= $in ? 'Client arrivé : mesurer les tapis' : 'Client arrivé : rendre et encaisser' ?></a><?php endif; ?></li>
+                        <?php endforeach; ?>
+                    </ul>
+                </article>
+            <?php endforeach; ?>
+            <?php foreach (array_slice($slots['hidden'], 0, 3) as $x): ?>
+                <div class="kn-tp-fold is-row"><span><b><?= $e(RugWords::day((string) $x['date'], $today)) ?></b><?= $e(RugWords::span((string) $x['from'], (string) $x['to'])) ?> · <?= $x['partial'] !== [] ? 'personne pendant tout le créneau' : 'personne à l\'atelier' ?>, donc caché en ligne</span><a href="/admin/techniciens">Horaires</a></div>
+            <?php endforeach; ?>
+            <?php $rest = array_slice($slots['hidden'], 3); ?>
+            <?php if ($slots['free'] !== []): $last = end($slots['free']); ?>
+                <details class="kn-tp-fold"><summary><span><b><?= count($slots['free']) ?> créneau<?= count($slots['free']) > 1 ? 'x' : '' ?> encore libre<?= count($slots['free']) > 1 ? 's' : '' ?></b>Proposé<?= count($slots['free']) > 1 ? 's' : '' ?> en ligne jusqu'au <?= $e(RugWords::date((string) $last['date'], $today, true)) ?></span><em>Afficher</em></summary>
+                    <ul class="kn-tp-foldlist"><?php foreach ($slots['free'] as $x): ?><li><span><b><?= $e(RugWords::day((string) $x['date'], $today, true)) ?></b><?= $e(RugWords::span((string) $x['from'], (string) $x['to'])) ?> · <?= $x['kind'] === 'pickup' ? 'pour reprendre' : 'pour apporter' ?></span><span class="kn-tp-who"><?= $e(implode(', ', array_map(static fn (array $w): string => explode(' ', (string) $w['name'])[0], $x['who']))) ?></span></li><?php endforeach; ?></ul></details>
+            <?php endif; ?>
+            <?php if ($rest !== [] || $slots['closed'] !== []): ?>
+                <details class="kn-tp-fold"><summary><span><b><?= count($rest) + count($slots['closed']) ?> autre<?= count($rest) + count($slots['closed']) > 1 ? 's' : '' ?> créneau<?= count($rest) + count($slots['closed']) > 1 ? 'x' : '' ?> caché<?= count($rest) + count($slots['closed']) > 1 ? 's' : '' ?></b>Personne à l'atelier, ou jour de fermeture</span><em>Afficher</em></summary>
+                    <ul class="kn-tp-foldlist"><?php foreach (array_merge($rest, $slots['closed']) as $x): ?><li><span><b><?= $e(RugWords::day((string) $x['date'], $today, true)) ?></b><?= $e(RugWords::span((string) $x['from'], (string) $x['to'])) ?> · <?= $x['closed'] ? 'fermé' : 'personne à l\'atelier' ?></span></li><?php endforeach; ?></ul></details>
+            <?php endif; ?>
+            <?php if ($slots['wait'] === [] && $slots['free'] === [] && $slots['hidden'] === [] && $slots['closed'] === []): ?><p class="kn-tp-none is-card">Aucun créneau à l'atelier : ajoutez-les dans Tapis → Réglages.</p><?php endif; ?>
+        </section>
+    </div>
 <?php include __DIR__ . '/_bottom.php'; ?>

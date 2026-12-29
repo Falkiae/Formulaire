@@ -233,7 +233,7 @@ final class RugTourService
 
         $w = [];
         if ($tourRules === []) {
-            $w[] = 'Aucun jour de tournée réglé : le site ne propose aucun enlèvement à domicile.';
+            $w[] = 'Aucun jour de tournée réglé : le site ne propose pas de venir chercher les tapis.';
         } elseif ($open === []) {
             $w[] = 'Aucune tournée ouverte à la réservation dans les ' . $weeks . ' prochaines semaines (la réservation en ligne ferme ' . $close . ' jour' . ($close > 1 ? 's' : '') . ' avant). Vérifiez les jours de tournée et les fermetures.';
         }
@@ -249,12 +249,12 @@ final class RugTourService
             $w[] = 'L\'adresse de l\'atelier n\'est pas localisée (Réglages → Lieux) : les trajets sont estimés à 15 min entre chaque arrêt.';
         }
         if ($dropRules === []) {
-            $w[] = 'Aucun créneau de dépôt à l\'atelier réglé : l\'option « dépôt à l\'atelier » n\'a aucune date sur le site.';
+            $w[] = 'Aucun créneau réglé pour apporter ses tapis à l\'atelier : cette option n\'a aucune date sur le site.';
         } elseif ($covered === []) {
-            $w[] = 'Personne n\'est prévu à l\'atelier pendant les créneaux de dépôt : le site n\'en propose aucun. Ajoutez un horaire « Atelier » à un technicien (Équipe → horaires) qui couvre tout le créneau.';
+            $w[] = 'Personne n\'est prévu à l\'atelier pendant les créneaux pour apporter ses tapis : le site n\'en propose aucun. Ajoutez un horaire « Atelier » à un technicien (Équipe → horaires) qui couvre tout le créneau.';
         } elseif (count($covered) < count($drops)) {
             $n = count($drops) - count($covered);
-            $w[] = $n . ' créneau' . ($n > 1 ? 'x' : '') . ' de dépôt sans présence à l\'atelier ne ' . ($n > 1 ? 'sont' : 'est') . ' pas proposé' . ($n > 1 ? 's' : '') . ' (voir Tapis → Tournées, « Présence à l\'atelier »).';
+            $w[] = $n . ' créneau' . ($n > 1 ? 'x' : '') . ' sans personne à l\'atelier ne ' . ($n > 1 ? 'sont' : 'est') . ' pas proposé' . ($n > 1 ? 's' : '') . ' (voir Tapis → Tournées et atelier).';
         }
 
         return [
@@ -966,15 +966,6 @@ final class RugTourService
         }
 
         return array_values(array_unique($names));
-    }
-
-    /** Créneau atelier attendu par un client mais sans personne pour l'accueillir. */
-    public function uncoveredExpected(int $days = 14): array
-    {
-        return array_values(array_filter(
-            $this->presenceReport($days),
-            static fn (array $r): bool => $r['expected'] > 0 && $r['who'] === [] && !$r['closed'],
-        ));
     }
 
     // --- Outils -----------------------------------------------------------------

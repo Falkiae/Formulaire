@@ -16,6 +16,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Rug\RugFollowUp;
 use Keepnew\Support\Clock;
 use Keepnew\Tech\TechRugController;
 
@@ -120,6 +121,20 @@ final class RugWorkflowTest extends RugTestCase
         return (string) $this->db->scalar('SELECT status FROM rug_tours WHERE id = :id', ['id' => $tourId]);
     }
 
+    /** @return list<string> ce que « À faire » demande pour cette commande */
+    private function toDo(int $orderId): array
+    {
+        $tasks = (new RugFollowUp($this->db, $this->tours, $this->settings))->tasks();
+
+        return array_values(array_column(array_filter($tasks, static fn (array $t): bool => $t['order'] === $orderId), 'label'));
+    }
+
+    /** Étape du suivi où se trouve la commande. */
+    private function stepOf(int $orderId): ?string
+    {
+        return RugFollowUp::stepOf((new RugFollowUp($this->db, $this->tours, $this->settings))->order($orderId) ?? []);
+    }
+
     /** @return list<string> statuts des tapis de la commande (hors annulés) */
     private function rugStatuses(int $orderId): array
     {
@@ -222,7 +237,7 @@ final class RugWorkflowTest extends RugTestCase
         self::assertSame('done', $this->tourStatus($tour));
         self::assertContains('rug_collected', $this->events($order));
         self::assertContains($rug, array_map('intval', array_column($this->rugs->takenBy($this->tech['id']), 'id')));
-        self::assertContains($rug, array_map('intval', array_column($this->rugs->board()['taken'], 'id')));
+        self::assertSame('atelier', $this->stepOf($order));
         self::assertStringContainsString('dans la camionnette', $this->get('tour', $tour));
 
         // Pas encore à l'atelier : il ne peut pas partir chez le partenaire.
@@ -697,8 +712,7 @@ final class RugWorkflowTest extends RugTestCase
         self::assertNull($o['dropoff_on']);
         self::assertSame(0, (int) $o['fee_cents']);
         self::assertSame('done', $this->tourStatus($tour));
-        self::assertContains($order, array_map('intval', array_column($this->rugs->alerts()['absent'], 'id')));
-        self::assertContains($order, array_map('intval', array_column($this->rugs->alerts()['to_call'], 'id')));
+        self::assertSame(['Facturer ou non'], $this->toDo($order));
 
         // Nouvelle tournée, tapis pris : l'absence en attente est levée sans frais.
         $tour2 = $this->newTour(0, null, true);
@@ -840,7 +854,7 @@ final class RugWorkflowTest extends RugTestCase
         $this->rugs->deleteTour($other, 1);
         self::assertNull($this->tours->find($other));
         self::assertNull($this->rugs->find($order)['dropoff_on']);
-        self::assertContains($order, array_map('intval', array_column($this->rugs->alerts()['to_call'], 'id')));
+        self::assertSame(['Choisir une date'], $this->toDo($order));
     }
 
     // --- 9. Dépôt et retrait à l'atelier ---------------------------------------------
@@ -899,19 +913,18 @@ final class RugWorkflowTest extends RugTestCase
 
         // « Pas emporté » : alerte pour le placer dans une tournée.
         $this->rugs->notTaken($order, 'Pas de place', '', 1, $this->tech['id']);
-        self::assertContains($order, array_map('intval', array_column($this->rugs->alerts()['not_taken'], 'id')));
+        self::assertSame(['Choisir une date'], $this->toDo($order));
 
         // Emporté : camionnette, puis dépôt. L'alerte disparaît.
         $rug = (int) $this->rugs->rugs($order)[0]['id'];
         $this->rugs->collect($order, [$rug => []], [], [], $this->tech['user_id'], $this->tech['id'], true);
         self::assertSame('taken', $this->rugs->rug($rug)['status']);
         self::assertNull($this->rugs->find($order)['not_taken_reason']);
-        self::assertNotContains($order, array_map('intval', array_column($this->rugs->alerts()['not_taken'], 'id')));
+        self::assertSame([], $this->toDo($order));
 
         // Plus de 24 h sans dépôt : alerte.
         $this->db->run('UPDATE rugs SET taken_at = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 HOUR) WHERE id = :id', ['id' => $rug]);
-        $late = array_filter($this->rugs->alerts()['taken_late'], fn (array $a): bool => (int) $a['taken_by'] === $this->tech['id']);
-        self::assertNotEmpty($late);
+        self::assertSame(['Déposé à l\'atelier'], $this->toDo($order));
 
         // RDV annulé après coup : les tapis pris ne sont pas annulés.
         $this->rugs->cancelForVisit($bookingId, 1);

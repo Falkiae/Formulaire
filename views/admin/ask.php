@@ -20,5 +20,6 @@
     <main class="kn-wrap">
         <?php include dirname(__DIR__) . '/' . $data['partial'] . '.php'; ?>
     </main>
+    <?php if (!empty($data['script'])): ?><script src="<?= $e($data['script']) ?>" defer></script><?php endif; ?>
 </body>
 </html>

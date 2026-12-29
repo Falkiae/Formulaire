@@ -29,8 +29,10 @@ final class HomeService
      */
     private const TODO_CAPS = ['schedule' => 6, 'close' => 4, 'absent' => 5, 'edited' => 3, 'awaiting' => 3, 'cancelled' => 3];
 
-    public function __construct(private readonly Database $db)
-    {
+    public function __construct(
+        private readonly Database $db,
+        private readonly ?\Keepnew\Rug\RugFollowUp $rugs = null,
+    ) {
     }
 
     /** Envois aux clients en pause (Réglages → Messages) : bandeau dans tout l'admin. */
@@ -192,16 +194,10 @@ final class HomeService
             : 0;
     }
 
-    /** Pastille du menu « Tapis » : tournées à valider, absences et anomalies à décider. */
+    /** Pastille du menu « Tapis » : le nombre de lignes de « À faire ». */
     public function rugsCount(): int
     {
-        if (!\Keepnew\Support\SchemaStatus::hasColumn($this->db, 'rug_orders', 'id')) {
-            return 0;
-        }
-
-        return (int) $this->db->scalar("SELECT COUNT(*) FROM rug_tours t WHERE t.status = 'closed' AND EXISTS (SELECT 1 FROM rug_tour_stops s WHERE s.tour_id = t.id AND s.status = 'planned')")
-            + (int) $this->db->scalar("SELECT COUNT(*) FROM rug_orders WHERE absent_status = 'pending'")
-            + (int) $this->db->scalar("SELECT COUNT(*) FROM rugs WHERE anomaly IS NOT NULL AND anomaly <> '' AND status IN ('control','ready')");
+        return $this->rugs?->count() ?? 0;
     }
 
     /** Pastille du menu « Prestations » : ce qui reste à planifier. */

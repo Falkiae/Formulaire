@@ -243,150 +243,6 @@ final class RugService
         ]);
     }
 
-    /**
-     * Le kanban du suivi : commandes à collecter, puis tapis par étape.
-     *
-     * @return array<string, list<array<string, mixed>>>
-     */
-    public function board(string $q = ''): array
-    {
-        $cols = ['to_collect' => [], 'taken' => [], 'atelier' => [], 'partner' => [], 'control' => [], 'ready' => [], 'returned' => []];
-        $where = '';
-        $params = [];
-        if ($q !== '') {
-            $where = ' AND (r.number LIKE :q OR c.last_name LIKE :q OR c.first_name LIKE :q OR c.company_name LIKE :q OR c.phone LIKE :q OR a.city LIKE :q)';
-            $params['q'] = '%' . $q . '%';
-        }
-        $visitCols = '';
-        $visitJoin = '';
-        if ($this->hasCouponColumns()) {
-            $visitCols = ", o.visit_booking_id, o.not_taken_reason, o.not_taken_at, vb.status AS visit_status,
-                    (SELECT MIN(vj.scheduled_start) FROM jobs vj WHERE vj.booking_id = o.visit_booking_id AND vj.status <> 'cancelled') AS visit_start,
-                    (SELECT TRIM(CONCAT(vt.first_name, ' ', vt.last_name)) FROM jobs vj2 JOIN technicians vt ON vt.id = vj2.technician_id
-                      WHERE vj2.booking_id = o.visit_booking_id AND vj2.status <> 'cancelled' ORDER BY vj2.id LIMIT 1) AS visit_tech,
-                    (SELECT TRIM(CONCAT(tt.first_name, ' ', tt.last_name)) FROM technicians tt WHERE tt.id = r.taken_by) AS taken_by_name";
-            $visitJoin = "\n               LEFT JOIN bookings vb ON vb.id = o.visit_booking_id";
-        }
-        $rows = $this->db->select(
-            "SELECT r.*, o.mode, o.customer_id, o.dropoff_on, o.dropoff_from, o.return_on, o.return_from, o.ready_notified_at,
-                    o.return_reminded_at, o.absent_status, o.total_cents AS order_total,
-                    c.first_name, c.last_name, c.company_name, a.city, l.expected_return{$visitCols}
-               FROM rugs r
-               JOIN rug_orders o ON o.id = r.order_id
-               JOIN customers c ON c.id = o.customer_id
-               LEFT JOIN addresses a ON a.id = o.address_id
-               LEFT JOIN rug_lots l ON l.id = r.lot_id{$visitJoin}
-              WHERE r.status <> 'cancelled' AND o.status <> 'cancelled'
-                AND (r.status <> 'returned' OR r.returned_at >= :since){$where}
-              ORDER BY COALESCE(o.dropoff_on, DATE(o.created_at)), o.id, r.position",
-            $params + ['since' => Clock::nowUtc()->modify('-14 days')->format('Y-m-d H:i:s')],
-        );
-        $seenOrder = [];
-        foreach ($rows as $r) {
-            if ($r['status'] === 'to_collect') {
-                // Une carte par commande à collecter.
-                $oid = (int) $r['order_id'];
-                if (isset($seenOrder[$oid])) {
-                    $cols['to_collect'][$seenOrder[$oid]]['count']++;
-                    continue;
-                }
-                $seenOrder[$oid] = count($cols['to_collect']);
-                $cols['to_collect'][] = $r + ['count' => 1];
-                continue;
-            }
-            $cols[$r['status']][] = $r;
-        }
-
-        return $cols;
-    }
-
-    /**
-     * Alertes du suivi (et de l'Accueil).
-     *
-     * @return array<string, list<array<string, mixed>>>
-     */
-    public function alerts(): array
-    {
-        $days = max(1, $this->settings->int('rug.return_reminder_days', 3));
-        $limit = Clock::nowUtc()->modify('-' . $days . ' days')->format('Y-m-d H:i:s');
-        $customer = "TRIM(CONCAT(COALESCE(c.first_name, ''), ' ', COALESCE(c.last_name, ''))) AS customer, c.company_name, c.phone";
-        $notVisit = $this->hasCouponColumns() ? ' AND o.visit_booking_id IS NULL' : '';
-
-        return [
-            'tours' => $this->db->select(
-                "SELECT t.*, (SELECT COUNT(*) FROM rug_tour_stops s WHERE s.tour_id = t.id AND s.status = 'planned') AS stops
-                   FROM rug_tours t WHERE t.status = 'closed'
-                    AND EXISTS (SELECT 1 FROM rug_tour_stops s WHERE s.tour_id = t.id AND s.status = 'planned')
-                  ORDER BY t.tour_date",
-            ),
-            'absent' => $this->db->select(
-                "SELECT o.id, o.absent_at, {$customer} FROM rug_orders o JOIN customers c ON c.id = o.customer_id
-                  WHERE o.absent_status = 'pending' ORDER BY o.absent_at",
-            ),
-            'anomalies' => $this->db->select(
-                "SELECT r.id, r.number, r.anomaly, r.order_id, {$customer} FROM rugs r
-                   JOIN rug_orders o ON o.id = r.order_id JOIN customers c ON c.id = o.customer_id
-                  WHERE r.anomaly IS NOT NULL AND r.anomaly <> '' AND r.status IN ('control', 'ready')",
-            ),
-            'to_call' => $this->db->select(
-                "SELECT o.id, o.mode, o.ready_notified_at, o.return_reminded_at, {$customer},
-                        IF(o.ready_notified_at IS NOT NULL, 'return', 'pickup') AS reason
-                   FROM rug_orders o JOIN customers c ON c.id = o.customer_id
-                  WHERE o.status = 'open' AND (
-                        (o.ready_notified_at IS NOT NULL AND o.return_on IS NULL AND o.return_reminded_at IS NOT NULL AND o.return_reminded_at <= :lim)
-                     OR (o.mode = 'home' AND o.dropoff_on IS NULL{$notVisit}
-                         AND EXISTS (SELECT 1 FROM rugs r WHERE r.order_id = o.id AND r.status = 'to_collect'))
-                  ) ORDER BY o.id",
-                ['lim' => $limit],
-            ),
-            'presence' => $this->tours->uncoveredExpected(14),
-        ] + $this->visitAlerts($customer);
-    }
-
-    /**
-     * Tapis emportés pendant un rendez-vous et pas encore déposés après X h ;
-     * tapis pas emportés (signalé, ou rendez-vous terminé sans rien noter).
-     *
-     * @return array<string, list<array<string, mixed>>>
-     */
-    private function visitAlerts(string $customer): array
-    {
-        if (!$this->hasCouponColumns()) {
-            return ['taken_late' => [], 'not_taken' => []];
-        }
-        $hours = max(1, $this->settings->int('rug.taken_alert_hours', 24));
-
-        return [
-            'taken_late' => $this->db->select(
-                "SELECT r.taken_by, MIN(r.taken_at) AS taken_at, COUNT(*) AS count, GROUP_CONCAT(r.number ORDER BY r.number SEPARATOR ', ') AS numbers,
-                        TRIM(CONCAT(t.first_name, ' ', t.last_name)) AS technician
-                   FROM rugs r LEFT JOIN technicians t ON t.id = r.taken_by
-                  WHERE r.status = 'taken' AND r.taken_at <= :lim
-                  GROUP BY r.taken_by, t.first_name, t.last_name ORDER BY MIN(r.taken_at)",
-                ['lim' => Clock::nowUtc()->modify('-' . $hours . ' hours')->format('Y-m-d H:i:s')],
-            ),
-            'not_taken' => $this->db->select(
-                "SELECT o.id, o.not_taken_reason, o.not_taken_at, o.visit_booking_id, {$customer},
-                        (SELECT COUNT(*) FROM rugs r WHERE r.order_id = o.id AND r.status = 'to_collect') AS count
-                   FROM rug_orders o JOIN customers c ON c.id = o.customer_id
-                   JOIN bookings b ON b.id = o.visit_booking_id
-                  WHERE o.status = 'open' AND o.dropoff_on IS NULL
-                    AND (o.not_taken_at IS NOT NULL OR b.status = 'completed')
-                    AND EXISTS (SELECT 1 FROM rugs r WHERE r.order_id = o.id AND r.status = 'to_collect')
-                    AND NOT EXISTS (SELECT 1 FROM rug_tour_stops s WHERE s.order_id = o.id AND s.kind = 'pickup' AND s.status = 'planned')
-                  ORDER BY COALESCE(o.not_taken_at, o.id)",
-            ),
-        ];
-    }
-
-    public function alertCount(): int
-    {
-        $a = $this->alerts();
-
-        return count($a['tours']) + count($a['absent']) + count($a['anomalies']) + count($a['to_call']) + count($a['presence'])
-            + count($a['taken_late']) + count($a['not_taken']);
-    }
-
     // --- Création ----------------------------------------------------------------
 
     /**
@@ -632,13 +488,13 @@ final class RugService
             throw new NotFoundException('Tournée ou commande introuvable.');
         }
         if ($order['mode'] !== 'home') {
-            throw new ValidationException(['tour' => 'Dépôt à l\'atelier : pas de tournée.'], 'Cette commande est en dépôt à l\'atelier : pas de tournée.');
+            throw new ValidationException(['tour' => 'Dépôt à l\'atelier : pas de tournée.'], 'Ce client vient à l\'atelier : pas de tournée à prévoir.');
         }
         if ($order['status'] !== 'open') {
             throw new ValidationException(['tour' => 'Commande close.'], 'Cette commande est annulée ou déjà rendue.');
         }
         if ($kind === 'pickup' && (int) $this->db->scalar("SELECT COUNT(*) FROM rugs WHERE order_id = :o AND status = 'to_collect'", ['o' => $orderId]) === 0) {
-            throw new ValidationException(['tour' => 'Rien à enlever.'], 'Tous les tapis de cette commande sont déjà pris en charge : pas d\'enlèvement à prévoir.');
+            throw new ValidationException(['tour' => 'Rien à enlever.'], 'Tous ces tapis sont déjà reçus : plus rien à aller chercher.');
         }
         if ($tour['status'] === 'done' || ($tour['tour_date'] < Clock::toDisplay(Clock::nowUtc())->format('Y-m-d'))) {
             throw new ValidationException(['tour' => 'Tournée passée.'], 'Cette tournée est passée ou terminée : choisissez-en une autre.');
@@ -816,7 +672,7 @@ final class RugService
         $early = $stop !== null && self::isEarly($stop);
         if ($kept === [] && $newRugs === [] && $already === []) {
             $errors['rugs'] = $early
-                ? 'Aucun tapis emporté : l\'enlèvement reste prévu dans la tournée.'
+                ? 'Aucun tapis emporté : le passage reste prévu dans la tournée.'
                 : 'Aucun tapis collecté : utilisez « Client absent » si personne n\'était là.';
         }
         if ($errors !== []) {
@@ -971,6 +827,39 @@ final class RugService
         $fee = (int) ($order['fee_cents'] ?? 0);
 
         return $q + ['fee' => $fee, 'due' => $q['total'] + $fee];
+    }
+
+    /**
+     * Prix de la commande si ces tapis avaient ces mesures. Rien n'est
+     * enregistré : c'est le prix affiché pendant qu'on mesure.
+     *
+     * @param array<int, array<string, mixed>> $rugs [rug_id => [length, width, absent]]
+     * @return array{lines: array<int, int>, total:int, old:int, same:bool}
+     */
+    public function preview(int $orderId, array $rugs): array
+    {
+        $order = $this->find($orderId) ?? [];
+        $sizes = [];
+        $lines = [];
+        $same = true;
+        foreach ($this->rugs($orderId) as $r) {
+            $in = $r['status'] === 'to_collect' ? (array) ($rugs[(int) $r['id']] ?? []) : [];
+            if (!empty($in['absent'])) {
+                $same = false;
+                continue;
+            }
+            $was = [(int) ($r['length_cm'] ?? $r['announced_length_cm']), (int) ($r['width_cm'] ?? $r['announced_width_cm'])];
+            $now = [(int) ($in['length'] ?? 0) ?: $was[0], (int) ($in['width'] ?? 0) ?: $was[1]];
+            $same = $same && max($now) === max($was) && min($now) === min($was);
+            $sizes[] = $now;
+            $lines[(int) $r['id']] = $this->pricing()->rugPrice(max($now), min($now));
+        }
+        $fee = (int) ($order['fee_cents'] ?? 0);
+
+        return [
+            'lines' => $lines, 'same' => $same, 'old' => (int) ($order['total_cents'] ?? 0) + $fee,
+            'total' => ($sizes !== [] ? $this->quoteFor($order, $sizes)['total'] : 0) + $fee,
+        ];
     }
 
     private ?bool $couponColumns = null;
@@ -1155,7 +1044,7 @@ final class RugService
             throw new ValidationException(['rug' => 'Ce tapis n\'est pas au contrôle.'], 'Ce tapis n\'est pas au contrôle.');
         }
         if (trim((string) $r['anomaly']) !== '') {
-            throw new ValidationException(['rug' => 'Anomalie ouverte.'], 'Réglez d\'abord l\'anomalie signalée sur ce tapis.');
+            throw new ValidationException(['rug' => 'Anomalie ouverte.'], 'Réglez d\'abord le problème signalé sur ce tapis.');
         }
         $this->db->run("UPDATE rugs SET status = 'ready' WHERE id = :id", ['id' => $rugId]);
         foreach ($photos as $tmp) {
@@ -1199,6 +1088,90 @@ final class RugService
         if ($text === '' && $r['status'] === 'ready') {
             $this->readyCheck((int) $r['order_id']);
         }
+    }
+
+    /**
+     * Retour du partenaire, tapis par tapis : ok (contrôlé, prêt), problem
+     * (texte obligatoire) ou later (revenu, à contrôler plus tard). Un tapis
+     * absent de la liste reste chez le partenaire.
+     *
+     * @param array<int, array{result:string, problem?:string, photo?:?string}> $in
+     * @return array{ok:int, problem:int, later:int, told:list<string>}
+     */
+    public function partnerBack(array $in, ?int $userId): array
+    {
+        $rows = [];
+        foreach ($in as $id => $x) {
+            $r = $this->rug((int) $id);
+            if ($r === null || !in_array($r['status'], ['partner', 'control'], true)) {
+                continue; // déjà enregistré depuis un autre écran
+            }
+            if ($x['result'] === 'problem' && trim((string) ($x['problem'] ?? '')) === '') {
+                throw new ValidationException(['problem' => 'Problème à décrire.'], 'Décrivez le problème du tapis ' . $r['number'] . ' en quelques mots.');
+            }
+            $rows[(int) $id] = $x + ['rug' => $r];
+        }
+        $done = ['ok' => 0, 'problem' => 0, 'later' => 0, 'told' => []];
+        $waiting = [];
+        foreach ($rows as $id => $x) {
+            if ($x['rug']['status'] === 'partner') {
+                $this->lotReturn((int) $x['rug']['lot_id'], [$id], $userId);
+            }
+            $order = (int) $x['rug']['order_id'];
+            $waiting[$order] ??= $this->find($order);
+            if (!empty($x['photo'])) {
+                $this->attachPhoto($id, (string) $x['photo'], 'control');
+            }
+            if ($x['result'] === 'problem') {
+                $this->setAnomaly($id, (string) $x['problem'], $userId);
+            }
+            $done[in_array($x['result'], ['ok', 'problem'], true) ? $x['result'] : 'later']++;
+        }
+        // Les OK en dernier : le client n'est prévenu que si aucun de ses
+        // tapis n'a de problème.
+        foreach ($rows as $id => $x) {
+            if ($x['result'] === 'ok') {
+                $this->solve($id, $userId);
+            }
+        }
+        foreach ($waiting as $order => $before) {
+            if ($before !== null && $before['ready_notified_at'] === null && ($this->find($order)['ready_notified_at'] ?? null) !== null) {
+                $done['told'][] = self::customerName($before);
+            }
+        }
+
+        return $done;
+    }
+
+    /** Problème réglé (s'il y en avait un) et tapis prêt à rendre. */
+    public function solve(int $rugId, ?int $userId): void
+    {
+        $r = $this->rug($rugId);
+        if ($r !== null && trim((string) $r['anomaly']) !== '') {
+            $this->setAnomaly($rugId, '', $userId);
+        }
+        if ($r !== null && $r['status'] !== 'ready') {
+            $this->controlOk($rugId, $userId);
+        }
+    }
+
+    /** Le tapis repart chez le partenaire au prochain passage. */
+    public function sendBack(int $rugId, ?int $userId): void
+    {
+        $r = $this->rug($rugId);
+        if ($r === null || !in_array($r['status'], ['control', 'ready'], true)) {
+            throw new ValidationException(['rug' => 'Ce tapis n\'est pas revenu.'], 'Ce tapis n\'est pas revenu du partenaire.');
+        }
+        $orderId = (int) $r['order_id'];
+        $o = $this->find($orderId);
+        if ($o !== null && $o['return_on'] !== null) {
+            throw new ValidationException(['order' => 'Retour déjà prévu.'], 'La date est déjà fixée avec le client (' . RugWords::date((string) $o['return_on']) . ') : changez-la d\'abord.');
+        }
+        $why = trim((string) $r['anomaly']);
+        $this->db->run("UPDATE rugs SET status = 'atelier', anomaly = NULL WHERE id = :id", ['id' => $rugId]);
+        // Le client sera prévenu à nouveau quand tout sera prêt.
+        $this->db->run('UPDATE rug_orders SET ready_notified_at = NULL, return_reminded_at = NULL WHERE id = :id', ['id' => $orderId]);
+        $this->addEvent($orderId, $rugId, 'status', 'Repart chez le partenaire' . ($why !== '' ? ' : ' . $why : ''), $userId);
     }
 
     /** Remet un tapis à une étape (correction d'une erreur de clic). */
@@ -1273,7 +1246,7 @@ final class RugService
             $list = implode(', ', array_map(static fn (array $r): string => ($r['number'] ?: 'n° ' . (int) $r['position']) . ' (' . (self::STATUSES[$r['status']] ?? $r['status']) . ')', $notReady));
             throw new ValidationException(['rugs' => 'Tapis pas prêts.'], $notReady === []
                 ? 'Aucun tapis à rendre dans cette commande.'
-                : 'Tous les tapis ne sont pas prêts : ' . $list . '. Passez-les au contrôle d\'abord.');
+                : 'Tous les tapis ne sont pas prêts : ' . $list . '. Contrôlez-les d\'abord.');
         }
         $now = Clock::nowUtc()->format('Y-m-d H:i:s');
         foreach ($rugs as $r) {
