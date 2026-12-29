@@ -72,7 +72,8 @@ final class CustomerController
     {
         $id = (int) $request->attribute('id');
         $customer = $this->customers->find($id);
-        if ($customer === null) {
+        // Supprimé : la fiche vidée ne sert plus qu'à ses factures.
+        if ($customer === null || $customer['anonymized_at'] !== null) {
             throw new NotFoundException('Client introuvable.');
         }
 
@@ -84,7 +85,7 @@ final class CustomerController
             'notes' => $this->customers->notesFor($id),
             'series' => $this->series?->all($id) ?? [],
             'subscriptions' => $this->subscriptions?->forCustomer($id) ?? [],
-            'can_edit' => $this->canEdit() && $customer['anonymized_at'] === null,
+            'can_edit' => $this->canEdit(),
             'flash' => $this->session->pullFlash('customer_ok'),
             'user_name' => $this->session->get('user_name'),
         ]);

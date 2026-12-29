@@ -48,6 +48,7 @@ final class SchemaStatus
         '035_rester_connecte.sql' => ['user_logins', null],
         '036_cloche.sql' => ['user_news', null],
         '037_recettes_du_jour.sql' => ['receipt_days', null],
+        '038_suppression.sql' => ['invoices', 'work_ref'],
     ];
 
     /** @var array<string, bool> */

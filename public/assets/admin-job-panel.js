@@ -42,6 +42,7 @@
     slot.classList.add("is-open");
     document.body.style.overflow = "hidden";
     enhance(slot);
+    slot.dataset.back = backgroundUrl ? new URL(backgroundUrl, location.href).href.slice(location.origin.length) : "";
     if (url) history.pushState({ knJobPanel: true }, "", url);
   }
 

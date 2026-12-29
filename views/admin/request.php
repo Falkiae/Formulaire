@@ -131,6 +131,14 @@ $old = $data['old'] ?? [];
                         </details>
                     <?php endif; ?>
                 <?php endif; ?>
+                <?php if (($_SESSION['user_role'] ?? '') === 'admin'): ?>
+                    <details class="kn-jf-more kn-more">
+                        <summary class="kn-btn kn-btn-ghost" aria-label="Plus d'actions" title="Plus d'actions">⋯</summary>
+                        <div class="kn-jf-menu">
+                            <a class="kn-jf-menu-item is-danger" href="/admin/supprimer/demande/<?= $id ?>" data-ask><?= \Keepnew\Tech\Ui::icon('trash', 18) ?>Supprimer <?= $isMsg ? 'le message' : 'la demande' ?></a>
+                        </div>
+                    </details>
+                <?php endif; ?>
             </div>
         </header>
 

@@ -166,9 +166,11 @@ final class CashService
         $out = [];
         // Marge d'un jour : paid_at est en UTC, le jour se lit à l'heure belge.
         $payments = $this->db->select(
-            "SELECT p.id, p.amount_cents, p.paid_at, p.cash_technician_id, b.reference, b.notes,
+            "SELECT p.id, p.amount_cents, p.paid_at, p.cash_technician_id, b.notes,
+                    COALESCE(b.reference, (SELECT number FROM invoices WHERE id = p.invoice_id)) AS reference,
                     (SELECT MIN(j.id) FROM jobs j WHERE j.booking_id = p.booking_id) AS job_id,
-                    (SELECT GROUP_CONCAT(bi.label_snapshot ORDER BY bi.id SEPARATOR ' + ') FROM booking_items bi WHERE bi.booking_id = p.booking_id) AS services
+                    COALESCE((SELECT GROUP_CONCAT(bi.label_snapshot ORDER BY bi.id SEPARATOR ' + ') FROM booking_items bi WHERE bi.booking_id = p.booking_id),
+                             (SELECT GROUP_CONCAT(l.description ORDER BY l.sort_order, l.id SEPARATOR ' + ') FROM invoice_lines l WHERE l.invoice_id = p.invoice_id AND l.line_total_cents > 0)) AS services
                FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id
               WHERE p.method = 'cash' AND p.status = 'paid' AND p.paid_at IS NOT NULL
                 AND p.paid_at >= DATE_SUB(:s, INTERVAL 1 DAY)

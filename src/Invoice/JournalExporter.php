@@ -34,8 +34,8 @@ final class JournalExporter
             "SELECT i.number, i.series, i.issued_at, i.invoice_type, i.subtotal_cents, i.vat_cents, i.total_cents, i.bill_vat,
                     o.number AS credits_number,
                     c.type AS customer_type,
-                    (SELECT p.method FROM payments p WHERE p.booking_id = COALESCE(i.booking_id, o.booking_id) AND p.status = 'paid' ORDER BY p.id DESC LIMIT 1) AS paid_method,
-                    (SELECT p.method FROM payments p WHERE p.booking_id = COALESCE(i.booking_id, o.booking_id) ORDER BY p.id DESC LIMIT 1) AS any_method,
+                    (SELECT p.method FROM payments p WHERE (p.booking_id = COALESCE(i.booking_id, o.booking_id) OR (p.booking_id IS NULL AND p.invoice_id IN (i.id, o.id))) AND p.status = 'paid' ORDER BY p.id DESC LIMIT 1) AS paid_method,
+                    (SELECT p.method FROM payments p WHERE (p.booking_id = COALESCE(i.booking_id, o.booking_id) OR (p.booking_id IS NULL AND p.invoice_id IN (i.id, o.id))) ORDER BY p.id DESC LIMIT 1) AS any_method,
                     (SELECT GROUP_CONCAT(DISTINCT TRIM(CONCAT(COALESCE(t.first_name,''), ' ', COALESCE(t.last_name,''))) ORDER BY t.first_name SEPARATOR ', ')
                        FROM jobs j JOIN technicians t ON t.id = j.technician_id
                       WHERE j.booking_id = COALESCE(i.booking_id, o.booking_id) AND j.status <> 'cancelled') AS technicians,

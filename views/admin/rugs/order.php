@@ -78,20 +78,37 @@ include __DIR__ . '/_top.php';
             <div class="kn-ab-actions">
                 <?php if ($phone !== ''): ?><a class="kn-btn kn-btn-ghost" href="tel:<?= $e($tel) ?>">Appeler <?= $e($phone) ?></a><?php endif; ?>
                 <a class="kn-btn kn-btn-ghost" href="/tapis/<?= $e($o['manage_token']) ?>" target="_blank" rel="noopener">Page du client</a>
-                <?php if ($canEdit && $open && $held === []): ?>
-                    <details class="kn-ab-pop">
-                        <summary class="kn-btn kn-btn-ghost">Annuler</summary>
-                        <form method="post" action="/admin/tapis/commande/<?= $id ?>/annuler" class="kn-ab-popbox">
-                            <?= $csrf ?>
-                            <p class="kn-ab-pophead">Annuler la commande</p>
-                            <label class="kn-field"><span>Motif (facultatif)</span><input type="text" name="reason" maxlength="255"></label>
-                            <p class="kn-muted">Le client est retiré des tournées. Aucun message ne lui est envoyé.</p>
-                            <button type="submit" class="kn-btn kn-btn-danger kn-btn-sm">Annuler la commande</button>
-                        </form>
+                <?php $_rugAdmin = ($_SESSION['user_role'] ?? '') === 'admin'; $_rugCancel = $canEdit && $open && $held === []; ?>
+                <?php if ($_rugCancel || $_rugAdmin): ?>
+                    <details class="kn-jf-more kn-more">
+                        <summary class="kn-btn kn-btn-ghost" aria-label="Plus d'actions" title="Plus d'actions">⋯</summary>
+                        <div class="kn-jf-menu">
+                            <?php if ($_rugCancel): ?><button type="button" class="kn-jf-menu-item is-danger" onclick="this.closest('details').open = false; document.getElementById('kn-rug-cancel').showModal();"><?= \Keepnew\Tech\Ui::icon('calendar-x', 18) ?>Annuler la commande</button><?php endif; ?>
+                            <?php if ($_rugAdmin): ?><a class="kn-jf-menu-item is-danger" href="/admin/supprimer/tapis/<?= $id ?>" data-ask><?= \Keepnew\Tech\Ui::icon('trash', 18) ?>Supprimer la commande</a><?php endif; ?>
+                        </div>
                     </details>
                 <?php endif; ?>
             </div>
         </header>
+        <?php if ($_rugCancel): ?>
+            <dialog class="kn-ask" id="kn-rug-cancel" aria-labelledby="kn-rug-cancel-t">
+                <form method="post" action="/admin/tapis/commande/<?= $id ?>/annuler" class="kn-ask-in">
+                    <?= $csrf ?>
+                    <header>
+                        <h2 id="kn-rug-cancel-t">Annuler la commande <?= $e(\Keepnew\Admin\EraseService::of($name)) ?> ?</h2>
+                        <p>Elle reste dans la liste, marquée « Annulée ».</p>
+                    </header>
+                    <div class="kn-ask-body">
+                        <label class="kn-field"><span>Motif (facultatif)</span><input type="text" name="reason" maxlength="255"></label>
+                        <p>Le client est retiré des tournées. Aucun message ne lui est envoyé.</p>
+                    </div>
+                    <footer>
+                        <button type="button" class="kn-btn kn-btn-ghost" data-ask-close>Garder</button>
+                        <button type="submit" class="kn-btn kn-ask-go">Annuler la commande</button>
+                    </footer>
+                </form>
+            </dialog>
+        <?php endif; ?>
 
         <?php if ($o['absent_status'] === 'pending'): ?>
             <div class="kn-rug-alert is-warn">

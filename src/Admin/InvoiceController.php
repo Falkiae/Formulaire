@@ -358,6 +358,24 @@ final class InvoiceController
     /**
      * POST /admin/factures/{id}/accountable — (r)envoie le PDF à Accountable.
      */
+    public function creditAlone(Request $request): Response
+    {
+        $invoice = $this->invoices->find((int) $request->attribute('id'));
+        if ($invoice === null || $invoice['booking_id'] !== null) {
+            // Avec une prestation, la note de crédit se fait depuis sa fiche.
+            throw new NotFoundException('Facture introuvable.');
+        }
+        try {
+            $credit = $this->invoices->creditNote((int) $invoice['id'], 'Émise par erreur');
+            $this->session->flash('inv_ok', 'Note de crédit ' . $credit['number'] . ' créée : ' . $invoice['number'] . ' est annulée.' . $this->accountable->afterIssue($credit));
+        } catch (\DomainException $e) {
+            $this->session->flash('inv_error', $e->getMessage());
+        }
+        $back = $request->string('back');
+
+        return Response::redirect(str_starts_with($back, '/admin/factures') ? $back : '/admin/factures');
+    }
+
     public function pushAccountable(Request $request): Response
     {
         $invoice = $this->invoices->find((int) $request->attribute('id'));

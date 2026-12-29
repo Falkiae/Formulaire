@@ -524,6 +524,9 @@ final class InvoiceService
                 // l'était, au client par Accountable si elle l'était.
                 'to_accountable' => (int) $invoice['to_accountable'],
                 'client_via_accountable' => (int) $invoice['client_via_accountable'],
+            ] : []) + (array_key_exists('work_ref', $invoice) ? [
+                'service_on' => $invoice['service_on'],
+                'work_ref' => $invoice['work_ref'],
             ] : []));
             $db->run(
                 'INSERT INTO invoice_lines (invoice_id, description, quantity, unit_price_cents, vat_rate_bp, line_total_cents, sort_order)

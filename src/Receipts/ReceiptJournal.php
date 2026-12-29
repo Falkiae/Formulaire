@@ -287,8 +287,9 @@ final class ReceiptJournal
                 $params['n' . $i] = $n;
             }
             foreach ($this->db->select(
-                "SELECT i.id, i.number, c.first_name, c.last_name, c.company_name, a.city,
-                        (SELECT GROUP_CONCAT(label_snapshot ORDER BY id SEPARATOR ' + ') FROM booking_items WHERE booking_id = b.id) AS what,
+                "SELECT i.id, i.number, c.first_name, c.last_name, COALESCE(NULLIF(c.company_name, ''), i.bill_name) AS company_name, a.city,
+                        COALESCE((SELECT GROUP_CONCAT(label_snapshot ORDER BY id SEPARATOR ' + ') FROM booking_items WHERE booking_id = b.id),
+                            (SELECT GROUP_CONCAT(description ORDER BY sort_order, id SEPARATOR ' + ') FROM invoice_lines WHERE invoice_id = i.id AND line_total_cents > 0)) AS what,
                         (SELECT method FROM payments WHERE (booking_id = b.id OR invoice_id = i.id) AND status IN ('paid', 'pending') ORDER BY status = 'paid' DESC, id DESC LIMIT 1) AS method
                    FROM invoices i
                    JOIN customers c ON c.id = i.customer_id

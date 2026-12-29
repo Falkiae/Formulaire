@@ -59,18 +59,21 @@ final class FinanceService
     private const NO_ACTIVE_INVOICE = "NOT EXISTS (SELECT 1 FROM invoices i WHERE i.booking_id = b.id
                      AND i.status NOT IN ('cancelled', 'credited') AND i.invoice_type <> 'credit_note')";
 
-    /** Factures et état de leur paiement (voir PAY_STATE). */
+    /**
+     * Factures et état de leur paiement (voir PAY_STATE). Sans prestation
+     * (abonnement, prestation supprimée), le paiement suit la facture.
+     */
     private const LIST_FROM = "FROM invoices i
                  JOIN customers c ON c.id = i.customer_id
                  LEFT JOIN (
-                     SELECT booking_id,
+                     SELECT COALESCE(CAST(booking_id AS SIGNED), -CAST(invoice_id AS SIGNED)) AS owner,
                             MAX(status = 'paid') AS has_paid,
                             MAX(status = 'pending') AS has_pending,
                             SUBSTRING_INDEX(GROUP_CONCAT(CASE WHEN status = 'paid' THEN method END ORDER BY id DESC), ',', 1) AS paid_method,
                             SUBSTRING_INDEX(GROUP_CONCAT(CASE WHEN status = 'pending' THEN method END ORDER BY id DESC), ',', 1) AS pending_method,
                             MAX(paid_at) AS paid_at
-                       FROM payments WHERE booking_id IS NOT NULL GROUP BY booking_id
-                 ) p ON p.booking_id = i.booking_id";
+                       FROM payments GROUP BY owner
+                 ) p ON p.owner = COALESCE(CAST(i.booking_id AS SIGNED), -CAST(i.id AS SIGNED))";
 
     /** credit = note de crédit ; credited = annulée par une NC ; paid ; pending = paiement attendu ; none = aucun paiement enregistré. */
     private const PAY_STATE = "CASE WHEN i.invoice_type = 'credit_note' THEN 'credit'
@@ -239,8 +242,9 @@ final class FinanceService
                     (SELECT nc.number FROM invoices nc WHERE nc.credits_invoice_id = i.id ORDER BY nc.id DESC LIMIT 1) AS credited_by,
                     (SELECT MIN(j.id) FROM jobs j WHERE j.booking_id = i.booking_id) AS job_id,
                     COALESCE(NULLIF(i.bill_name, ''), NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
-                    c.id AS customer_id, {$state} AS pay_state,
-                    p.paid_method, p.pending_method, p.paid_at, c.email AS customer_email,
+                    IF(c.anonymized_at IS NULL, c.id, NULL) AS customer_id, {$state} AS pay_state,
+                    p.paid_method, p.pending_method, p.paid_at, IF(c.anonymized_at IS NULL, c.email, '') AS customer_email,
+                    i.booking_id IS NULL AND NOT EXISTS (SELECT 1 FROM subscriptions s WHERE s.invoice_id = i.id) AS alone,
                     (SELECT MAX(n.sent_at) FROM notifications_log n
                       WHERE n.booking_id = i.booking_id AND n.status = 'sent' AND n.sent_at >= i.issued_at
                         AND n.event_key = IF(i.invoice_type = 'credit_note', 'credit_note_issued', 'invoice_issued')) AS emailed_at
@@ -298,13 +302,11 @@ final class FinanceService
         return (bool) $this->db->transaction(function (Database $db) use ($invoice, $invoiceId, $bookingId, $method, $userId, $cashHolder): bool {
             $now = Clock::nowUtc()->format('Y-m-d H:i:s');
             $holder = CashService::holderColumn($db, $method, $cashHolder);
-            $alreadyPaid = $bookingId !== null
-                && $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'paid' LIMIT 1", ['b' => $bookingId]) !== null;
+            [$own, $key] = $bookingId !== null ? ['booking_id = :k', $bookingId] : ['booking_id IS NULL AND invoice_id = :k', $invoiceId];
+            $alreadyPaid = $db->scalar("SELECT id FROM payments WHERE {$own} AND status = 'paid' LIMIT 1", ['k' => $key]) !== null;
 
             if (!$alreadyPaid) {
-                $pendingId = $bookingId !== null
-                    ? $db->scalar("SELECT id FROM payments WHERE booking_id = :b AND status = 'pending' ORDER BY id DESC LIMIT 1", ['b' => $bookingId])
-                    : null;
+                $pendingId = $db->scalar("SELECT id FROM payments WHERE {$own} AND status = 'pending' ORDER BY id DESC LIMIT 1", ['k' => $key]);
                 if ($pendingId !== null) {
                     $db->run(
                         "UPDATE payments SET status = 'paid', method = :m, paid_at = :now, invoice_id = :i" . ($holder !== [] ? ', cash_technician_id = :cash_technician_id' : '') . ' WHERE id = :id',

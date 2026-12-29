@@ -65,8 +65,8 @@ final class TicketRecap
             "SELECT i.number, i.issued_at, i.invoice_type, i.subtotal_cents, i.vat_cents, i.total_cents, i.vat_rate_bp,
                     o.number AS credit_of,
                     COALESCE(NULLIF(i.bill_name, ''), NULLIF(c.company_name, ''), TRIM(CONCAT(COALESCE(c.first_name,''), ' ', COALESCE(c.last_name,'')))) AS customer,
-                    (SELECT p.method FROM payments p WHERE p.booking_id = i.booking_id AND p.status = 'paid' ORDER BY p.id DESC LIMIT 1) AS paid_method,
-                    (SELECT p.method FROM payments p WHERE p.booking_id = i.booking_id ORDER BY p.id DESC LIMIT 1) AS any_method
+                    (SELECT p.method FROM payments p WHERE (p.booking_id = i.booking_id OR (i.booking_id IS NULL AND p.booking_id IS NULL AND p.invoice_id = i.id)) AND p.status = 'paid' ORDER BY p.id DESC LIMIT 1) AS paid_method,
+                    (SELECT p.method FROM payments p WHERE (p.booking_id = i.booking_id OR (i.booking_id IS NULL AND p.booking_id IS NULL AND p.invoice_id = i.id)) ORDER BY p.id DESC LIMIT 1) AS any_method
                FROM invoices i
                JOIN customers c ON c.id = i.customer_id
                LEFT JOIN invoices o ON o.id = i.credits_invoice_id

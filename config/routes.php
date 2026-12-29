@@ -651,6 +651,20 @@ return static function (Router $router, Container $container): void {
         $c->get(TechnicianRepository::class),
         $c->get(Csrf::class),
     ));
+    $container->singleton(\Keepnew\Admin\EraseService::class, static fn (Container $c): \Keepnew\Admin\EraseService => new \Keepnew\Admin\EraseService(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Invoice\InvoicePdf::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+        $c->get(\Keepnew\Brevo\BrevoSync::class),
+    ));
+    $container->singleton(\Keepnew\Admin\EraseController::class, static fn (Container $c): \Keepnew\Admin\EraseController => new \Keepnew\Admin\EraseController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Admin\EraseService::class),
+        $c->get(\Keepnew\Booking\SeriesService::class),
+    ));
     $container->singleton(CustomerRepository::class, static fn (Container $c): CustomerRepository => new CustomerRepository($c->get(Database::class), $c->get(NominatimGeocoder::class)));
     $container->singleton(CustomerController::class, static fn (Container $c): CustomerController => new CustomerController(
         $c->get(View::class),
@@ -1054,6 +1068,9 @@ return static function (Router $router, Container $container): void {
 
         // ===== Sections réservées à l'administrateur =====
         $r->group('', [$adminOnly], static function (Router $r): void {
+            // Suppression définitive : prestation, client, demande, tapis
+            $r->get('/supprimer/{what}/{id}', [\Keepnew\Admin\EraseController::class, 'form']);
+            $r->post('/supprimer/{what}/{id}', [\Keepnew\Admin\EraseController::class, 'erase'], [CsrfMiddleware::class]);
             // Codes promo (Réglages → Facturation)
             $r->get('/codes-promo', [\Keepnew\Admin\CouponController::class, 'index']);
             $r->get('/codes-promo/nouveau', [\Keepnew\Admin\CouponController::class, 'createForm']);
@@ -1211,6 +1228,7 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/note', [JobController::class, 'addNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/planifier', [JobController::class, 'updateSchedule'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/serie-appliquer', [JobController::class, 'applyToSeries'], [CsrfMiddleware::class]);
+            $r->get('/annuler/prestation/{id}', [\Keepnew\Admin\EraseController::class, 'cancelForm']);
             $r->post('/job/{id}/annuler-commande', [JobController::class, 'cancelBooking'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/demande-avis', [JobController::class, 'requestReview'], [CsrfMiddleware::class]);
             $r->post('/satisfaction/{booking}', [\Keepnew\Admin\SatisfactionController::class, 'update'], [CsrfMiddleware::class]);
@@ -1353,6 +1371,7 @@ return static function (Router $router, Container $container): void {
             $r->get('/factures/{id}/brouillon', [InvoiceController::class, 'draft']);
             $r->post('/factures/{id}/brouillon', [InvoiceController::class, 'saveDraft'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/brouillon/supprimer', [InvoiceController::class, 'deleteDraft'], [CsrfMiddleware::class]);
+            $r->post('/factures/{id}/note-de-credit', [InvoiceController::class, 'creditAlone'], [CsrfMiddleware::class]);
             $r->post('/factures/{id}/payee', [InvoiceController::class, 'markPaid'], [CsrfMiddleware::class]);
             $r->get('/factures/{id}/paiement', [InvoiceController::class, 'paymentFixForm']);
             $r->post('/factures/{id}/paiement', [InvoiceController::class, 'paymentFix'], [CsrfMiddleware::class]);

@@ -332,6 +332,8 @@ $to = min($total, $from + count($data['invoices']) - 1);
                             [$meta, $warn] = ['Envoyée au client par Accountable', false];
                         } elseif ($i['emailed_at'] !== null) {
                             [$meta, $warn] = ['Envoyée par e-mail le ' . DateFmt::eu($i['emailed_at']), false];
+                        } elseif ((int) $i['alone'] === 1) {
+                            [$meta, $warn] = [$i['customer_id'] === null ? 'Client supprimé' : 'Prestation supprimée', false];
                         } elseif (!$hasEmail && $state !== 'credit') {
                             [$meta, $warn] = ['Pas d\'e-mail : à remettre en main propre', true];
                         } elseif ($state === 'credit' && trim((string) $i['note']) !== '') {
@@ -350,7 +352,7 @@ $to = min($total, $from + count($data['invoices']) - 1);
                                 } ?></small>
                             </span>
                             <span role="cell" class="kn-fi-who">
-                                <a href="/admin/client/<?= (int) $i['customer_id'] ?>"><?= $e((string) $i['customer']) ?></a>
+                                <?php if ($i['customer_id'] !== null): ?><a href="/admin/client/<?= (int) $i['customer_id'] ?>"><?= $e((string) $i['customer']) ?></a><?php else: ?><b><?= $e((string) $i['customer'] !== '' ? (string) $i['customer'] : 'Client supprimé') ?></b><?php endif; ?>
                                 <small<?= $warn ? ' class="is-warn"' : '' ?> title="<?= $e($meta) ?>"><?= $e($meta) ?></small>
                             </span>
                             <span role="cell" class="kn-fi-date"><?= $e(DateFmt::eu($i['issued_at'], false)) ?></span>
@@ -413,7 +415,14 @@ $to = min($total, $from + count($data['invoices']) - 1);
                                         <?php if (!in_array($state, ['credit', 'credited'], true) && $i['job_id'] !== null): ?>
                                             <a href="/admin/job/<?= (int) $i['job_id'] ?>#paiement">Corriger la facture…</a>
                                         <?php endif; ?>
-                                        <a href="/admin/client/<?= (int) $i['customer_id'] ?>">Fiche client</a>
+                                        <?php if ((int) $i['alone'] === 1 && !in_array($state, ['credit', 'credited'], true)): ?>
+                                            <form method="post" action="/admin/factures/<?= (int) $i['id'] ?>/note-de-credit" onsubmit="return confirm('Annuler <?= $e((string) $i['number']) ?> par une note de crédit ?<?= $state === 'paid' ? ' Elle est notée payée : si l\'argent n\'a pas été reçu, corrigez d\'abord le paiement.' : '' ?>');">
+                                                <?= $data['csrf'] ?>
+                                                <input type="hidden" name="back" value="<?= $e($back) ?>">
+                                                <button type="submit">Annuler par une note de crédit…</button>
+                                            </form>
+                                        <?php endif; ?>
+                                        <?php if ($i['customer_id'] !== null): ?><a href="/admin/client/<?= (int) $i['customer_id'] ?>">Fiche client</a><?php endif; ?>
                                     </div>
                                 </details>
                             </span>

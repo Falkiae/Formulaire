@@ -392,3 +392,25 @@ $bellHref = '/mes-notifications/cloche?depuis=bureau';
 })();
 </script>
 <?php if ($_knBell): ?><script src="/assets/push.js" defer></script><?php endif; ?>
+<script src="/assets/admin-ask.js" defer></script>
+<?php
+// Après une suppression, on atterrit sur une liste : le message s'affiche en
+// haut de n'importe quelle page.
+foreach (['erase_ok' => 'kn-alert-ok', 'erase_error' => 'kn-alert-error'] as $_knKey => $_knClass):
+    if (!empty($_SESSION['_flash_' . $_knKey])): ?>
+<template data-kn-told="<?= $_knClass ?>"><?= $e((string) $_SESSION['_flash_' . $_knKey]) ?></template>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    var t = document.querySelector('template[data-kn-told]'), m = document.querySelector('main');
+    if (!t || !m) return;
+    var p = document.createElement('p');
+    p.className = 'kn-alert ' + t.getAttribute('data-kn-told');
+    p.setAttribute('role', 'status');
+    p.textContent = t.content.textContent;
+    m.insertBefore(p, m.firstChild);
+    t.remove();
+});
+</script>
+<?php   unset($_SESSION['_flash_' . $_knKey]);
+    endif;
+endforeach; ?>

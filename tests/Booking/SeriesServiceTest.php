@@ -352,4 +352,33 @@ final class SeriesServiceTest extends TestCase
         self::assertStringContainsString('par rendez-vous', implode('', $ctx['_parts']['blocks']));
         self::assertStringContainsString('/rdv/', $ctx['_parts']['button']['url']);
     }
+
+    /** « Prévenir le client ? Non » : rien ne part, ses rappels non plus. */
+    public function testCancelWithoutTellingTheClient(): void
+    {
+        $this->connect();
+        foreach ([true, false] as $notify) {
+            $r = $this->create();
+            $b = (int) $this->db->scalar('SELECT booking_id FROM jobs WHERE id = :j', ['j' => $r['first_job']]);
+            $this->db->insert('notifications_log', ['booking_id' => $b, 'event_key' => 'appointment_reminder', 'channel' => 'email', 'recipient' => 'x@example.test', 'status' => 'queued', 'scheduled_at' => self::YEAR . '-01-13 08:00:00']);
+            $this->bookings->cancelById($b, null, $notify);
+            self::assertSame('cancelled', $this->db->scalar('SELECT status FROM bookings WHERE id = :b', ['b' => $b]));
+            self::assertSame($notify ? 1 : 0, (int) $this->db->scalar("SELECT COUNT(*) FROM notifications_log WHERE booking_id = :b AND event_key = 'booking_cancelled'", ['b' => $b]));
+            self::assertSame(0, (int) $this->db->scalar("SELECT COUNT(*) FROM notifications_log WHERE booking_id = :b AND status = 'queued' AND event_key = 'appointment_reminder'", ['b' => $b]));
+        }
+    }
+
+    /** La dernière date supprimée ne doit pas être recréée par la tâche planifiée. */
+    public function testErasedDateIsNotCreatedAgain(): void
+    {
+        $this->connect();
+        if (!\Keepnew\Admin\EraseService::ready($this->db)) {
+            self::markTestSkipped('Migration 038 non importée.');
+        }
+        $first = (new \DateTimeImmutable('+10 days', new \DateTimeZone('Europe/Brussels')))->format('Y-m-d');
+        $r = $this->create(['every_n' => 1, 'first_date' => $first, 'end_mode' => 'endless']);
+        $last = $this->db->selectOne('SELECT id, series_date FROM bookings WHERE series_id = :s ORDER BY series_date DESC LIMIT 1', ['s' => $r['id']]);
+        (new \Keepnew\Admin\EraseService($this->db, new \Keepnew\Invoice\InvoicePdf($this->db)))->eraseBooking((int) $last['id']);
+        self::assertGreaterThan($last['series_date'], $this->series->nextDates($this->series->find($r['id']), 1)[0]);
+    }
 }

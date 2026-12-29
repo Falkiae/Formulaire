@@ -91,6 +91,12 @@ final class InvoicePdf
                 ?? $this->db->selectOne('SELECT a.* FROM jobs j JOIN addresses a ON a.id = j.address_id WHERE j.booking_id = :b ORDER BY j.id LIMIT 1', ['b' => $b]);
             $serviceDate = $this->db->scalar('SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b', ['b' => $b]);
             $paid = $this->db->selectOne("SELECT method, paid_at FROM payments WHERE booking_id = :b AND status = 'paid' ORDER BY id DESC LIMIT 1", ['b' => $b]);
+        } else {
+            // Prestation supprimée (ou facture sans rendez-vous) : le document
+            // porte lui-même sa date et sa référence, le paiement le suit.
+            $reference = (string) ($invoice['work_ref'] ?? '');
+            $serviceDate = $invoice['service_on'] ?? null;
+            $paid = $this->db->selectOne("SELECT method, paid_at FROM payments WHERE booking_id IS NULL AND invoice_id = :i AND status = 'paid' ORDER BY id DESC LIMIT 1", ['i' => $invoiceId]);
         }
         $company = [];
         foreach ($this->db->select("SELECT `key`, `value` FROM settings WHERE `key` LIKE 'company.%'") as $s) {

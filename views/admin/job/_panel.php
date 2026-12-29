@@ -15,6 +15,7 @@ use Keepnew\Customer\BillingProfile;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
+use Keepnew\Tech\Ui;
 
 $j = $data['job'];
 $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ');
@@ -86,6 +87,7 @@ $pay = $data['payment'] ?? null;
 $passage = $data['passage'] ?? null;
 $series = $data['series'] ?? null;
 $followers = (int) ($series['following'] ?? 0);
+$isAdmin = ($_SESSION['user_role'] ?? '') === 'admin';
 $isPaid = $pay !== null && $pay['status'] === 'paid';
 $hasEmail = trim((string) ($j['email'] ?? '')) !== '';
 $totalDue = (int) ($j['booking_total_cents'] ?? 0);
@@ -188,21 +190,14 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                     <?php if (!$isException && $j['status'] !== 'completed'): ?>
                         <hr>
                         <?php if ($multiJob): ?>
-                            <?= $statusForm('cancelled', 'Annuler ce rendez-vous (' . $modeLabel . ')', 'kn-jf-menu-item is-danger', 'Annuler le rendez-vous ' . $modeLabel . ' ? L\'autre rendez-vous de cette commande n\'est pas affecté.') ?>
+                            <?= $statusForm('cancelled', 'Annuler ce rendez-vous (' . $modeLabel . ')', 'kn-jf-menu-item is-danger', 'Annuler le rendez-vous ' . $modeLabel . ' ? L\'autre rendez-vous de cette commande n\'est pas affecté. Le client n\'est pas prévenu.') ?>
                         <?php endif; ?>
-                        <form method="post" action="/admin/job/<?= $jobId ?>/annuler-commande"
-                              onsubmit="return confirm('Annuler la prestation de <?= $e($customerName) ?> ? Le client en est prévenu.');">
-                            <?= $data['csrf'] ?>
-                            <button type="submit" class="kn-jf-menu-item is-danger"><?= $followers > 0 ? 'Annuler ce rendez-vous seulement' : 'Annuler la prestation' ?></button>
-                        </form>
-                        <?php if ($followers > 0): ?>
-                            <form method="post" action="/admin/job/<?= $jobId ?>/annuler-commande"
-                                  onsubmit="return confirm('Annuler ce rendez-vous et les <?= $followers ?> suivants de <?= $e($customerName) ?> ? La série s\'arrête là. Le client reçoit un seul e-mail.');">
-                                <?= $data['csrf'] ?>
-                                <input type="hidden" name="scope" value="following">
-                                <button type="submit" class="kn-jf-menu-item is-danger">Annuler celui-ci et les <?= $followers ?> suivants</button>
-                            </form>
-                        <?php endif; ?>
+                        <a class="kn-jf-menu-item is-danger" href="/admin/annuler/prestation/<?= $jobId ?>" data-ask><?= Ui::icon('calendar-x', 18) ?>Annuler la prestation</a>
+                    <?php elseif ($isAdmin): ?>
+                        <hr>
+                    <?php endif; ?>
+                    <?php if ($isAdmin): ?>
+                        <a class="kn-jf-menu-item is-danger" href="/admin/supprimer/prestation/<?= $jobId ?>" data-ask><?= Ui::icon('trash', 18) ?>Supprimer définitivement</a>
                     <?php endif; ?>
                 </div>
             </details>

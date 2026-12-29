@@ -110,7 +110,6 @@ $addressFields = static function (array $a, callable $e): string {
     <main class="kn-wrap kn-cf">
         <p class="kn-cf-back"><a href="/admin/clients">‹ Clients</a></p>
         <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
-        <?php if ($c['anonymized_at'] !== null): ?><p class="kn-alert">Fiche anonymisée (RGPD) : elle ne peut plus être modifiée.</p><?php endif; ?>
 
         <header class="kn-cf-head">
             <span class="kn-cf-avatar" aria-hidden="true"><?= $e($initials !== '' ? $initials : '?') ?></span>
@@ -128,6 +127,14 @@ $addressFields = static function (array $a, callable $e): string {
                 <?php if ($canEdit): ?>
                     <a class="kn-btn kn-btn-primary" href="/admin/prestations/nouvelle?client=<?= $cid ?>">+ Nouvelle prestation</a>
                     <a class="kn-btn kn-btn-ghost" href="/admin/client/<?= $cid ?>/editer">Modifier</a>
+                <?php endif; ?>
+                <?php if (($_SESSION['user_role'] ?? '') === 'admin'): ?>
+                    <details class="kn-jf-more kn-more">
+                        <summary class="kn-btn kn-btn-ghost" aria-label="Plus d'actions" title="Plus d'actions">⋯</summary>
+                        <div class="kn-jf-menu">
+                            <a class="kn-jf-menu-item is-danger" href="/admin/supprimer/client/<?= $cid ?>" data-ask><?= \Keepnew\Tech\Ui::icon('trash', 18) ?>Supprimer le client</a>
+                        </div>
+                    </details>
                 <?php endif; ?>
             </div>
         </header>

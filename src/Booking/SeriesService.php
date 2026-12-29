@@ -859,7 +859,10 @@ final class SeriesService
             ['s' => (int) $series['id']],
         );
 
-        return self::dates($this->rule($series), $count, max($today, (string) $last), $until);
+        // Une date supprimée pour de bon ne revient pas toute seule.
+        $erased = $series['status'] === 'cancelled' ? '' : (string) ($series['dates_until'] ?? '');
+
+        return self::dates($this->rule($series), $count, max($today, (string) $last, $erased), $until);
     }
 
     /**

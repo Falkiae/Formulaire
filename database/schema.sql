@@ -1063,6 +1063,9 @@ CREATE TABLE invoices (
     edited_at       DATETIME        NULL,                 -- brouillon retouché à la main
     status          ENUM('draft','issued','paid','cancelled','credited') NOT NULL DEFAULT 'draft',
     issued_at       DATETIME        NULL,
+    -- Gardées sur le document quand la prestation est supprimée.
+    service_on      DATETIME        NULL,                 -- date de la prestation
+    work_ref        VARCHAR(40)     NULL,                 -- référence de la commande
     due_at          DATETIME        NULL,
     subtotal_cents  INT             NOT NULL DEFAULT 0,
     vat_cents       INT             NOT NULL DEFAULT 0,
@@ -1758,6 +1761,7 @@ CREATE TABLE booking_series (
     technician_id  BIGINT UNSIGNED NULL,                  -- technicien habituel
     end_mode       ENUM('count','date','endless') NOT NULL DEFAULT 'count',
     end_date       DATE            NULL,
+    dates_until    DATE            NULL,                  -- dernière date déjà créée (même supprimée depuis)
     status         ENUM('active','cancelled') NOT NULL DEFAULT 'active',
     template       MEDIUMTEXT      NOT NULL,              -- commande type (JSON)
     closed_at      DATETIME        NULL,                  -- « ne pas prolonger »

@@ -1036,18 +1036,22 @@ final class JobController
             throw new NotFoundException('Job introuvable.');
         }
 
+        // « Prévenir le client ? » : non seulement si le bureau l'a choisi.
+        $notify = $request->string('notify') !== '0';
         try {
             if ($request->string('scope') === 'following' && $this->series !== null && ($series = $this->series->seriesOf((int) $job['booking_id'])) !== null) {
                 $n = $this->series->cancelWithFollowing((int) $job['booking_id'], $this->session->userId());
                 $event = $this->series->upcomingIds((int) $series['id']) !== [] ? 'series_updated' : 'series_stopped';
-                $this->session->flash('job_ok', $n . ' rendez-vous annulé' . ($n > 1 ? 's' : '') . ', la série s\'arrête là.' . SeriesController::told($this->series, $event, (int) $series['id']));
+                $this->session->flash('job_ok', $n . ' rendez-vous annulé' . ($n > 1 ? 's' : '') . ', la série s\'arrête là.'
+                    . ($notify ? SeriesController::told($this->series, $event, (int) $series['id']) : ' Le client n\'a rien reçu.'));
 
                 return $this->finish($request, $id);
             }
-            $this->bookings->cancelById((int) $job['booking_id'], $this->session->userId());
-            $this->session->flash('job_ok', 'Commande annulée (toutes ses prestations non terminées ont été annulées).');
+            $before = (int) ($this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log') ?? 0);
+            $this->bookings->cancelById((int) $job['booking_id'], $this->session->userId(), $notify);
+            $this->session->flash('job_ok', $notify ? $this->cancelOutcome((int) $job['booking_id'], $before) : 'Prestation annulée. Le client n\'a rien reçu.');
         } catch (HttpException $e) {
-            $this->session->flash('job_ok', $e->getMessage());
+            $this->session->flash('job_error', $e->getMessage());
         }
 
         return $this->finish($request, $id);
@@ -1257,6 +1261,32 @@ final class JobController
      * (le flash qu'on vient de poser y est déjà inclus) pour un rafraîchissement
      * en place ; sinon repli classique POST-redirect-GET sur la page complète.
      */
+    /** Ce que le client a vraiment reçu : lu dans le journal des envois, pas supposé. */
+    private function cancelOutcome(int $bookingId, int $before): string
+    {
+        $sent = $queued = [];
+        $error = '';
+        foreach ($this->db->select(
+            "SELECT channel, status, error FROM notifications_log WHERE id > :before AND booking_id = :b AND event_key = 'booking_cancelled' ORDER BY id",
+            ['before' => $before, 'b' => $bookingId],
+        ) as $l) {
+            $what = $l['channel'] === 'sms' ? 'SMS' : 'e-mail';
+            if ($l['status'] === 'sent') {
+                $sent[] = $what;
+            } elseif ($l['status'] === 'queued') {
+                $queued[] = $what;
+            } else {
+                $error = trim((string) $l['error']);
+            }
+        }
+
+        return match (true) {
+            $sent !== [] => 'Prestation annulée, ' . implode(' et ', $sent) . ' envoyé' . (count($sent) > 1 ? 's' : '') . '.',
+            $queued !== [] => 'Prestation annulée. ' . ucfirst(implode(' et ', $queued)) . ' en attente d\'envoi.',
+            default => 'Prestation annulée, mais le client n\'a rien reçu' . ($error !== '' ? ' (' . $error . ')' : '') . ' : prévenez-le par téléphone.',
+        };
+    }
+
     private function finish(Request $request, int $id): Response
     {
         if ($request->bool('ajax')) {

@@ -58,6 +58,17 @@ final class BrevoSync implements NotificationListener
     //  Mise en file
     // ------------------------------------------------------------------
 
+    /** Client supprimé : son contact part aussi de Brevo, à la prochaine tâche planifiée. */
+    public function enqueueDelete(string $email): void
+    {
+        if (!$this->enabled() || $email === '' || self::isDemoEmail($email) || $this->sharedByLiveCustomer($email)) {
+            return;
+        }
+        $now = Clock::nowUtc()->format('Y-m-d H:i:s');
+        $this->db->run('DELETE FROM brevo_sync_queue WHERE email = :e', ['e' => $email]);
+        $this->db->insert('brevo_sync_queue', ['kind' => 'delete', 'customer_id' => null, 'email' => $email, 'next_attempt_at' => $now, 'created_at' => $now]);
+    }
+
     public function enqueueContact(int $customerId): void
     {
         $email = $this->db->scalar('SELECT email FROM customers WHERE id = :id', ['id' => $customerId]);
@@ -327,6 +338,7 @@ final class BrevoSync implements NotificationListener
                 match ($row['kind']) {
                     'contact' => $this->pushContact((int) $row['customer_id'], $names, $listId),
                     'event' => $this->pushEvent($row),
+                    'delete' => $this->dropContact((string) $row['email']),
                     default => null,
                 };
                 $this->db->run(
@@ -387,6 +399,27 @@ final class BrevoSync implements NotificationListener
             }
             throw $e;
         }
+    }
+
+    /** Contact retiré de Brevo ; absent de Brevo (404) : c'est déjà fait. */
+    private function dropContact(string $email): void
+    {
+        if (!$this->sharedByLiveCustomer($email)) {
+            try {
+                $this->client->delete('/contacts/' . rawurlencode($email));
+            } catch (BrevoException $e) {
+                if ($e->status !== 404) {
+                    throw $e;
+                }
+            }
+        }
+        // L'adresse d'un client supprimé ne reste pas dans la file.
+        $this->db->run('DELETE FROM brevo_sync_queue WHERE email = :e AND customer_id IS NULL', ['e' => $email]);
+    }
+
+    private function sharedByLiveCustomer(string $email): bool
+    {
+        return $this->db->scalar('SELECT 1 FROM customers WHERE email = :e AND anonymized_at IS NULL LIMIT 1', ['e' => $email]) !== null;
     }
 
     /**

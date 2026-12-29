@@ -281,7 +281,8 @@ final class CouponService
         }
     }
 
-    private function refreshCounts(): void
+    /** Recompte les utilisations de chaque code. */
+    public function refreshCounts(): void
     {
         $this->db->run('UPDATE coupons c SET redeemed_count = (SELECT COUNT(*) FROM coupon_redemptions r WHERE r.coupon_id = c.id AND r.released_at IS NULL)');
     }
