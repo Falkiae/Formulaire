@@ -1239,6 +1239,8 @@ a.kn-month-cell:hover { border-color: var(--kn-ink); color: var(--kn-ink); }
     max-width: 400px;
 }
 .kn-login-box h1 { margin-bottom: 4px; }
+.kn-stay { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-bottom: var(--kn-space-3); cursor: pointer; }
+.kn-stay input { width: 20px; height: 20px; flex: none; margin: 0; accent-color: var(--kn-accent); }
 
 /* --- Calendrier (mensuel / hebdomadaire) ----------------------------------- */
 

@@ -45,6 +45,7 @@ final class SchemaStatus
         '032_agenda_equipe.sql' => ['technicians', 'can_move'],
         '033_satisfaction_client.sql' => ['booking_satisfaction', null],
         '034_notifications_telephone.sql' => ['push_devices', null],
+        '035_rester_connecte.sql' => ['user_logins', null],
     ];
 
     /** @var array<string, bool> */

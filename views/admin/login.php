@@ -40,6 +40,9 @@
                     <input type="password" id="password" name="password"
                            autocomplete="current-password" required>
                 </div>
+                <?php if (!empty($data['can_stay'])): ?>
+                    <label class="kn-stay"><input type="checkbox" name="rester" value="1"<?= !empty($data['stay']) ? ' checked' : '' ?>> Rester connecté sur cet appareil</label>
+                <?php endif; ?>
                 <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">
                     Se connecter
                 </button>

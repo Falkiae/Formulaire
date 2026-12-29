@@ -6,6 +6,7 @@ namespace Keepnew\Admin;
 
 use Keepnew\Http\Middleware\AuthMiddleware;
 use Keepnew\Http\Middleware\RoleMiddleware;
+use Keepnew\Auth\StayConnected;
 use Keepnew\Auth\UserRepository;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
@@ -33,12 +34,13 @@ final class AuthController
         private readonly UserRepository $users,
         private readonly Database $db,
         private readonly TechnicianRepository $technicians,
+        private readonly StayConnected $stay,
     ) {
     }
 
     public function showLogin(Request $request): Response
     {
-        if ($this->session->isAuthenticated()) {
+        if ($this->session->isAuthenticated() || $this->stay->resume($request)) {
             return Response::redirect(AuthMiddleware::safeReturn($request->string('vers')) ?: RoleMiddleware::landingFor((string) $this->session->get('user_role')));
         }
 
@@ -47,6 +49,9 @@ final class AuthController
             'csrf'    => $this->csrf->field(),
             'error'   => $this->session->pullFlash('login_error'),
             'expired' => $request->bool('expired'),
+            'can_stay' => StayConnected::enabled($this->db),
+            // Un téléphone est à une seule personne ; un ordinateur, pas toujours.
+            'stay' => PushDevices::isPhone(PushDevices::label((string) $request->header('user-agent', ''))),
         ]);
     }
 
@@ -78,11 +83,11 @@ final class AuthController
         }
 
         // Régénère l'ID de session puis mémorise l'utilisateur.
-        $this->session->login((int) $user['id']);
-        $this->session->set('user_role', $user['role']);
-        $this->session->set('user_name', $user['first_name'] . ' ' . $user['last_name']);
-        // Gérant ou planificateur qui va aussi sur la route : bouton « Ma journée » dans le menu.
-        $this->session->set('user_is_tech', $this->technicians->existsForUser((int) $user['id']));
+        $this->stay->forget($request);
+        $this->stay->open($user);
+        if ($request->bool('rester')) {
+            $this->stay->remember($request, (int) $user['id'], $this->csrf);
+        }
 
         // Chacun arrive sur son écran. Tout le monde était envoyé sur le
         // catalogue, réservé à l'admin : un compte dispatch ou compta voyait
@@ -112,6 +117,7 @@ final class AuthController
         if ($userId !== null) {
             (new PushDevices($this->db))->forget($userId, $request->cookie(PushDevices::COOKIE));
         }
+        $this->stay->forget($request);
         $this->session->logout();
 
         return Response::redirect('/admin/connexion');

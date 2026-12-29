@@ -97,6 +97,9 @@
             var until = Number(store("kn-push-later") || 0);
             if (old || until > Date.now() || (capable && Notification.permission === "denied")) return;
             getState().then(function (s) {
+                // Reconnecté après une déconnexion : cet appareil, déjà activé
+                // par la même personne, reprend sans rien demander.
+                if (s.ready && s.device === "" && capable && Notification.permission === "granted" && store("kn-push-user") === String(s.user)) return register(s);
                 box.hidden = !s.ready || s.device === "removed" || (s.device === "on" && capable && Notification.permission === "granted");
             }).catch(function () {});
         } else if (capable && !mustInstall && Notification.permission === "denied") {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Http\Middleware;
 
+use Keepnew\Auth\StayConnected;
 use Keepnew\Core\Middleware;
 use Keepnew\Core\Request;
 use Keepnew\Core\Response;
@@ -16,14 +17,26 @@ use Keepnew\Core\Session;
  */
 final class AuthMiddleware implements Middleware
 {
-    public function __construct(private readonly Session $session)
-    {
+    public function __construct(
+        private readonly Session $session,
+        private readonly ?StayConnected $stay = null,
+    ) {
     }
 
     private const INACTIVITY_LIMIT = 7200; // 2 heures en secondes
 
     public function handle(Request $request, callable $next): Response
     {
+        // Accès coupé depuis (mot de passe changé, compte désactivé) : dehors.
+        if ($this->session->isAuthenticated() && $this->stay !== null && !$this->stay->stillAllowed($request)) {
+            $this->session->logout();
+        }
+        // Session absente ou trop vieille : l'appareil où l'on a choisi de
+        // rester connecté la rouvre sans rien demander.
+        if ($this->stay !== null && (!$this->session->isAuthenticated() || $this->session->isInactive(self::INACTIVITY_LIMIT))) {
+            $this->stay->resume($request);
+        }
+
         if (!$this->session->isAuthenticated()) {
             return $request->isJson()
                 ? Response::json(['error' => 'Authentification requise.'], 401)

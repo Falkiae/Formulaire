@@ -37,6 +37,8 @@ final class Session
             'path' => '/',
         ]);
         session_name('kn_session');
+        // Deux heures, comme la limite d'inactivité : par défaut, PHP efface après 24 minutes.
+        ini_set('session.gc_maxlifetime', '7200');
         session_start();
         $this->started = true;
     }

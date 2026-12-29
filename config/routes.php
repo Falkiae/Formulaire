@@ -536,7 +536,8 @@ return static function (Router $router, Container $container): void {
 
     // --- Middlewares -------------------------------------------------------
     $container->singleton(CsrfMiddleware::class, static fn (Container $c): CsrfMiddleware => new CsrfMiddleware($c->get(Csrf::class)));
-    $container->singleton(AuthMiddleware::class, static fn (Container $c): AuthMiddleware => new AuthMiddleware($c->get(Session::class)));
+    $container->singleton(\Keepnew\Auth\StayConnected::class, static fn (Container $c): \Keepnew\Auth\StayConnected => new \Keepnew\Auth\StayConnected($c->get(Database::class), $c->get(Session::class)));
+    $container->singleton(AuthMiddleware::class, static fn (Container $c): AuthMiddleware => new AuthMiddleware($c->get(Session::class), $c->get(\Keepnew\Auth\StayConnected::class)));
 
     // --- Contrôleurs -------------------------------------------------------
     $container->singleton(HealthController::class, static fn (): HealthController => new HealthController());
@@ -552,6 +553,7 @@ return static function (Router $router, Container $container): void {
         $c->get(UserRepository::class),
         $c->get(Database::class),
         $c->get(TechnicianRepository::class),
+        $c->get(\Keepnew\Auth\StayConnected::class),
     ));
     // Uploader d'images du catalogue : cible le webroot (public/uploads) car
     // ces images sont publiques (affichées dans le widget), contrairement aux

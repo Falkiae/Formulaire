@@ -17,7 +17,7 @@ namespace Keepnew\Core;
  */
 final class Csrf
 {
-    private const SESSION_KEY = '_csrf_token';
+    public const SESSION_KEY = '_csrf_token';
 
     public function __construct(private readonly Session $session)
     {
