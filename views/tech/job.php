@@ -102,6 +102,8 @@ $bar = [
             <?php endif; ?>
         <?php endif; ?>
 
+        <?php $history = $data['history'] ?? []; include __DIR__ . '/_history.php'; ?>
+
         <section class="tk-card" aria-labelledby="h-items">
             <h2 id="h-items">À faire</h2>
             <?php if ($data['items'] === []): ?><p class="tk-muted"><?= $e($j['services'] ?: 'Aucune prestation détaillée.') ?></p><?php endif; ?>

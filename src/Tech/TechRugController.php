@@ -16,6 +16,7 @@ use Keepnew\Core\View;
 use Keepnew\Invoice\FullInvoiceRule;
 use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\PaymentCorrection;
+use Keepnew\Review\SatisfactionService;
 use Keepnew\Rug\RugService;
 use Keepnew\Rug\RugTourService;
 
@@ -34,7 +35,7 @@ final class TechRugController
         private readonly RugTourService $tours,
         private readonly InvoiceDispatcher $dispatcher,
         private readonly \Keepnew\Customer\BillingProfile $billing,
-        private readonly ?\Keepnew\Review\SatisfactionService $satisfaction = null,
+        private readonly ?SatisfactionService $satisfaction = null,
     ) {
     }
 
@@ -120,6 +121,7 @@ final class TechRugController
                 : null,
             'satisfaction' => $returnJob !== null ? $this->satisfaction?->techCard((int) $order['booking_id'], (int) $returnJob, 'arret-' . (int) $stop['id']) : null,
             'company' => $this->company(),
+            'history' => SatisfactionService::history($this->db, (int) ($order['customer_id'] ?? 0), (int) ($order['booking_id'] ?? 0)),
             'old' => (array) $this->session->pullFlash('tech_old', []),
             'stop' => $stop,
             'locked' => $stop['status'] === 'planned' && $early !== 'doing' ? self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']) : null,
@@ -168,6 +170,7 @@ final class TechRugController
             'payment_fix' => null,
             'satisfaction' => null,
             'company' => $this->company(),
+            'history' => SatisfactionService::history($this->db, (int) ($order['customer_id'] ?? 0), (int) ($order['booking_id'] ?? 0)),
             'old' => (array) $this->session->pullFlash('tech_old', []),
             // Même écran qu'un arrêt de retour, sans tournée derrière.
             'stop' => ['id' => null, 'tour_id' => null, 'tour_date' => null, 'order_id' => $orderId, 'kind' => 'return', 'status' => 'planned'] + $row,

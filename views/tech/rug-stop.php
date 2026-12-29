@@ -81,6 +81,8 @@ $bar = [
         </section>
         <?php endif; ?>
 
+        <?php if ($s['status'] === 'planned') { $history = $data['history'] ?? []; include __DIR__ . '/_history.php'; } ?>
+
         <?php if ($isPickup && $open && $toCollect !== []): ?>
             <form id="tk-main-form" method="post" action="/tech/tapis/arret/<?= (int) $s['id'] ?>/collecter" enctype="multipart/form-data" data-once>
                 <?= $data['csrf'] ?>

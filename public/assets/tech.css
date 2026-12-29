@@ -601,6 +601,15 @@ form.tk-inline { margin: 0; min-width: 0; }
 .tk-sat-more > summary::-webkit-details-marker { display: none; }
 .tk-sat-more[open] > summary { margin-bottom: 4px; }
 .tk-sat-error { font-size: 15px; font-weight: 600; color: var(--kn-alert); }
+
+/* Les fois précédentes chez ce client */
+.tk-last-row { display: flex; gap: 10px; font-size: 15px; line-height: 1.4; }
+.tk-last-row + .tk-last-row, .tk-last .tk-more .tk-last-row { padding-top: 10px; border-top: 1px solid var(--kn-line); }
+.tk-last .tk-more .tk-last-row + .tk-last-row { margin-top: 10px; }
+.tk-last-row > div { min-width: 0; }
+.tk-last-row p { margin: 2px 0; overflow-wrap: anywhere; }
+.tk-last-row b, .tk-last-row small { display: block; }
+.tk-last-row small { font-size: 14px; }
 .tk-torate form { display: flex; flex-direction: column; gap: 9px; }
 .tk-torate form + form { padding-top: 14px; border-top: 1px solid var(--kn-line); }
 .tk-torate form > span { display: flex; flex-direction: column; font-size: 16px; }

@@ -348,6 +348,7 @@ final class TechController
             'payment' => $payment,
             'payment_fix' => $this->paymentFix($job, $payment),
             'satisfaction' => $job['status'] === 'completed' ? $this->satisfaction()->techCard($bookingId, (int) $job['id'], 'fiche') : null,
+            'history' => in_array($job['status'], ['scheduled', 'en_route', 'in_progress'], true) ? SatisfactionService::history($this->db, (int) $job['customer_id'], $bookingId) : [],
             'visit_rank' => (int) $this->db->scalar(
                 "SELECT COUNT(*) FROM jobs j2 JOIN bookings b2 ON b2.id = j2.booking_id
                  WHERE b2.customer_id = :c AND j2.status NOT IN ('cancelled','no_show')

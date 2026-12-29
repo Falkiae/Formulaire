@@ -51,7 +51,7 @@ $satNote = static function (string $face, string $icon, string $strong, string $
                     <label><input type="radio" name="reason" value="<?= $k ?>"<?= $sat['reason'] === $k ? ' checked' : '' ?>><span><?= $e($label) ?></span></label>
                 <?php endforeach; ?>
             </fieldset>
-            <textarea class="tk-sat-text" name="note" rows="2" maxlength="<?= SatisfactionService::NOTE_MAX ?>" aria-label="Quelques mots pour le bureau (facultatif)" placeholder="Quelques mots pour le bureau (facultatif)"><?= $e($sat['note']) ?></textarea>
+            <textarea class="tk-sat-text" name="note" rows="2" maxlength="<?= SatisfactionService::NOTE_MAX ?>" aria-label="Quelques mots pour l'équipe (facultatif)" placeholder="Quelques mots pour l'équipe (facultatif)"><?= $e($sat['note']) ?></textarea>
             <button class="tk-cta" type="submit">Prévenir le bureau</button>
         </form>
     <?php elseif ($sat['face'] === 'ko'): ?>
@@ -61,7 +61,7 @@ $satNote = static function (string $face, string $icon, string $strong, string $
     <?php endif; ?>
 
     <?php if ($sat['note'] !== '' && (!$sat['editable'] || $sat['face'] !== 'ko' || $sat['told'])): ?>
-        <div class="tk-sat-said"><b>Votre commentaire</b><p>«&nbsp;<?= $e($sat['note']) ?>&nbsp;»</p><small class="tk-muted">Enregistré sur la fiche du client, au bureau.</small></div>
+        <div class="tk-sat-said"><b>Votre commentaire</b><p>«&nbsp;<?= $e($sat['note']) ?>&nbsp;»</p><small class="tk-muted">Vu par le bureau et par le technicien du prochain rendez-vous.</small></div>
     <?php endif; ?>
     <?php if ($sat['face'] !== null && $sat['editable'] && ($sat['face'] !== 'ko' || $sat['told'])): ?>
         <?php if ($sat['note'] !== ''): ?><details class="tk-sat-more"><summary class="tk-link">Modifier le commentaire</summary><?php endif; ?>
@@ -69,7 +69,7 @@ $satNote = static function (string $face, string $icon, string $strong, string $
             <?= $data['csrf'] ?>
             <input type="hidden" name="retour" value="<?= $e($sat['back']) ?>">
             <input type="hidden" name="commentaire" value="1">
-            <label class="tk-sat-label" for="sat-note"><b><?= $sat['note'] !== '' ? 'Votre commentaire' : 'Ajouter un commentaire' ?></b><span class="tk-muted">Facultatif. Il va sur la fiche du client, au bureau.</span></label>
+            <label class="tk-sat-label" for="sat-note"><b><?= $sat['note'] !== '' ? 'Votre commentaire' : 'Ajouter un commentaire' ?></b><span class="tk-muted">Facultatif. Vu par le bureau et par le technicien du prochain rendez-vous.</span></label>
             <textarea class="tk-sat-text" id="sat-note" name="note" rows="2" maxlength="<?= SatisfactionService::NOTE_MAX ?>"><?= $e($sat['note']) ?></textarea>
             <button class="tk-btn" type="submit">Enregistrer le commentaire</button>
         </form>

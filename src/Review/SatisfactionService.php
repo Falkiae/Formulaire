@@ -103,7 +103,8 @@ final class SatisfactionService
     /**
      * Le commentaire seul (Ravi, Correct ou Un souci) : ni le visage, ni la
      * demande d'avis, ni l'alerte au bureau ne changent. Il s'affiche aussi
-     * sur la fiche du client (CustomerRepository::notesFor).
+     * sur la fiche du client (CustomerRepository::notesFor) et, au rendez-vous
+     * suivant, dans l'app du technicien (history).
      */
     public function comment(int $bookingId, string $note): void
     {
@@ -424,6 +425,45 @@ final class SatisfactionService
               ORDER BY s.rated_at DESC",
             ['c' => $customerId, 'x' => $exceptBooking],
         );
+    }
+
+    /**
+     * Ce que le technicien doit savoir avant de retourner chez un client : les
+     * commentaires des fois précédentes et les soucis, même sans commentaire.
+     * Les notes internes du bureau n'y sont pas.
+     *
+     * @param int $exceptBooking la commande du rendez-vous affiché
+     * @return list<array{face:string, title:string, note:string, resolved:string, by:string}>
+     */
+    public static function history(Database $db, int $customerId, int $exceptBooking = 0): array
+    {
+        if ($customerId <= 0 || !self::enabled($db)) {
+            return [];
+        }
+
+        return array_map(static function (array $r): array {
+            $reason = self::REASONS[$r['reason'] ?? ''] ?? '';
+            $services = trim((string) $r['services']);
+
+            return [
+                'face' => (string) $r['face'],
+                'title' => Face::LABELS[$r['face']] . ($r['face'] === 'ko' && $reason !== '' ? ' : ' . mb_strtolower($reason) : ''),
+                'note' => trim((string) $r['note']),
+                'resolved' => $r['face'] === 'ko' && $r['resolved_at'] !== null ? 'Réglé par le bureau le ' . self::day((string) $r['resolved_at']) : '',
+                'by' => implode(' · ', array_filter([
+                    self::day((string) $r['rated_at']),
+                    trim((string) $r['first_name']),
+                    mb_strlen($services) > 60 ? rtrim(mb_substr($services, 0, 59)) . '…' : $services,
+                ])),
+            ];
+        }, $db->select(
+            "SELECT s.face, s.reason, s.note, s.rated_at, s.resolved_at, " . self::NOTE_AUTHOR . " AS first_name,
+                    (SELECT GROUP_CONCAT(i.label_snapshot ORDER BY i.id SEPARATOR ' + ') FROM booking_items i WHERE i.booking_id = s.booking_id) AS services
+               FROM booking_satisfaction s JOIN bookings b ON b.id = s.booking_id
+              WHERE b.customer_id = :c AND b.id <> :x AND (s.note IS NOT NULL OR s.face = 'ko')
+              ORDER BY s.rated_at DESC, s.booking_id DESC LIMIT 10",
+            ['c' => $customerId, 'x' => $exceptBooking],
+        ));
     }
 
     /** @return array<string, mixed>|null */

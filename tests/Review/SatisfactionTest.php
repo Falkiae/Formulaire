@@ -161,6 +161,38 @@ final class SatisfactionTest extends InvoicingTestCase
         self::assertSame([], $page());
     }
 
+    /** Au rendez-vous suivant, le technicien voit les commentaires et les soucis, pas les notes du bureau. */
+    public function testTheNextTechnicianSeesWhatWasSaidBefore(): void
+    {
+        $tech = $this->db->insert('technicians', ['first_name' => 'Karim', 'last_name' => 'Test', 'user_id' => $this->user]);
+        $first = $this->closed(72, ['technician' => $tech]);
+        $customer = $this->customerOf($first);
+        $next = $this->closed(0, ['customer' => $customer]);
+        $seen = fn (): array => SatisfactionService::history($this->db, $customer, $next);
+
+        $this->db->insert('customer_notes', ['customer_id' => $customer, 'author_id' => $this->user, 'body' => 'Note interne du bureau.']);
+        self::assertSame([], $seen());
+
+        // Ravi ou Correct sans un mot : rien d'utile à dire.
+        $this->satisfaction->rate($first, 'ok', $this->user);
+        self::assertSame([], $seen());
+        $this->satisfaction->comment($first, 'Parking derrière la maison.');
+        self::assertCount(1, $seen());
+        self::assertSame(['ok', 'Correct', 'Parking derrière la maison.', ''], array_slice(array_values($seen()[0]), 0, 4));
+        self::assertStringContainsString('Karim', $seen()[0]['by']);
+
+        // Un souci se dit même sans commentaire, avec sa suite.
+        $this->satisfaction->comment($first, '');
+        $this->satisfaction->rate($first, 'ko', $this->user, 'late');
+        self::assertSame(['Un souci : retard', ''], [$seen()[0]['title'], $seen()[0]['resolved']]);
+        $this->satisfaction->resolve($first, $this->user);
+        self::assertStringStartsWith('Réglé par le bureau le ', $seen()[0]['resolved']);
+
+        // Le rendez-vous affiché ne se cite pas lui-même ; un autre client ne voit rien.
+        self::assertSame([], SatisfactionService::history($this->db, $customer, $first));
+        self::assertSame([], SatisfactionService::history($this->db, $this->customerOf($this->closed())));
+    }
+
     public function testRequestQueuedBeforeTheChangeDoesNotLeaveForUnratedCustomers(): void
     {
         $mail = fn (): int => count(array_filter($this->sent, static fn (array $m): bool => $m['channel'] === 'email'));
