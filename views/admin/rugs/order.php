@@ -44,7 +44,7 @@ $eventLabels = [
     'price_changed' => 'Prix ajusté', 'partner' => 'Remis au partenaire', 'back' => 'Revenu du partenaire',
     'ready' => 'Contrôle OK', 'ready_notified' => 'Client prévenu', 'return_planned' => 'Retour planifié',
     'returned' => 'Rendu', 'absent' => 'Client absent', 'absent_decision' => 'Absence', 'edited' => 'Modifié',
-    'status' => 'Étape corrigée', 'payment_fixed' => 'Paiement corrigé', 'stop_removed' => 'Retiré de la tournée', 'pickup_early' => 'Pris avant la tournée', 'cancelled' => 'Annulée',
+    'status' => 'Étape corrigée', 'payment_fixed' => 'Paiement corrigé', 'stop_removed' => 'Retiré de la tournée', 'pickup_early' => 'Pris avant la tournée', 'return_early' => 'Rendu avant la tournée', 'cancelled' => 'Annulée',
 ];
 $msgLabels = [
     'rug_received' => 'Demande reçue', 'rug_pickup_time' => 'Heure de passage (enlèvement)', 'rug_collected' => 'Tapis réceptionnés',
@@ -296,7 +296,7 @@ include __DIR__ . '/_top.php';
                         <?php if ($home): ?>
                             <?php $takenAt = array_filter(array_column($rugs, 'collected_at')); $takenOn = $takenAt !== [] ? \Keepnew\Support\Clock::format(new DateTimeImmutable(min($takenAt), new DateTimeZone('UTC')), 'd/m/Y') : null; ?>
                             <dt>Enlèvement</dt><dd><?= $data['pickup'] !== null ? $e($stopLine($data['pickup'])) . ($data['pickup']['tour_status'] !== 'validated' && $data['pickup']['status'] === 'planned' ? '<br><small class="kn-muted">Heure envoyée à la validation de la tournée</small>' : '') : ($toCollect !== [] ? '<em>À planifier</em>' : ($takenOn !== null ? 'Pris le ' . $e($takenOn) : '—')) ?></dd>
-                            <dt>Retour</dt><dd><?= $data['return'] !== null ? $e($stopLine($data['return'])) : ($o['ready_notified_at'] !== null ? '<em>Le client choisit sur sa page</em>' : '<em>Après le nettoyage</em>') ?></dd>
+                            <dt>Retour</dt><dd><?= $data['return'] !== null ? $e($stopLine($data['return'])) : ($o['returned_at'] !== null ? 'Rendu le ' . $e(\Keepnew\Support\Clock::format(new DateTimeImmutable((string) $o['returned_at'], new DateTimeZone('UTC')), 'd/m/Y')) : ($o['ready_notified_at'] !== null ? '<em>Le client choisit sur sa page</em>' : '<em>Après le nettoyage</em>')) ?></dd>
                         <?php else: ?>
                             <dt>Dépôt</dt><dd><?= $o['dropoff_on'] !== null ? $e(RT::whenLabel((string) $o['dropoff_on'], substr((string) $o['dropoff_from'], 0, 5), substr((string) $o['dropoff_to'], 0, 5))) : '<em>À fixer</em>' ?></dd>
                             <dt>Retrait</dt><dd><?= $o['return_on'] !== null ? $e(RT::whenLabel((string) $o['return_on'], substr((string) $o['return_from'], 0, 5), substr((string) $o['return_to'], 0, 5))) : ($o['ready_notified_at'] !== null ? '<em>Le client choisit sur sa page</em>' : '<em>Après le nettoyage</em>') ?></dd>

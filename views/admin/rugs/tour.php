@@ -124,7 +124,7 @@ include __DIR__ . '/_top.php';
                         </form>
                     <?php endif; ?>
                     <?php foreach ($data['early'] ?? [] as $x): ?>
-                        <p class="kn-muted">Déjà pris en avance, le <?= $e(\Keepnew\Support\Clock::format(new DateTimeImmutable((string) $x['done_at'], new DateTimeZone('UTC')), 'd/m')) ?> : <a href="/admin/tapis/commande/<?= (int) $x['order_id'] ?>"><?= $e(RS::customerName($x)) ?></a> · <?= (int) $x['rugs'] ?> tapis</p>
+                        <p class="kn-muted">Déjà <?= $x['kind'] === 'return' ? 'rendu' : 'pris' ?> en avance, le <?= $e(\Keepnew\Support\Clock::format(new DateTimeImmutable((string) $x['done_at'], new DateTimeZone('UTC')), 'd/m')) ?> : <a href="/admin/tapis/commande/<?= (int) $x['order_id'] ?>"><?= $e(RS::customerName($x)) ?></a> · <?= (int) $x['rugs'] ?> tapis</p>
                     <?php endforeach; ?>
                 </section>
             </div>

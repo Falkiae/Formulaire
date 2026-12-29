@@ -37,7 +37,7 @@ $bar = [
     <main class="tk-main<?= $todo !== [] && $locked === null ? ' has-foot' : '' ?>">
         <?php include __DIR__ . '/_flash.php'; ?>
         <?php if (array_filter($todo, static fn (array $s): bool => RugService::isEarly($s + ['tour_date' => $tour['tour_date']])) !== []): ?>
-            <p class="tk-flash is-info" role="status">Tournée prévue le <?= $e(lcfirst(RugTourService::dayLabel((string) $tour['tour_date']))) ?><?= $tour['status'] !== 'validated' ? ', pas encore validée par le bureau' : '' ?>. Un client donne ses tapis plus tôt ? Ouvrez-le, puis « Prendre en avance ».</p>
+            <p class="tk-flash is-info" role="status">Tournée prévue le <?= $e(lcfirst(RugTourService::dayLabel((string) $tour['tour_date']))) ?><?= $tour['status'] !== 'validated' ? ', pas encore validée par le bureau' : '' ?>. Un client donne ou reçoit ses tapis plus tôt ? Ouvrez-le, puis « Prendre en avance » ou « Rendre en avance ».</p>
         <?php elseif ($locked !== null): ?><p class="tk-flash is-error" role="status"><?= $e($locked) ?></p><?php endif; ?>
         <?php if ($stops !== []): ?>
             <section class="tk-card">

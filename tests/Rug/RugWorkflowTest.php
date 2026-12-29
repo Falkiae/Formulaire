@@ -388,9 +388,87 @@ final class RugWorkflowTest extends RugTestCase
         $this->post('collect', $stop, $measures + ['avance' => '1']);
         self::assertStringContainsString('déjà terminé', (string) $this->flashError());
 
-        // Un retour ne se fait pas en avance.
-        self::assertFalse(\Keepnew\Rug\RugService::isEarly(['kind' => 'return', 'status' => 'planned', 'tour_date' => '2026-12-31'], '2026-12-29'));
+        // Le jour même n'est pas « en avance ».
         self::assertFalse(\Keepnew\Rug\RugService::isEarly(['kind' => 'pickup', 'status' => 'planned', 'tour_date' => '2026-12-29'], '2026-12-29'));
+    }
+
+    /** « Rendre en avance » : confirmé, encaissé et facturé comme le jour prévu ; le client sort de la tournée. */
+    public function testRugsCanBeReturnedBeforeTheTourDay(): void
+    {
+        $order = $this->newOrder();
+        $other = $this->newOrder();
+        $rug = (int) $this->rugs->rugs($order)[0]['id'];
+        $this->rugs->collect($order, [$rug => ['length' => 300, 'width' => 200]], [], [], 1);
+        $tour = $this->newTour(3);
+        $this->rugs->scheduleReturn($order, $tour, 1, true);
+        $this->rugs->schedulePickup($other, $tour, 1, true);
+        $this->rugs->validateTour($tour, 1);
+        $stop = (int) $this->rugs->stop($order, 'return')['id'];
+        $otherStop = $this->rugs->stop($other, 'pickup');
+        $pay = ['method' => 'cash', 'received' => '1'];
+
+        // Pas encore prêts : rien à rendre, même en forçant l'adresse.
+        $page = $this->get('stop', $stop);
+        self::assertStringContainsString('pas encore prêts', $page);
+        self::assertStringNotContainsString('tk-early', $page);
+        $this->post('giveBack', $stop, $pay + ['avance' => '1']);
+        self::assertStringContainsString('pas prêts', (string) $this->flashError());
+        self::assertSame('planned', $this->stopStatus($stop));
+
+        // Prêts, sans confirmation : rien ne bouge.
+        $this->makeReady($order);
+        $page = $this->get('stop', $stop);
+        self::assertStringContainsString('Rendre en avance', $page);
+        self::assertStringNotContainsString('/rendre"', $page);
+        $this->post('giveBack', $stop, $pay);
+        self::assertStringContainsString('prévue le', (string) $this->flashError());
+        self::assertSame('open', $this->rugs->find($order)['status']);
+
+        // Confirmé, sans moyen de paiement : l'écran de paiement revient.
+        $res = $this->post('giveBack', $stop, ['avance' => '1']);
+        self::assertStringContainsString('payé', (string) $this->flashError());
+        self::assertStringContainsString('avance=1', (string) json_encode($res->headers(), JSON_UNESCAPED_SLASHES));
+
+        $due = $this->rugs->priceDetail($order)['due'];
+        $this->post('giveBack', $stop, $pay + ['avance' => '1']);
+        self::assertNull($this->flashError());
+        $o = $this->rugs->find($order);
+        self::assertSame('returned', $o['status']);
+        self::assertSame(['returned'], $this->rugStatuses($order));
+        self::assertSame('paid', (string) $this->db->scalar('SELECT payment_status FROM bookings WHERE id = :b', ['b' => (int) $o['booking_id']]));
+        self::assertSame($due, (int) $this->db->scalar('SELECT total_cents FROM bookings WHERE id = :b', ['b' => (int) $o['booking_id']]));
+        self::assertContains('return_early', array_column($this->rugs->events($order), 'kind'));
+        $page = $this->get('stop', $stop);
+        self::assertStringContainsString('Tapis rendus', $page);
+        self::assertStringNotContainsString('ne passez pas chez lui', $page);
+        // Le paiement se corrige comme après un retour le jour prévu.
+        self::assertStringContainsString('/tech/tapis/arret/' . $stop . '/paiement', $page);
+
+        // La tournée garde l'autre client, à la même heure, et n'est pas « terminée ».
+        self::assertSame([(int) $otherStop['id']], array_map(static fn (array $s): int => (int) $s['id'], $this->tours->stops($tour)));
+        self::assertSame($otherStop['eta'], $this->rugs->stop($other, 'pickup')['eta']);
+        self::assertSame('validated', $this->tourStatus($tour));
+
+        // Deux fois de suite : refusé, une seule commande facturée.
+        $this->post('giveBack', $stop, $pay + ['avance' => '1']);
+        self::assertStringContainsString('déjà terminé', (string) $this->flashError());
+        self::assertSame((int) $o['booking_id'], (int) $this->rugs->find($order)['booking_id']);
+    }
+
+    /** Rendus au bureau avant la tournée : elle reste à faire, sans ce client. */
+    public function testOfficeReturnBeforeTheTourDayDoesNotCloseTheTour(): void
+    {
+        $order = $this->newOrder();
+        $rug = (int) $this->rugs->rugs($order)[0]['id'];
+        $this->rugs->collect($order, [$rug => ['length' => 300, 'width' => 200]], [], [], 1);
+        $this->makeReady($order);
+        $tour = $this->newTour(3, null, true);
+        $this->rugs->scheduleReturn($order, $tour, 1, true);
+        $stop = (int) $this->rugs->stop($order, 'return')['id'];
+        $this->rugs->completeReturn($order, 'qr', 1);
+        self::assertSame('cancelled', $this->stopStatus($stop));
+        self::assertSame('validated', $this->tourStatus($tour));
+        self::assertSame([], $this->tours->stops($tour));
     }
 
     /** Seul client d'une tournée pas encore validée : elle n'est pas « terminée » avant son jour. */

@@ -165,14 +165,48 @@ final class RugService
     }
 
     /**
-     * Enlèvement encore prévu, dans une tournée d'un jour à venir.
+     * Arrêt encore prévu, dans une tournée d'un jour à venir.
      *
      * @param array<string, mixed> $stop
      */
     public static function isEarly(array $stop, ?string $today = null): bool
     {
-        return $stop['kind'] === 'pickup' && $stop['status'] === 'planned'
+        return $stop['status'] === 'planned'
             && (string) $stop['tour_date'] > ($today ?? Clock::toDisplay(Clock::nowUtc())->format('Y-m-d'));
+    }
+
+    /**
+     * Arrêt fait avant le jour de sa tournée, dont il est sorti.
+     *
+     * @param array<string, mixed> $stop
+     */
+    public static function wasEarly(array $stop): bool
+    {
+        return $stop['status'] === 'cancelled' && $stop['done_at'] !== null;
+    }
+
+    /**
+     * Pris ou rendu avant le jour de la tournée : le client en sort (plus de
+     * SMS de passage, sa place se libère). done_at garde la trace. Dans une
+     * tournée validée, les heures déjà envoyées aux autres ne bougent pas.
+     *
+     * @param array<string, mixed> $stop
+     */
+    private function leaveTourEarly(array $stop, string $now, ?int $userId, ?int $techId): void
+    {
+        $this->db->run("UPDATE rug_tour_stops SET status = 'cancelled', done_at = :n WHERE id = :id", ['n' => $now, 'id' => (int) $stop['id']]);
+        if ($stop['tour_status'] !== 'validated') {
+            $this->tours->optimize((int) $stop['tour_id'], false);
+        }
+        $return = $stop['kind'] === 'return';
+        $this->addEvent(
+            (int) $stop['order_id'],
+            null,
+            $return ? 'return_early' : 'pickup_early',
+            ($return ? 'Rendu' : 'Pris') . ' en avance : la tournée était prévue le ' . lcfirst(RugTourService::dayLabel((string) $stop['tour_date'])),
+            $userId,
+            $techId,
+        );
     }
 
     public function addEvent(int $orderId, ?int $rugId, string $kind, string $note, ?int $userId = null, ?int $techId = null): void
@@ -822,14 +856,7 @@ final class RugService
             $this->addEvent($orderId, null, 'price_changed', 'Prix revu selon les mesures réelles : ' . Money::format($oldTotal) . ' → ' . Money::format($newTotal) . ' (prix annoncé : ' . Money::format((int) $order['announced_cents']) . ')', $userId, $techId);
         }
         if ($early) {
-            // Pris avant le jour de la tournée : le client en sort (plus de SMS
-            // de passage, sa place se libère). done_at garde la trace. Dans une
-            // tournée validée, les heures déjà envoyées aux autres ne bougent pas.
-            $this->db->run("UPDATE rug_tour_stops SET status = 'cancelled', done_at = :n WHERE id = :id", ['n' => $now, 'id' => (int) $stop['id']]);
-            if ($stop['tour_status'] !== 'validated') {
-                $this->tours->optimize((int) $stop['tour_id'], false);
-            }
-            $this->addEvent($orderId, null, 'pickup_early', 'Pris en avance : la tournée était prévue le ' . lcfirst(RugTourService::dayLabel((string) $stop['tour_date'])), $userId, $techId);
+            $this->leaveTourEarly($stop, $now, $userId, $techId);
         } elseif ($stop !== null && $stop['status'] === 'planned') {
             $this->db->run("UPDATE rug_tour_stops SET status = 'done', done_at = :n WHERE id = :id", ['n' => $now, 'id' => (int) $stop['id']]);
             $this->tours->markDoneIfFinished((int) $stop['tour_id']);
@@ -1233,11 +1260,16 @@ final class RugService
         $stop = $this->stop($orderId, 'return');
         $detail = $this->priceDetail($orderId);
         if ($stop !== null && $stop['status'] === 'planned') {
+            $early = self::isEarly($stop);
             $this->db->run(
                 "UPDATE rug_tour_stops SET status = 'done', done_at = :n, payment_method = :m, amount_cents = :a WHERE id = :id",
                 ['n' => $now, 'm' => $method, 'a' => $detail['due'], 'id' => (int) $stop['id']],
             );
-            $this->tours->markDoneIfFinished((int) $stop['tour_id']);
+            if ($early) {
+                $this->leaveTourEarly($stop, $now, $userId, $techId);
+            } else {
+                $this->tours->markDoneIfFinished((int) $stop['tour_id']);
+            }
         }
         $this->addEvent($orderId, null, 'returned', 'Rendus · ' . Money::format($detail['due']) . ' · ' . self::METHODS[$method], $userId, $techId);
         $bookingId = $this->bill($orderId, $method, $userId, $techId ?? ($stop !== null && $stop['technician_id'] !== null ? (int) $stop['technician_id'] : null), $received, $cashHolder ?? $techId);

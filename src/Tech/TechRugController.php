@@ -78,19 +78,23 @@ final class TechRugController
                 break;
             }
         }
-        // Avant le jour de la tournée : « Prendre en avance » (offer), les
-        // mesures après confirmation (taking), puis les étiquettes (taken).
+        // Avant le jour de la tournée : « Prendre » ou « Rendre en avance »
+        // (offer, ou waiting si les tapis à rendre ne sont pas prêts), les
+        // mesures ou le paiement après confirmation (doing), puis done.
+        $notReady = array_filter($rugs, static fn (array $r): bool => !in_array($r['status'], ['ready', 'cancelled'], true));
         $early = match (true) {
-            RugService::isEarly($stop) => $request->string('avance') === '1' ? 'taking' : 'offer',
-            $stop['kind'] === 'pickup' && $stop['status'] === 'cancelled' && $stop['done_at'] !== null => 'taken',
+            RugService::isEarly($stop) && $stop['kind'] === 'return' && $notReady !== [] => 'waiting',
+            RugService::isEarly($stop) => $request->string('avance') === '1' ? 'doing' : 'offer',
+            RugService::wasEarly($stop) => 'done',
             default => null,
         };
+        $returned = $stop['kind'] === 'return' && ($stop['status'] === 'done' || $early === 'done');
         $done = $this->session->pullFlash('tech_done');
         $payment = !empty($order['booking_id'])
             ? $this->db->selectOne('SELECT method, status, amount_cents FROM payments WHERE booking_id = :b ORDER BY id DESC LIMIT 1', ['b' => (int) $order['booking_id']])
             : null;
         // Tapis rendus par ce technicien : la commande qui en est née.
-        $returnJob = $stop['kind'] === 'return' && $stop['status'] === 'done' && !empty($order['booking_id'])
+        $returnJob = $returned && !empty($order['booking_id'])
             ? $this->db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b AND technician_id = :t', ['b' => (int) $order['booking_id'], 't' => (int) $tech['id']])
             : null;
         $setting = fn (string $k): string => (string) ($this->db->scalar('SELECT value FROM settings WHERE `key` = :k', ['k' => $k]) ?? '');
@@ -103,7 +107,7 @@ final class TechRugController
                 ? (new EndDocument($this->db, $this->billing))->view((int) $order['customer_id'], $order['address_id'] !== null ? (int) $order['address_id'] : null, false, FullInvoiceRule::forRugs($this->db))
                 : null,
             'payment' => $payment,
-            'payment_fix' => $stop['kind'] === 'return' && $stop['status'] === 'done' && (int) ($stop['tour_technician_id'] ?? 0) === (int) $tech['id']
+            'payment_fix' => $returned && (int) ($stop['tour_technician_id'] ?? 0) === (int) $tech['id']
                 ? PaymentCorrection::techOffer(
                     $this->db,
                     (int) $order['booking_id'],
@@ -119,7 +123,7 @@ final class TechRugController
             'company' => ['name' => $setting('company.name') ?: 'Keepnew', 'iban' => $setting('company.iban'), 'bic' => $setting('company.bic')],
             'old' => (array) $this->session->pullFlash('tech_old', []),
             'stop' => $stop,
-            'locked' => $stop['status'] === 'planned' && $early !== 'taking' ? self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']) : null,
+            'locked' => $stop['status'] === 'planned' && $early !== 'doing' ? self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']) : null,
             'early' => $early,
             'order' => $order,
             'rugs' => $rugs,
@@ -202,16 +206,18 @@ final class TechRugController
         if ($stop['kind'] !== 'return') {
             throw new NotFoundException('Arrêt introuvable.');
         }
-        if (($blocked = $this->guard($stop)) !== null) {
+        // « Rendre en avance » : confirmé à l'écran, pour ce jour à venir.
+        $early = $request->string('avance') === '1' && RugService::isEarly($stop);
+        if (!$early && ($blocked = $this->guard($stop)) !== null) {
             return $blocked;
         }
         $back = '/tech/tapis/arret/' . (int) $stop['id'];
         $method = $request->string('method');
-        $refuse = function (string $message) use ($request, $back): Response {
+        $refuse = function (string $message) use ($request, $back, $early): Response {
             $this->session->flash('tech_error', $message);
             $this->session->flash('tech_old', EndDocument::read($request) + ['method' => $request->string('method'), 'received' => $request->string('received')]);
 
-            return Response::redirect($back);
+            return Response::redirect($back . ($early ? '?avance=1' : ''));
         };
         $order = $this->rugs->find((int) $stop['order_id']);
         $total = (int) $this->rugs->priceDetail((int) $stop['order_id'])['due'];
@@ -372,7 +378,7 @@ final class TechRugController
     private function guard(array $stop): ?Response
     {
         $why = $stop['status'] !== 'planned'
-            ? ($stop['status'] === 'cancelled' && $stop['done_at'] === null ? 'Ce client a été retiré de la tournée : ne passez pas chez lui.' : 'Cet arrêt est déjà terminé.')
+            ? ($stop['status'] === 'cancelled' && !RugService::wasEarly($stop) ? 'Ce client a été retiré de la tournée : ne passez pas chez lui.' : 'Cet arrêt est déjà terminé.')
             : self::lockReason((string) $stop['tour_status'], (string) $stop['tour_date']);
         if ($why === null) {
             return null;

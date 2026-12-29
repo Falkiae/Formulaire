@@ -451,8 +451,8 @@ final class RugController
         return $this->render('admin/rugs/tour', [
             'tour' => $tour,
             'stops' => $stops,
-            // Pris par un technicien avant le jour de la tournée.
-            'early' => array_values(array_filter($this->tours->stops($id, true), static fn (array $s): bool => $s['status'] === 'cancelled' && $s['done_at'] !== null)),
+            // Pris ou rendus avant le jour de la tournée.
+            'early' => array_values(array_filter($this->tours->stops($id, true), static fn (array $s): bool => RugService::wasEarly($s))),
             'summary' => $this->tours->summary($id),
             'changed' => $changed,
             'delete_blocker' => $this->tours->deleteBlocker($tour),

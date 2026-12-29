@@ -158,7 +158,8 @@ final class TechPaymentController
             "SELECT s.id, s.done_at, o.booking_id FROM rug_tour_stops s
                JOIN rug_tours t ON t.id = s.tour_id
                JOIN rug_orders o ON o.id = s.order_id
-              WHERE s.id = :id AND t.technician_id = :t AND s.kind = 'return' AND s.status = 'done' AND o.booking_id IS NOT NULL",
+              WHERE s.id = :id AND t.technician_id = :t AND s.kind = 'return' AND s.status IN ('done', 'cancelled')
+                AND s.done_at IS NOT NULL AND o.booking_id IS NOT NULL",
             ['id' => (int) $request->attribute('id'), 't' => $tech],
         );
         if ($stop === null) {

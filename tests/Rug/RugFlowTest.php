@@ -98,7 +98,10 @@ final class RugFlowTest extends RugTestCase
         $bookingId = $this->rugs->completeReturn($id, 'cash', 1);
         self::assertNotNull($bookingId);
         self::assertSame('returned', $this->rugs->find($id)['status']);
-        self::assertSame('done', $this->rugs->stop($id, 'return')['status']);
+        // Rendu avant le jour de la tournée : le client en sort.
+        self::assertNull($this->rugs->stop($id, 'return'));
+        self::assertContains('return_early', array_column($this->rugs->events($id), 'kind'));
+        self::assertNotSame('done', $this->db->scalar('SELECT status FROM rug_tours WHERE id = :t', ['t' => $tour]));
         self::assertSame($due, (int) $this->db->scalar('SELECT total_cents FROM bookings WHERE id = :b', ['b' => $bookingId]));
         self::assertNotNull($this->db->scalar('SELECT id FROM invoices WHERE booking_id = :b', ['b' => $bookingId]));
     }

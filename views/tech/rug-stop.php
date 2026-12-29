@@ -28,7 +28,9 @@ $collected = array_values(array_filter($rugs, static fn (array $r): bool => $r['
 $tour = '/tech/tapis/' . (int) $s['tour_id'];
 $due = (int) $detail['due'];
 $giveBack = !$isPickup && $open;
-$closedStop = $s['status'] === 'done';
+$closedStop = $s['status'] === 'done' || (!$isPickup && $early === 'done');
+$verb = $isPickup ? 'Prendre' : 'Rendre';
+$earlyRugs = $isPickup ? $toCollect : $rugs;
 $next = $data['next'];
 $nextName = $next !== null ? (trim((string) ($next['company_name'] ?? '')) !== '' ? (string) $next['company_name'] : trim($next['first_name'] . ' ' . $next['last_name'])) : '';
 $conf = $giveBack ? [
@@ -41,17 +43,18 @@ $title = $isPickup ? 'Enlèvement' : 'Retour';
 include __DIR__ . '/_head.php';
 $bar = [
     'title' => $name, 'sub' => ($isPickup ? 'Enlèvement' : 'Retour de tapis') . ' · ' . (string) ($s['city'] ?? ''), 'back' => $tour, 'back_label' => 'Retour à la tournée',
-    'chip' => $early === 'taken' ? '<span class="tk-chip is-ok">Emporté</span>' : match ($s['status']) { 'done' => '<span class="tk-chip is-ok">Fait</span>', 'absent' => '<span class="tk-chip is-ko">Absent</span>', 'cancelled' => '<span class="tk-chip is-ko">Annulé</span>', default => Ui::type('tap') },
+    'chip' => $early === 'done' ? '<span class="tk-chip is-ok">' . ($isPickup ? 'Emporté' : 'Rendu') . '</span>' : match ($s['status']) { 'done' => '<span class="tk-chip is-ok">Fait</span>', 'absent' => '<span class="tk-chip is-ko">Absent</span>', 'cancelled' => '<span class="tk-chip is-ko">Annulé</span>', default => Ui::type('tap') },
 ];
 ?>
 <body>
     <?php include __DIR__ . '/_bar.php'; ?>
     <main class="tk-main<?= $open || $closedStop || $early !== null ? ' has-foot' : '' ?>">
         <?php include __DIR__ . '/_flash.php'; ?>
-        <?php if ($early === 'offer'): ?><p class="tk-flash is-info" role="status">Tournée prévue le <?= $e($tourDay) ?>. Vous êtes déjà chez le client ? Touchez « Prendre en avance ».</p>
-        <?php elseif ($early === 'taking'): ?><p class="tk-flash is-info" role="status">Prise en avance : la tournée est prévue le <?= $e($tourDay) ?>.</p>
+        <?php if ($early === 'offer'): ?><p class="tk-flash is-info" role="status">Tournée prévue le <?= $e($tourDay) ?>. Vous êtes déjà chez le client ? Touchez « <?= $verb ?> en avance ».</p>
+        <?php elseif ($early === 'waiting'): ?><p class="tk-flash is-info" role="status">Tournée prévue le <?= $e($tourDay) ?>. Les tapis ne sont pas encore prêts : vous pourrez les rendre en avance dès leur contrôle à l'atelier.</p>
+        <?php elseif ($early === 'doing'): ?><p class="tk-flash is-info" role="status"><?= $isPickup ? 'Prise' : 'Retour' ?> en avance : la tournée est prévue le <?= $e($tourDay) ?>.</p>
         <?php elseif ($locked !== null && empty($data['flash_error'])): ?><p class="tk-flash is-error" role="status"><?= $e($locked) ?></p><?php endif; ?>
-        <?php if ($s['status'] === 'cancelled' && $early !== 'taken'): ?><p class="tk-flash is-error" role="status">Ce client a été retiré de la tournée : ne passez pas chez lui.</p><?php endif; ?>
+        <?php if ($s['status'] === 'cancelled' && $early !== 'done'): ?><p class="tk-flash is-error" role="status">Ce client a été retiré de la tournée : ne passez pas chez lui.</p><?php endif; ?>
 
         <?php if (!$isPickup && $closedStop): ?>
             <?php $doneTitle = 'Tapis rendus'; $doc = $data['document']; $payment = $data['payment']; $fix = $data['payment_fix']; include __DIR__ . '/_done.php'; ?>
@@ -77,7 +80,7 @@ $bar = [
         <?php if ($isPickup && $open && $toCollect !== []): ?>
             <form id="tk-main-form" method="post" action="/tech/tapis/arret/<?= (int) $s['id'] ?>/collecter" enctype="multipart/form-data" data-once>
                 <?= $data['csrf'] ?>
-                <?php if ($early === 'taking'): ?><input type="hidden" name="avance" value="1"><?php endif; ?>
+                <?php if ($early === 'doing'): ?><input type="hidden" name="avance" value="1"><?php endif; ?>
                 <?php $pricing = $data['pricing']; include __DIR__ . '/_rug_fields.php'; ?>
             </form>
         <?php endif; ?>
@@ -97,6 +100,7 @@ $bar = [
             <?php if ($giveBack): ?>
                 <form id="tk-main-form" class="tk-stack" method="post" action="/tech/tapis/arret/<?= (int) $s['id'] ?>/rendre" data-end="<?= $e(json_encode($conf, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) ?>">
                     <?= $data['csrf'] ?>
+                    <?php if ($early === 'doing'): ?><input type="hidden" name="avance" value="1"><?php endif; ?>
                     <?php $pay = ['amount' => $due, 'ref' => $conf['co']['ref'], 'company' => $data['company'], 'old' => $data['old']]; include __DIR__ . '/_payment.php'; ?>
                     <div class="tk-stack" data-after-method hidden>
                         <?php $doc = $data['doc']; $docOld = $data['old']; include __DIR__ . '/_document.php'; ?>
@@ -108,7 +112,7 @@ $bar = [
 
     <?php if ($open && (!$isPickup || $toCollect !== [])): ?>
         <div class="tk-foot">
-            <?php if ($early === 'taking'): ?><a class="tk-link is-center" href="/tech/tapis/arret/<?= (int) $s['id'] ?>">Ne pas prendre maintenant</a><?php else: ?><button type="button" class="tk-link is-center" data-open="tk-absent">Client absent ou problème ?</button><?php endif; ?>
+            <?php if ($early === 'doing'): ?><a class="tk-link is-center" href="/tech/tapis/arret/<?= (int) $s['id'] ?>">Ne pas <?= lcfirst($verb) ?> maintenant</a><?php else: ?><button type="button" class="tk-link is-center" data-open="tk-absent">Client absent ou problème ?</button><?php endif; ?>
             <?php if ($isPickup): ?>
                 <button class="tk-cta" type="submit" form="tk-main-form">Enregistrer <?= count($toCollect) > 1 ? 'les ' . count($toCollect) . ' tapis emportés' : 'le tapis emporté' ?></button>
                 <span class="tk-foot-hint">Les numéros à écrire s'affichent ensuite</span>
@@ -123,21 +127,21 @@ $bar = [
         $absentHint = 'L\'arrêt passe « Absent » ; le bureau recontacte le client.';
         include __DIR__ . '/_absent.php';
         endif; ?>
-    <?php elseif ($early === 'offer' && $toCollect !== []): ?>
-        <div class="tk-foot"><button type="button" class="tk-cta" data-open="tk-early">Prendre en avance</button></div>
+    <?php elseif ($early === 'offer' && $earlyRugs !== []): ?>
+        <div class="tk-foot"><button type="button" class="tk-cta" data-open="tk-early"><?= $verb ?> en avance</button></div>
         <dialog class="tk-sheet" id="tk-early" aria-labelledby="h-early">
             <div class="tk-sheet-in">
                 <div class="tk-sighead">
-                    <h2 id="h-early">Prendre <?= count($toCollect) > 1 ? 'ces ' . count($toCollect) . ' tapis' : 'ce tapis' ?> maintenant ?</h2>
+                    <h2 id="h-early"><?= $verb ?> <?= count($earlyRugs) > 1 ? 'ces ' . count($earlyRugs) . ' tapis' : 'ce tapis' ?> maintenant ?</h2>
                     <button type="button" class="tk-x" data-close aria-label="Fermer"><?= Ui::icon('x', 20, 2.2) ?></button>
                 </div>
                 <p><b><?= $e($name) ?></b> · tournée prévue le <?= $e($tourDay) ?>.</p>
-                <p class="tk-muted">Le client sortira de cette tournée et ne recevra plus de SMS de passage pour cet enlèvement.</p>
-                <a class="tk-cta" href="/tech/tapis/arret/<?= (int) $s['id'] ?>?avance=1">Oui, prendre maintenant</a>
+                <p class="tk-muted">Le client sortira de cette tournée et ne recevra plus de SMS de passage pour ce<?= $isPickup ? 't enlèvement' : ' retour' ?>.<?= $isPickup || $due <= 0 ? '' : ' Vous encaissez ' . $e(Ui::eur($due)) . ' à l\'écran suivant.' ?></p>
+                <a class="tk-cta" href="/tech/tapis/arret/<?= (int) $s['id'] ?>?avance=1">Oui, <?= lcfirst($verb) ?> maintenant</a>
                 <button type="button" class="tk-link is-center" data-close>Non, garder la tournée</button>
             </div>
         </dialog>
-    <?php elseif ($early === 'taken'): ?>
+    <?php elseif ($early === 'done'): ?>
         <div class="tk-foot"><a class="tk-cta" href="/tech">Retour à ma journée</a></div>
     <?php elseif ($closedStop): ?>
         <div class="tk-foot">

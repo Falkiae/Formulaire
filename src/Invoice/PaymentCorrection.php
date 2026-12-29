@@ -452,7 +452,7 @@ final class PaymentCorrection
         if ($order === null) {
             return;
         }
-        $db->run("UPDATE rug_tour_stops SET payment_method = :m WHERE order_id = :o AND kind = 'return' AND status = 'done'", ['m' => $method, 'o' => (int) $order]);
+        $db->run("UPDATE rug_tour_stops SET payment_method = :m WHERE order_id = :o AND kind = 'return' AND status IN ('done', 'cancelled') AND done_at IS NOT NULL", ['m' => $method, 'o' => (int) $order]);
         $db->insert('rug_events', [
             'order_id' => (int) $order, 'rug_id' => null, 'kind' => 'payment_fixed',
             'note' => self::label($c['method'], $c['paid']) . ' → ' . self::label($method, $paid),
