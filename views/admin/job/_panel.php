@@ -851,7 +851,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
         <?php endif; ?>
         <?php foreach ($data['notes'] as $n): ?>
             <div class="kn-jf-note">
-                <p class="kn-jf-note-label">Note interne · <?= $e($n['first_name'] ?? '?') ?>, <?= $e(DateFmt::eu($n['created_at'], true)) ?></p>
+                <p class="kn-jf-note-label"><?php if ($n['face'] !== null): ?>Prestation précédente, client «&nbsp;<?= $e(\Keepnew\Review\Face::LABELS[$n['face']]) ?>&nbsp;» · <?= $e($n['first_name'] ?? '?') ?>, <?= $e(DateFmt::utc($n['created_at'])) ?><?php else: ?>Note interne · <?= $e($n['first_name'] ?? '?') ?>, <?= $e(DateFmt::eu($n['created_at'], true)) ?><?php endif; ?></p>
                 <p><?= nl2br($e($n['body'])) ?></p>
             </div>
         <?php endforeach; ?>

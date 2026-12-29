@@ -32,8 +32,9 @@ final class TechSatisfactionController
     }
 
     /**
-     * POST /tech/job/{id}/satisfaction — `ajax` : renvoie la carte à jour,
-     * sinon retour à l'écran d'où vient la réponse.
+     * POST /tech/job/{id}/satisfaction — `face`, avec ou sans `note` ;
+     * `commentaire` : la note seule. `ajax` : renvoie la carte à jour, sinon
+     * retour à l'écran d'où vient la réponse.
      */
     public function rate(Request $request): Response
     {
@@ -55,7 +56,10 @@ final class TechSatisfactionController
         $bookingId = (int) $job['booking_id'];
         $face = $request->string('face');
         $from = $request->string('retour');
-        $known = isset(Face::LABELS[$face]);
+        $before = $this->satisfaction->find($bookingId);
+        $note = $request->has('note') ? $request->string('note') : null;
+        $comment = $request->bool('commentaire');
+        $known = $comment ? $before !== null : isset(Face::LABELS[$face]);
         if (!$known || !$this->satisfaction->canRate($bookingId)) {
             $this->session->flash('tech_error', $known ? 'Ce client ne peut plus être noté ici : appelez le bureau.' : 'Choisissez un visage.');
 
@@ -63,13 +67,16 @@ final class TechSatisfactionController
         }
 
         $told = $request->bool('raconter');
-        $before = $this->satisfaction->find($bookingId);
         // « Un souci » touché une seconde fois : on rouvre les raisons, sans
         // perdre ce qui a déjà été dit au bureau.
-        $reopen = $face === 'ko' && !$told && ($before['face'] ?? '') === 'ko';
-        if (!$reopen) {
+        $reopen = !$comment && $face === 'ko' && !$told && ($before['face'] ?? '') === 'ko';
+        if ($comment || $reopen) {
+            if ($note !== null) {
+                $this->satisfaction->comment($bookingId, $note);
+            }
+        } else {
             $reason = $request->string('reason');
-            $this->satisfaction->rate($bookingId, $face, $userId, $told && !isset(SatisfactionService::REASONS[$reason]) ? 'other' : $reason, $request->string('note'));
+            $this->satisfaction->rate($bookingId, $face, $userId, $told && !isset(SatisfactionService::REASONS[$reason]) ? 'other' : $reason, $note);
         }
 
         if ($request->bool('ajax')) {
@@ -80,7 +87,7 @@ final class TechSatisfactionController
                 'sat' => $reopen && $card !== null ? ['told' => false] + $card : $card,
             ]));
         }
-        if ($from === 'jour' && $face !== 'ko') {
+        if ($from === 'jour' && !$comment && $face !== 'ko') {
             $name = trim((string) $job['company_name']) ?: trim($job['first_name'] . ' ' . $job['last_name']);
             $line = (string) ($this->satisfaction->techCard($bookingId, $jobId, $from)['sent_line'] ?? 'C\'est noté.');
             $this->session->flash('tech_ok', $name . ' : ' . Face::LABELS[$face] . '. ' . $line);

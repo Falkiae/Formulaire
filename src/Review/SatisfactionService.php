@@ -27,6 +27,13 @@ final class SatisfactionService
     public const REASONS = ['result' => 'Résultat', 'late' => 'Retard', 'price' => 'Prix', 'damage' => 'Dégât', 'other' => 'Autre'];
     public const NOTE_MAX = 500;
 
+    /**
+     * Qui a écrit le commentaire : le technicien de la prestation, même si le
+     * bureau a changé le visage ensuite.
+     */
+    private const NOTE_AUTHOR = "(SELECT t.first_name FROM jobs a JOIN technicians t ON t.id = a.technician_id
+        WHERE a.booking_id = s.booking_id AND a.status = 'completed' ORDER BY t.user_id <=> s.rated_by DESC, a.id DESC LIMIT 1)";
+
     /** Le technicien peut noter jusqu'à trois jours après la fin. */
     private const RATE_DAYS = 3;
 
@@ -54,18 +61,19 @@ final class SatisfactionService
     /**
      * Enregistre le visage. Ravi programme la demande d'avis ; les autres
      * annulent celle qui attendait.
+     *
+     * @param string|null $note le commentaire ; null : celui déjà écrit reste
      */
-    public function rate(int $bookingId, string $face, ?int $userId, string $reason = '', string $note = ''): void
+    public function rate(int $bookingId, string $face, ?int $userId, string $reason = '', ?string $note = null): void
     {
         if (!isset(Face::LABELS[$face])) {
             throw new \DomainException('Choisissez un visage.');
         }
         $before = $this->find($bookingId);
-        $note = mb_substr(trim((string) preg_replace('/\s+/u', ' ', $note)), 0, self::NOTE_MAX);
         $row = [
             'face' => $face,
             'reason' => $face === 'ko' && isset(self::REASONS[$reason]) ? $reason : null,
-            'note' => $face === 'ko' && $note !== '' ? $note : null,
+            'note' => $note !== null ? self::cleanNote($note) : ($before['note'] ?? null),
             'rated_by' => $userId,
             'rated_at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
         ];
@@ -90,6 +98,21 @@ final class SatisfactionService
             $this->cancel($bookingId, 'Client noté « ' . Face::LABELS[$face] . ' »');
         }
         $this->news?->rated($bookingId, $face, $row['reason'], $userId);
+    }
+
+    /**
+     * Le commentaire seul (Ravi, Correct ou Un souci) : ni le visage, ni la
+     * demande d'avis, ni l'alerte au bureau ne changent. Il s'affiche aussi
+     * sur la fiche du client (CustomerRepository::notesFor).
+     */
+    public function comment(int $bookingId, string $note): void
+    {
+        $this->db->run('UPDATE booking_satisfaction SET note = :n WHERE booking_id = :b', ['n' => self::cleanNote($note), 'b' => $bookingId]);
+    }
+
+    private static function cleanNote(string $note): ?string
+    {
+        return mb_substr(trim((string) preg_replace('/\s+/u', ' ', $note)), 0, self::NOTE_MAX) ?: null;
     }
 
     /** « C'est réglé » : le client a été rappelé. */
@@ -207,6 +230,7 @@ final class SatisfactionService
             'by' => $s !== null ? 'Noté par ' . (trim((string) $s['by_first']) ?: 'l\'équipe') . ' ' . self::stamp((string) $s['rated_at']) : '',
             'reason' => self::REASONS[$s['reason'] ?? ''] ?? '',
             'note' => (string) ($s['note'] ?? ''),
+            'note_by' => trim((string) ($s['note_first'] ?? '')) !== trim((string) ($s['by_first'] ?? '')) ? trim((string) ($s['note_first'] ?? '')) : '',
             'resolved' => ($s['resolved_at'] ?? null) !== null
                 ? 'Réglé par ' . (trim((string) $s['resolved_first']) ?: 'l\'équipe') . ' ' . self::stamp((string) $s['resolved_at'])
                 : '',
@@ -383,11 +407,30 @@ final class SatisfactionService
         ], $rows);
     }
 
+    /**
+     * Les commentaires laissés sur un client, le plus récent d'abord. Lus en
+     * direct : corrigés, ou supprimés avec la prestation, ils le sont aussi sur
+     * la fiche du client.
+     *
+     * @return list<array{body:string, created_at:string, first_name:?string, face:string, job_id:int}>
+     */
+    public static function comments(Database $db, int $customerId, int $exceptBooking = 0): array
+    {
+        return !self::enabled($db) ? [] : $db->select(
+            "SELECT s.note AS body, s.rated_at AS created_at, " . self::NOTE_AUTHOR . " AS first_name, s.face,
+                    (SELECT MAX(j.id) FROM jobs j WHERE j.booking_id = s.booking_id AND j.status = 'completed') AS job_id
+               FROM booking_satisfaction s JOIN bookings b ON b.id = s.booking_id
+              WHERE b.customer_id = :c AND b.id <> :x AND s.note IS NOT NULL
+              ORDER BY s.rated_at DESC",
+            ['c' => $customerId, 'x' => $exceptBooking],
+        );
+    }
+
     /** @return array<string, mixed>|null */
     private static function row(Database $db, int $bookingId): ?array
     {
         return $db->selectOne(
-            'SELECT s.*, u.first_name AS by_first, r.first_name AS resolved_first FROM booking_satisfaction s
+            'SELECT s.*, u.first_name AS by_first, r.first_name AS resolved_first, ' . self::NOTE_AUTHOR . ' AS note_first FROM booking_satisfaction s
                LEFT JOIN users u ON u.id = s.rated_by LEFT JOIN users r ON r.id = s.resolved_by WHERE s.booking_id = :b',
             ['b' => $bookingId],
         );

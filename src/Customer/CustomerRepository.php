@@ -6,6 +6,7 @@ namespace Keepnew\Customer;
 
 use Keepnew\Core\Database;
 use Keepnew\Geo\NominatimGeocoder;
+use Keepnew\Review\SatisfactionService;
 
 /**
  * Accès en lecture et écriture aux clients, à leurs adresses et à leurs notes.
@@ -260,14 +261,34 @@ final class CustomerRepository
      */
     public function notesFor(int $customerId): array
     {
-        return $this->db->select(
-            'SELECT n.body, n.created_at, u.first_name
+        return self::notes($this->db, $customerId);
+    }
+
+    /**
+     * Les notes du client et les commentaires laissés par les techniciens à la
+     * fin d'une prestation (`face` et `job_id` remplis), les plus récents
+     * d'abord.
+     *
+     * @param int $exceptBooking commande dont le commentaire est déjà à l'écran
+     * @return list<array<string, mixed>>
+     */
+    public static function notes(Database $db, int $customerId, int $exceptBooking = 0): array
+    {
+        $notes = $db->select(
+            'SELECT n.body, n.created_at, u.first_name, NULL AS face, NULL AS job_id
                FROM customer_notes n
                LEFT JOIN users u ON u.id = n.author_id
               WHERE n.customer_id = :id
               ORDER BY n.id DESC',
             ['id' => $customerId],
         );
+        $comments = SatisfactionService::comments($db, $customerId, $exceptBooking);
+        if ($comments !== []) {
+            $notes = array_merge($notes, $comments);
+            usort($notes, static fn (array $a, array $b): int => $b['created_at'] <=> $a['created_at']);
+        }
+
+        return $notes;
     }
 
     public function addNote(int $customerId, ?int $authorId, string $body): void

@@ -41,7 +41,10 @@ $satFaces = static function () use ($satOpen, $satIn, $sat, $e): void { ?>
         <?php if ($sat['face'] === 'ko'): ?>
             <p><?php if ($sat['reason'] !== ''): ?><b><?= $e($sat['reason']) ?>.</b><?php endif; ?> <?= $sat['note'] !== '' ? '«&nbsp;' . $e($sat['note']) . '&nbsp;»' : ($sat['reason'] === '' ? 'Raison pas précisée.' : '') ?></p>
             <?php if ($sat['resolved'] !== ''): ?><p class="kn-sat-ok">✓ <?= $e($sat['resolved']) ?></p><?php endif; ?>
+        <?php elseif ($sat['note'] !== ''): ?>
+            <p>«&nbsp;<?= $e($sat['note']) ?>&nbsp;»</p>
         <?php endif; ?>
+        <?php if ($sat['note'] !== '' && $sat['note_by'] !== ''): ?><p class="kn-muted">Commentaire de <?= $e($sat['note_by']) ?></p><?php endif; ?>
         <?php if ($sat['face'] !== 'ko' || $sat['resolved'] !== '' || $sat['review'] !== 'non'): ?>
             <p><b>Demande d'avis :</b> <?= $e($sat['review']) ?></p>
         <?php endif; ?>

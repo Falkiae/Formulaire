@@ -128,6 +128,10 @@
             body.set(by.name, by.value);
             $$(".tk-face", f).forEach(function (b) { b.setAttribute("aria-pressed", String(b === by)); });
         }
+        // Visage changé pendant qu'on écrit : le commentaire suit.
+        clearTimeout(noteTimer);
+        var typed = $("textarea[name=note]", box);
+        if (typed && !f.contains(typed)) body.set("note", typed.value);
         body.set("ajax", "1");
         show(error, false);
         box.setAttribute("aria-busy", "true");
@@ -142,10 +146,34 @@
                 var had = by && by.name ? by.value : "";
                 box.outerHTML = html;
                 var now = $("#avis .tk-face[value='" + had + "']");
+                if (!had) now = $("#avis summary, #avis .tk-face[aria-pressed='true']");
                 if (now) now.focus({ preventScroll: true });
             })
             .catch(function () { box.removeAttribute("aria-busy"); show(error, true); });
     });
+    // Le commentaire s'enregistre aussi tout seul, dès qu'on arrête d'écrire :
+    // quitter l'écran sans toucher « Enregistrer » ne le perd pas. (À la
+    // fermeture seulement, ce serait trop tard : le service worker laisse
+    // tomber le dernier envoi.)
+    var noteTimer = 0;
+    function keepNote() {
+        clearTimeout(noteTimer);
+        var t = $("[data-satbox] textarea[name=note]");
+        if (!t || t.closest("[aria-busy=true]") || t.value.trim() === t.defaultValue.trim()) return;
+        var body = new FormData(t.form), text = t.value;
+        body.set("commentaire", "1");
+        body.set("ajax", "1");
+        fetch(t.form.action, { method: "POST", body: body, credentials: "same-origin", keepalive: true })
+            .then(function (r) { if (r.ok && !r.redirected) t.defaultValue = text; })
+            .catch(function () {});
+    }
+    document.addEventListener("input", function (ev) {
+        if (!ev.target.matches("[data-satbox] textarea[name=note]")) return;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(keepNote, 700);
+    });
+    document.addEventListener("change", function (ev) { if (ev.target.matches("[data-satbox] textarea[name=note]")) keepNote(); });
+    document.addEventListener("visibilitychange", function () { if (document.visibilityState === "hidden") keepNote(); });
 
     // ---- Photos ----------------------------------------------------------
     $$(".tk-addphoto input[type=file]").forEach(function (i) {

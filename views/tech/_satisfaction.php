@@ -1,6 +1,7 @@
 <?php
 /**
- * « Le client est-il satisfait ? » : trois visages, et la raison d'un souci.
+ * « Le client est-il satisfait ? » : trois visages, la raison d'un souci, et
+ * un commentaire facultatif quel que soit le visage.
  * Rien à montrer si $sat est null.
  *
  * @var array<string,mixed> $data (csrf)
@@ -57,6 +58,22 @@ $satNote = static function (string $face, string $icon, string $strong, string $
         <?php $satNote('ko', 'phone', 'Le bureau est prévenu.', 'Il rappelle le client. Pas de demande d\'avis.'); ?>
     <?php else: ?>
         <?php $satNote($sat['face'], 'check', $satRest !== '' ? $satFirst . '.' : $satFirst, $satRest); ?>
+    <?php endif; ?>
+
+    <?php if ($sat['note'] !== '' && (!$sat['editable'] || $sat['face'] !== 'ko' || $sat['told'])): ?>
+        <div class="tk-sat-said"><b>Votre commentaire</b><p>«&nbsp;<?= $e($sat['note']) ?>&nbsp;»</p><small class="tk-muted">Enregistré sur la fiche du client, au bureau.</small></div>
+    <?php endif; ?>
+    <?php if ($sat['face'] !== null && $sat['editable'] && ($sat['face'] !== 'ko' || $sat['told'])): ?>
+        <?php if ($sat['note'] !== ''): ?><details class="tk-sat-more"><summary class="tk-link">Modifier le commentaire</summary><?php endif; ?>
+        <form class="tk-stack" method="post" action="<?= $e($satUrl) ?>" data-sat>
+            <?= $data['csrf'] ?>
+            <input type="hidden" name="retour" value="<?= $e($sat['back']) ?>">
+            <input type="hidden" name="commentaire" value="1">
+            <label class="tk-sat-label" for="sat-note"><b><?= $sat['note'] !== '' ? 'Votre commentaire' : 'Ajouter un commentaire' ?></b><span class="tk-muted">Facultatif. Il va sur la fiche du client, au bureau.</span></label>
+            <textarea class="tk-sat-text" id="sat-note" name="note" rows="2" maxlength="<?= SatisfactionService::NOTE_MAX ?>"><?= $e($sat['note']) ?></textarea>
+            <button class="tk-btn" type="submit">Enregistrer le commentaire</button>
+        </form>
+        <?php if ($sat['note'] !== ''): ?></details><?php endif; ?>
     <?php endif; ?>
     <p class="tk-sat-error" data-sat-error role="alert" hidden>Pas de réseau : rien n'est enregistré. Réessayez.</p>
 </section>

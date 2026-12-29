@@ -16,6 +16,7 @@ use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Customer\BillingProfile;
+use Keepnew\Customer\CustomerRepository;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Invoice\AccountableBridge;
 use Keepnew\Invoice\InvoiceDispatcher;
@@ -235,7 +236,7 @@ final class JobController
             'answers' => $this->db->select('SELECT field_key, value_text FROM booking_answers WHERE booking_id = :b', ['b' => $bookingId]),
             'photos' => $this->db->select('SELECT kind, file_path FROM booking_photos WHERE job_id = :j', ['j' => $id]),
             'history' => $this->db->select('SELECT old_status, new_status, note, created_at FROM booking_status_history WHERE booking_id = :b ORDER BY id DESC', ['b' => $bookingId]),
-            'notes' => $this->db->select('SELECT n.body, n.created_at, u.first_name FROM customer_notes n LEFT JOIN users u ON u.id = n.author_id WHERE n.customer_id = :c ORDER BY n.id DESC', ['c' => (int) $job['customer_id']]),
+            'notes' => CustomerRepository::notes($this->db, (int) $job['customer_id'], $bookingId),
             'cash_holders' => \Keepnew\Cash\CashService::holderChoices($this->db),
             'can_fix_payment' => $this->paymentFix !== null,
             'ticket_max' => InvoiceService::threshold($this->db),

@@ -6,6 +6,7 @@
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Review\Face;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
@@ -279,7 +280,7 @@ $addressFields = static function (array $a, callable $e): string {
                     <?php foreach ($data['notes'] as $n): ?>
                         <div class="kn-cf-note">
                             <p><?= nl2br($e((string) $n['body'])) ?></p>
-                            <small><?= $e($short($local((string) $n['created_at']))) ?> · <?= $e($n['first_name'] ?? 'enregistré automatiquement') ?></small>
+                            <small><?= $e($short($local((string) $n['created_at']))) ?> · <?= $e($n['first_name'] ?? ($n['face'] !== null ? 'technicien' : 'enregistré automatiquement')) ?><?php if ($n['face'] !== null): ?> · client «&nbsp;<?= $e(Face::LABELS[$n['face']]) ?>&nbsp;» · <a href="/admin/job/<?= (int) $n['job_id'] ?>">voir la prestation</a><?php endif; ?></small>
                         </div>
                     <?php endforeach; ?>
                     <?php if ($data['notes'] === [] && !$canEdit): ?><p class="kn-muted">Aucune note.</p><?php endif; ?>

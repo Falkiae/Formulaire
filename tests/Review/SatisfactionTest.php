@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Tests\Review;
 
+use Keepnew\Customer\CustomerRepository;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
@@ -127,6 +128,37 @@ final class SatisfactionTest extends InvoicingTestCase
         // Client finalement ravi : la demande repart.
         $this->satisfaction->rate($b, 'top', $this->user);
         self::assertSame('queued', $this->reviews($b)[1]['status']);
+    }
+
+    public function testEveryFaceKeepsACommentThatShowsOnTheCustomerPage(): void
+    {
+        $tech = $this->db->insert('technicians', ['first_name' => 'Karim', 'last_name' => 'Test', 'user_id' => $this->user]);
+        $office = $this->db->insert('users', ['email' => 'bureau-' . bin2hex(random_bytes(4)) . '@example.test', 'password_hash' => 'x', 'first_name' => 'Odile', 'last_name' => 'Test', 'role' => 'admin']);
+        $b = $this->closed(0, ['technician' => $tech]);
+        $customer = $this->customerOf($b);
+        $note = fn (): ?string => $this->satisfaction->find($b)['note'];
+        $page = fn (int $except = 0): array => array_values(array_filter(CustomerRepository::notes($this->db, $customer, $except), static fn (array $n): bool => $n['face'] !== null));
+
+        $this->satisfaction->rate($b, 'top', $this->user);
+        self::assertSame([], $page(), 'rien d\'écrit, rien sur la fiche');
+        $this->satisfaction->comment($b, "  Très content,\n deux chats. ");
+        self::assertSame('Très content, deux chats.', $note());
+        self::assertSame('queued', $this->reviews($b)[0]['status'], 'la demande d\'avis ne bouge pas');
+
+        // Visage changé, par le technicien ou par le bureau : le commentaire reste, et reste à son nom.
+        $this->satisfaction->rate($b, 'ok', $this->user);
+        $this->satisfaction->rate($b, 'ko', $office);
+        self::assertSame('Très content, deux chats.', $note());
+        self::assertSame('Karim', $this->satisfaction->officeCard($b)['note_by']);
+        self::assertSame(['Très content, deux chats.', 'Karim', 'ko'], [$page()[0]['body'], $page()[0]['first_name'], $page()[0]['face']]);
+        self::assertCount(1, $page(), 'une seule fois, même corrigé');
+        self::assertSame([], $page($b), 'déjà affiché sur sa propre fiche prestation');
+
+        $this->satisfaction->rate($b, 'ok', $this->user, '', 'Tache restée.');
+        self::assertSame('Tache restée.', $page()[0]['body']);
+        $this->satisfaction->comment($b, ' ');
+        self::assertNull($note());
+        self::assertSame([], $page());
     }
 
     public function testRequestQueuedBeforeTheChangeDoesNotLeaveForUnratedCustomers(): void

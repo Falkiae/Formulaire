@@ -6,6 +6,7 @@
  * @var callable $e
  */
 use Keepnew\Review\Face;
+use Keepnew\Review\SatisfactionService;
 
 $toRate = $data['to_rate'] ?? [];
 if ($toRate === []) {
@@ -20,6 +21,7 @@ if ($toRate === []) {
             <?= $data['csrf'] ?>
             <input type="hidden" name="retour" value="jour">
             <span><b><?= $e($r['customer']) ?></b><small><?= $e($r['detail']) ?></small></span>
+            <details class="tk-sat-more"><summary class="tk-link">Ajouter un commentaire</summary><textarea class="tk-sat-text" name="note" rows="2" maxlength="<?= SatisfactionService::NOTE_MAX ?>" aria-label="Commentaire (facultatif), pour la fiche du client" placeholder="Écrivez, puis touchez un visage pour enregistrer."></textarea></details>
             <div class="tk-faces is-mini">
                 <?php foreach (Face::LABELS as $k => $label): ?>
                     <button class="tk-face is-<?= $k ?>" type="submit" name="face" value="<?= $k ?>"><?= Face::svg($k, 26) ?><?= $e($label) ?></button>
