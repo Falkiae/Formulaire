@@ -104,7 +104,7 @@ $to = min($total, $from + count($data['invoices']) - 1);
                 </form>
                 <form method="get" action="/admin/factures/journal" class="kn-fi-export-form kn-fi-recap">
                     <label>
-                        <span>Journal des recettes du mois de</span>
+                        <span>Liste des factures et tickets du mois de</span>
                         <select name="mois">
                             <?php foreach ($data['export_months'] as $i => $ym): ?>
                                 <option value="<?= $e($ym) ?>"<?= $i === 1 ? ' selected' : '' ?>><?= $e($monthName($ym)) ?></option>
@@ -116,28 +116,32 @@ $to = min($total, $from + count($data['invoices']) - 1);
                         <select name="serie">
                             <option value="">Toutes</option>
                             <option value="F">Factures complètes</option>
-                            <option value="T">Tickets simplifiés</option>
+                            <option value="T">Tickets TVA</option>
                             <option value="NC">Notes de crédit</option>
                         </select>
                     </label>
                     <small>Fichier Excel (CSV) : chaque facture avec HTVA, TVA et TVAC. Les notes de crédit en négatif.</small>
-                    <button type="submit" class="kn-btn kn-btn-ghost">Télécharger le journal</button>
+                    <button type="submit" class="kn-btn kn-btn-ghost">Télécharger la liste</button>
                 </form>
+                <?php if ($data['recap_months'] !== []): ?>
                 <form method="get" action="/admin/factures/recap-tickets" class="kn-fi-export-form kn-fi-recap" target="_blank">
                     <label>
                         <span>Récap des tickets du mois de</span>
                         <select name="mois">
-                            <?php foreach ($data['export_months'] as $i => $ym): ?>
-                                <option value="<?= $e($ym) ?>"<?= $i === 1 ? ' selected' : '' ?>><?= $e($monthName($ym)) ?></option>
+                            <?php foreach ($data['recap_months'] as $ym): ?>
+                                <option value="<?= $e($ym) ?>"<?= $ym === ($data['export_months'][1] ?? '') ? ' selected' : '' ?>><?= $e($monthName($ym)) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </label>
-                    <small>À ajouter à la main dans Accountable : totaux et liste des tickets du mois.</small>
+                    <small>À ajouter à la main dans Accountable : totaux et liste des tickets du mois.<?php if ($data['receipts_start'] !== null): ?> Pour les tickets émis à partir du <?= $e(\Keepnew\Support\DateFmt::eu($data['receipts_start'])) ?>, voyez <a href="/admin/recettes">Recettes</a>.<?php endif; ?></small>
                     <div class="kn-fi-recap-btns">
                         <button type="submit" name="format" value="pdf" class="kn-btn kn-btn-primary">PDF</button>
                         <button type="submit" name="format" value="csv" class="kn-btn kn-btn-ghost">Excel (CSV)</button>
                     </div>
                 </form>
+                <?php else: ?>
+                    <p class="kn-fi-recap kn-fi-recap-gone">Les tickets, jour par jour, sont dans <a href="/admin/recettes">Recettes</a>.</p>
+                <?php endif; ?>
                 </div>
             </details>
         </header>

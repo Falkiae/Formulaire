@@ -69,7 +69,7 @@ $threshold = $money((int) $data['threshold']);
         <header class="kn-dr-top">
             <p class="kn-dr-back"><a href="/admin/factures">← Factures</a><?php if ($data['job_id'] !== null): ?> · <a href="/admin/job/<?= (int) $data['job_id'] ?>">Prestation <?= $e((string) ($data['booking']['reference'] ?? '')) ?></a><?php endif; ?></p>
             <div class="kn-dr-top-row">
-                <h1>Facture de <?= $e($customerName !== '' ? $customerName : 'client') ?> <span class="kn-dr-chip">Brouillon<span class="kn-dr-chip-kind">&nbsp;· <span id="kn-dr-kind-m"><?= $isTicket ? 'ticket simplifié' : 'facture complète' ?></span></span></span></h1>
+                <h1>Facture de <?= $e($customerName !== '' ? $customerName : 'client') ?> <span class="kn-dr-chip">Brouillon<span class="kn-dr-chip-kind">&nbsp;· <span id="kn-dr-kind-m"><?= $isTicket ? 'ticket' : 'facture complète' ?></span></span></span></h1>
                 <div class="kn-dr-btns">
                     <button type="submit" form="kn-dr-form" name="action" value="apercu" formtarget="_blank" class="kn-btn kn-btn-ghost" id="kn-dr-preview">Aperçu PDF</button>
                     <button type="submit" form="kn-dr-form" name="action" value="enregistrer" class="kn-btn kn-btn-ghost kn-dr-hide-m">Enregistrer</button>
@@ -85,7 +85,7 @@ $threshold = $money((int) $data['threshold']);
             <form method="post" action="/admin/factures/<?= $id ?>/brouillon" class="kn-dr-form" id="kn-dr-form"
                   data-threshold="<?= (int) $data['threshold'] ?>" data-accountable="<?= $data['accountable_on'] ? '1' : '0' ?>"
                   data-paid="<?= $paid ? '1' : '0' ?>" data-customer-email="<?= $e((string) ($data['customer']['email'] ?? '')) ?>"
-                  data-next-f="<?= $e((string) $data['next_numbers']['F']) ?>" data-next-t="<?= $e((string) $data['next_numbers']['T']) ?>">
+                  data-next-f="<?= $e((string) $data['next_numbers']['F']) ?>" data-next-t="<?= $e((string) $data['next_numbers']['T']) ?>" data-always="<?= $data['always_invoice'] !== null ? '1' : '0' ?>">
                 <?= $data['csrf'] ?>
 
                 <section class="kn-dr-card" aria-labelledby="h-bill">
@@ -117,10 +117,15 @@ $threshold = $money((int) $data['threshold']);
                             <span>Adresse de facturation</span>
                             <textarea name="bill_address" rows="2" maxlength="500"><?= $e($val('bill_address', (string) ($inv['bill_address'] ?? ''))) ?></textarea>
                         </label>
+                        <?php if ($data['always_invoice'] !== null): ?>
+                            <input type="hidden" name="bill_full" value="<?= $full ? '1' : '' ?>">
+                            <p class="kn-dr-check kn-dr-if-pa"><?= $e($data['always_invoice']) ?> : toujours une facture complète.</p>
+                        <?php else: ?>
                         <label class="kn-dr-check kn-dr-if-pa">
                             <input type="checkbox" name="bill_full" value="1"<?= $full ? ' checked' : '' ?>>
                             Le client veut une facture complète <small>(sinon ticket sous <?= $e($threshold) ?> €)</small>
                         </label>
+                        <?php endif; ?>
                     </div>
                 </section>
 
@@ -187,7 +192,7 @@ $threshold = $money((int) $data['threshold']);
             <aside class="kn-dr-side" aria-label="Ce qui se passera à l'émission">
                 <section class="kn-dr-box">
                     <h2>Sera émise comme</h2>
-                    <p class="kn-dr-big" id="kn-dr-kind"><?= $isTicket ? 'Ticket simplifié' : 'Facture complète' ?></p>
+                    <p class="kn-dr-big" id="kn-dr-kind"><?= $isTicket ? 'Ticket' : 'Facture complète' ?></p>
                     <p>Numéro donné à l'émission : <b class="kn-dr-nowrap" id="kn-dr-next"><?= $e((string) $data['next_numbers'][$isTicket ? 'T' : 'F']) ?></b>. Ensuite elle ne se modifie plus.</p>
                 </section>
 
@@ -306,10 +311,10 @@ $threshold = $money((int) $data['threshold']);
             var d = form.dataset;
             var company = (form.querySelector('[name="bill_kind"]:checked') || {}).value === "entreprise";
             var full = form.querySelector('[name="bill_full"]').checked;
-            var ticket = !company && !full && ttc < Number(d.threshold);
-            document.getElementById("kn-dr-kind").textContent = ticket ? "Ticket simplifié" : "Facture complète";
+            var ticket = d.always !== "1" && !company && !full && ttc < Number(d.threshold);
+            document.getElementById("kn-dr-kind").textContent = ticket ? "Ticket" : "Facture complète";
             document.getElementById("kn-dr-next").textContent = ticket ? d.nextT : d.nextF;
-            document.getElementById("kn-dr-kind-m").textContent = ticket ? "ticket simplifié" : "facture complète";
+            document.getElementById("kn-dr-kind-m").textContent = ticket ? "ticket" : "facture complète";
             var viaAcc = d.accountable === "1" && !ticket && d.paid !== "1";
             var to = form.querySelector('[name="bill_email"]').value.trim() || d.customerEmail;
             var mail = document.getElementById("kn-dr-send-mail");

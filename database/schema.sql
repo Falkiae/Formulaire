@@ -185,6 +185,7 @@ CREATE TABLE services (
     before_after_path   VARCHAR(255)    NULL,
     booking_mode        ENUM('instant','request','hybrid') NOT NULL DEFAULT 'instant',
     kind                VARCHAR(20)     NOT NULL DEFAULT 'standard', -- 'rug' : prix selon les mesures (Tapis)
+    always_invoice      TINYINT(1)      NOT NULL DEFAULT 0,          -- toujours une facture complète, jamais un ticket
     -- seuils du mode hybride (au-delà → passage en 'request')
     hybrid_max_price_cents INT          NULL,
     hybrid_max_duration_min SMALLINT UNSIGNED NULL,
@@ -1833,6 +1834,19 @@ CREATE TABLE push_queue (
     KEY idx_push_due (status, not_before),
     KEY idx_push_tag (user_id, status, tag),
     CONSTRAINT fk_push_queue_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Recettes du jour : les jours déjà recopiés dans le journal d'Accountable
+CREATE TABLE receipt_days (
+    day           DATE            NOT NULL,               -- jour belge
+    kind          ENUM('sales','none','closed') NOT NULL, -- recettes, aucune vente, magasin fermé
+    amount_cents  INT             NOT NULL DEFAULT 0,     -- TVAC, tel que recopié dans Accountable
+    tickets       TEXT            NULL,                   -- JSON {"T2027-00031": 11000} : ce qui composait le montant
+    reported_at   DATETIME        NOT NULL,               -- UTC
+    reported_by   BIGINT UNSIGNED NULL,
+    corrected_at  DATETIME        NULL,                   -- UTC : montant changé aussi dans Accountable
+    PRIMARY KEY (day),
+    KEY idx_receipt_days_reported (reported_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- La cloche : ce qui est arrivé à chacun, vu ou pas (30 jours)

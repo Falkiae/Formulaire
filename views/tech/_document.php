@@ -21,12 +21,16 @@ $docField = static function (string $name, string $label, string $value, array $
 ?>
 <div class="tk-doc is-warn" data-force="amount" hidden>
     <i><?= Ui::icon('warn', 20) ?></i>
-    <div><b><?= $e(Ui::eur((int) $doc['threshold'])) ?> ou plus : facture complète obligatoire</b><span>Pas de ticket possible. Vérifiez le nom et l'adresse du client.</span></div>
+    <?php if ($doc['always'] !== null): ?>
+        <div><b><?= $e($doc['always']) ?> : toujours une facture complète</b><span>Même pour un petit montant. Vérifiez le nom et l'adresse.</span></div>
+    <?php else: ?>
+        <div><b><?= $e(Ui::eur((int) $doc['threshold'])) ?> ou plus : facture complète obligatoire</b><span>Pas de ticket possible. Vérifiez le nom et l'adresse du client.</span></div>
+    <?php endif; ?>
 </div>
 <section class="tk-doc is-ticket" data-doc="ticket" hidden>
     <i><?= Ui::icon('receipt', 20) ?></i>
     <div>
-        <b>Ticket TVA (facture simplifiée)</b>
+        <b>Ticket TVA</b>
         <span data-mail-known<?= $doc['email'] === '' ? ' hidden' : '' ?>>Envoyé automatiquement par e-mail à <?= $e($doc['masked']) ?> dès que vous terminez.</span>
         <span data-mail-none<?= $doc['email'] === '' ? '' : ' hidden' ?>>Il manque l'adresse e-mail du client pour l'envoyer.</span>
         <span data-mention></span>

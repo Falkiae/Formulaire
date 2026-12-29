@@ -16,7 +16,7 @@ $title = 'Corriger le paiement';
 include __DIR__ . '/_head.php';
 $bar = ['title' => $title, 'sub' => $f['customer'] . ' · ' . $f['eur'], 'back' => $doc !== null ? $data['url'] : $data['back'], 'close' => true];
 $end = $doc !== null ? [
-    'kind' => 'bill', 'due' => $f['amount'], 'paid' => false, 'threshold' => (int) $doc['threshold'], 'company' => $doc['is_company'],
+    'kind' => 'bill', 'due' => $f['amount'], 'paid' => false, 'threshold' => (int) $doc['threshold'], 'company' => $doc['is_company'], 'always' => $doc['always'] !== null,
     'mail' => $doc['email'] !== '', 'name' => $f['customer'], 'later' => false,
 ] : null;
 $json = static fn (array $v): string => $e(json_encode($v, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));

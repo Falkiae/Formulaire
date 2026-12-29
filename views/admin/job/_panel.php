@@ -64,7 +64,8 @@ $billSummary = BillingProfile::summary($bill);
 // Bloc « Facturer à » repliable sans JavaScript (le panneau est chargé en
 // fetch : ses scripts en ligne ne s'exécuteraient pas). Il s'ouvre aussi tout
 // seul quand « Sur facture » est choisi.
-$billBlock = static function (string $id) use ($bill, $billSummary, $e): string {
+$billAlways = $data['always_invoice'] ?? null;
+$billBlock = static function (string $id) use ($bill, $billSummary, $billAlways, $e): string {
     ob_start();
     $fieldClass = 'kn-bill-f';
     $billId = $id;
@@ -156,7 +157,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                 </label>
                             <?php endif; ?>
                             <?= $billBlock('kn-finish-bill') ?>
-                            <p class="kn-jf-note">Particulier sous <?= $e(\Keepnew\Support\Money::format((int) ($data['ticket_max'] ?? 25000))) ?> : le ticket TVA part tout de suite par e-mail. Entreprise, facture demandée, « Sur facture » ou montant plus élevé : un brouillon de facture à relire avant l'envoi.</p>
+                            <p class="kn-jf-note"><?php if ($billAlways !== null): ?><?= $e($billAlways) ?> : toujours une facture complète, même pour un petit montant. Un brouillon à relire avant l'envoi.<?php else: ?>Particulier sous <?= $e(\Keepnew\Support\Money::format((int) ($data['ticket_max'] ?? 25000))) ?> : le ticket TVA part tout de suite par e-mail. Entreprise, facture demandée, « Sur facture » ou montant plus élevé : un brouillon de facture à relire avant l'envoi.<?php endif; ?></p>
                             <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer la prestation</button>
                             <?php endif; ?>
                         </form>
@@ -631,7 +632,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                 : ($inv['accountable_error'] !== null ? 'envoi à Accountable en échec, nouvel essai automatique' : 'en route vers Accountable');
                         }
                         ?>
-                        <span class="kn-muted"><?= $inv['invoice_type'] === 'simplified' ? 'ticket simplifié' : 'facture complète' ?> · <?= $viaAcc
+                        <span class="kn-muted"><?= $inv['invoice_type'] === 'simplified' ? 'ticket' : 'facture complète' ?> · <?= $viaAcc
                             ? $e($accLine) . ' · à envoyer au client depuis Accountable'
                             : ($inv['emailed_at'] !== null ? 'envoyée le ' . $e(DateFmt::eu((string) $inv['emailed_at'])) : 'pas encore envoyée') . ($accLine !== '' ? ' · ' . $e($accLine) : '') ?></span>
                         <?php if ($hasEmail && !$viaAcc): ?>

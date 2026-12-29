@@ -7,6 +7,9 @@ namespace Keepnew\Push;
 /** Ce qu'on peut recevoir, et ce que chacun peut couper dans « Mes notifications ». */
 final class Kinds
 {
+    /** Pour qui => rôles de compte. Les techniciens (« tech ») : leur fiche, pas leur rôle. */
+    public const ROLES = ['office' => ['admin', 'dispatcher'], 'finance' => ['admin', 'accountant']];
+
     /** Famille => [pour qui, intitulé, précision]. */
     public const ALL = [
         'booking' => ['office', 'Réservation en ligne', 'Avec le jour et le montant'],
@@ -14,6 +17,7 @@ final class Kinds
         'quote' => ['office', 'Devis accepté', 'En ligne, avec le montant'],
         'callback' => ['office', 'Client à rappeler', '« Un souci » noté par un technicien'],
         'customer' => ['office', 'Changement par le client', 'Rendez-vous déplacé ou annulé en ligne'],
+        'receipts' => ['finance', 'Recettes du jour', 'Le soir, à recopier dans Accountable'],
         'planning' => ['tech', 'Rendez-vous qui change', 'Confié, déplacé ou annulé'],
         'tomorrow' => ['tech', 'Programme du lendemain', 'La veille à 18 h'],
         'day_end' => ['tech', 'Journée à terminer', 'Encore pointé, ou clients à noter'],
@@ -37,6 +41,7 @@ final class Kinds
         // Passé minuit, « demain » ne voudrait plus dire la même chose.
         'tomorrow' => ['tomorrow', 18000, '', ''],
         'day_end' => ['day_end', 7200, '', ''],
+        'receipts' => ['receipts', 10800, '', ''],
     ];
 
     /** Icône de chaque message dans la cloche (Tech\Ui::icon). */
@@ -44,7 +49,7 @@ final class Kinds
         'booking' => 'calendar', 'request' => 'mail', 'quote_ok' => 'check-circle', 'callback' => 'phone',
         'cust_cancel' => 'calendar-x', 'cust_move' => 'swap', 'cust_pick' => 'calendar',
         'job_new' => 'calendar', 'job_moved' => 'swap', 'job_gone' => 'calendar-x',
-        'tomorrow' => 'list', 'day_end' => 'timer',
+        'tomorrow' => 'list', 'day_end' => 'timer', 'receipts' => 'receipt',
     ];
 
     /**
@@ -56,8 +61,9 @@ final class Kinds
     {
         $out = [];
         foreach (self::ALL as $kind => [$who]) {
-            if (($who === 'office' && in_array($role, ['admin', 'dispatcher'], true)) || ($who === 'tech' && $hasTechSheet)) {
-                $out[$who][] = $kind;
+            // À l'écran, le bureau et la comptabilité ne font qu'une liste.
+            if ($who === 'tech' ? $hasTechSheet : in_array($role, self::ROLES[$who], true)) {
+                $out[$who === 'tech' ? 'tech' : 'office'][] = $kind;
             }
         }
 

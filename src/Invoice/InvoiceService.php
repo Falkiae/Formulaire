@@ -295,7 +295,7 @@ final class InvoiceService
             if ((int) $db->scalar('SELECT COUNT(*) FROM invoice_lines WHERE invoice_id = :id', ['id' => $invoiceId]) === 0) {
                 throw new \DomainException('La facture doit compter au moins une ligne.');
             }
-            $kind = self::kindOf($invoice, self::threshold($db));
+            $kind = self::kindFor($db, $invoice);
             $year = (int) Clock::toDisplay(Clock::nowUtc())->format('Y');
             $number = $this->nextNumber($db, $kind['series'], $year);
             $bookingId = $invoice['booking_id'] !== null ? (int) $invoice['booking_id'] : null;
@@ -353,6 +353,21 @@ final class InvoiceService
             && (int) $invoice['total_cents'] < $threshold;
 
         return $simplified ? ['series' => 'T', 'type' => 'simplified'] : ['series' => 'F', 'type' => 'full'];
+    }
+
+    /**
+     * Pareil, avec les services qui donnent toujours une facture complète
+     * (terrasse, polissage : FullInvoiceRule). C'est la règle à utiliser pour
+     * un brouillon.
+     *
+     * @param array<string, mixed> $invoice
+     * @return array{series: string, type: string}
+     */
+    public static function kindFor(Database $db, array $invoice): array
+    {
+        return FullInvoiceRule::forBooking($db, (int) ($invoice['booking_id'] ?? 0)) !== null
+            ? ['series' => 'F', 'type' => 'full']
+            : self::kindOf($invoice, self::threshold($db));
     }
 
     /** Seuil TVAC de la facture simplifiée (250 € par défaut). */
@@ -535,7 +550,7 @@ final class InvoiceService
     public const VAT_RATES = [2100 => '21 %', 1200 => '12 %', 600 => '6 %', 0 => '0 %'];
 
     /** Séries de numérotation : T = tickets simplifiés, F = factures complètes, NC = notes de crédit. */
-    public const SERIES = ['T' => 'Tickets simplifiés', 'F' => 'Factures complètes', 'NC' => 'Notes de crédit'];
+    public const SERIES = ['T' => 'Tickets', 'F' => 'Factures complètes', 'NC' => 'Notes de crédit'];
 
     /**
      * Format des numéros par série (Réglages → Comptabilité) : {AAAA} =

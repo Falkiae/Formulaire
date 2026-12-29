@@ -247,7 +247,7 @@ final class PushController
 
     private function isOffice(): bool
     {
-        return in_array((string) $this->session->get('user_role'), ['admin', 'dispatcher'], true);
+        return in_array((string) $this->session->get('user_role'), ['admin', 'dispatcher', 'accountant'], true);
     }
 
     private function hasTechSheet(): bool

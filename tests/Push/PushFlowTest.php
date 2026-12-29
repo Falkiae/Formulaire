@@ -38,6 +38,7 @@ use Keepnew\Push\PushQueue;
 use Keepnew\Push\PushTransport;
 use Keepnew\Push\WebPush;
 use Keepnew\Request\QuoteService;
+use Keepnew\Receipts\ReceiptJournal;
 use Keepnew\Request\RequestService;
 use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
@@ -106,7 +107,7 @@ final class PushFlowTest extends TestCase implements PushTransport
         $this->news = new OfficeNews($this->db, $this->devices, $this->queue);
         $this->bookings->setNews($this->news);
         $this->satisfaction = new SatisfactionService($this->db, $notifications, $this->news);
-        $this->daily = new DailyPush($this->db, $this->devices, $this->queue, $this->agenda, new WorkDayService($this->db), $this->satisfaction);
+        $this->daily = new DailyPush($this->db, $this->devices, $this->queue, $this->agenda, new WorkDayService($this->db), $this->satisfaction, new ReceiptJournal($this->db));
         // Karim est aussi gérant ; Lucas ne fait que la route.
         $this->db->run("UPDATE users SET role = 'admin' WHERE id = :u", ['u' => $this->user['karim']]);
         $this->day = (new \DateTimeImmutable('tuesday +2 weeks'))->format('Y-m-d');
@@ -722,6 +723,35 @@ final class PushFlowTest extends TestCase implements PushTransport
         $this->daily->run(Clock::fromDisplay($this->day . ' 17:05'));
         self::assertSame(['Lucas : Terminez votre journée'], $this->waiting());
         self::assertStringStartsWith('Votre pointage est encore ouvert.', $this->lastBody());
+    }
+
+    public function testReceiptsReminderGoesOnceInTheEveningToTheAccounting(): void
+    {
+        if (!ReceiptJournal::enabled($this->db)) {
+            self::markTestSkipped('Migration 037 non importée.');
+        }
+        $this->db->run('DELETE FROM receipt_days');
+        $this->db->run("REPLACE INTO settings (`key`, `value`, value_type, `group`) VALUES ('receipts.start_date', :d, 'string', 'finance'), ('receipts.reminder_hour', '19', 'int', 'finance')", ['d' => $this->day]);
+        $this->device('karim');
+        $this->device('lucas');
+        $this->book('lucas');
+        $at = fn (string $h): \DateTimeImmutable => Clock::fromDisplay($this->day . ' ' . $h);
+        $receipts = fn (): array => array_values(array_filter($this->waiting(), static fn (string $w): bool => str_contains($w, 'Recettes')));
+
+        $this->daily->run($at('18:55'));
+        self::assertSame([], $receipts());
+        $this->daily->run($at('19:05'));
+        $this->daily->run($at('19:20'));
+        self::assertSame(['Karim : Recettes du jour : aucune vente'], $receipts(), 'Ni deux fois, ni aux techniciens.');
+        $line = array_values(array_filter($this->bell->lines($this->user['karim'], true, $at('19:21')), static fn (array $l): bool => $l['type'] === 'receipts'))[0];
+        self::assertSame(['/admin/recettes', 'À noter dans Accountable.'], [$line['url'], $line['body']]);
+
+        // Une comptable les reçoit aussi, et rien d'autre du bureau.
+        $this->db->run("UPDATE users SET role = 'accountant' WHERE id = :u", ['u' => $this->user['karim']]);
+        self::assertArrayHasKey($this->user['karim'], $this->devices->listeners('receipts'));
+        self::assertArrayNotHasKey($this->user['karim'], $this->devices->listeners('booking'));
+        self::assertSame(['office' => ['receipts']], Kinds::forUser('accountant', false));
+        self::assertNotContains('receipts', Kinds::forUser('dispatcher', false)['office']);
     }
 
     public function testLoginOnlyReturnsToOurOwnPages(): void

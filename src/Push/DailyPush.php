@@ -5,15 +5,17 @@ declare(strict_types=1);
 namespace Keepnew\Push;
 
 use Keepnew\Core\Database;
+use Keepnew\Receipts\ReceiptJournal;
 use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
 use Keepnew\Tech\AgendaService;
 use Keepnew\TimeClock\WorkDayService;
 
 /**
- * Deux rendez-vous quotidiens avec les techniciens, au passage de la tâche
- * planifiée : le programme du lendemain à 18 h, et « terminez votre journée »
- * une heure après la fin prévue. Chacun une seule fois par jour.
+ * Les rendez-vous quotidiens, au passage de la tâche planifiée : pour les
+ * techniciens, le programme du lendemain à 18 h et « terminez votre journée »
+ * une heure après la fin prévue ; pour la comptabilité, les recettes du jour
+ * à 19 h. Chacun une seule fois par jour.
  */
 final class DailyPush
 {
@@ -26,6 +28,7 @@ final class DailyPush
         private readonly AgendaService $agenda,
         private readonly WorkDayService $workDays,
         private readonly SatisfactionService $satisfaction,
+        private readonly ReceiptJournal $receipts,
     ) {
     }
 
@@ -38,6 +41,18 @@ final class DailyPush
             $this->tomorrow($now, $local->modify('+1 day')->format('Y-m-d'));
         }
         $this->dayEnd($now, $local->format('Y-m-d'), $minute);
+        if ($minute >= $this->receipts->hour() * 60 && $minute < PushQueue::QUIET_FROM * 60) {
+            $this->receipts($now, $local->format('Y-m-d'));
+        }
+    }
+
+    private function receipts(\DateTimeImmutable $now, string $date): void
+    {
+        $to = array_filter($this->devices->listeners('receipts'), fn (int $userId): bool => !$this->queue->done($userId, 'recettes-' . $date), ARRAY_FILTER_USE_KEY);
+        $text = $to !== [] ? $this->receipts->reminder($now) : null;
+        if ($text !== null) {
+            $this->queue->add($to, 'receipts', $text['title'], $text['body'], '/admin/recettes', 'recettes', ['dedupe' => 'recettes-' . $date], $now);
+        }
     }
 
     private function tomorrow(\DateTimeImmutable $now, string $date): void

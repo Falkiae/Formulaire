@@ -35,7 +35,7 @@ if ($passage !== null) {
 } else {
     $conf = [
         'kind' => 'end', 'due' => $due, 'paid' => $paid !== null, 'paidBy' => $paid !== null ? (Ui::METHODS[$paid['method']] ?? '') : '',
-        'threshold' => (int) $data['doc']['threshold'], 'company' => $data['doc']['is_company'], 'mail' => $data['doc']['email'] !== '',
+        'threshold' => (int) $data['doc']['threshold'], 'company' => $data['doc']['is_company'], 'always' => $data['doc']['always'] !== null, 'mail' => $data['doc']['email'] !== '',
         'name' => $name, 'later' => $later, 'step' => ($old['method'] ?? '') !== '' || ($paid !== null && $old !== []) ? 1 : 0,
         'co' => ['name' => $data['company']['name'], 'iban' => $data['company']['iban'], 'bic' => $data['company']['bic'], 'ref' => (string) $j['reference']],
     ];

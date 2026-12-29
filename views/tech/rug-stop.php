@@ -30,7 +30,7 @@ $closedStop = $s['status'] === 'done';
 $next = $data['next'];
 $nextName = $next !== null ? (trim((string) ($next['company_name'] ?? '')) !== '' ? (string) $next['company_name'] : trim($next['first_name'] . ' ' . $next['last_name'])) : '';
 $conf = $giveBack ? [
-    'kind' => 'rug', 'due' => $due, 'paid' => false, 'threshold' => (int) $data['doc']['threshold'], 'company' => $data['doc']['is_company'],
+    'kind' => 'rug', 'due' => $due, 'paid' => false, 'threshold' => (int) $data['doc']['threshold'], 'company' => $data['doc']['is_company'], 'always' => $data['doc']['always'] !== null,
     'mail' => $data['doc']['email'] !== '', 'name' => $name, 'later' => false,
     'co' => ['name' => $data['company']['name'], 'iban' => $data['company']['iban'], 'bic' => $data['company']['bic'], 'ref' => 'Tapis commande ' . (int) $o['id']],
 ] : null;

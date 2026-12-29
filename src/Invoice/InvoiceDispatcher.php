@@ -33,8 +33,8 @@ final class InvoiceDispatcher
      *  - Ticket TVA (particulier, sous le seuil, pas de facture demandée) :
      *    numéroté et envoyé au client tout de suite, rien à valider.
      *  - Facture complète (à partir du seuil, entreprise, facture demandée,
-     *    « sur facture », voitures hors abonnement) : un brouillon, que le
-     *    bureau relit et envoie.
+     *    « sur facture », voitures hors abonnement, service toujours facturé
+     *    comme une terrasse) : un brouillon, que le bureau relit et envoie.
      *  - Passage d'abonnement sans supplément : rien.
      *
      * Sans effet sur une commande déjà facturée : aucun second envoi.
@@ -76,7 +76,7 @@ final class InvoiceDispatcher
         if ($invoice['status'] !== 'draft') {
             return ['kind' => 'issued', 'number' => (string) $invoice['number']] + $out;
         }
-        $isTicket = InvoiceService::kindOf($invoice, InvoiceService::threshold($this->db))['series'] === 'T';
+        $isTicket = InvoiceService::kindFor($this->db, $invoice)['series'] === 'T';
         // Au bureau aussi : un brouillon retouché à la main, une commande déjà
         // corrigée par une note de crédit, un montant à 0 €.
         if (!$isTicket || $mustBeFull || $hadCredit || $invoice['edited_at'] !== null || (int) $invoice['total_cents'] <= 0) {

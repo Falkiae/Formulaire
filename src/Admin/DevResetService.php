@@ -89,6 +89,10 @@ final class DevResetService
             if (\Keepnew\Push\Bell::enabled($db)) {
                 $db->run('DELETE FROM user_news');
             }
+            // Jours reportés dans Accountable : leurs tickets n'existent plus.
+            if (\Keepnew\Receipts\ReceiptJournal::enabled($db)) {
+                $db->run('DELETE FROM receipt_days');
+            }
 
             // Pointages et journées des techniciens.
             $db->run('DELETE FROM time_entries');

@@ -39,10 +39,15 @@ $isCo = $bill['kind'] === 'entreprise';
             <input type="text" name="bill_city" value="<?= $e((string) $bill['city']) ?>" autocomplete="address-level2" maxlength="120">
         </label>
     </div>
+    <?php if (($billAlways ?? null) !== null): ?>
+        <input type="hidden" name="bill_full" value="<?= !empty($bill['full']) ? '1' : '' ?>">
+        <p class="kn-bill-full"><?= $e($billAlways) ?> : toujours une facture complète.</p>
+    <?php else: ?>
     <label class="kn-bill-full">
         <input type="checkbox" name="bill_full" value="1"<?= !empty($bill['full']) ? ' checked' : '' ?>>
         <span>Le client veut une facture complète <small>(même pour un petit montant ; sinon il reçoit un ticket)</small></span>
     </label>
+    <?php endif; ?>
     <label class="<?= $e($fieldClass) ?>"><span>E-mail pour la facture <small>(si différent)</small></span>
         <input type="email" name="bill_email" value="<?= $e((string) $bill['billing_email']) ?>" placeholder="<?= $e((string) ($bill['customer_email'] ?? 'compta@entreprise.be')) ?>" autocomplete="off" maxlength="190">
     </label>

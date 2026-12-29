@@ -14,12 +14,14 @@ use Keepnew\Core\View;
 use Keepnew\Invoice\AccountableBridge;
 use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\InvoicePdf;
+use Keepnew\Invoice\FullInvoiceRule;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Invoice\JournalExporter;
 use Keepnew\Invoice\MonthlyPdfArchive;
 use Keepnew\Invoice\TicketRecap;
 use Keepnew\Invoice\UblGenerator;
 use Keepnew\Notification\NotificationService;
+use Keepnew\Receipts\ReceiptJournal;
 use Keepnew\Support\Clock;
 
 /**
@@ -69,6 +71,7 @@ final class InvoiceController
             $list = $this->finance->invoices($q, $filter, $perPage, ($page - 1) * $perPage, $type);
         }
 
+        $receiptsStart = ReceiptJournal::startDate($this->db);
         $months = [];
         $cursor = Clock::toDisplay(Clock::nowUtc())->modify('first day of this month');
         for ($i = 0; $i < 13; $i++) {
@@ -93,6 +96,9 @@ final class InvoiceController
             'page' => $page,
             'pages' => $pages,
             'export_months' => $months,
+            // Récap mensuel : seulement les mois d'avant « Recettes ».
+            'recap_months' => array_values(array_filter($months, static fn (string $ym): bool => $receiptsStart === null || $ym . '-01' < $receiptsStart)),
+            'receipts_start' => $receiptsStart,
             'address_missing' => trim((string) ($this->db->scalar("SELECT `value` FROM settings WHERE `key` = 'company.address'") ?? '')) === '',
             'accountable_on' => InvoiceService::accountableEnabled($this->db),
             'user_name' => $this->session->get('user_name'),
@@ -150,7 +156,7 @@ final class InvoiceController
         $payment = $bookingId > 0
             ? $this->db->selectOne("SELECT method, status, amount_cents FROM payments WHERE booking_id = :b AND status IN ('paid', 'pending') ORDER BY status = 'paid' DESC, id DESC LIMIT 1", ['b' => $bookingId])
             : null;
-        $kind = InvoiceService::kindOf($invoice, InvoiceService::threshold($this->db));
+        $kind = InvoiceService::kindFor($this->db, $invoice);
         $accountableOn = InvoiceService::accountableEnabled($this->db);
         $clientEmail = trim((string) ($invoice['bill_email'] ?? '')) !== '' ? (string) $invoice['bill_email'] : (string) ($customer['email'] ?? '');
 
@@ -166,6 +172,7 @@ final class InvoiceController
             'kind' => $kind,
             'next_numbers' => ['F' => InvoiceService::peekNumber($this->db, 'F'), 'T' => InvoiceService::peekNumber($this->db, 'T')],
             'threshold' => InvoiceService::threshold($this->db),
+            'always_invoice' => FullInvoiceRule::forBooking($this->db, $bookingId),
             'accountable_on' => $accountableOn,
             'client_email' => $clientEmail,
             'vat_rates' => InvoiceService::VAT_RATES,
@@ -423,7 +430,7 @@ final class InvoiceController
 
     /**
      * GET /admin/factures/recap-tickets?mois=AAAA-MM&format=pdf|csv — récap
-     * mensuel des tickets simplifiés, à reporter dans Accountable.
+     * mensuel des tickets, pour les mois d'avant « Recettes ».
      */
     public function ticketRecap(Request $request): Response
     {
@@ -479,7 +486,7 @@ final class InvoiceController
     }
 
     /**
-     * GET /admin/factures/journal?from=&to= — export CSV du journal des recettes.
+     * GET /admin/factures/journal?from=&to= — liste des factures et tickets (CSV).
      */
     public function journal(Request $request): Response
     {
@@ -501,7 +508,7 @@ final class InvoiceController
 
         return Response::html($csv)
             ->withHeader('Content-Type', 'text/csv; charset=utf-8')
-            ->withHeader('Content-Disposition', 'attachment; filename="journal-recettes-' . ($series !== '' ? $series . '-' : '') . $from . '_' . $to . '.csv"');
+            ->withHeader('Content-Disposition', 'attachment; filename="factures-et-tickets-' . ($series !== '' ? $series . '-' : '') . $from . '_' . $to . '.csv"');
     }
 
 }

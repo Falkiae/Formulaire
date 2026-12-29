@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Keepnew\Tests\Invoice;
 
+use Keepnew\Invoice\FullInvoiceRule;
+use Keepnew\Invoice\InvoiceService;
+
 /**
  * Fin d'une prestation : ticket TVA créé et envoyé tout de suite, ou facture
  * complète en brouillon pour le bureau.
@@ -42,6 +45,34 @@ final class SettleTest extends InvoicingTestCase
             self::assertNull($this->db->scalar('SELECT number FROM invoices WHERE booking_id = :b', ['b' => $b]), $label);
         }
         self::assertSame([], $this->sent);
+    }
+
+    public function testSomeServicesAlwaysGiveAnInvoice(): void
+    {
+        if (!FullInvoiceRule::enabled($this->db)) {
+            self::markTestSkipped('Migration 037 non importée.');
+        }
+        $terrace = (int) $this->db->scalar("SELECT id FROM services WHERE slug LIKE '%terrasse%' LIMIT 1");
+        $sofa = (int) $this->db->scalar("SELECT id FROM services WHERE slug LIKE '%canape%' AND is_active = 1 LIMIT 1");
+        $this->db->run('UPDATE services SET always_invoice = (id = :t)', ['t' => $terrace]);
+
+        // Un canapé et une terrasse : la terrasse suffit, même pour 110 €.
+        $b = $this->booking(9091);
+        $this->db->run('UPDATE booking_items SET service_id = :s WHERE booking_id = :b', ['s' => $sofa, 'b' => $b]);
+        self::assertNull(FullInvoiceRule::forBooking($this->db, $b));
+        $this->db->insert('booking_items', ['booking_id' => $b, 'service_id' => $terrace, 'mode' => 'onsite', 'label_snapshot' => 'Terrasse', 'quantity' => 1, 'unit_price_cents' => 0, 'line_total_cents' => 0]);
+        self::assertNotNull(FullInvoiceRule::forBooking($this->db, $b));
+        self::assertSame('draft', $this->dispatcher->settle($b)['kind']);
+        self::assertSame([], $this->sent);
+        $id = (int) $this->db->scalar('SELECT id FROM invoices WHERE booking_id = :b', ['b' => $b]);
+        (new InvoiceService($this->db))->issue($id);
+        self::assertSame('full', $this->db->scalar('SELECT invoice_type FROM invoices WHERE id = :i', ['i' => $id]));
+
+        // Décochée dans les réglages : ticket.
+        FullInvoiceRule::save($this->db, [$terrace, $sofa], [$sofa]);
+        $c = $this->booking(9091);
+        $this->db->run('UPDATE booking_items SET service_id = :s WHERE booking_id = :b', ['s' => $terrace, 'b' => $c]);
+        self::assertSame('ticket', $this->dispatcher->settle($c)['kind']);
     }
 
     public function testNoEmailStillGivesANumberedTicket(): void

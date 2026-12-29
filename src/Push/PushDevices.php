@@ -148,7 +148,7 @@ final class PushDevices
                FROM users u
                LEFT JOIN technicians t ON t.user_id = u.id AND t.is_active = 1
                LEFT JOIN push_settings s ON s.user_id = u.id
-              WHERE u.is_active = 1 AND " . ($who === 'office' ? "u.role IN ('admin','dispatcher')" : 't.id IS NOT NULL') . '
+              WHERE u.is_active = 1 AND " . (isset(Kinds::ROLES[$who]) ? "u.role IN ('" . implode("','", Kinds::ROLES[$who]) . "')" : 't.id IS NOT NULL') . '
               ORDER BY u.id',
         ) as $r) {
             $push = (int) $r['has_device'] === 1 && !in_array($kind, explode(',', (string) $r['muted']), true);
@@ -174,7 +174,7 @@ final class PushDevices
             "SELECT u.first_name, u.last_name,
                     (SELECT GROUP_CONCAT(DISTINCT d.label ORDER BY d.id DESC SEPARATOR ', ') FROM push_devices d WHERE d.user_id = u.id AND d.status = 'on') AS labels
                FROM users u
-              WHERE u.is_active = 1 AND (u.role IN ('admin','dispatcher') OR EXISTS (SELECT 1 FROM technicians t WHERE t.user_id = u.id AND t.is_active = 1))
+              WHERE u.is_active = 1 AND (u.role IN ('admin','dispatcher','accountant') OR EXISTS (SELECT 1 FROM technicians t WHERE t.user_id = u.id AND t.is_active = 1))
               ORDER BY u.first_name, u.last_name",
         ));
     }

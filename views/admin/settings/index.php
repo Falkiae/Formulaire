@@ -43,6 +43,19 @@ $wide = ['text', 'email', 'url', 'iban', 'secret', 'numformat'];
                         $describedBy = !empty($f['help']) ? ' aria-describedby="' . $id . '-help"' : '';
                         $isWide = in_array($f['type'], $wide, true) || $f['type'] === 'textarea';
                         ?>
+                        <?php if ($f['type'] === 'services'): ?>
+                            <fieldset class="kn-set-services"<?= $describedBy ?>>
+                                <legend><?= $e($f['label']) ?></legend>
+                                <div>
+                                    <?php foreach ($f['services'] as $s): ?>
+                                        <input type="hidden" name="<?= $id ?>_shown[]" value="<?= (int) $s['id'] ?>">
+                                        <label><input type="checkbox" name="<?= $id ?>[]" value="<?= (int) $s['id'] ?>"<?= $s['on'] ? ' checked' : '' ?>> <?= $e($s['name']) ?></label>
+                                    <?php endforeach; ?>
+                                </div>
+                                <p id="<?= $id ?>-help"><?= $e($f['help']) ?></p>
+                            </fieldset>
+                            <?php continue; ?>
+                        <?php endif; ?>
                         <div class="kn-set-row<?= $isWide ? ' is-wide' : '' ?>">
                             <div class="kn-set-lab">
                                 <label for="<?= $id ?>"><?= $e($f['label']) ?></label>
@@ -87,7 +100,7 @@ $wide = ['text', 'email', 'url', 'iban', 'secret', 'numformat'];
 
                                 <?php else: ?>
                                     <?php
-                                    $type = match ($f['type']) { 'email' => 'email', 'url' => 'url', default => 'text' };
+                                    $type = match ($f['type']) { 'email' => 'email', 'url' => 'url', 'date' => 'date', default => 'text' };
                                     $numeric = in_array($f['type'], ['int', 'money', 'percent'], true);
                                     $inputmode = $numeric ? ($f['type'] === 'int' ? 'numeric' : 'decimal') : null;
                                     $placeholder = match ($f['type']) { 'url' => 'https://…', 'iban' => 'BE00 0000 0000 0000', default => null };

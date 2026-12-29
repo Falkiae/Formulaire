@@ -24,6 +24,8 @@ final class Ui
         'camera' => '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
         'nav' => '<path d="M3 11l18-8-8 18-2-8z"/>',
         'chev' => '<path d="M9 6l6 6-6 6"/>',
+        'down' => '<path d="M6 9l6 6 6-6"/>',
+        'copy' => '<rect x="9" y="9" width="11" height="12" rx="2"/><path d="M5 15H4V4a1 1 0 0 1 1-1h10v2"/>',
         'back' => '<path d="M15 6l-6 6 6 6"/>',
         'play' => '<path d="M8 5l11 7-11 7z" fill="currentColor"/>',
         'pause' => '<path d="M9 5v14M15 5v14"/>',

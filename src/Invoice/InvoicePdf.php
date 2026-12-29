@@ -75,7 +75,7 @@ final class InvoicePdf
         // le montant), sans numéro, daté du jour.
         $draft = $invoice['status'] === 'draft';
         if ($draft) {
-            $invoice['invoice_type'] = InvoiceService::kindOf($invoice, InvoiceService::threshold($this->db))['type'];
+            $invoice['invoice_type'] = InvoiceService::kindFor($this->db, $invoice)['type'];
             $invoice['number'] = 'BROUILLON';
             $invoice['issued_at'] = Clock::nowUtc()->format('Y-m-d H:i:s');
         }
@@ -360,7 +360,8 @@ final class InvoicePdf
             $center($line);
         }
         $rule();
-        $center('FACTURE SIMPLIFIÉE', 'mono-b', 9);
+        $y += 2;
+        $center('TICKET', 'mono-b', 11);
         $y += 2;
         $pair('N°', (string) $inv['number']);
         $pair('Date', DateFmt::eu($inv['issued_at'], true));

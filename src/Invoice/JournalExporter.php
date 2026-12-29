@@ -7,7 +7,7 @@ namespace Keepnew\Invoice;
 use Keepnew\Core\Database;
 
 /**
- * Journal des recettes (obligation TVA belge) : export CSV des factures et
+ * Liste des factures et tickets (CSV) : export des factures et
  * notes de crédit émises sur une période, avec base HTVA, TVA et total TVAC.
  * Une facture annulée reste dans le journal : c'est sa note de crédit, en
  * négatif, qui l'annule.
@@ -19,7 +19,7 @@ final class JournalExporter
     }
 
     /**
-     * Génère le CSV du journal des recettes entre deux dates (incluses).
+     * Génère le CSV des factures et tickets entre deux dates (incluses).
      */
     public function csv(string $fromDate, string $toDate, string $series = ''): string
     {
@@ -64,7 +64,7 @@ final class JournalExporter
                 $r['number'],
                 substr((string) $r['issued_at'], 0, 10),
                 match ($r['invoice_type']) {
-                    'simplified' => 'Ticket simplifié',
+                    'simplified' => 'Ticket',
                     'credit_note' => 'Note de crédit' . ($r['credits_number'] !== null ? ' (annule ' . $r['credits_number'] . ')' : ''),
                     default => 'Facture',
                 },

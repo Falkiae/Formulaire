@@ -209,6 +209,7 @@ final class PaymentCorrection
                 && empty($booking['subscription_id']) && $invoice['edited_at'] === null && (int) $invoice['total_cents'] > 0
                 && $bill['kind'] === 'particulier' && $bill['vat'] === ''
                 && (int) $booking['total_cents'] < InvoiceService::threshold($this->db)
+                && FullInvoiceRule::forBooking($this->db, (int) $booking['id']) === null
                 && !$this->dispatcher->fullWantedByClient((int) $booking['id'])
                 && $this->db->scalar("SELECT 1 FROM invoices WHERE booking_id = :b AND status = 'credited' LIMIT 1", ['b' => (int) $booking['id']]) === null,
         ];

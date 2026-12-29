@@ -19,6 +19,7 @@ use Keepnew\Customer\BillingProfile;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Invoice\AccountableBridge;
 use Keepnew\Invoice\InvoiceDispatcher;
+use Keepnew\Invoice\FullInvoiceRule;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Review\SatisfactionService;
@@ -238,6 +239,7 @@ final class JobController
             'cash_holders' => \Keepnew\Cash\CashService::holderChoices($this->db),
             'can_fix_payment' => $this->paymentFix !== null,
             'ticket_max' => InvoiceService::threshold($this->db),
+            'always_invoice' => FullInvoiceRule::forBooking($this->db, $bookingId),
             'user_name' => $this->session->get('user_name'),
             'flash' => $this->session->pullFlash('job_ok'),
             'error' => $this->session->pullFlash('job_error'),

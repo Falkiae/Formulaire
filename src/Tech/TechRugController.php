@@ -13,6 +13,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Invoice\FullInvoiceRule;
 use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\PaymentCorrection;
 use Keepnew\Rug\RugService;
@@ -92,7 +93,7 @@ final class TechRugController
             // Tapis rendus : le ticket ou la facture, et de quoi corriger le paiement.
             'document' => is_array($done) ? $done : (!empty($order['booking_id']) ? InvoiceDispatcher::document($this->db, (int) $order['booking_id']) : ['kind' => 'none', 'number' => '']),
             'doc' => $stop['kind'] === 'return' && $order !== null
-                ? (new EndDocument($this->db, $this->billing))->view((int) $order['customer_id'], $order['address_id'] !== null ? (int) $order['address_id'] : null, false)
+                ? (new EndDocument($this->db, $this->billing))->view((int) $order['customer_id'], $order['address_id'] !== null ? (int) $order['address_id'] : null, false, FullInvoiceRule::forRugs($this->db))
                 : null,
             'payment' => $payment,
             'payment_fix' => $stop['kind'] === 'return' && $stop['status'] === 'done' && (int) ($stop['tour_technician_id'] ?? 0) === (int) $tech['id']
@@ -209,7 +210,7 @@ final class TechRugController
         }
         // Même règle qu'un rendez-vous : ticket envoyé, ou facture au bureau.
         $document = new EndDocument($this->db, $this->billing);
-        $view = $document->view((int) ($order['customer_id'] ?? 0), ($order['address_id'] ?? null) !== null ? (int) $order['address_id'] : null, false);
+        $view = $document->view((int) ($order['customer_id'] ?? 0), ($order['address_id'] ?? null) !== null ? (int) $order['address_id'] : null, false, FullInvoiceRule::forRugs($this->db));
         $in = EndDocument::read($request);
         $full = EndDocument::isFull($in, $view, $total, $method);
         $error = EndDocument::missing($in, $view, $full);

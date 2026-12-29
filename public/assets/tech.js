@@ -289,7 +289,7 @@
         }
         show($("[data-after-method]", form), !noMethod);
 
-        var big = C.due >= C.threshold, forced = big || m === "invoice" || C.company;
+        var big = C.always || C.due >= C.threshold, forced = big || m === "invoice" || C.company;
         var full = C.due > 0 && (forced || on("wants_invoice"));
         var ticket = C.due > 0 && !full;
         $$('[data-doc="ticket"]', form).forEach(function (el) { show(el, ticket); });

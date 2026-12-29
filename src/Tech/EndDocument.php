@@ -14,7 +14,8 @@ use Keepnew\Invoice\InvoiceService;
  * tapis rendus) : ce que l'écran affiche, ce qui manque, ce qu'on enregistre.
  *
  * Facture complète : à partir du seuil (250 €), client professionnel, facture
- * demandée, ou paiement « Sur facture ». Sinon, ticket TVA envoyé tout seul.
+ * demandée, paiement « Sur facture », ou service toujours facturé (terrasse,
+ * polissage : FullInvoiceRule). Sinon, ticket TVA envoyé tout seul.
  * L'émission elle-même est faite par InvoiceDispatcher::settle().
  */
 final class EndDocument
@@ -30,9 +31,10 @@ final class EndDocument
     /**
      * Ce qu'il faut pour afficher l'étape.
      *
+     * @param ?string $always le service qui impose la facture (FullInvoiceRule), ou null
      * @return array<string, mixed>
      */
-    public function view(int $customerId, ?int $addressId, bool $wantsFull): array
+    public function view(int $customerId, ?int $addressId, bool $wantsFull, ?string $always = null): array
     {
         $c = $this->db->selectOne('SELECT first_name, last_name, email FROM customers WHERE id = :id', ['id' => $customerId]) ?? [];
         $bill = $this->billing->forCustomer($customerId, $addressId, $wantsFull);
@@ -45,6 +47,7 @@ final class EndDocument
             'masked' => self::mask($bill['email']),
             'threshold' => InvoiceService::threshold($this->db),
             'is_company' => $bill['kind'] === 'entreprise',
+            'always' => $always,
         ];
     }
 
@@ -65,7 +68,7 @@ final class EndDocument
      */
     public static function isFull(array $in, array $view, int $total, string $method): bool
     {
-        return $total >= (int) $view['threshold'] || $method === 'invoice' || $in['wants_invoice'] === '1' || $view['is_company'];
+        return $total >= (int) $view['threshold'] || $method === 'invoice' || $in['wants_invoice'] === '1' || $view['is_company'] || ($view['always'] ?? null) !== null;
     }
 
     /**

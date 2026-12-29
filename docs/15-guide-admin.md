@@ -16,7 +16,8 @@ Les pages de réglages proprement dites :
   minimum, pas des créneaux, marge par rendez-vous, durée maximale, délai de
   modification par le client, créneau gardé, effacement des paniers, clé ORS ;
 - **Prix et TVA** (`/admin/reglages/prix`) : remise groupée, TVA,
-  seuil de facture simplifiée.
+  ticket ou facture (seuil, services toujours facturés), journal des recettes
+  (date de départ, heure du rappel).
 
 Chaque rubrique n'enregistre que ses propres champs. Un nombre laissé vide garde
 la valeur en place au lieu de bloquer l'enregistrement.
@@ -237,11 +238,13 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
   liste indique « Envoyée par e-mail le … ». Le menu ⋯ propose **Envoyer** ou
   **Renvoyer par e-mail**.
 - **Deux formats de PDF** :
-  - **ticket simplifié** (format ticket de caisse, 80 mm) pour un particulier
+  - **ticket TVA** (format ticket de caisse, 80 mm) pour un particulier
     sans numéro de TVA, quand le total est sous 250 € TVAC (seuil dans
     *Réglages → Prix et TVA*) ;
   - **facture complète** (A4) pour une entreprise, un client avec numéro de
-    TVA, ou au-delà du seuil.
+    TVA, au-delà du seuil, ou dès que la commande contient un service coché
+    dans *Réglages → Prix et TVA → Toujours une facture complète pour*
+    (terrasses et polissages au départ), quel que soit le montant.
 - **Voir le PDF** (menu ⋯, ou clic sur le numéro) ouvre la facture telle que
   le client la reçoit. L'adresse du siège et l'IBAN se règlent dans
   *Réglages → Coordonnées et paiement* ; un bandeau prévient si l'adresse manque. Pour un
@@ -250,9 +253,32 @@ la version publiée devient le formulaire du tunnel, sans redéploiement.
   - **PDF des factures du mois** : un fichier ZIP avec le PDF de chaque
     facture émise dans le mois, tel que le client l'a reçu, rangé en dossiers
     *Factures*, *Tickets* et *Notes de crédit* (ou une seule série au choix) ;
-  - le **journal des recettes** d'un mois (CSV) — numéro, date, client, HTVA,
-    TVA, TVAC, avec les totaux ;
-  - le **récap des tickets** du mois (PDF ou CSV).
+  - la **liste des factures et tickets** d'un mois (CSV) — numéro, date,
+    client, HTVA, TVA, TVAC, avec les totaux ;
+  - le **récap des tickets** du mois (PDF ou CSV), pour les tickets émis avant
+    la date de départ du journal des recettes. Ensuite : *Finances → Recettes*.
+
+### Recettes du jour (Finances → Recettes)
+
+Le journal des recettes officiel est tenu **dans Accountable**. Keepnew calcule
+le montant de chaque jour, à y recopier ; rien n'est envoyé tout seul.
+
+- **Ce qui compte** : les tickets TVA payés, le jour où l'argent est reçu. Un
+  ticket réglé plus tard par virement s'ajoute au jour où il est noté payé. Une
+  facture complète ne va jamais dans le journal.
+- **Chaque soir** (19 h au départ), le montant du jour est prêt et un rappel
+  arrive sur le téléphone et dans la cloche des administrateurs et de la
+  comptabilité. Rien si le magasin était fermé et que tout est reporté.
+- Dans Accountable, sur ordinateur : *Revenus → Journal des recettes*, choisir
+  le jour, puis « Recettes journalières », « Aucune vente » (du travail, mais
+  aucun ticket payé) ou « Magasin fermé » (aucun rendez-vous). Dans Keepnew,
+  **C'est reporté** passe au jour suivant. Les jours se reportent dans l'ordre ;
+  une suite de jours sans vente se note d'un coup.
+- **À corriger** : un jour déjà reporté dont le montant change (paiement
+  corrigé, note de crédit) affiche l'ancien et le nouveau montant, et le motif à
+  indiquer dans Accountable.
+- **Date de départ** (*Réglages → Prix et TVA*, 1er janvier 2027) : les tickets
+  émis avant restent dans le récap mensuel. Rien n'est compté deux fois.
 
 ### Brouillon de facture : relire et modifier avant d'émettre
 
@@ -345,8 +371,8 @@ Trois séries, sans trou, remises à 1 chaque année. Leur format se règle dans
 5 chiffres) :
 
 - **F** — factures complètes (toute entreprise ou n° de TVA, tout montant de
-  250 € ou plus, ou « facture complète » demandée) : `INV / 2027 / 00001`… ;
-- **T** — tickets simplifiés (particulier sans n° de TVA, moins de 250 €) :
+  250 € ou plus, service toujours facturé, ou « facture complète » demandée) : `INV / 2027 / 00001`… ;
+- **T** — tickets TVA (particulier sans n° de TVA, moins de 250 €) :
   `T2027-00001`… ;
 - **NC** — notes de crédit : `NC2027-00001`…
 
@@ -371,10 +397,9 @@ Activé dans **Réglages → Comptabilité** (désactivé par défaut) :
   rappels ;
 - **déjà payée** (QR, virement, cash) : Keepnew envoie la facture au client
   et en dépose une copie dans Accountable (à marquer payée là-bas) ;
-- les **tickets T** ne partent jamais vers Accountable. Finances → Factures →
-  *Exporter pour le comptable* → **Récap des tickets du mois** (PDF ou CSV) :
-  totaux HTVA/TVA/TVAC, répartition par moyen de paiement et liste des
-  tickets, à encoder à la main ;
+- les **tickets T** ne partent jamais vers Accountable : leur total de chaque
+  jour se recopie dans son journal des recettes, depuis *Finances → Recettes*
+  (avant la date de départ : récap des tickets du mois) ;
 - un envoi en échec est retenté par la tâche planifiée (5 essais), et peut
   être relancé à la main : ⋯ → *Envoyer à Accountable*. La liste des factures
   indique « Transmise à Accountable le … » ou l'échec.

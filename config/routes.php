@@ -221,6 +221,7 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Tech\AgendaService::class),
         $c->get(\Keepnew\TimeClock\WorkDayService::class),
         $c->get(\Keepnew\Review\SatisfactionService::class),
+        $c->get(\Keepnew\Receipts\ReceiptJournal::class),
     ));
     $container->singleton(\Keepnew\Push\PushController::class, static fn (Container $c): \Keepnew\Push\PushController => new \Keepnew\Push\PushController(
         $c->get(View::class),
@@ -474,6 +475,14 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Cash\CashService::class),
     ));
     $container->singleton(\Keepnew\Cash\CashService::class, static fn (Container $c): \Keepnew\Cash\CashService => new \Keepnew\Cash\CashService($c->get(Database::class)));
+    $container->singleton(\Keepnew\Receipts\ReceiptJournal::class, static fn (Container $c): \Keepnew\Receipts\ReceiptJournal => new \Keepnew\Receipts\ReceiptJournal($c->get(Database::class)));
+    $container->singleton(\Keepnew\Admin\ReceiptController::class, static fn (Container $c): \Keepnew\Admin\ReceiptController => new \Keepnew\Admin\ReceiptController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Receipts\ReceiptJournal::class),
+    ));
     $container->singleton(\Keepnew\Admin\CashController::class, static fn (Container $c): \Keepnew\Admin\CashController => new \Keepnew\Admin\CashController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -1180,9 +1189,6 @@ return static function (Router $router, Container $container): void {
 
         // ===== Opérationnel (admin + dispatcher) =====
         $r->group('', [$ops], static function (Router $r): void {
-            // Mes notifications (nom de la personne, en bas du menu)
-            $r->get('/mes-notifications', [\Keepnew\Push\PushController::class, 'office']);
-
             // Pointages des techniciens
             $r->get('/pointages', [\Keepnew\Admin\TimeClockController::class, 'index']);
             $r->post('/pointages/corriger', [\Keepnew\Admin\TimeClockController::class, 'correct'], [CsrfMiddleware::class]);
@@ -1320,6 +1326,12 @@ return static function (Router $router, Container $container): void {
             // Rapports
             $r->get('/rapports', [ReportController::class, 'index']);
 
+            // Recettes du jour, à recopier dans Accountable
+            $r->get('/recettes', [\Keepnew\Admin\ReceiptController::class, 'index']);
+            $r->post('/recettes/reporter', [\Keepnew\Admin\ReceiptController::class, 'report'], [CsrfMiddleware::class]);
+            $r->post('/recettes/annuler', [\Keepnew\Admin\ReceiptController::class, 'undo'], [CsrfMiddleware::class]);
+            $r->post('/recettes/corriger', [\Keepnew\Admin\ReceiptController::class, 'correct'], [CsrfMiddleware::class]);
+
             // Suivi du cash
             $r->get('/cash', [\Keepnew\Admin\CashController::class, 'index']);
             $r->get('/cash/export', [\Keepnew\Admin\CashController::class, 'export']);
@@ -1352,6 +1364,9 @@ return static function (Router $router, Container $container): void {
 
         // ===== Lecture partagée (admin + dispatcher + comptable) =====
         $r->group('', [$opsAccounting], static function (Router $r): void {
+            // Mes notifications (nom de la personne, en bas du menu)
+            $r->get('/mes-notifications', [\Keepnew\Push\PushController::class, 'office']);
+
             // Clients (lecture ; l'édition est ajoutée en Phase D)
             $r->get('/clients', [CustomerController::class, 'index']);
             $r->get('/client/{id}', [CustomerController::class, 'show']);

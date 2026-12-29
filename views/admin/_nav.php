@@ -98,6 +98,7 @@ $_knSections = [
         ]],
         ['label' => 'Finances', 'icon' => 'euro', 'children' => [
             ['label' => 'Factures', 'href' => '/admin/factures', 'match' => '/admin/factures', 'roles' => ['admin', 'accountant']],
+            ['label' => 'Recettes', 'href' => '/admin/recettes', 'match' => '/admin/recettes', 'roles' => ['admin', 'accountant']],
             ['label' => 'Cash',     'href' => '/admin/cash',     'match' => '/admin/cash',     'roles' => ['admin', 'accountant']],
             ['label' => 'Chiffres', 'href' => '/admin/rapports', 'match' => '/admin/rapports', 'roles' => ['admin', 'accountant']],
         ]],
@@ -181,7 +182,7 @@ $_knIcon = static fn (string $name, int $size = 20): string =>
     '<svg width="' . $size . '" height="' . $size . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' . ($_knIcons[$name] ?? '') . '</svg>';
 
 // La cloche : le chiffre de la page précédente, mis à jour aussitôt par push.js.
-$_knBell = in_array($_knRole, $_knOps, true);
+$_knBell = in_array($_knRole, [...$_knOps, 'accountant'], true);
 $bellCount = $_SESSION['cloche'] ?? null;
 $bellHref = '/mes-notifications/cloche?depuis=bureau';
 ?>
@@ -250,7 +251,7 @@ $bellHref = '/mes-notifications/cloche?depuis=bureau';
         <a class="kn-side-mine" href="/tech"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><?= $_knIcons['list'] ?></svg><span>Ma journée</span><span aria-hidden="true">›</span></a>
     <?php endif; ?>
     <div class="kn-side-user<?= $_knMine ? ' has-mine' : '' ?>">
-        <?php $_knMe = in_array($_knRole, $_knOps, true) ? 'a' : 'span'; // « Mes notifications » : pas pour la compta ?>
+        <?php $_knMe = $_knBell ? 'a' : 'span'; // « Mes notifications » ?>
         <<?= $_knMe ?> class="kn-side-me"<?= $_knMe === 'a' ? ' href="/admin/mes-notifications" title="Mes notifications"' : '' ?>>
             <span class="kn-side-avatar" aria-hidden="true"><?= $e(mb_strtoupper(mb_substr($_knUser !== '' ? $_knUser : '?', 0, 1))) ?></span>
             <span class="kn-side-who">

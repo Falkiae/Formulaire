@@ -37,6 +37,13 @@ final class EndDocumentTest extends TestCase
         self::assertSame($full, EndDocument::isFull(['wants_invoice' => $wants] + self::EMPTY, ['threshold' => 25000, 'is_company' => $company], $total, $method));
     }
 
+    public function testSomeServicesAlwaysGiveAnInvoice(): void
+    {
+        $view = ['threshold' => 25000, 'is_company' => false];
+        self::assertTrue(EndDocument::isFull(self::EMPTY, $view + ['always' => 'Nettoyage de terrasse'], 9000, 'cash'));
+        self::assertFalse(EndDocument::isFull(self::EMPTY, $view + ['always' => null], 9000, 'cash'));
+    }
+
     public function testTicketNeedsAnEmailOrAnExplicitNo(): void
     {
         self::assertNull(EndDocument::missing(self::EMPTY, ['email' => 'a@example.test'], false));

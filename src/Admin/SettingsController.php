@@ -10,6 +10,8 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Invoice\FullInvoiceRule;
+use Keepnew\Receipts\ReceiptJournal;
 
 /**
  * Réglages de l'application.
@@ -40,7 +42,8 @@ final class SettingsController
     /**
      * Description des réglages exposés.
      *
-     * type : text | url | email | int | money | percent | textarea | secret | image
+     * type : text | url | email | int | money | percent | textarea | secret | image | date
+     *        | services (cases à cocher, enregistrées dans la fiche des services)
      * `min`/`max` bornent les entiers ; `suffix` est l'unité affichée.
      *
      * @var list<array{page:string, section:string, key:string, name:string, label:string, type:string, help?:string, min?:int, max?:int, suffix?:string, default?:string, options?:array<string,string>}>
@@ -131,26 +134,36 @@ final class SettingsController
         ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_percent_bp', 'name' => 'discount_multi_item_percent', 'label' => 'Remise sur les prestations suivantes', 'type' => 'percent', 'suffix' => '%',
             'help' => 'La 1ʳᵉ prestation reste au plein tarif ; la remise s\'applique à chaque prestation suivante (chaque tapis ou canapé compte). Exemple : canapé 150 € + matelas 100 € = 150 + 90 €. 0 pour aucune remise.'],
         ['page' => 'prix', 'section' => 'Remise quand on réserve plusieurs services', 'key' => 'discount.multi_item_min_items', 'name' => 'discount_multi_item_min_items', 'label' => 'À partir de', 'type' => 'int', 'min' => 2, 'max' => 20, 'suffix' => 'services dans le panier'],
-        ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'finance.vat_rate_bp', 'name' => 'finance_vat_rate', 'label' => 'Taux de TVA', 'type' => 'percent', 'suffix' => '%',
+        ['page' => 'prix', 'section' => 'TVA', 'key' => 'finance.vat_rate_bp', 'name' => 'finance_vat_rate', 'label' => 'Taux de TVA', 'type' => 'percent', 'suffix' => '%',
             'help' => 'Appliqué à tout le catalogue. 21 % en Belgique pour ces prestations.'],
-        ['page' => 'prix', 'section' => 'TVA et factures', 'key' => 'finance.simplified_invoice_max_cents', 'name' => 'finance_simplified_invoice_max', 'label' => 'Facture simplifiée en dessous de', 'type' => 'money', 'suffix' => '€ TVAC',
-            'help' => 'En dessous de ce montant, la facture ne reprend pas toutes les mentions.'],
+        ['page' => 'prix', 'section' => 'Ticket ou facture', 'key' => 'finance.simplified_invoice_max_cents', 'name' => 'finance_simplified_invoice_max', 'label' => 'Ticket pour un particulier en dessous de', 'type' => 'money', 'suffix' => '€ TVAC',
+            'help' => 'À partir de ce montant : facture complète.'],
+        ['page' => 'prix', 'section' => 'Ticket ou facture', 'key' => self::ALWAYS_INVOICE, 'name' => 'always_invoice', 'label' => 'Toujours une facture complète pour', 'type' => 'services',
+            'help' => 'Un service coché dans une commande suffit : toute la commande passe en facture.'],
+        ['page' => 'prix', 'section' => 'Journal des recettes', 'key' => ReceiptJournal::START_KEY, 'name' => 'receipts_start_date', 'label' => 'Tenu dans Accountable depuis le', 'type' => 'date',
+            'help' => 'Les tickets émis avant restent dans le récap mensuel : rien n\'est compté deux fois.'],
+        ['page' => 'prix', 'section' => 'Journal des recettes', 'key' => ReceiptJournal::HOUR_KEY, 'name' => 'receipts_reminder_hour', 'label' => 'Rappel du soir', 'type' => 'select', 'min' => 17, 'max' => 20, 'default' => '19',
+            'options' => ['17' => '17:00', '18' => '18:00', '19' => '19:00', '20' => '20:00'],
+            'help' => 'Sur le téléphone et dans la cloche. Chacun peut le couper dans « Mes notifications ».'],
 
         // — Comptabilité : Accountable et numérotation
         ['page' => 'comptabilite', 'section' => 'Envoi vers Accountable', 'key' => 'accountable.enabled', 'name' => 'accountable_enabled', 'label' => 'Envoyer les factures à Accountable', 'type' => 'select', 'min' => 0, 'max' => 1, 'default' => '0',
             'options' => ['0' => 'Non', '1' => 'Oui'],
-            'help' => 'Chaque facture complète et chaque note de crédit part en PDF vers Accountable, dans « Factures à valider ». Une facture « sur facture » n\'est pas envoyée au client par Keepnew : vous l\'envoyez depuis Accountable. Les tickets restent dans Keepnew (récap mensuel dans Finances → Factures).'],
+            'help' => 'Chaque facture complète et chaque note de crédit part en PDF vers Accountable, dans « Factures à valider ». Une facture « sur facture » n\'est pas envoyée au client par Keepnew : vous l\'envoyez depuis Accountable. Les tickets restent dans Keepnew : leur total de chaque jour est dans Finances → Recettes.'],
         ['page' => 'comptabilite', 'section' => 'Envoi vers Accountable', 'key' => 'accountable.address', 'name' => 'accountable_address', 'label' => 'Adresse d\'import d\'Accountable', 'type' => 'email', 'default' => 'revenue@accountable.eu',
             'help' => 'L\'adresse qui reçoit vos factures de vente.'],
         ['page' => 'comptabilite', 'section' => 'Envoi vers Accountable', 'key' => 'accountable.from', 'name' => 'accountable_from', 'label' => 'Envoyé depuis', 'type' => 'email', 'default' => 'info@keepnew.be',
             'help' => 'Doit être l\'adresse avec laquelle vous vous connectez à Accountable, sinon la facture est ignorée. Les autres e-mails partent toujours de l\'adresse habituelle.'],
         ['page' => 'comptabilite', 'section' => 'Numérotation des factures', 'key' => 'finance.number_format_F', 'name' => 'finance_number_format_F', 'label' => 'Factures complètes', 'type' => 'numformat', 'default' => 'INV / {AAAA} / {00000}',
             'help' => '{AAAA} = l\'année, {00000} = le numéro sur 5 chiffres. Exemple : INV / 2027 / 00001. La numérotation repart à 1 chaque année. Ne changez le format qu\'en début d\'année.'],
-        ['page' => 'comptabilite', 'section' => 'Numérotation des factures', 'key' => 'finance.number_format_T', 'name' => 'finance_number_format_T', 'label' => 'Tickets simplifiés', 'type' => 'numformat', 'default' => 'T{AAAA}-{00000}',
+        ['page' => 'comptabilite', 'section' => 'Numérotation des factures', 'key' => 'finance.number_format_T', 'name' => 'finance_number_format_T', 'label' => 'Tickets TVA', 'type' => 'numformat', 'default' => 'T{AAAA}-{00000}',
             'help' => 'Exemple : T2027-00001.'],
         ['page' => 'comptabilite', 'section' => 'Numérotation des factures', 'key' => 'finance.number_format_NC', 'name' => 'finance_number_format_NC', 'label' => 'Notes de crédit', 'type' => 'numformat', 'default' => 'NC{AAAA}-{00000}',
             'help' => 'Exemple : NC2027-00001.'],
     ];
+
+    /** Pas une clé de la table settings : la case de chaque service (FullInvoiceRule). */
+    private const ALWAYS_INVOICE = 'services.always_invoice';
 
     /** Rubriques gérées par cette page : slug → titre. */
     public const PAGES = [
@@ -182,10 +195,7 @@ final class SettingsController
 
         // Regroupe pour la vue en conservant l'ordre de déclaration.
         $sections = [];
-        foreach (self::FIELDS as $f) {
-            if ($f['page'] !== $page) {
-                continue;
-            }
+        foreach ($this->fields($page) as $f) {
             // Valeur par défaut du code quand le réglage n'a jamais été saisi.
             $f['value'] = $this->toDisplay($f, $values[$f['key']] ?? ($f['default'] ?? ''));
             $f['is_set'] = ($values[$f['key']] ?? '') !== '';
@@ -194,6 +204,9 @@ final class SettingsController
             }
             if ($f['key'] === \Keepnew\Social\InstagramFeed::KEY_TOKEN && $this->instagram !== null) {
                 $f['status'] = $this->instagram->status();
+            }
+            if ($f['type'] === 'services') {
+                $f['services'] = FullInvoiceRule::services($this->db);
             }
             $sections[$f['section']][] = $f;
         }
@@ -218,13 +231,11 @@ final class SettingsController
         $back = '/admin/reglages' . ($page === 'entreprise' ? '' : '/' . $page);
         $errors = [];
         $toWrite = [];
+        $services = null;
 
         // Seuls les champs de la rubrique affichée sont envoyés : les autres
         // ne doivent surtout pas être écrasés par une valeur vide.
-        foreach (self::FIELDS as $f) {
-            if ($f['page'] !== $page) {
-                continue;
-            }
+        foreach ($this->fields($page) as $f) {
             // Photo : retrait coché, nouveau fichier, ou on garde l'actuelle.
             if ($f['type'] === 'image') {
                 if ($request->bool($f['name'] . '_remove')) {
@@ -238,6 +249,13 @@ final class SettingsController
                         $errors[] = $f['label'] . ' : ' . $ex->getMessage();
                     }
                 }
+                continue;
+            }
+            if ($f['type'] === 'services') {
+                $services = [
+                    array_map('intval', $request->array($f['name'] . '_shown')),
+                    array_map('intval', $request->array($f['name'])),
+                ];
                 continue;
             }
             $raw = trim($request->string($f['name']));
@@ -268,6 +286,9 @@ final class SettingsController
 
         foreach ($toWrite as $key => $value) {
             $this->set($key, $value);
+        }
+        if ($services !== null) {
+            FullInvoiceRule::save($this->db, ...$services);
         }
 
         // Nouvelle clé Instagram : on va chercher les posts tout de suite,
@@ -396,6 +417,16 @@ final class SettingsController
 
                 return $iban;
 
+            case 'date':
+                $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $raw);
+                if ($raw !== '' && ($d === false || $d->format('Y-m-d') !== $raw)) {
+                    $errors[] = "« {$f['label']} » n'est pas une date valide.";
+
+                    return null;
+                }
+
+                return $raw;
+
             case 'numformat':
                 $raw = trim((string) preg_replace('/\s+/u', ' ', $raw));
                 $why = \Keepnew\Invoice\InvoiceService::formatError($raw);
@@ -440,6 +471,20 @@ final class SettingsController
         }
 
         return $rest === 1;
+    }
+
+    /**
+     * Les réglages d'une rubrique. Ceux de la migration 037 attendent qu'elle
+     * soit importée.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function fields(string $page): array
+    {
+        $ready = ReceiptJournal::enabled($this->db) && FullInvoiceRule::enabled($this->db);
+
+        return array_values(array_filter(self::FIELDS, static fn (array $f): bool => $f['page'] === $page
+            && ($ready || !in_array($f['key'], [self::ALWAYS_INVOICE, ReceiptJournal::START_KEY, ReceiptJournal::HOUR_KEY], true))));
     }
 
     private function page(Request $request): string

@@ -13,6 +13,7 @@ use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Customer\BillingProfile;
+use Keepnew\Invoice\FullInvoiceRule;
 use Keepnew\Invoice\PaymentCorrection;
 use Keepnew\Support\Clock;
 
@@ -129,7 +130,7 @@ final class TechPaymentController
         $bill = $this->billing->forBooking($bookingId);
         $customer = (int) $this->db->scalar('SELECT customer_id FROM bookings WHERE id = :b', ['b' => $bookingId]);
 
-        return ['bill' => $bill] + (new EndDocument($this->db, $this->billing))->view($customer, null, $bill['full']);
+        return ['bill' => $bill] + (new EndDocument($this->db, $this->billing))->view($customer, null, $bill['full'], FullInvoiceRule::forBooking($this->db, $bookingId));
     }
 
     /** @return array{tech:int, booking:int, back:string, url:string, today:bool} */

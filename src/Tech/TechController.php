@@ -15,6 +15,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Invoice\FullInvoiceRule;
 use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\PaymentCorrection;
 use Keepnew\Notification\NotificationService;
@@ -483,7 +484,7 @@ final class TechController
     private function documentView(array $job): array
     {
         $bill = $this->billing->forBooking((int) $job['booking_id']);
-        $view = $this->endDocument()->view((int) $job['customer_id'], null, $bill['full']);
+        $view = $this->endDocument()->view((int) $job['customer_id'], null, $bill['full'], FullInvoiceRule::forBooking($this->db, (int) $job['booking_id']));
 
         // Adresse reprise du rendez-vous à défaut d'une adresse de facturation.
         return ['bill' => $bill] + $view;

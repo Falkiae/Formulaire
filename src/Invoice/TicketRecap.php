@@ -5,13 +5,15 @@ declare(strict_types=1);
 namespace Keepnew\Invoice;
 
 use Keepnew\Core\Database;
+use Keepnew\Receipts\ReceiptJournal;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\Pdf;
 
 /**
- * Récap mensuel des tickets simplifiés (série T), à reporter à la main dans
- * Accountable : les tickets ne partent pas un par un.
+ * Récap mensuel des tickets (série T), à reporter à la main dans Accountable :
+ * les tickets ne partent pas un par un. Il s'arrête à la date de départ du
+ * journal des recettes : ensuite, tout est dans Finances → Recettes.
  *
  * Contient les tickets émis dans le mois (heure belge) et les notes de crédit
  * du mois qui annulent un ticket, en négatif : les totaux donnent le chiffre
@@ -53,6 +55,11 @@ final class TicketRecap
         // Le mois en heure belge, converti en bornes UTC (dates stockées en UTC).
         $from = Clock::fromDisplay($month . '-01 00:00:00');
         $to = Clock::fromDisplay((new \DateTimeImmutable($month . '-01'))->modify('first day of next month')->format('Y-m-d') . ' 00:00:00');
+
+        $start = ReceiptJournal::startDate($this->db);
+        if ($start !== null && Clock::fromDisplay($start . ' 00:00:00') < $to) {
+            $to = max($from, Clock::fromDisplay($start . ' 00:00:00'));
+        }
 
         $rows = $this->db->select(
             "SELECT i.number, i.issued_at, i.invoice_type, i.subtotal_cents, i.vat_cents, i.total_cents, i.vat_rate_bp,
@@ -155,7 +162,7 @@ final class TicketRecap
         $pdf->text($L, 70, $company !== '' ? $company : 'Keepnew', 'helv-b', 16, self::INK);
         $pdf->text($R, 70, 'RÉCAP DES TICKETS', 'helv-b', 16, self::INK, 'R');
         $pdf->text($R, 88, ucfirst($d['label']), 'helv', 11, self::MUTED, 'R');
-        $pdf->text($L, 88, 'Tickets TVA (factures simplifiées), à reporter dans la comptabilité.', 'helv', 9.5, self::MUTED);
+        $pdf->text($L, 88, 'Tickets TVA, à reporter dans la comptabilité.', 'helv', 9.5, self::MUTED);
 
         // Totaux
         $y = 120.0;
