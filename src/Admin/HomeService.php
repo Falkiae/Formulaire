@@ -7,6 +7,7 @@ namespace Keepnew\Admin;
 use Keepnew\Core\Database;
 use Keepnew\Support\Clock;
 use Keepnew\Tech\AgendaService;
+use Keepnew\Technician\Leave;
 
 /**
  * Page d'accueil de l'admin (« Aujourd'hui ») : les chiffres du jour, ce qui
@@ -426,9 +427,12 @@ final class HomeService
         foreach ($jobs as $j) {
             $byTech[(int) $j['technician_id']][] = $j;
         }
+        $today = Clock::format($nowUtc, 'Y-m-d');
+        $leave = (new Leave($this->db))->days($today, $today);
 
         $out = [];
         foreach ($techs as $t) {
+            $off = $leave[(int) $t['id']][$today] ?? null;
             $list = $byTech[(int) $t['id']] ?? [];
             $name = trim($t['first_name'] . ' ' . mb_substr((string) $t['last_name'], 0, 1) . ($t['last_name'] !== '' ? '.' : ''));
             $initials = mb_strtoupper(mb_substr((string) $t['first_name'], 0, 1) . mb_substr((string) $t['last_name'], 0, 1));
@@ -466,6 +470,10 @@ final class HomeService
                 [$state, $variant, $detail] = ['En route', 'info', 'Vers ' . $who($current) . ' · ' . $rdv];
             } elseif ($current !== null) {
                 [$state, $variant, $detail] = ['En cours', 'info', 'Chez ' . $who($current) . ($current['scheduled_end'] ? ' · fin vers ' . $hm($current['scheduled_end']) : '')];
+            } elseif ($off !== null && $off['full']) {
+                // En congé : rien n'est en retard. Ce qui reste est à confier.
+                $left = count(array_filter($list, static fn (array $j): bool => $j['status'] === 'scheduled'));
+                [$state, $variant, $detail] = ['En congé', $left > 0 ? 'late' : 'off', $left > 0 ? $left . ' rendez-vous à confier à quelqu\'un' : ucfirst(Leave::label($off, $today))];
             } elseif ($next !== null) {
                 [$state, $variant, $detail] = ['Prochain ' . $hm($next['scheduled_start']), 'scheduled', $who($next) . ' · ' . $rdv];
             } elseif ($overdue > 0) {

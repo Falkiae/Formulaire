@@ -283,6 +283,12 @@ final class AgendaService
         if ($stops === []) {
             return $schedule['windows'] === [] ? 'Ne travaille pas' : 'Aucun arrêt';
         }
+        // En congé avec des arrêts encore à son nom : ils sont à confier, pas en retard.
+        $status = array_count_values(array_column($stops, 'status'));
+        $left = $status['scheduled'] ?? 0;
+        if ($schedule['off'] && $date >= $today && $left > 0 && !isset($status['en_route']) && !isset($status['in_progress'])) {
+            return 'Absent, ' . $left . ' arrêt' . ($left > 1 ? 's' : '') . ' à confier';
+        }
         if ($date !== $today) {
             return 'De ' . $stops[0]['start_local'] . ' à ' . (max(array_filter(array_column($stops, 'end_local'))) ?: '?');
         }

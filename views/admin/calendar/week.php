@@ -9,7 +9,9 @@
  * @var callable $e
  */
 use Keepnew\Support\TechColor;
+use Keepnew\Technician\Leave;
 
+include __DIR__ . '/_leave_parts.php';
 $qs = $data['filter_qs'];
 $data['base_path'] = '/admin/calendrier/semaine';
 $initials = static fn (string $first, string $last): string => TechColor::initials($first, $last);
@@ -68,6 +70,7 @@ $place = static function (array $j): string {
     return $name === '' ? 'Atelier' : (stripos($name, 'atelier') === 0 ? $name : 'Atelier de ' . $name);
 };
 $chip = static fn (array $j): array => match (true) {
+    !empty($j['entrust']) => ['À confier', 'entrust'],
     isset($j['tour_chip']) => $j['tour_chip'],
     $j['status'] === 'en_route' => ['En route', 'route'],
     $j['status'] === 'in_progress' => ['En cours', 'live'],
@@ -104,10 +107,29 @@ $dayCount = static function (array $d): string {
 
     return count($d['jobs']) . ' RDV' . ($n > 0 ? ' · ' . $n . ' tournée' . ($n > 1 ? 's' : '') : '');
 };
+// Bandeaux de congé (vue de toute l'équipe) : jours d'absence qui se suivent.
+$bands = [];
+foreach ($single ? [] : $techById as $id => $t) {
+    $run = null;
+    foreach ([...$data['days'], null] as $i => $d) {
+        $off = $d !== null ? ($data['leave'][$id][$d['date']] ?? null) : null;
+        $off = $off !== null && $off['full'] ? $off : null;
+        if ($off !== null && $off['works']) {
+            $run ??= ['id' => $id, 'from' => $i + 1, 'to' => $i + 2, 'text' => 'en congé ' . Leave::span($off['since'], $off['until']) . ($off['reason'] !== '' ? ' · ' . $off['reason'] : '')];
+            $run['to'] = $i + 2;
+        }
+        if ($off === null && $run !== null) {
+            $bands[] = $run;
+            $run = null;
+        }
+    }
+}
 $weekMin = array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $weekJobs));
 
-// Un jour sans horaire ni rendez-vous est « fermé » : colonne étroite.
-$isClosed = static fn (array $d): bool => $d['capacity_min'] === 0 && $d['jobs'] === [] && $d['tours'] === [];
+// Un jour sans horaire ni rendez-vous est « fermé » : colonne étroite. Un jour
+// de congé, lui, reste affiché comme tel.
+$isClosed = static fn (array $d): bool => $d['capacity_min'] === 0 && $d['jobs'] === [] && $d['tours'] === [] && $d['off'] === [];
+$dayState = static fn (array $d): string => $isClosed($d) ? 'Fermé' : ($single && $d['off'] !== [] && $d['jobs'] === [] ? 'En congé' : $dayCount($d));
 
 // Plage horaire de la grille (vue d'un technicien).
 $startMin = 8 * 60;
@@ -175,6 +197,7 @@ $trayDraggable = $canDrag;
             <h1><?= $e($data['label']) ?></h1>
             <span class="kn-plan-sum"><?= count($weekJobs) ?> rendez-vous · <?= $e($dur($weekMin)) ?><?= $weekTours !== [] ? ' · ' . count($weekTours) . ' tournée' . (count($weekTours) > 1 ? 's' : '') . ' tapis' : '' ?></span>
             <div class="kn-plan-tools">
+                <?php if ($data['can_edit']) { $leaveButton(max($data['today'], $data['current']), $single ? $techId : 0); } ?>
                 <button type="button" class="kn-plan-btn" data-kn-toggle="kn-plan-filters" aria-expanded="<?= $activeFilters > 0 ? 'true' : 'false' ?>" aria-controls="kn-plan-filters">
                     Filtrer<?= $activeFilters > 0 ? ' <span class="kn-plan-count">' . $activeFilters . '</span>' : '' ?>
                 </button>
@@ -192,6 +215,8 @@ $trayDraggable = $canDrag;
                     <span class="kn-plan-avatar is-sm" style="background: <?= $e($c['bg']) ?>; color: <?= $e($c['fg']) ?>" aria-hidden="true"><?= $e(TechColor::initials($t['first_name'], $t['last_name'])) ?></span>
                     <?= $e(TechColor::shortName($t['first_name'], $t['last_name'])) ?>
                     <span><?= (int) ($data['per_tech'][(int) $t['id']] ?? 0) ?> RDV</span>
+                    <?php $offs = array_filter($data['leave'][(int) $t['id']] ?? [], static fn (array $o): bool => $o['full'] && $o['works']); ?>
+                    <?php if ($offs !== []): ?><span class="kn-plan-offchip">congé <?= $e(implode(', ', array_unique(array_map(static fn (array $o): string => Leave::short($o['since'], $o['until']), $offs)))) ?></span><?php endif; ?>
                 </a>
             <?php endforeach; ?>
         </nav>
@@ -213,7 +238,7 @@ $trayDraggable = $canDrag;
                                 <span></span>
                                 <?php foreach ($data['days'] as $d): ?>
                                     <a class="kn-plan-dayhead<?= $d['is_today'] ? ' is-today' : '' ?>" href="/admin/dispatch?date=<?= $e($d['date']) . $qs ?>">
-                                        <span class="kn-plan-dayhead-top"><b><?= $e($d['label']) ?></b><span><?= $isClosed($d) ? 'Fermé' : $e($dayCount($d)) ?></span></span>
+                                        <span class="kn-plan-dayhead-top"><b><?= $e($d['label']) ?></b><span><?= $e($dayState($d)) ?></span></span>
                                         <?php if (!$isClosed($d)): ?>
                                             <span class="kn-plan-bar" aria-hidden="true"><span style="width: <?= $load($d) ?>%"<?= $load($d) >= 90 ? ' class="is-full"' : '' ?>></span></span>
                                         <?php endif; ?>
@@ -227,9 +252,11 @@ $trayDraggable = $canDrag;
                                     <?php endfor; ?>
                                 </div>
                                 <?php foreach ($data['days'] as $d): ?>
-                                    <div class="kn-plan-col<?= $d['is_today'] ? ' is-today' : '' ?><?= $isClosed($d) ? ' is-closed' : '' ?><?= $d['date'] < $data['today'] ? ' is-past' : '' ?>"
-                                         <?php if ($canDrag && !$isClosed($d) && $d['date'] >= $data['today']): ?>data-kn-drop data-tech-id="<?= $techId ?>" data-tech-name="<?= $e(TechColor::shortName($tech['first_name'], $tech['last_name'])) ?>" data-date="<?= $e($d['date']) ?>"<?php endif; ?>
-                                         aria-label="<?= $e($d['label']) ?>">
+                                    <?php $off = $data['leave'][$techId][$d['date']] ?? null; $off = $off !== null && ($off['works'] || !$isClosed($d)) ? $off : null; ?>
+                                    <div class="kn-plan-col<?= $off !== null && $off['full'] ? ' is-off' : '' ?><?= $d['is_today'] ? ' is-today' : '' ?><?= $isClosed($d) ? ' is-closed' : '' ?><?= $d['date'] < $data['today'] ? ' is-past' : '' ?>"
+                                         <?php if ($canDrag && !$isClosed($d) && $d['date'] >= $data['today']): ?>data-kn-drop data-tech-id="<?= $techId ?>" data-tech-name="<?= $e(TechColor::shortName($tech['first_name'], $tech['last_name'])) ?>" data-date="<?= $e($d['date']) ?>"<?php endif; ?><?= $offAttrs($off, $d['date'], (string) $tech['first_name']) ?>
+                                         aria-label="<?= $e($d['label'] . ($off !== null && $off['full'] ? ', en congé' : '')) ?>">
+                                        <?php $offColumn($off, $d['date'], $data['can_edit'] ? $techId : 0, $d['items'], $startMin, $endMin, $pxPerHour); ?>
                                         <?php [$lane, $laneCount] = $lanes($d['items']); $w = 100 / $laneCount; ?>
                                         <?php foreach ($d['items'] as $i => $j): ?>
                                             <?php
@@ -241,13 +268,13 @@ $trayDraggable = $canDrag;
                                             $isTour = !empty($j['is_tour']);
                                             $drag = $canDrag && !$workshop && !$isTour && $j['status'] === 'scheduled' && $d['date'] >= $data['today'];
                                             ?>
-                                            <a class="kn-plan-job<?= $workshop ? ' is-workshop' : '' ?><?= $isTour ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= $isTour && $j['technician_id'] === null ? ' is-alert' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $h < 56 ? ' is-short' : '' ?>"
+                                            <a class="kn-plan-job<?= $workshop ? ' is-workshop' : '' ?><?= $isTour ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= $isTour && $j['technician_id'] === null ? ' is-alert' : '' ?><?= $j['entrust'] ? ' is-entrust' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $h < 56 ? ' is-short' : '' ?>"
                                                href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>"
                                                style="top: <?= $top($s) + 2 ?>px; height: <?= max(24, $h - 4) ?>px; left: calc(<?= $lane[$i] * $w ?>% + 4px); width: calc(<?= $w ?>% - 8px); --bg: <?= $e($tint['bg']) ?>; --fg: <?= $e($tint['fg']) ?>"
                                                <?php if ($drag): ?>data-kn-drag data-job-id="<?= (int) $j['id'] ?>" data-duration="<?= max(30, (int) $j['active_duration_min']) ?>" data-label="<?= $e($j['customer']) ?>" data-scheduled="1" data-from="<?= $e($j['start_local']) ?>" data-tech-id="<?= $techId ?>" data-date="<?= $e($d['date']) ?>"<?php endif; ?>>
                                                 <span class="kn-plan-job-top">
                                                     <span class="kn-plan-job-time"><?= $e(($j['start_local'] ?? '') . ($chipLabel === '' ? ' – ' . ($j['end_local'] ?? '') : '')) ?></span>
-                                                    <?php if ($chipLabel !== ''): ?><span class="kn-plan-chip kn-plan-chip-<?= $e($chipKind) ?>"><?= $e($chipLabel) ?></span><?php endif; ?>
+                                                    <?php if ($chipLabel !== ''): ?><span class="kn-plan-chip kn-plan-chip-<?= $e($chipKind) ?>"<?= $chipKind === 'entrust' && empty($j['is_tour']) && $data['can_edit'] ? ' data-kn-entrust="' . (int) $j['id'] . '" title="Confier à quelqu\'un"' : '' ?>><?= $e($chipLabel) ?></span><?php endif; ?>
                                                 </span>
                                                 <span class="kn-plan-job-who"><?= $e($j['customer']) ?><?php if (!empty($j['recurring'])): ?> <span class="kn-rec-ic" title="Rendez-vous récurrent" aria-label="Rendez-vous récurrent">↻</span><?php endif; ?></span>
                                                 <span class="kn-plan-job-where"><?= $e($place($j)) ?></span>
@@ -266,21 +293,37 @@ $trayDraggable = $canDrag;
                     <div class="kn-plan-scroll">
                         <div class="kn-plan-week" style="grid-template-columns: <?= $e($listTemplate) ?>">
                             <?php foreach ($data['days'] as $d): ?>
+                                <a class="kn-plan-dayhead<?= $d['is_today'] ? ' is-today' : '' ?><?= $isClosed($d) ? ' is-closed' : '' ?>" href="/admin/dispatch?date=<?= $e($d['date']) . $qs ?>">
+                                    <span class="kn-plan-dayhead-top"><b><?= $e($d['label']) ?></b><span><?= $e($dayState($d)) ?></span></span>
+                                    <?php if (!$isClosed($d)): ?>
+                                        <span class="kn-plan-bar" aria-hidden="true"><span style="width: <?= $load($d) ?>%"<?= $load($d) >= 90 ? ' class="is-full"' : '' ?>></span></span>
+                                    <?php endif; ?>
+                                </a>
+                            <?php endforeach; ?>
+                            <?php if ($bands !== []): ?>
+                                <!-- Congés : un bandeau par personne, sur ses jours d'absence. -->
+                                <div class="kn-plan-bands" style="grid-template-columns: <?= $e($listTemplate) ?>">
+                                    <?php foreach ($bands as $b): ?>
+                                        <?php $c = TechColor::of($b['id']); $t = $techById[$b['id']]; ?>
+                                        <div class="kn-plan-band" style="grid-column: <?= $b['from'] ?> / <?= $b['to'] ?>" title="<?= $e($t['first_name'] . ' ' . $b['text']) ?>">
+                                            <span class="kn-plan-avatar is-xs" style="background: <?= $e($c['bg']) ?>; color: <?= $e($c['fg']) ?>" aria-hidden="true"><?= $e(TechColor::initials($t['first_name'], $t['last_name'])) ?></span>
+                                            <b><?= $e($t['first_name']) ?></b>
+                                            <span><?= $e($b['to'] - $b['from'] > 1 ? $b['text'] : 'en congé') ?></span>
+                                        </div>
+                                    <?php endforeach; ?>
+                                </div>
+                            <?php endif; ?>
+                            <?php foreach ($data['days'] as $d): ?>
                                 <div class="kn-plan-weekday<?= $d['is_today'] ? ' is-today' : '' ?><?= $isClosed($d) ? ' is-closed' : '' ?>">
-                                    <a class="kn-plan-dayhead" href="/admin/dispatch?date=<?= $e($d['date']) . $qs ?>">
-                                        <span class="kn-plan-dayhead-top"><b><?= $e($d['label']) ?></b><span><?= $isClosed($d) ? 'Fermé' : $e($dayCount($d)) ?></span></span>
-                                        <?php if (!$isClosed($d)): ?>
-                                            <span class="kn-plan-bar" aria-hidden="true"><span style="width: <?= $load($d) ?>%"<?= $load($d) >= 90 ? ' class="is-full"' : '' ?>></span></span>
-                                        <?php endif; ?>
-                                    </a>
                                     <div class="kn-plan-weekday-list">
                                         <?php foreach ($d['items'] as $j): ?>
                                             <?php $c = TechColor::of($j['technician_id'] !== null ? (int) $j['technician_id'] : null); $t = $techById[(int) ($j['technician_id'] ?? 0)] ?? null; ?>
-                                            <a class="kn-plan-mini<?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $j['mode'] === 'workshop' ? ' is-workshop' : '' ?><?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= !empty($j['is_tour']) && $j['technician_id'] === null ? ' is-alert' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--bg: <?= $e($c['bg']) ?>; --fg: <?= $e($c['fg']) ?>"
+                                            <a class="kn-plan-mini<?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $j['mode'] === 'workshop' ? ' is-workshop' : '' ?><?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= !empty($j['is_tour']) && $j['technician_id'] === null ? ' is-alert' : '' ?><?= $j['entrust'] ? ' is-entrust' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--bg: <?= $e($c['bg']) ?>; --fg: <?= $e($c['fg']) ?>"
                                                title="<?= $e(($j['start_local'] ?? '') . ' · ' . $j['customer'] . ' · ' . $j['services']) ?>">
                                                 <span class="kn-plan-mini-top"><b><?= $e($j['start_local'] ?? '') ?></b><span><?= $e($t ? TechColor::initials($t['first_name'], $t['last_name']) : '—') ?></span></span>
                                                 <span class="kn-plan-mini-who"><?= $e($j['customer']) ?><?php if (!empty($j['recurring'])): ?> <span class="kn-rec-ic" title="Rendez-vous récurrent" aria-label="Rendez-vous récurrent">↻</span><?php endif; ?></span>
                                                 <span class="kn-plan-mini-where"><?= $e($place($j)) ?></span>
+                                                <?php if ($j['entrust']): ?><span class="kn-plan-chip kn-plan-chip-entrust"<?= empty($j['is_tour']) && $data['can_edit'] ? ' data-kn-entrust="' . (int) $j['id'] . '" title="Confier à quelqu\'un"' : '' ?>>À confier</span><?php endif; ?>
                                             </a>
                                         <?php endforeach; ?>
                                     </div>
@@ -295,16 +338,19 @@ $trayDraggable = $canDrag;
                     <?php foreach ($data['days'] as $d): ?>
                         <?php if ($isClosed($d)) { continue; } ?>
                         <section class="kn-plan-list-tech">
-                            <h2><?= $e($d['label']) ?><?= $d['is_today'] ? ' · aujourd\'hui' : '' ?> <span><?= $e($dayCount($d)) ?></span></h2>
+                            <h2><?= $e($d['label']) ?><?= $d['is_today'] ? ' · aujourd\'hui' : '' ?> <span><?= $e($dayState($d)) ?></span></h2>
+                            <?php if ($d['off'] !== []): ?>
+                                <p class="kn-plan-offline"><?= $offIcon(20) ?><span>En congé<?= $single ? $e(($data['leave'][$techId][$d['date']]['until'] > $d['date'] ? ' ' : ', ') . Leave::label($data['leave'][$techId][$d['date']], $d['date'])) : ' : ' . $e(implode(', ', array_map(static fn (int $id): string => (string) ($techById[$id]['first_name'] ?? ''), $d['off']))) ?></span></p>
+                            <?php endif; ?>
                             <?php foreach ($d['items'] as $j): ?>
                                 <?php $c = TechColor::of($j['technician_id'] !== null ? (int) $j['technician_id'] : null); [$chipLabel, $chipKind] = $chip($j); $t = $techById[(int) ($j['technician_id'] ?? 0)] ?? null; ?>
-                                <a class="kn-plan-list-job<?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--fg: <?= $e($c['fg']) ?>">
+                                <a class="kn-plan-list-job<?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $j['entrust'] ? ' is-entrust' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--fg: <?= $e($c['fg']) ?>">
                                     <span class="kn-plan-list-time"><?= $e($j['start_local'] ?? '') ?><small><?= $e($j['end_local'] ?? '') ?></small></span>
                                     <span class="kn-plan-list-body">
                                         <strong><?= $e($j['customer']) ?><?php if (!empty($j['recurring'])): ?> <span class="kn-rec-ic" title="Rendez-vous récurrent" aria-label="Rendez-vous récurrent">↻</span><?php endif; ?></strong>
                                         <span><?= $e(trim(($t && !$single ? TechColor::shortName($t['first_name'], $t['last_name']) . ' · ' : '') . $place($j), ' ·')) ?></span>
                                     </span>
-                                    <?php if ($chipLabel !== ''): ?><span class="kn-plan-chip kn-plan-chip-<?= $e($chipKind) ?>"><?= $e($chipLabel) ?></span><?php endif; ?>
+                                    <?php if ($chipLabel !== ''): ?><span class="kn-plan-chip kn-plan-chip-<?= $e($chipKind) ?>"<?= $chipKind === 'entrust' && empty($j['is_tour']) && $data['can_edit'] ? ' data-kn-entrust="' . (int) $j['id'] . '"' : '' ?>><?= $e($chipLabel) ?></span><?php endif; ?>
                                 </a>
                             <?php endforeach; ?>
                         </section>
@@ -320,6 +366,9 @@ $trayDraggable = $canDrag;
     <?php if ($canDrag): ?>
         <?php include __DIR__ . '/_place_dialog.php'; ?>
     <?php endif; ?>
+    <?php if ($data['can_edit']): ?>
+        <?php include __DIR__ . '/_leave_dialogs.php'; ?>
+    <?php endif; ?>
     <div class="kn-plan-toast" id="kn-plan-toast" role="status" aria-live="polite" hidden></div>
 
     <script>window.KN_PLAN = <?= json_encode(['date' => $data['current'], 'start' => $startMin, 'end' => $endMin, 'hour' => $pxPerHour], JSON_UNESCAPED_UNICODE) ?>;</script>
@@ -328,5 +377,6 @@ $trayDraggable = $canDrag;
     <script src="/assets/payment-fix.js" defer></script>
     <script src="/assets/admin-reschedule.js"></script>
     <script src="/assets/admin-planning.js"></script>
+    <script src="/assets/admin-leave.js"></script>
 </body>
 </html>

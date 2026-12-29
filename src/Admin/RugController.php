@@ -19,6 +19,7 @@ use Keepnew\Rug\RugService;
 use Keepnew\Rug\RugSettings;
 use Keepnew\Rug\RugTourService;
 use Keepnew\Support\Clock;
+use Keepnew\Technician\Leave;
 
 /**
  * Tapis : suivi (kanban + alertes), fiche commande, tournées (ordre, SMS),
@@ -458,7 +459,10 @@ final class RugController
             'delete_blocker' => $this->tours->deleteBlocker($tour),
             'off_rules' => $tour['status'] !== 'done' && !$this->tours->matchesRules($tour),
             'to_notify' => $tour['status'] === 'validated' ? count($changed) : count(array_filter($stops, static fn (array $s): bool => $s['status'] === 'planned')),
-            'technicians' => $this->technicians(),
+            'technicians' => array_map(
+                fn (array $t): array => $t + ['off' => $this->tours->onLeave($t['id'], (string) $tour['tour_date'], (string) $tour['window_from'], (string) $tour['window_to'])],
+                $this->technicians(),
+            ),
             'stop_minutes' => $this->settings->int('rug.stop_minutes', 10),
             'detail' => array_combine(
                 array_map(static fn (array $s): int => (int) $s['id'], $stops),
@@ -486,6 +490,12 @@ final class RugController
                 $msg = 'Meilleur ordre recalculé.';
                 break;
             case 'valider':
+                $off = $this->tours->onLeave((int) $tour['technician_id'] ?: null, (string) $tour['tour_date'], (string) $tour['window_from'], (string) $tour['window_to']);
+                if ($off !== null) {
+                    $this->session->flash('rug_error', Leave::sentence($off) . ' : choisissez d\'abord quelqu\'un d\'autre. Aucun SMS n\'est parti.');
+
+                    return Response::redirect($back);
+                }
                 $n = $this->rugs->validateTour($id, $this->session->userId());
                 $msg = 'Tournée validée : ' . $n . ' client' . ($n > 1 ? 's' : '') . ' prévenu' . ($n > 1 ? 's' : '') . ' par SMS.';
                 break;
@@ -494,7 +504,13 @@ final class RugController
                 $msg = $n . ' client' . ($n > 1 ? 's' : '') . ' prévenu' . ($n > 1 ? 's' : '') . ' de leur nouvelle heure.';
                 break;
             case 'technicien':
-                $this->tours->setTechnician($id, $request->int('technician_id') ?: null);
+                try {
+                    $this->tours->setTechnician($id, $request->int('technician_id') ?: null);
+                } catch (\InvalidArgumentException $ex) {
+                    $this->session->flash('rug_error', $ex->getMessage());
+
+                    return Response::redirect($back);
+                }
                 $msg = 'Technicien enregistré.';
                 break;
             case 'ouvrir':

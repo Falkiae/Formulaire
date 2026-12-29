@@ -9,6 +9,7 @@ use Keepnew\Geo\Distance;
 use Keepnew\Geo\GeoPoint;
 use Keepnew\Geo\GeoProviderInterface;
 use Keepnew\Support\Clock;
+use Keepnew\Technician\Leave;
 use Keepnew\Technician\WorkMode;
 
 /**
@@ -63,7 +64,7 @@ final class RugTourService
                 }
                 $n += $this->db->run(
                     'INSERT IGNORE INTO rug_tours (tour_date, window_from, window_to, technician_id) VALUES (:d, :f, :t, :tech)',
-                    ['d' => $date, 'f' => $r['from'] . ':00', 't' => $r['to'] . ':00', 'tech' => $r['technician_id']],
+                    ['d' => $date, 'f' => $r['from'] . ':00', 't' => $r['to'] . ':00', 'tech' => $this->present($r['technician_id'], $date, $r['from'], $r['to'])],
                 )->rowCount();
             }
         }
@@ -75,8 +76,10 @@ final class RugTourService
      * Aligne les tournées à venir sur les réglages : une tournée sans client
      * qui ne correspond plus à aucune règle (jour ou heure de début changés,
      * jour fermé, au-delà de l'horizon) est supprimée ; si seule l'heure de fin
-     * a changé, elle est mise à jour. Les tournées avec des clients, validées
-     * ou exceptionnelles ne sont jamais touchées.
+     * a changé, elle est mise à jour ; si son technicien est en congé, elle
+     * attend quelqu'un d'autre (et lui revient si le congé est retiré). Les
+     * tournées avec des clients, validées ou exceptionnelles ne sont jamais
+     * touchées.
      *
      * @return int tournées supprimées
      */
@@ -104,10 +107,13 @@ final class RugTourService
                 $deleted++;
                 continue;
             }
-            if (substr((string) $t['window_to'], 0, 5) !== $rule['to'] || ($t['technician_id'] === null && $rule['technician_id'] !== null)) {
+            $now = $t['technician_id'] !== null ? (int) $t['technician_id'] : null;
+            $tech = $this->present($now, (string) $t['tour_date'], $rule['from'], $rule['to'])
+                ?? $this->present($rule['technician_id'], (string) $t['tour_date'], $rule['from'], $rule['to']);
+            if (substr((string) $t['window_to'], 0, 5) !== $rule['to'] || $tech !== $now) {
                 $this->db->run(
-                    'UPDATE rug_tours SET window_to = :t, technician_id = COALESCE(technician_id, :tech) WHERE id = :id',
-                    ['t' => $rule['to'] . ':00', 'tech' => $rule['technician_id'], 'id' => (int) $t['id']],
+                    'UPDATE rug_tours SET window_to = :t, technician_id = :tech WHERE id = :id',
+                    ['t' => $rule['to'] . ':00', 'tech' => $tech, 'id' => (int) $t['id']],
                 );
             }
         }
@@ -688,9 +694,45 @@ final class RugTourService
         );
     }
 
+    /**
+     * Qui fait la tournée. Refusé si la personne est en congé ce jour-là.
+     *
+     * @throws \InvalidArgumentException
+     */
     public function setTechnician(int $tourId, ?int $techId): void
     {
+        $tour = $this->db->selectOne('SELECT tour_date, window_from, window_to FROM rug_tours WHERE id = :id', ['id' => $tourId]);
+        if ($tour !== null) {
+            $this->refuseLeave($techId, (string) $tour['tour_date'], (string) $tour['window_from'], (string) $tour['window_to']);
+        }
         $this->db->run('UPDATE rug_tours SET technician_id = :t WHERE id = :id', ['t' => $techId, 'id' => $tourId]);
+    }
+
+    /**
+     * La personne est-elle en congé pendant cette plage (heure belge) ?
+     *
+     * @return array{name:string, until:string, date:string}|null
+     */
+    public function onLeave(?int $techId, string $date, string $from, string $to): ?array
+    {
+        return $techId === null ? null : (new Leave($this->db))->blocking(
+            $techId,
+            Clock::fromDisplay($date . ' ' . substr($from, 0, 5) . ':00')->format('Y-m-d H:i:s'),
+            Clock::fromDisplay($date . ' ' . substr($to, 0, 5) . ':00')->format('Y-m-d H:i:s'),
+        );
+    }
+
+    private function present(?int $techId, string $date, string $from, string $to): ?int
+    {
+        return $this->onLeave($techId, $date, $from, $to) === null ? $techId : null;
+    }
+
+    private function refuseLeave(?int $techId, string $date, string $from, string $to): void
+    {
+        $off = $this->onLeave($techId, $date, $from, $to);
+        if ($off !== null) {
+            throw new \InvalidArgumentException(Leave::sentence($off) . ' : choisissez quelqu\'un d\'autre pour cette tournée.');
+        }
     }
 
     /** Ouvre ou ferme une tournée à la réservation en ligne. */
@@ -722,6 +764,7 @@ final class RugTourService
         if ($existing !== null) {
             return (int) $existing;
         }
+        $this->refuseLeave($techId, $date, $f, $t);
 
         return $this->db->insert('rug_tours', ['tour_date' => $date, 'window_from' => $f . ':00', 'window_to' => $t . ':00', 'technician_id' => $techId, 'is_extra' => 1]);
     }

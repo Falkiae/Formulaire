@@ -58,7 +58,8 @@ final class DailyPush
     private function tomorrow(\DateTimeImmutable $now, string $date): void
     {
         foreach ($this->devices->listeners('tomorrow') as $userId => $who) {
-            if ($this->queue->done($userId, 'demain-' . $date)) {
+            // En congé demain : pas d'annonce, même s'il reste un rendez-vous à confier.
+            if ($this->queue->done($userId, 'demain-' . $date) || $this->away($who['tech'], $date)) {
                 continue;
             }
             $stops = array_values(array_filter($this->agenda->stops($date, $date, [$who['tech']]), AgendaService::counts(...)));
@@ -92,7 +93,7 @@ final class DailyPush
                 continue;
             }
             $open = WorkDayService::enabled($this->db) && in_array($this->workDays->day($who['tech'], $date)['state'], ['working', 'paused', 'missing_end'], true);
-            if (!$open && $stops === []) {
+            if (!$open && ($stops === [] || $this->away($who['tech'], $date))) {
                 continue;
             }
             $end = self::end($stops);
@@ -115,6 +116,11 @@ final class DailyPush
                 trim(($open ? 'Votre pointage est encore ouvert. ' : '') . ($toRate > 0 ? $toRate . ' client' . ($toRate > 1 ? 's' : '') . ' à noter.' : '')),
                 $open ? '/tech/journee' : '/tech', 'fin', ['dedupe' => 'fin-' . $date], $now);
         }
+    }
+
+    private function away(int $technicianId, string $date): bool
+    {
+        return $this->agenda->schedules($date, $date, [$technicianId])[$technicianId][$date]['off'] ?? false;
     }
 
     /** @param list<array<string, mixed>> $stops */

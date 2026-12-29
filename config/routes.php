@@ -643,6 +643,19 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Booking\SeriesService::class),
         $c->get(\Keepnew\Invoice\PaymentCorrection::class),
     ));
+    $container->singleton(\Keepnew\Admin\LeaveController::class, static fn (Container $c): \Keepnew\Admin\LeaveController => new \Keepnew\Admin\LeaveController(
+        $c->get(Session::class),
+        $c->get(Database::class),
+        new \Keepnew\Technician\Leave($c->get(Database::class)),
+        new \Keepnew\Admin\EntrustService(
+            $c->get(Database::class),
+            $c->get(DispatchService::class),
+            $c->get(RescheduleAvailabilityService::class),
+            $c->get(\Keepnew\Subscription\SubscriptionService::class),
+            $c->get(BookingService::class),
+        ),
+        $c->get(\Keepnew\Rug\RugTourService::class),
+    ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
         $c->get(Session::class),
@@ -857,6 +870,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Csrf::class),
         $c->get(TechnicianRepository::class),
         $c->get(\Keepnew\Admin\TeamService::class),
+        new \Keepnew\Technician\Leave($c->get(Database::class)),
         $c->get(NominatimGeocoder::class),
     ));
     $container->singleton(\Keepnew\Admin\TeamService::class, static fn (Container $c): \Keepnew\Admin\TeamService => new \Keepnew\Admin\TeamService($c->get(Database::class)));
@@ -1216,6 +1230,11 @@ return static function (Router $router, Container $container): void {
             $r->get('/dispatch', [DispatchController::class, 'index']);
             $r->get('/dispatch/trajets', [DispatchController::class, 'routes']);
             $r->post('/dispatch/reassign', [DispatchController::class, 'reassign'], [CsrfMiddleware::class]);
+            // Congés vus du planning : en noter un, confier un rendez-vous
+            $r->get('/dispatch/conge', [\Keepnew\Admin\LeaveController::class, 'planned']);
+            $r->post('/dispatch/conge', [\Keepnew\Admin\LeaveController::class, 'store'], [CsrfMiddleware::class]);
+            $r->get('/dispatch/confier/{id}', [\Keepnew\Admin\LeaveController::class, 'options']);
+            $r->post('/dispatch/confier/{id}', [\Keepnew\Admin\LeaveController::class, 'entrust'], [CsrfMiddleware::class]);
             // Jobs — mutations
             $r->post('/job/{id}/statut', [JobController::class, 'updateStatus'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/terminer', [JobController::class, 'complete'], [CsrfMiddleware::class]);

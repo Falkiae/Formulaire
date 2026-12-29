@@ -10,6 +10,9 @@
  * hachures, calculée depuis le lieu du rendez-vous déplacé. La carte est bleue
  * si l'heure tient, rouge sinon.
  *
+ * Une personne en congé ne peut rien recevoir : sa colonne devient rouge et
+ * dit jusqu'à quand. Il faut d'abord retirer le congé.
+ *
  * Rien n'est enregistré sans confirmation : une fenêtre rappelle qui, quand,
  * avec quel technicien, et ce que recevra le client. Si l'heure est trop juste
  * pour la route, elle explique pourquoi et propose la bonne. L'enregistrement
@@ -143,7 +146,11 @@
       setTimeout(function () { suppressClick = false; }, 0);
       var target = drag.col, minutes = drag.minutes, card = drag.card, route = drag.route;
       end();
-      if (target && minutes != null) ask(card, target, minutes, route);
+      if (target && minutes != null) {
+        // En congé : rien ne se pose, rien n'est demandé.
+        if (absentAt(target, minutes, +card.getAttribute("data-duration") || 60)) toast(absence(target) + ". Rien n'a changé.", true);
+        else ask(card, target, minutes, route);
+      }
     } else {
       drag = null;
     }
@@ -190,7 +197,7 @@
     var under = document.elementFromPoint(x, y);
     var col = under && under.closest ? under.closest("[data-kn-drop]") : null;
     if (col !== drag.col) {
-      if (drag.col) drag.col.classList.remove("is-over");
+      if (drag.col) drag.col.classList.remove("is-over", "is-refused");
       if (drag.preview) { drag.preview.remove(); drag.preview = null; }
       drag.col = col;
       if (col) col.classList.add("is-over");
@@ -209,7 +216,10 @@
       drag.preview = document.createElement("div");
       col.appendChild(drag.preview);
     }
-    paint(drag.preview, min, dur, verdictAt(drag.route, col, min, dur));
+    var off = absentAt(col, min, dur);
+    col.classList.toggle("is-refused", off);
+    if (off) refuse(drag.preview, col, min, dur);
+    else paint(drag.preview, min, dur, verdictAt(drag.route, col, min, dur));
     drag.ghost.hidden = true; // la carte posée dans la colonne dit déjà tout
   }
 
@@ -217,7 +227,7 @@
     if (!drag) return;
     if (drag.ghost) drag.ghost.remove();
     if (drag.preview) drag.preview.remove();
-    if (drag.col) drag.col.classList.remove("is-over");
+    if (drag.col) drag.col.classList.remove("is-over", "is-refused");
     document.querySelectorAll(".kn-plan-road").forEach(function (z) { z.remove(); });
     drag.card.classList.remove("kn-plan-source");
     document.documentElement.classList.remove("kn-plan-dragging");
@@ -232,6 +242,47 @@
     if (!min) return "";
     var h = Math.floor(min / 60), m = min % 60;
     return h ? h + " h" + (m ? " " + pad(m) : "") : m + " min";
+  }
+
+  // --- Congés ----------------------------------------------------------------
+  /** Ce rendez-vous tomberait-il pendant un congé ? (data-off : « 0-1440 ») */
+  function absentAt(col, min, dur) {
+    return (col.getAttribute("data-off") || "").split(",").some(function (r) {
+      var p = r.split("-");
+      return p.length === 2 && min < +p[1] && min + dur > +p[0];
+    });
+  }
+  function until(col) { return col.getAttribute("data-off-until") || ""; }
+  /** « Arnaud est en congé jusqu'au vendredi 15 janvier » */
+  function absence(col) {
+    return col.getAttribute("data-off-first") + " est " + (until(col).indexOf("absent") === 0 ? "" : "en congé ") + until(col);
+  }
+  /** Où poser la carte à la place : les autres colonnes libres à cette heure. */
+  function elsewhere(col, min, dur) {
+    var names = [], day = false;
+    document.querySelectorAll("[data-kn-drop]").forEach(function (c) {
+      if (c === col || absentAt(c, min, dur)) return;
+      if (c.getAttribute("data-date")) day = true;
+      else names.push(c.getAttribute("data-tech-first") || c.getAttribute("data-tech-name"));
+    });
+    if (day) return "Glissez-le sur un autre jour.";
+    if (!names.length) return "Choisissez un autre jour.";
+    if (names.length > 3) return "Glissez-le sur une autre personne.";
+    return "Glissez-le sur " + (names.length > 1 ? names.slice(0, -1).join(", ") + " ou " : "") + names[names.length - 1] + ".";
+  }
+  /** La carte au-dessus d'une personne en congé : pourquoi, et où aller. */
+  function refuse(box, col, min, dur) {
+    var partial = until(col).indexOf("absent") === 0;
+    box.className = "kn-plan-drop is-bad is-leave";
+    box.style.height = box.style.paddingTop = box.style.paddingBottom = "";
+    box.textContent = "";
+    box.appendChild(el("b", "", col.getAttribute("data-off-first") + (partial ? " est absent" : " est en congé")));
+    box.appendChild(el("span", "", until(col).replace(/^absent /, "")));
+    box.appendChild(el("i", "", drag.card.getAttribute("data-label") + (drag.route && drag.route.town ? " · " + drag.route.town : "")));
+    box.appendChild(el("span", "kn-plan-drop-when", elsewhere(col, min, dur)));
+    // Toujours lisible en entier, même en bas de la grille.
+    box.style.minHeight = Math.max(20, px(dur) - 2) + "px";
+    box.style.top = Math.max(0, Math.min(px(min - cfg.start), col.clientHeight - box.offsetHeight)) + "px";
   }
 
   // --- La route entre deux rendez-vous ---------------------------------------
@@ -350,6 +401,7 @@
     var bad = v && v.kind !== "ok", why = "", when = "", brief = "Ça passe";
     box.className = "kn-plan-drop" + (bad ? " is-bad" : "");
     box.style.top = px(min - cfg.start) + "px";
+    box.style.minHeight = "";
     box.style.height = Math.max(20, px(dur) - 2) + "px";
     box.style.paddingTop = box.style.paddingBottom = "";
     box.textContent = "";
@@ -568,7 +620,9 @@
           explain(res.route, res.town);
           return;
         }
-        var msg = res && res.conflict
+        var msg = res && res.off
+          ? res.message + ". Choisissez quelqu'un d'autre ou un autre jour."
+          : res && res.conflict
           ? p.tech + " a déjà un rendez-vous à ce moment-là. Choisissez une autre heure."
           : "L'enregistrement a échoué. Rechargez la page et réessayez.";
         if (dialog && dialog.open) {

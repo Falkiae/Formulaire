@@ -13,6 +13,7 @@ use Keepnew\Core\View;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
+use Keepnew\Technician\Leave;
 use Keepnew\Technician\TechnicianRepository;
 use Keepnew\Technician\WorkMode;
 
@@ -29,6 +30,7 @@ final class TechnicianController
         private readonly Csrf $csrf,
         private readonly TechnicianRepository $techs,
         private readonly TeamService $team,
+        private readonly Leave $leave,
         private readonly ?NominatimGeocoder $geocoder = null,
     ) {
     }
@@ -203,17 +205,14 @@ final class TechnicianController
         $id = (int) $tech['id'];
         $from = $request->string('off_from');
         $to = $request->string('off_to') !== '' ? $request->string('off_to') : $from;
-        $valid = static fn (string $d): bool => preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) === 1;
-
-        if (!$valid($from) || !$valid($to) || $to < $from) {
-            $this->session->flash('tech_error', 'Congé non enregistré : choisissez une date de début, puis une date de fin égale ou postérieure.');
+        $error = $this->leave->add($id, $from, $to, $request->string('reason'));
+        if ($error !== null) {
+            $this->session->flash('tech_error', 'Congé non enregistré : ' . $error);
 
             return Response::redirect('/admin/techniciens/' . $id . '#conges');
         }
 
         $endExclusive = (new \DateTimeImmutable($to))->modify('+1 day')->format('Y-m-d');
-        $this->techs->addTimeOff($id, $from . ' 00:00:00', $endExclusive . ' 00:00:00', $request->string('reason'));
-
         $conflicts = $this->team->jobsDuring(
             $id,
             Clock::fromDisplay($from . ' 00:00:00')->format('Y-m-d H:i:s'),
@@ -223,8 +222,8 @@ final class TechnicianController
         $this->session->flash('tech_ok', 'Congé enregistré ' . $period . '. Aucun rendez-vous ne lui sera proposé pendant ces dates.');
         if ($conflicts > 0) {
             $this->session->flash('tech_warn', $conflicts === 1
-                ? '1 rendez-vous est déjà planifié pendant ce congé : pensez à le confier à quelqu\'un d\'autre.'
-                : $conflicts . ' rendez-vous sont déjà planifiés pendant ce congé : pensez à les confier à quelqu\'un d\'autre.');
+                ? '1 rendez-vous est déjà planifié pendant ce congé : il est marqué « À confier » dans le planning.'
+                : $conflicts . ' rendez-vous sont déjà planifiés pendant ce congé : ils sont marqués « À confier » dans le planning.');
         }
 
         return Response::redirect('/admin/techniciens/' . $id . '#conges');

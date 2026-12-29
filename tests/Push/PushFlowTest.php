@@ -44,6 +44,7 @@ use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\ImageUpload;
 use Keepnew\Tech\AgendaService;
+use Keepnew\Technician\Leave;
 use Keepnew\Tests\Support\Sandbox;
 use Keepnew\TimeClock\WorkDayService;
 use PHPUnit\Framework\TestCase;
@@ -723,6 +724,24 @@ final class PushFlowTest extends TestCase implements PushTransport
         $this->daily->run(Clock::fromDisplay($this->day . ' 17:05'));
         self::assertSame(['Lucas : Terminez votre journée'], $this->waiting());
         self::assertStringStartsWith('Votre pointage est encore ouvert.', $this->lastBody());
+    }
+
+    public function testNoDailyMessageDuringALeave(): void
+    {
+        $this->device('lucas');
+        $this->book('lucas', '09:00');
+        $eve = (new \DateTimeImmutable($this->day))->modify('-1 day')->format('Y-m-d');
+        self::assertNull((new Leave($this->db))->add($this->tech['lucas'], $this->day, '', 'Vacances'));
+
+        // Le rendez-vous est encore à son nom : c'est au bureau de le confier.
+        $this->daily->run(Clock::fromDisplay($eve . ' 18:05'));
+        $this->daily->run(Clock::fromDisplay($this->day . ' 18:05'));
+        self::assertSame([], $this->waiting());
+
+        // Il a quand même pointé et oublié d'arrêter : là, on le lui dit.
+        $this->db->insert('work_day_events', ['technician_id' => $this->tech['lucas'], 'work_date' => $this->day, 'event_type' => 'day_start', 'occurred_at' => $this->utc('08:30')]);
+        $this->daily->run(Clock::fromDisplay($this->day . ' 18:20'));
+        self::assertSame(['Lucas : Terminez votre journée'], $this->waiting());
     }
 
     public function testReceiptsReminderGoesOnceInTheEveningToTheAccounting(): void

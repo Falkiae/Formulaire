@@ -170,6 +170,11 @@ final class AgendaServiceTest extends TestCase
         self::assertSame('Aucun arrêt', AgendaService::state([], $work, $d, $d));
         self::assertSame('Ne travaille pas', AgendaService::state([], ['windows' => [], 'off' => false, 'until' => null], $d, $d));
         self::assertSame('Absent jusqu\'au vendredi 16 janvier', AgendaService::state([], ['windows' => [], 'off' => true, 'until' => '2032-01-16'], $d, $d));
+        // En congé avec des arrêts encore à son nom : rien n'est « pas à jour ».
+        $off = ['windows' => [], 'off' => true, 'until' => '2032-01-16'];
+        self::assertSame('Absent, 1 arrêt à confier', AgendaService::state([$s('scheduled')], $off, $d, $d, 960));
+        self::assertSame('Absent, 2 arrêts à confier', AgendaService::state([$s('scheduled'), $s('scheduled')], $off, '2032-01-14', $d));
+        self::assertSame('Sur place à Andenne', AgendaService::state([$s('in_progress')], $off, $d, $d));
         self::assertSame('De 14:00 à 15:30', AgendaService::state([$s('scheduled')], $work, '2032-01-14', $d));
     }
 

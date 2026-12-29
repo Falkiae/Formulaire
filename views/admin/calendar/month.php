@@ -6,7 +6,11 @@
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Support\TechColor;
+
+include __DIR__ . '/_leave_parts.php';
 $qs = $data['filter_qs'];
+$techById = array_column($data['technicians'], null, 'id');
 $data['base_path'] = '/admin/calendrier';
 $initials = static fn (string $first, string $last): string => \Keepnew\Support\TechColor::initials($first, $last);
 $avatarColor = static fn (int $techId): string => \Keepnew\Support\TechColor::of($techId)['bg'];
@@ -49,6 +53,7 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="csrf-token" content="<?= $e($data['csrf_token']) ?>">
     <title>Planning du mois — Keepnew</title>
     <link rel="stylesheet" href="/assets/design-tokens.css">
     <link rel="stylesheet" href="/assets/admin.css">
@@ -76,6 +81,7 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
             <h1><?= $e($data['label']) ?></h1>
             <span class="kn-plan-sum"><?= $monthJobs ?> rendez-vous · <?= $e($dur($monthMin)) ?></span>
             <div class="kn-plan-tools">
+                <?php if ($data['can_edit']) { $leaveButton(max($data['today'], $data['current'] . '-01'), (int) $data['filters']['technician_id']); } ?>
                 <button type="button" class="kn-plan-btn" data-kn-toggle="kn-plan-filters" aria-expanded="<?= $activeFilters > 0 ? 'true' : 'false' ?>" aria-controls="kn-plan-filters">
                     Filtrer<?= $activeFilters > 0 ? ' <span class="kn-plan-count">' . $activeFilters . '</span>' : '' ?>
                 </button>
@@ -105,7 +111,8 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                         $nobody = array_filter($atelier, static fn (array $t): bool => $t['technician_id'] === null) !== [];
                         $cap = (int) $cell['capacity_min'];
                         $booked = (int) $cell['booked_min'];
-                        $closed = $cap === 0 && $cell['count'] === 0 && $cell['tours'] === [];
+                        $offNames = array_map(static fn (int $id): string => (string) ($techById[$id]['first_name'] ?? ''), $cell['off']);
+                        $closed = $cap === 0 && $cell['count'] === 0 && $cell['tours'] === [] && $cell['off'] === [];
                         $pct = $cap > 0 ? (int) min(100, round($booked / $cap * 100)) : ($booked > 0 ? 100 : 0);
                         $full = !$closed && !$cell['is_past'] && $pct >= 90;
                         $free = max(0, $cap - $booked);
@@ -116,7 +123,7 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                             $cap > 0 => $dur($free) . ' libres',
                             default => '',
                         };
-                        $aria = $dayNames[$i] . ' ' . $cell['day'] . ' : ' . ($closed ? 'fermé' : $cell['count'] . ' rendez-vous' . ($rugTours !== [] ? ', ' . count($rugTours) . ' tournée' . (count($rugTours) > 1 ? 's' : '') . ' tapis' : '') . ($nobody ? ', personne à l\'atelier pour accueillir les tapis' : ($atelier !== [] ? ', présence à l\'atelier' : '')) . ($state !== '' && !$cell['is_past'] ? ', ' . mb_strtolower($state) : ''));
+                        $aria = $dayNames[$i] . ' ' . $cell['day'] . ' : ' . ($cell['off'] !== [] ? 'en congé ' . implode(', ', $offNames) . ', ' : '') . ($cell['to_entrust'] > 0 ? $cell['to_entrust'] . ' à confier, ' : '') . ($closed ? 'fermé' : $cell['count'] . ' rendez-vous' . ($rugTours !== [] ? ', ' . count($rugTours) . ' tournée' . (count($rugTours) > 1 ? 's' : '') . ' tapis' : '') . ($nobody ? ', personne à l\'atelier pour accueillir les tapis' : ($atelier !== [] ? ', présence à l\'atelier' : '')) . ($state !== '' && !$cell['is_past'] ? ', ' . mb_strtolower($state) : ''));
                         ?>
                         <a class="kn-month-cell<?= $cell['is_today'] ? ' is-today' : '' ?><?= $cell['is_past'] ? ' is-past' : '' ?><?= $closed ? ' is-closed' : '' ?><?= $full ? ' is-full' : '' ?>"
                            href="/admin/dispatch?date=<?= $e($cell['date']) . $qs ?>" aria-label="<?= $e($aria) ?>">
@@ -135,6 +142,16 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
                             <?php elseif ($atelier !== []): ?>
                                 <span class="kn-month-tour is-atelier">Atelier tapis <?= $e($atelier[0]['start_local']) ?></span>
                             <?php endif; ?>
+                            <?php if ($cell['off'] !== [] || $cell['to_entrust'] > 0): ?>
+                                <span class="kn-month-off">
+                                    <?php if ($cell['off'] !== []): ?><span class="kn-month-offcap"><?= $offIcon(13) ?>En congé</span><?php endif; ?>
+                                    <?php foreach ($cell['off'] as $n => $id): ?>
+                                        <?php $c = TechColor::of($id); ?>
+                                        <span class="kn-month-offwho"><span class="kn-plan-avatar is-xs" style="background: <?= $e($c['bg']) ?>; color: <?= $e($c['fg']) ?>"><?= $e(TechColor::initials((string) ($techById[$id]['first_name'] ?? ''), (string) ($techById[$id]['last_name'] ?? ''))) ?></span><span><?= $e($offNames[$n]) ?></span></span>
+                                    <?php endforeach; ?>
+                                    <?php if ($cell['to_entrust'] > 0): ?><span class="kn-plan-chip kn-plan-chip-entrust"><?= (int) $cell['to_entrust'] ?><span> à confier</span></span><?php endif; ?>
+                                </span>
+                            <?php endif; ?>
                             <span class="kn-month-state"><?= $e($state) ?></span>
                         </a>
                     <?php endforeach; ?>
@@ -148,6 +165,12 @@ $dayNames = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Diman
         </section>
     </main>
 
+    <?php if ($data['can_edit']): ?>
+        <?php include __DIR__ . '/_leave_dialogs.php'; ?>
+    <?php endif; ?>
+    <div class="kn-plan-toast" id="kn-plan-toast" role="status" aria-live="polite" hidden></div>
+
     <script src="/assets/admin-planning.js"></script>
+    <script src="/assets/admin-leave.js"></script>
 </body>
 </html>

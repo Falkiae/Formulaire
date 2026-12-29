@@ -55,6 +55,7 @@
     }
     var selectedDate = null;
     var lastSlots = {}; // "H:i" => [{id,name,bay_id?}, ...]
+    var lastAbsent = []; // en congé ce jour-là : [{id,name,label}, ...]
     var targetMode = picker.getAttribute("data-current-mode") || "onsite";
     var defaultAddressId = parseInt(picker.getAttribute("data-default-address-id"), 10) || 0;
     var pending = null; // {time, tech}
@@ -245,6 +246,7 @@
       fetchJson("/admin/job/" + jobId + "/creneaux?date=" + dateStr + querySuffix())
         .then(function (data) {
           lastSlots = data.slots || {};
+          lastAbsent = data.absent || [];
           renderSlots();
         })
         .catch(function (err) {
@@ -334,6 +336,22 @@
       if (shown === 0) {
         slotList.innerHTML = '<p class="kn-muted">Aucun créneau libre ce jour-là.</p>';
       }
+      // Qui manque ce jour-là, et jusqu'à quand : on ne le cherche pas.
+      lastAbsent.forEach(function (a) {
+        var line = document.createElement("p");
+        line.className = "kn-resched-off";
+        var av = document.createElement("span");
+        av.className = "kn-avatar";
+        av.textContent = initials(a.name);
+        var who = document.createElement("b");
+        who.textContent = a.name;
+        var text = document.createElement("span");
+        text.appendChild(who);
+        text.appendChild(document.createTextNode(" · " + a.label));
+        line.appendChild(av);
+        line.appendChild(text);
+        slotList.appendChild(line);
+      });
     }
 
     // Sélection sans soumission — le bouton "Confirmer" déclenche l'envoi

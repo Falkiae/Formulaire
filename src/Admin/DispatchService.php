@@ -9,6 +9,9 @@ use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
 use Keepnew\Geo\GeoProviderInterface;
 use Keepnew\Support\Clock;
+use Keepnew\Support\DateFmt;
+use Keepnew\Support\TechColor;
+use Keepnew\Technician\Leave;
 
 /**
  * Logique du dispatch : agenda du jour par technicien et réassignation d'un job
@@ -21,6 +24,7 @@ use Keepnew\Support\Clock;
 final class DispatchService
 {
     private readonly RouteCheck $route;
+    private readonly Leave $leave;
 
     public function __construct(
         private readonly Database $db,
@@ -29,6 +33,44 @@ final class DispatchService
         private readonly ?\Keepnew\Rug\RugTourService $rugTours = null,
     ) {
         $this->route = new RouteCheck($db, $geo);
+        $this->leave = new Leave($db);
+    }
+
+    /**
+     * Congés de l'équipe sur la période affichée (voir Leave::days).
+     *
+     * @return array<int, array<string, array{since:string, until:string, reason:string, full:bool, ranges:list<array{0:int, 1:int}>, works:bool}>>
+     */
+    public function leave(string $fromDate, string $toDate): array
+    {
+        return $this->leave->days($fromDate, $toDate);
+    }
+
+    /**
+     * Qui est en congé toute la journée, pour l'expliquer là où on choisit un
+     * technicien.
+     *
+     * @return list<array{id:int, name:string, label:string}>
+     */
+    public function absent(string $date): array
+    {
+        if (!Leave::isDate($date)) {
+            return [];
+        }
+        $days = $this->leave($date, $date);
+        $out = [];
+        foreach ($days === [] ? [] : $this->activeTechnicians() as $t) {
+            $day = $days[(int) $t['id']][$date] ?? null;
+            if ($day !== null && $day['full'] && $day['works']) {
+                $out[] = [
+                    'id' => (int) $t['id'],
+                    'name' => TechColor::shortName((string) $t['first_name'], (string) $t['last_name']),
+                    'label' => $day['until'] > $date ? 'en congé jusqu\'au ' . DateFmt::long($day['until'], false) : 'en congé ce jour-là',
+                ];
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -363,6 +405,7 @@ final class DispatchService
             'mode' => 'rug_tour',
             'customer' => 'Tournée tapis',
             'where' => $parts === [] ? 'Aucun client pour l\'instant' : implode(' · ', $parts),
+            'clients' => $pickups + $returns,
             'services' => 'Départ et retour à l\'atelier',
             'city' => null,
             'location_name' => null,
@@ -399,11 +442,12 @@ final class DispatchService
     /**
      * Réassigne un job à un technicien (et éventuellement une nouvelle heure).
      *
-     * Rien n'est enregistré si le technicien est déjà pris (`conflict`) ou si
-     * l'heure est trop juste pour la route (`too_tight`, sauf $force) ; `route`
-     * explique alors pourquoi et propose une heure (voir RouteCheck::verdict).
+     * Rien n'est enregistré si le technicien est en congé (`off`, jamais
+     * forçable), déjà pris (`conflict`) ou si l'heure est trop juste pour la
+     * route (`too_tight`, sauf $force) ; `route` explique alors pourquoi et
+     * propose une heure (voir RouteCheck::verdict).
      *
-     * @return array{ok:bool, conflict:bool, too_tight:bool, travel_fits:bool, travel_in_min:int, travel_out_min:int, town:string, route:array<string, mixed>}
+     * @return array{ok:bool, off:array{name:string, until:string, date:string}|null, conflict:bool, too_tight:bool, travel_fits:bool, travel_in_min:int, travel_out_min:int, town:string, route:array<string, mixed>}
      */
     public function reassign(int $jobId, int $technicianId, ?string $startUtc, ?int $userId, bool $force = false): array
     {
@@ -422,14 +466,16 @@ final class DispatchService
         $at = $this->placeOf($job);
 
         return $this->db->transaction(function (Database $db) use ($jobId, $technicianId, $start, $startStr, $endStr, $active, $at, $userId, $force): array {
+            $off = $this->leave->blocking($technicianId, $startStr, $endStr);
             $overlap = $this->overlaps($db, $technicianId, $jobId, $startStr, $endStr);
             $route = $this->route($at, $technicianId, $start, $active, $jobId);
             $fits = $route['kind'] === 'ok';
             $busy = $overlap || $route['overlap'];
             $result = [
-                'ok' => !$busy && ($fits || $force),
-                'conflict' => $busy,
-                'too_tight' => !$busy && !$fits,
+                'ok' => $off === null && !$busy && ($fits || $force),
+                'off' => $off,
+                'conflict' => $off === null && $busy,
+                'too_tight' => $off === null && !$busy && !$fits,
                 'travel_fits' => $fits,
                 'travel_in_min' => $route['before'],
                 'travel_out_min' => $route['after'],
@@ -519,15 +565,16 @@ final class DispatchService
      * et poste. Le PRIX de la commande n'est pas retouché (les lignes gardent
      * leur tarif ; seul booking_items.mode est aligné pour cohérence).
      *
-     * Même règle de route que reassign() : `too_tight` + `route`, sauf $force.
+     * Mêmes règles que reassign() : `off` (en congé), `too_tight` + `route`,
+     * sauf $force.
      *
-     * @return array{ok:bool, conflict:bool, bay_conflict:bool, unsupported_mode:bool, invalid:bool, too_tight:bool, travel_fits:bool, travel_in_min:int, travel_out_min:int, town?:string, route?:array<string, mixed>}
+     * @return array{ok:bool, off:array{name:string, until:string, date:string}|null, conflict:bool, bay_conflict:bool, unsupported_mode:bool, invalid:bool, too_tight:bool, travel_fits:bool, travel_in_min:int, travel_out_min:int, town?:string, route?:array<string, mixed>}
      */
     public function reschedule(int $jobId, int $technicianId, string $mode, ?int $bayId, ?int $addressId, string $startUtc, ?int $userId, bool $force = false): array
     {
         $fail = static function (string $key): array {
             $r = [
-                'ok' => false, 'conflict' => false, 'bay_conflict' => false,
+                'ok' => false, 'off' => null, 'conflict' => false, 'bay_conflict' => false,
                 'unsupported_mode' => false, 'invalid' => false, 'too_tight' => false,
                 'travel_fits' => false, 'travel_in_min' => 0, 'travel_out_min' => 0,
             ];
@@ -588,6 +635,10 @@ final class DispatchService
                 $addrId = $addressId;
             }
 
+            $off = $this->leave->blocking($technicianId, $startStr, $endStr);
+            if ($off !== null) {
+                return ['off' => $off] + $fail('off');
+            }
             if ($this->overlaps($db, $technicianId, $jobId, $startStr, $endStr)) {
                 return $fail('conflict');
             }
@@ -657,7 +708,7 @@ final class DispatchService
             ]);
 
             return [
-                'ok' => true, 'conflict' => false, 'bay_conflict' => false,
+                'ok' => true, 'off' => null, 'conflict' => false, 'bay_conflict' => false,
                 'unsupported_mode' => false, 'invalid' => false, 'too_tight' => false,
                 'travel_fits' => $fits, 'travel_in_min' => $route['before'], 'travel_out_min' => $route['after'],
             ];

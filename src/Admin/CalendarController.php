@@ -10,6 +10,7 @@ use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Support\Clock;
+use Keepnew\Technician\Leave;
 use Keepnew\Technician\TechnicianRepository;
 use Keepnew\Zone\ZoneRepository;
 
@@ -65,15 +66,16 @@ final class CalendarController
         $gridEnd = $lastOfMonth->modify('+' . (7 - (int) $lastOfMonth->format('N')) . ' days');
 
         $filters = ScheduleFilters::parse($request);
-        $jobs = $this->dispatch->range($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), $filters);
+        $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
+        $leave = $this->dispatch->leave($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'));
+        $jobs = Leave::mark($this->dispatch->range($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), $filters), $leave, $today);
         $byDate = $this->groupByDate($jobs);
         $capacity = $this->dispatch->capacityByDate($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), (int) $filters['technician_id']);
         $tours = [];
-        foreach ($this->dispatch->rugTours($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), $filters) as $t) {
+        foreach (Leave::mark($this->dispatch->rugTours($gridStart->format('Y-m-d'), $gridEnd->format('Y-m-d'), $filters), $leave, $today) as $t) {
             $tours[$t['date']][] = $t;
         }
 
-        $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
         $month = (int) $anchor->format('n');
 
         // Construit les semaines (lignes de 7 jours).
@@ -95,6 +97,8 @@ final class CalendarController
                     'tours' => $tours[$d] ?? [],
                     'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)) + self::tourMinutes($tours[$d] ?? []),
                     'capacity_min' => $capacity[$d] ?? 0,
+                    'to_entrust' => count(array_filter(array_merge($dayJobs, $tours[$d] ?? []), static fn (array $j): bool => $j['entrust'])),
+                    'off' => self::offOn($leave, $d, (int) $filters['technician_id']),
                 ];
                 $cursor = $cursor->modify('+1 day');
             }
@@ -113,6 +117,9 @@ final class CalendarController
             'filters' => $filters,
             'filter_qs' => ScheduleFilters::queryString($filters),
             'technicians' => $this->dispatch->activeTechnicians(),
+            'can_edit' => $this->canEdit(),
+            'csrf_token' => $this->csrf->token(),
+            'today' => $today,
             'territories' => ScheduleFilters::territories($this->zones, $this->technicians),
             'day_link' => '/admin/dispatch?date=' . $firstOfMonth->format('Y-m-d') . ScheduleFilters::queryString($filters),
             'user_name' => $this->session->get('user_name'),
@@ -137,7 +144,9 @@ final class CalendarController
         $filters = ScheduleFilters::parse($request);
         // Tous les techniciens d'abord, pour compter les rendez-vous de
         // chacun sur les boutons de choix ; le filtre s'applique ensuite.
-        $all = $this->dispatch->range($monday->format('Y-m-d'), $sunday->format('Y-m-d'), ['technician_id' => 0] + $filters);
+        $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
+        $leave = $this->dispatch->leave($monday->format('Y-m-d'), $sunday->format('Y-m-d'));
+        $all = Leave::mark($this->dispatch->range($monday->format('Y-m-d'), $sunday->format('Y-m-d'), ['technician_id' => 0] + $filters), $leave, $today);
         $perTech = [];
         foreach ($all as $j) {
             $perTech[(int) ($j['technician_id'] ?? 0)] = ($perTech[(int) ($j['technician_id'] ?? 0)] ?? 0) + 1;
@@ -147,11 +156,10 @@ final class CalendarController
         $byDate = $this->groupByDate($jobs);
         $capacity = $this->dispatch->capacityByDate($monday->format('Y-m-d'), $sunday->format('Y-m-d'), $techId);
         $tours = [];
-        foreach ($this->dispatch->rugTours($monday->format('Y-m-d'), $sunday->format('Y-m-d'), $filters) as $t) {
+        foreach (Leave::mark($this->dispatch->rugTours($monday->format('Y-m-d'), $sunday->format('Y-m-d'), $filters), $leave, $today) as $t) {
             $tours[$t['date']][] = $t;
         }
 
-        $today = (new \DateTimeImmutable('now', $tz))->format('Y-m-d');
         $days = [];
         $cursor = $monday;
         for ($i = 0; $i < 7; $i++) {
@@ -165,6 +173,7 @@ final class CalendarController
                 'tours' => $tours[$d] ?? [],
                 'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)) + self::tourMinutes($tours[$d] ?? []),
                 'capacity_min' => $capacity[$d] ?? 0,
+                'off' => self::offOn($leave, $d, $techId),
             ];
             $cursor = $cursor->modify('+1 day');
         }
@@ -176,6 +185,8 @@ final class CalendarController
             'now_local' => Clock::format(Clock::nowUtc(), 'H:i'),
             'this_week' => (new \DateTimeImmutable('now', $tz))->modify('monday this week')->format('Y-m-d'),
             'per_tech' => $perTech,
+            // Congés de la semaine : [technicien][date], voir Leave::days().
+            'leave' => $leave,
             'total_week' => count($all),
             'unassigned' => $techId > 0 && $this->canEdit() ? $this->dispatch->unscheduledJobs() : [],
             'can_edit' => $this->canEdit(),
@@ -203,6 +214,18 @@ final class CalendarController
     private static function tourMinutes(array $tours): int
     {
         return array_sum(array_map(static fn (array $t): int => $t['technician_id'] !== null && ($t['agenda_kind'] ?? 'tour') === 'tour' ? (int) $t['active_duration_min'] : 0, $tours));
+    }
+
+    /**
+     * Qui est en congé toute la journée, un jour où il travaille d'habitude.
+     *
+     * @param array<int, array<string, array{full:bool, works:bool}>> $leave voir Leave::days()
+     * @return list<int>
+     */
+    private static function offOn(array $leave, string $date, int $technicianId): array
+    {
+        return array_values(array_filter(array_keys($leave), static fn (int $id): bool => ($technicianId === 0 || $id === $technicianId)
+            && ($leave[$id][$date]['full'] ?? false) && $leave[$id][$date]['works']));
     }
 
     /** « 14 – 20 décembre », « 28 décembre – 3 janvier 2027 ». */

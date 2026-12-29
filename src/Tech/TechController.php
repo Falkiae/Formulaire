@@ -123,6 +123,8 @@ final class TechController
             'push' => \Keepnew\Push\PushDevices::enabled($this->db),
             'bell' => \Keepnew\Push\Bell::badge($this->db, (int) $this->session->userId()),
             'to_rate' => $date === $today ? $this->satisfaction()->toRate((int) $tech['id']) : [],
+            // En congé ce jour-là : rien à pointer (voir Leave::days()).
+            'leave' => (new \Keepnew\Technician\Leave($this->db))->days($date, $date, [(int) $tech['id']])[(int) $tech['id']][$date] ?? null,
             'work_day' => $date === $today ? $this->workDays()?->day((int) $tech['id'], $date) : null,
             'now_ts' => Clock::nowUtc()->getTimestamp(),
             'cash' => $this->cashReady(),

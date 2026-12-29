@@ -12,6 +12,7 @@ use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Support\Clock;
+use Keepnew\Technician\Leave;
 use Keepnew\Technician\TechnicianRepository;
 use Keepnew\Zone\ZoneRepository;
 
@@ -49,7 +50,9 @@ final class DispatchController
         }
 
         $filters = ScheduleFilters::parse($request);
-        $jobs = $this->dispatch->range($date, $date, $filters);
+        $today = Clock::format(Clock::nowUtc(), 'Y-m-d');
+        $leave = $this->dispatch->leave($date, $date);
+        $jobs = Leave::mark($this->dispatch->range($date, $date, $filters), $leave, $today);
         $unassigned = $this->dispatch->unscheduledJobs();
 
         // range() exclut déjà les jobs annulés (status NOT IN ('cancelled')).
@@ -74,13 +77,15 @@ final class DispatchController
         return $this->view->render('admin/dispatch', [
             'csrf_token' => $this->csrf->token(),
             'date' => $date,
-            'today' => Clock::format(Clock::nowUtc(), 'Y-m-d'),
+            'today' => $today,
             'now_local' => Clock::format(Clock::nowUtc(), 'H:i'),
             'prev' => (new \DateTimeImmutable($date))->modify('-1 day')->format('Y-m-d'),
             'next' => (new \DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d'),
             'technicians' => $this->dispatch->activeTechnicians(),
             'jobs' => $jobs,
-            'tours' => $this->dispatch->rugTours($date, $date, $filters),
+            'tours' => Leave::mark($this->dispatch->rugTours($date, $date, $filters), $leave, $today),
+            // Congés du jour : [technicien][date], voir Leave::days().
+            'leave' => $leave,
             'unassigned' => $unassigned,
             'filters' => $filters,
             'filter_qs' => ScheduleFilters::queryString($filters),
@@ -148,6 +153,9 @@ final class DispatchController
             $this->bookings->afterScheduleChange($bookingId, $previousStart, $this->session->userId());
         }
 
+        if ($result['off'] !== null) {
+            $result['message'] = Leave::sentence($result['off']);
+        }
         $status = $result['ok'] ? 200 : 409;
 
         return Response::json($result, $status);

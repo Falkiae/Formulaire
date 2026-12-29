@@ -28,6 +28,8 @@ $over = $s['minutes'] > $s['window'];
     default => ['Terminée', 'kn-st-done'],
 };
 $smsMoney = static fn (int $c): string => number_format($c / 100, $c % 100 ? 2 : 0, ',', ' ') . ' €';
+// Technicien de la tournée en congé ce jour-là.
+$techOff = array_values(array_filter($data['technicians'], static fn (array $te): bool => (int) $te['id'] === (int) $t['technician_id']))[0]['off'] ?? null;
 $_rugTitle = 'Tournée du ' . RT::dayLabel((string) $t['tour_date']);
 $_rugMain = 'kn-ab kn-rq';
 include __DIR__ . '/_top.php';
@@ -143,13 +145,14 @@ include __DIR__ . '/_top.php';
 
                 <section class="kn-cf-card">
                     <h2>Technicien</h2>
+                    <?php if ($techOff !== null && $status !== 'done'): ?><p class="kn-alert kn-alert-error"><?= $e(\Keepnew\Technician\Leave::sentence($techOff)) ?>. Confiez cette tournée à quelqu'un d'autre.</p><?php endif; ?>
                     <?php if ($canEdit && $status !== 'done'): ?>
                         <form method="post" action="/admin/tapis/tournee/<?= $tid ?>/technicien" class="kn-rug-inline">
                             <?= $csrf ?>
                             <label class="kn-field"><span class="kn-visually-hidden">Technicien</span>
                                 <select name="technician_id">
                                     <option value="">À choisir</option>
-                                    <?php foreach ($data['technicians'] as $te): ?><option value="<?= (int) $te['id'] ?>"<?= (int) $t['technician_id'] === (int) $te['id'] ? ' selected' : '' ?>><?= $e($te['name']) ?></option><?php endforeach; ?>
+                                    <?php foreach ($data['technicians'] as $te): ?><option value="<?= (int) $te['id'] ?>"<?= $te['off'] !== null ? ' disabled' : ((int) $t['technician_id'] === (int) $te['id'] ? ' selected' : '') ?>><?= $e($te['name'] . ($te['off'] !== null ? ' (en congé)' : '')) ?></option><?php endforeach; ?>
                                 </select>
                             </label>
                             <button type="submit" class="kn-btn kn-btn-sm kn-btn-ghost">Enregistrer</button>
@@ -167,10 +170,10 @@ include __DIR__ . '/_top.php';
                             <p>Valider envoie à chaque client sa demi-heure de passage :</p>
                             <?php $x = $planned[0]; $slot = RT::halfHourLabel(RT::halfHour((string) $x['eta'])); ?>
                             <p class="kn-rug-sms">Keepnew : <?= $x['kind'] === 'pickup' ? 'passage pour vos tapis' : 'retour de vos tapis' ?> <?= $e(RT::dayLabel((string) $t['tour_date'], true)) ?> <?= $e($slot) ?>.<?= $x['kind'] === 'return' && ($data['detail'][(int) $x['id']]['due'] ?? 0) > 0 ? ' ' . $e($smsMoney((int) $data['detail'][(int) $x['id']]['due'])) . ' a regler sur place.' : '' ?> Un imprévu ? keepnew.be/…</p>
-                            <?php if ($t['technician_id'] === null): ?><p class="kn-alert kn-alert-warning">Choisissez d'abord le technicien.</p><?php endif; ?>
+                            <?php if ($t['technician_id'] === null || $techOff !== null): ?><p class="kn-alert kn-alert-warning">Choisissez d'abord <?= $techOff !== null ? 'quelqu\'un de présent' : 'le technicien' ?>.</p><?php endif; ?>
                             <form method="post" action="/admin/tapis/tournee/<?= $tid ?>/valider" onsubmit="return confirm('Valider la tournée et envoyer <?= count($planned) ?> SMS ?');">
                                 <?= $csrf ?>
-                                <button type="submit" class="kn-btn kn-btn-primary"<?= $t['technician_id'] === null ? ' disabled' : '' ?>>Valider et envoyer <?= count($planned) ?> SMS</button>
+                                <button type="submit" class="kn-btn kn-btn-primary"<?= $t['technician_id'] === null || $techOff !== null ? ' disabled' : '' ?>>Valider et envoyer <?= count($planned) ?> SMS</button>
                             </form>
                         <?php elseif ($data['to_notify'] > 0): ?>
                             <p><?= (int) $data['to_notify'] ?> client<?= $data['to_notify'] > 1 ? 's ont' : ' a' ?> une nouvelle demi-heure depuis la validation.</p>

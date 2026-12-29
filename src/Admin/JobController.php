@@ -26,6 +26,7 @@ use Keepnew\Notification\NotificationService;
 use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\Money;
+use Keepnew\Technician\Leave;
 
 /**
  * Fiche job : client, prestations, réponses au formulaire, photos avant/après,
@@ -318,7 +319,11 @@ final class JobController
         }
         [$mode, $addressId] = $this->slotModeParams($request);
 
-        return Response::json(['slots' => $this->availability->slotsForDate($id, $date, $mode, $addressId)])
+        return Response::json([
+            'slots' => $this->availability->slotsForDate($id, $date, $mode, $addressId),
+            // Pour comprendre pourquoi quelqu'un n'est pas proposé.
+            'absent' => $this->dispatch->absent($date),
+        ])
             ->withHeader('Cache-Control', 'no-store');
     }
 
@@ -1126,6 +1131,7 @@ final class JobController
                 : $this->dispatch->reschedule($id, $technicianId, $targetMode, $targetMode === 'workshop' ? $bay : null, $targetMode === 'onsite' ? $address : null, $startUtc, $userId), $userId);
             if (!($r['result']['ok'] ?? false)) {
                 $this->session->flash('job_error', match (true) {
+                    !empty($r['result']['off']) => Leave::sentence($r['result']['off']) . '. Rien n\'a changé, ni ce rendez-vous ni les suivants.',
                     !empty($r['result']['unsupported_mode']) => 'Une prestation de ce rendez-vous n\'est pas proposée dans ce lieu. Rien n\'a changé.',
                     !empty($r['result']['too_tight']) => self::tooTight($r['result']),
                     default => 'Ce créneau n\'est pas libre. Rien n\'a changé, ni ce rendez-vous ni les suivants.',
@@ -1147,7 +1153,9 @@ final class JobController
                 $this->bookings->afterScheduleChange($bookingId, $previousStart, $userId);
             }
 
-            if ($result['conflict']) {
+            if ($result['off'] !== null) {
+                $this->session->flash('job_error', Leave::sentence($result['off']) . '. Rien n\'a changé.');
+            } elseif ($result['conflict']) {
                 $this->session->flash('job_error', 'Conflit : ce technicien est déjà pris sur ce créneau (rendez-vous ou tournée tapis). Rien n\'a changé.');
             } elseif ($result['too_tight']) {
                 $this->session->flash('job_error', self::tooTight($result));
@@ -1185,7 +1193,9 @@ final class JobController
             $this->bookings->afterScheduleChange($bookingId, $previousStart, $userId);
         }
 
-        if ($result['unsupported_mode']) {
+        if ($result['off'] !== null) {
+            $this->session->flash('job_error', Leave::sentence($result['off']) . '. Rien n\'a changé.');
+        } elseif ($result['unsupported_mode']) {
             $this->session->flash('job_ok', 'Une prestation de ce rendez-vous n\'est pas proposée en ' . ($targetMode === 'workshop' ? 'atelier' : 'domicile') . '. Changement refusé.');
         } elseif ($result['invalid']) {
             $this->session->flash('job_ok', 'Données de replanification invalides.');

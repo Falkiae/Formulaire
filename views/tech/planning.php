@@ -64,8 +64,28 @@ include __DIR__ . '/_head.php';
             </section>
         <?php endif; ?>
 
-        <?php $wd = $data['work_day'] ?? null; ?>
-        <?php if ($wd !== null): ?>
+        <?php
+        // En congé : rien à commencer ni à pointer, mais on peut dépanner.
+        $leave = !empty($data['leave']['full']) ? $data['leave'] : null;
+        $wd = $data['work_day'] ?? null;
+        $onLeave = $leave !== null && ($wd === null || $wd['state'] === 'none');
+        $toHandOver = count(array_filter($stops, static fn (array $s): bool => $s['status'] === 'scheduled'));
+        ?>
+        <?php if ($onLeave): ?>
+            <section class="tk-card tk-wd is-none" aria-labelledby="h-leave">
+                <h2 id="h-leave">Vous êtes en congé<?= $leave['until'] > $date ? ' ' . $e(\Keepnew\Technician\Leave::label($leave, $date)) : '' ?></h2>
+                <span class="tk-muted"><?= $toHandOver > 0
+                    ? ($toHandOver > 1 ? $toHandOver . ' arrêts sont encore à votre nom : ils doivent' : '1 arrêt est encore à votre nom : il doit') . ' être confié' . ($toHandOver > 1 ? 's' : '') . ' à quelqu\'un d\'autre, voyez avec le bureau.'
+                    : 'Rien à pointer ' . ($isToday ? 'aujourd\'hui' : 'ce jour-là') . '.' ?></span>
+                <?php if ($wd !== null): ?>
+                    <form class="tk-inline" method="post" action="/tech/journee/commencer">
+                        <?= $data['csrf'] ?>
+                        <button class="tk-link" type="submit">Je travaille quand même : pointer</button>
+                    </form>
+                <?php endif; ?>
+            </section>
+        <?php endif; ?>
+        <?php if ($wd !== null && !$onLeave): ?>
             <?php $hm = static fn (int $ts): string => \Keepnew\Support\Clock::format(new DateTimeImmutable('@' . $ts), 'G:i'); ?>
             <section class="tk-card tk-wd is-<?= $e($wd['state']) ?>" aria-labelledby="h-wd">
                 <?php if ($wd['state'] === 'none'): ?>
@@ -115,7 +135,7 @@ include __DIR__ . '/_head.php';
             </section>
         <?php endforeach; ?>
 
-        <?php if ($stops === [] && $data['rug_atelier'] === []): ?>
+        <?php if ($stops === [] && $data['rug_atelier'] === [] && !$onLeave): ?>
             <p class="tk-empty"><?= $isToday ? "Aucun arrêt aujourd'hui." : 'Aucun arrêt ce jour-là.' ?></p>
         <?php endif; ?>
 
