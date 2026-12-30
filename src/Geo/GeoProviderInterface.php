@@ -7,8 +7,8 @@ namespace Keepnew\Geo;
 /**
  * Abstraction du calcul de temps de trajet.
  *
- * Implémentations : OpenRouteService (défaut), Google Maps (config), matrice de
- * repli par codes postaux, estimation haversine, et un wrapper de cache.
+ * Implémentations : matrice par codes postaux, puis estimation haversine. Aucun
+ * appel extérieur. (Les kilomètres payés passent par Keepnew\Travel.)
  *
  * Renvoie le temps de trajet en SECONDES, ou null si le fournisseur ne peut pas
  * répondre pour ce couple de points (le chaînage passe alors au suivant).

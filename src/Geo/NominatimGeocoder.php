@@ -30,12 +30,25 @@ final class NominatimGeocoder
      */
     public function geocode(string $street, string $number, string $postalCode, string $city, string $country = 'Belgique'): ?array
     {
+        $found = $this->locate($street, $number, $postalCode, $city, $country);
+
+        return $found !== null ? ['lat' => $found['lat'], 'lng' => $found['lng']] : null;
+    }
+
+    /**
+     * Comme geocode(), en disant aussi si le numéro a été trouvé (`exact`) ou
+     * seulement la rue.
+     *
+     * @return array{lat:float, lng:float, exact:bool}|null
+     */
+    public function locate(string $street, string $number, string $postalCode, string $city, string $country = 'Belgique'): ?array
+    {
         if (trim($street) === '' || trim($postalCode) === '') {
             return null;
         }
 
         $query = trim(sprintf('%s %s, %s %s, %s', $street, $number, $postalCode, $city, $country));
-        $url = $this->endpoint . '?' . http_build_query(['q' => $query, 'format' => 'json', 'limit' => 1]);
+        $url = $this->endpoint . '?' . http_build_query(['q' => $query, 'format' => 'json', 'limit' => 1, 'addressdetails' => 1]);
 
         $ch = curl_init($url);
         curl_setopt_array($ch, [
@@ -62,6 +75,10 @@ final class NominatimGeocoder
             return null;
         }
 
-        return ['lat' => (float) $first['lat'], 'lng' => (float) $first['lon']];
+        return [
+            'lat' => (float) $first['lat'],
+            'lng' => (float) $first['lon'],
+            'exact' => trim((string) ($first['address']['house_number'] ?? '')) !== '',
+        ];
     }
 }

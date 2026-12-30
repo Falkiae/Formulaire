@@ -41,7 +41,7 @@ utiles (PHPMailer, un client HTTP pour les providers Geo/SMS).
 │   ├── Pricing/            # Moteur de prix & durée (Phase 3)
 │   ├── Availability/       # AvailabilityEngine + branches onsite/workshop (Phase 4)
 │   ├── Booking/            # Panier, commande, découpage en jobs (Phase 5)
-│   ├── Geo/                # GeoProviderInterface + OpenRouteService, Google, PostalMatrix
+│   ├── Geo/                # GeoProviderInterface (codes postaux, haversine), géocodage
 │   ├── Payment/            # PaymentGatewayInterface + NullGateway (Mollie/Stripe plus tard)
 │   ├── Sms/                # SmsProviderInterface + Twilio, Brevo
 │   ├── Notification/       # Moteur d'événements + templates
@@ -113,15 +113,16 @@ chargement réel sur MariaDB 10.11 (61 tables, 81 clés étrangères, 223 index)
   fausser les commandes passées.
 - **Anti-double-réservation** : `slot_holds` (blocage 10 min, purgé par cron) en
   complément du verrou pessimiste `SELECT ... FOR UPDATE` au moment de confirmer.
-- **Trajet** : `geo_distance_cache` (clé = hash origin/destination/mode, TTL
-  30 j) + `postal_travel_matrix` de repli. Indispensable au « contrôle trajet »
-  du moteur, sans marteler l'API OpenRouteService.
+- **Trajet** : `postal_travel_matrix`, puis estimation haversine, pour le
+  « contrôle trajet » du moteur (aucun appel extérieur ; la table
+  `geo_distance_cache` n'est plus utilisée). Les kilomètres payés, eux, viennent
+  de `travel_distances` (voir `src/Travel/`).
 - **Index posés** conformément aux besoins du moteur et du dispatch :
   `jobs(technician_id, scheduled_start)`, `jobs(status, scheduled_start)`,
   `jobs(bay_id, scheduled_start)`, plus les codes postaux de zone.
 - **Conformité belge intégrée dès le schéma** : `time_entries` (CP 121,
-  immuables — correction = nouvelle ligne + `audit_log` ; le calcul des
-  indemnités de mobilité, lui, a été retiré de l'application), `invoices`
+  immuables — correction = nouvelle ligne + `audit_log`), `travel_*` (trajets du
+  mois et indemnités de mobilité, pour le bureau seulement), `invoices`
   (numérotation séquentielle,
   facture simplifiée < 250 € TVAC, champs Peppol/UBL), `consents` (RGPD
   horodaté/versionné), `terms_versions` (CGV archivées avec la commande).
@@ -143,8 +144,9 @@ chargement réel sur MariaDB 10.11 (61 tables, 81 clés étrangères, 223 index)
   `status='unscheduled'`, et `bookings.manage_token` (token signé) permet
   d'envoyer au client un **lien de choix de créneau** sur une prestation
   préconfigurée pour lui, sans compte.
-- **Cartographie** : `geo.provider = ors` (OpenRouteService) par défaut dans
-  `settings` ; Google activable par clé API ; repli `postal_matrix`.
+- **Cartographie** : le planning et les créneaux estiment la route par code
+  postal, sans service extérieur. OpenRouteService ne sert qu'aux kilomètres
+  payés (clé dans Réglages → Trajets).
 - **Remise multi-prestations** : règle `multi_item_10` = −10 % dès la 2ᵉ
   prestation à la même adresse (paramétrable via `settings` + `pricing_rules`).
 - **Hébergement** : mutualisé, pas de Node/Docker/Redis en prod ; tâches par cron

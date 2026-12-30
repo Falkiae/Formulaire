@@ -583,6 +583,11 @@ final class EraseService
             $this->db->run('UPDATE invoices SET bill_email = NULL WHERE id = :i', ['i' => $i]);
         }
         $this->db->run('UPDATE customers SET billing_address_id = NULL WHERE id = :c', ['c' => $id]);
+        if (SchemaStatus::hasColumn($this->db, 'travel_fixes', 'from_key')) {
+            foreach ($this->ids('SELECT id FROM addresses WHERE customer_id = :x', $id) as $a) {
+                $this->db->run('DELETE FROM travel_fixes WHERE from_key = :a OR to_key = :b', ['a' => 'a' . $a, 'b' => 'a' . $a]);
+            }
+        }
         $this->db->run('DELETE FROM addresses WHERE customer_id = :c', ['c' => $id]);
         if ($kept === []) {
             $this->db->run('DELETE FROM customers WHERE id = :c', ['c' => $id]);

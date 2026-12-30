@@ -11,10 +11,13 @@ use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
 use Keepnew\Technician\WorkMode;
+use Keepnew\Travel\TravelRates;
+use Keepnew\Travel\TravelWorkbook;
 
 $tech = $data['tech'];
 $isNew = $tech === null;
 $techId = $isNew ? 0 : (int) $tech['id'];
+$travel = $data['travel']; // null tant que la migration 042 n'est pas passée
 $skillIds = $data['tech_skill_ids'];
 $zoneIds = $data['tech_zone_ids'];
 $weekly = $data['weekly'];
@@ -172,11 +175,41 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
                         </div>
                         <div class="kn-field"><label for="phone">Téléphone</label><input type="tel" id="phone" name="phone" value="<?= $e($tech['phone'] ?? '') ?>" inputmode="tel"></div>
                         <div class="kn-field"><label for="email">E-mail</label><input type="email" id="email" name="email" value="<?= $e($tech['email'] ?? '') ?>"></div>
+                        <?php if ($travel === null): ?>
                         <div class="kn-field">
                             <label for="home_postal">Point de départ le matin (code postal)</label>
                             <input type="text" id="home_postal" name="home_postal" value="<?= $e($tech['home_postal'] ?? '') ?>" inputmode="numeric" maxlength="4" pattern="\d{4}" placeholder="4000">
                             <span class="kn-cf-hint">Sert à calculer ses trajets<?= !empty($data['locality']) ? ' · ' . $e($data['locality']) : '' ?>.</span>
                         </div>
+                        <?php else: $home = $travel['home']; ?>
+                        <div class="kn-tr-home" id="domicile" role="group" aria-labelledby="t-home">
+                            <h3 id="t-home">Adresse du domicile</h3>
+                            <div class="kn-tr-home-row">
+                                <div class="kn-field"><label for="home_street">Rue</label><input type="text" id="home_street" name="home_street" value="<?= $e($home['street'] ?? '') ?>" maxlength="190" autocomplete="off" data-tr-home></div>
+                                <div class="kn-field"><label for="home_number">Numéro</label><input type="text" id="home_number" name="home_number" value="<?= $e($home['number'] ?? '') ?>" maxlength="20" autocomplete="off" data-tr-home></div>
+                            </div>
+                            <div class="kn-tr-home-row is-town">
+                                <div class="kn-field"><label for="home_postal">Code postal</label><input type="text" id="home_postal" name="home_postal" value="<?= $e($home['postal_code'] ?? $tech['home_postal'] ?? '') ?>" inputmode="numeric" maxlength="4" pattern="\d{4}" autocomplete="off" data-tr-home></div>
+                                <div class="kn-field"><label for="home_city">Commune</label><input type="text" id="home_city" name="home_city" value="<?= $e($home['city'] ?? $data['locality'] ?? '') ?>" maxlength="120" autocomplete="off" data-tr-home></div>
+                            </div>
+                            <?php if ($home === null): ?>
+                                <small>Ses trajets partent d'ici et reviennent ici, dans le planning et pour ses indemnités.</small>
+                            <?php elseif ($home['lat'] === null): ?>
+                                <small class="is-warn" data-tr-found>Adresse introuvable sur la carte. Vérifiez la rue et le code postal, ou indiquez la position GPS plus bas.</small>
+                            <?php elseif ((int) $home['is_exact'] === 0): ?>
+                                <small class="is-warn" data-tr-found>Rue trouvée, mais pas le numéro : les kilomètres partent du milieu de la rue.</small>
+                            <?php else: ?>
+                                <small class="is-ok" data-tr-found><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.500l4.500 4.500L19 7.500"/></svg>Adresse trouvée sur la carte</small>
+                            <?php endif; ?>
+                            <?php if ($home !== null): ?>
+                                <div class="kn-field" id="tr-since" hidden>
+                                    <label for="home_since">Habite à cette adresse depuis le</label>
+                                    <input type="date" id="home_since" name="home_since" max="<?= $e($travel['today']) ?>">
+                                    <span class="kn-cf-hint">Laissez vide pour corriger une erreur : tous ses trajets repartent alors de cette adresse.</span>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                        <?php endif; ?>
                         <div class="kn-field">
                             <label for="max_jobs_per_day">Rendez-vous maximum par jour</label>
                             <input type="number" id="max_jobs_per_day" name="max_jobs_per_day" min="1" max="20" value="<?= (int) ($tech['max_jobs_per_day'] ?? 6) ?>" class="kn-tf-num">
@@ -191,13 +224,45 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
                         <p class="kn-tf-color"><span style="background:<?= $color['bg'] ?>;border-color:<?= $color['fg'] ?>"></span> Sa couleur dans le planning<?= $isNew ? ' sera attribuée à la création' : '' ?>.</p>
                         <details class="kn-tf-adv">
                             <summary>Coordonnées GPS exactes (facultatif)</summary>
-                            <p class="kn-cf-hint">Remplies automatiquement d'après le code postal. À corriger seulement si le point de départ est loin du centre de la localité.</p>
+                            <p class="kn-cf-hint">Remplies automatiquement d'après <?= $travel === null ? 'le code postal' : 'l\'adresse' ?>. À corriger seulement si le point de départ est <?= $travel === null ? 'loin du centre de la localité' : 'mal placé sur la carte' ?>.</p>
                             <div class="kn-grid kn-grid-2">
                                 <div class="kn-field"><label for="home_lat">Latitude</label><input type="text" id="home_lat" name="home_lat" value="<?= $e($tech['home_lat'] ?? '') ?>" inputmode="decimal"></div>
                                 <div class="kn-field"><label for="home_lng">Longitude</label><input type="text" id="home_lng" name="home_lng" value="<?= $e($tech['home_lng'] ?? '') ?>" inputmode="decimal"></div>
                             </div>
                         </details>
                     </section>
+
+                    <?php if ($travel !== null && $travel['admin']): $paid = $travel['setting']['paid']; $role = $travel['setting']['role']; ?>
+                    <section class="kn-cf-card kn-tr-pay" aria-label="Indemnités de trajet" id="indemnites">
+                        <input type="hidden" name="travel_shown" value="1">
+                        <label class="kn-tf-right is-switch">
+                            <span><b>Indemnités de trajet</b><small id="tr-paid-help"><?= $paid ? 'Ses trajets sont comptés chaque mois.' : 'Ses trajets ne sont pas comptés (gérant, par exemple).' ?></small></span>
+                            <input type="checkbox" name="travel_paid" value="1" role="switch" id="tr-paid"<?= $paid ? ' checked' : '' ?>>
+                        </label>
+                        <div class="kn-tf-right" id="tr-role"<?= $paid ? '' : ' hidden' ?>>
+                            <b id="tr-role-label">Entre son domicile et les chantiers</b>
+                            <div class="kn-me-seg" role="radiogroup" aria-labelledby="tr-role-label">
+                                <?php foreach (['driver' => 'Au volant', 'passenger' => 'Passager'] as $v => $l): ?>
+                                    <label><input type="radio" name="travel_role" value="<?= $v ?>"<?= $role === $v ? ' checked' : '' ?>><span><?= $l ?></span></label>
+                                <?php endforeach; ?>
+                            </div>
+                            <?php foreach (['driver', 'passenger'] as $v): ?>
+                                <small data-tr-rate="<?= $v ?>"<?= $role === $v ? '' : ' hidden' ?>>En paie : <?= $e(TravelWorkbook::homeLabel($v)) ?>, <?= TravelRates::text($travel['rates'][$v]) ?> € par km.</small>
+                            <?php endforeach; ?>
+                        </div>
+                        <?php if (!$isNew): ?>
+                        <div class="kn-tf-right" id="tr-from" hidden>
+                            <div class="kn-field">
+                                <label for="travel_from">Ce changement compte</label>
+                                <select id="travel_from" name="travel_from">
+                                    <?php foreach ($travel['months'] as $v => $l): ?><option value="<?= $e($v) ?>"<?= $v === $travel['this_month'] ? ' selected' : '' ?>><?= $e($l) ?></option><?php endforeach; ?>
+                                    <option value="">Pour tous les mois (correction)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <?php endif; ?>
+                    </section>
+                    <?php endif; ?>
 
                     <section class="kn-cf-card" aria-labelledby="t-skills">
                         <h2 id="t-skills">Ce qu'il sait faire</h2>
@@ -397,6 +462,26 @@ $action = $isNew ? '/admin/techniciens' : '/admin/techniciens/' . $techId;
         window.addEventListener("beforeunload", function (ev) {
             if (dirty) { ev.preventDefault(); ev.returnValue = ""; }
         });
+
+        // Domicile : un changement d'adresse demande sa date ; indemnités : un
+        // changement demande à partir de quel mois.
+        var since = document.getElementById("tr-since"), found = form.querySelector("[data-tr-found]");
+        var addr = Array.prototype.slice.call(form.querySelectorAll("[data-tr-home]"));
+        form.addEventListener("input", function () {
+            var changed = addr.some(function (i) { return i.value.trim() !== i.defaultValue.trim(); });
+            if (since) since.hidden = !changed;
+            if (found) found.hidden = changed;
+        });
+        var paid = document.getElementById("tr-paid");
+        if (paid) {
+            form.addEventListener("change", function () {
+                var role = form.querySelector("[name=travel_role]:checked"), from = document.getElementById("tr-from");
+                document.getElementById("tr-role").hidden = !paid.checked;
+                document.getElementById("tr-paid-help").textContent = paid.checked ? "Ses trajets sont comptés chaque mois." : "Ses trajets ne sont pas comptés (gérant, par exemple).";
+                form.querySelectorAll("[data-tr-rate]").forEach(function (s) { s.hidden = s.dataset.trRate !== role.value; });
+                if (from) from.hidden = paid.checked === paid.defaultChecked && role.defaultChecked;
+            });
+        }
 
         // Compte gérant ou planification : les droits d'équipe sont toujours là.
         var account = document.getElementById("user_id"), rights = document.getElementById("tf-rights");

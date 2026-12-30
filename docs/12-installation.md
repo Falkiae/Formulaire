@@ -42,7 +42,7 @@ Copier `.env.example` vers `.env` **hors webroot** (ou à la racine, protégé p
 | Base | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` |
 | Email | `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASSWORD`, `MAIL_ENCRYPTION` |
 | SMS | `SMS_PROVIDER` (`none`/`twilio`/`brevo`) + clés |
-| Cartographie | `GEO_PROVIDER=ors`, `ORS_API_KEY` (ou `GOOGLE_MAPS_API_KEY`) |
+| Kilomètres payés | `ORS_API_KEY` (ou la clé saisie dans Réglages → Trajets) |
 | Anti-spam | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` |
 | Tracking | `GA4_MEASUREMENT_ID`, `META_CAPI_PIXEL_ID`, `META_CAPI_TOKEN`, `GOOGLE_ADS_CONVERSION_ID` |
 | Peppol | `PEPPOL_ACCESS_POINT_URL`, `PEPPOL_API_KEY` |

@@ -24,17 +24,18 @@ AvailabilityService
 ## Abstraction cartographie (`src/Geo/`)
 
 - `GeoProviderInterface` — `travelSeconds(from, to): ?int`.
-- `OpenRouteServiceProvider` — défaut du projet (Matrix API, cURL).
-- `PostalMatrixGeoProvider` — repli par la table `postal_travel_matrix`.
+- `PostalMatrixGeoProvider` — table `postal_travel_matrix`, si elle est remplie.
 - `HaversineGeoProvider` — estimation hors ligne (distance × détour), avec une
   vitesse par palier : ville (10 premiers km), route (jusqu'à 30 km), autoroute.
 - `PostalPointGeoProvider` — dernier repli : un point sans coordonnées est placé
   au centre habité de son code postal (`config/postal-points.php`). C'est le cas
   de la réservation en ligne, où le créneau se choisit avant l'adresse.
-- `ChainGeoProvider` — essaie chaque fournisseur dans l'ordre (API → codes
-  postaux → haversine).
-- `CachingGeoProvider` — cache agressif (`geo_distance_cache`, clé =
-  hash(origine, destination, mode), TTL 30 j) pour ne pas marteler l'API.
+- `ChainGeoProvider` — essaie chaque fournisseur dans l'ordre (codes postaux →
+  haversine).
+
+Aucun appel extérieur : une estimation à quelques minutes près suffit pour les
+créneaux. Les kilomètres payés aux techniciens suivent un autre chemin, par la
+route et d'adresse à adresse : `src/Travel/`.
 
 ## Branche domicile
 

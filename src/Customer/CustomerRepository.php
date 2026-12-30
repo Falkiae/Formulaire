@@ -205,6 +205,14 @@ final class CustomerRepository
     public function updateAddress(int $addressId, int $customerId, array $data): void
     {
         $cols = $this->addressColumns($data);
+        // Autre adresse, introuvable sur la carte : l'ancienne position serait
+        // fausse, pour la route du planning comme pour les kilomètres payés.
+        if (!isset($cols['lat'])) {
+            $was = $this->db->selectOne('SELECT street, number, postal_code, city FROM addresses WHERE id = :id', ['id' => $addressId]);
+            if ($was !== null && array_map('strval', $was) !== array_map('strval', array_intersect_key($cols, $was))) {
+                $cols['lat'] = $cols['lng'] = null;
+            }
+        }
         $set = implode(', ', array_map(static fn (string $c): string => "$c = :$c", array_keys($cols)));
         $cols['id'] = $addressId;
         $cols['cid'] = $customerId;

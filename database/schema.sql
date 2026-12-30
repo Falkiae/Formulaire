@@ -930,7 +930,7 @@ CREATE TABLE slot_holds (
 --  8. MOTEUR DE DISPONIBILITÉ — CACHES & MATRICE DE REPLI
 -- =============================================================================
 
--- Cache agressif des temps de trajet (Distance Matrix / OpenRouteService).
+-- Ancien cache des temps de trajet, plus utilisé (gardé pour les bases en place).
 -- Clé = hash(origin,destination,mode). TTL par défaut 30 jours.
 CREATE TABLE geo_distance_cache (
     cache_key     CHAR(64)        NOT NULL,   -- hash SHA-256
@@ -1900,4 +1900,59 @@ CREATE TABLE customer_distinct (
     KEY idx_distinct_b (customer_b_id),
     CONSTRAINT fk_distinct_a FOREIGN KEY (customer_a_id) REFERENCES customers(id) ON DELETE CASCADE,
     CONSTRAINT fk_distinct_b FOREIGN KEY (customer_b_id) REFERENCES customers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Trajets du mois, indemnités de mobilité CP 121 (migration 042).
+CREATE TABLE travel_rates (
+    valid_from     DATE            NOT NULL,              -- toujours le 1er d'un mois
+    driver_rate    DECIMAL(6,4)    NOT NULL,              -- € par km, domicile <-> chantier, au volant
+    passenger_rate DECIMAL(6,4)    NOT NULL,              -- idem, comme passager
+    between_rate   DECIMAL(6,4)    NOT NULL,              -- € par km, d'un chantier à l'autre
+    between_min    DECIMAL(6,2)    NOT NULL,              -- minimum par trajet de plus de 1 km
+    created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (valid_from)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE technician_homes (
+    id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+    technician_id  BIGINT UNSIGNED NOT NULL,
+    valid_from     DATE            NOT NULL,              -- la première vaut aussi pour les jours d'avant
+    street         VARCHAR(255)    NOT NULL,
+    number         VARCHAR(20)     NOT NULL,
+    postal_code    VARCHAR(12)     NOT NULL,
+    city           VARCHAR(120)    NOT NULL,
+    lat            DECIMAL(10,7)   NULL,                  -- vide : adresse introuvable sur la carte
+    lng            DECIMAL(10,7)   NULL,
+    is_exact       TINYINT(1)      NOT NULL DEFAULT 0,    -- 0 : la rue seulement, pas le numéro
+    PRIMARY KEY (id),
+    UNIQUE KEY uq_technician_homes (technician_id, valid_from),
+    CONSTRAINT fk_technician_homes_tech FOREIGN KEY (technician_id) REFERENCES technicians(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE technician_travel (
+    technician_id  BIGINT UNSIGNED NOT NULL,
+    valid_from     DATE            NOT NULL,              -- toujours le 1er d'un mois
+    is_paid        TINYINT(1)      NOT NULL DEFAULT 1,
+    role           ENUM('driver','passenger') NOT NULL DEFAULT 'driver',
+    PRIMARY KEY (technician_id, valid_from),
+    CONSTRAINT fk_technician_travel_tech FOREIGN KEY (technician_id) REFERENCES technicians(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE travel_fixes (
+    technician_id  BIGINT UNSIGNED NOT NULL,
+    work_date      DATE            NOT NULL,
+    from_key       VARCHAR(24)     NOT NULL,              -- 'home', 'a<adresse>' ou 'l<atelier>'
+    to_key         VARCHAR(24)     NOT NULL,
+    km             DECIMAL(6,1)    NOT NULL,              -- 0 = trajet non compté
+    user_id        BIGINT UNSIGNED NULL,
+    updated_at     DATETIME        NOT NULL,
+    PRIMARY KEY (technician_id, work_date, from_key, to_key),
+    CONSTRAINT fk_travel_fixes_tech FOREIGN KEY (technician_id) REFERENCES technicians(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE travel_distances (
+    pair_key       CHAR(64)        NOT NULL,              -- empreinte des deux points, dans le sens du trajet
+    distance_m     INT UNSIGNED    NOT NULL,
+    measured_at    DATETIME        NOT NULL,
+    PRIMARY KEY (pair_key)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

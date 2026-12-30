@@ -321,8 +321,8 @@ Tout se règle dans le back-office ou le `.env`, sans toucher au code :
 - **Email réel** : renseignez `MAIL_HOST`, `MAIL_USER`, `MAIL_PASSWORD` dans
   `.env` (OVH fournit un serveur SMTP avec vos adresses e-mail OVH).
 - **SMS** : `SMS_PROVIDER=twilio` (ou `brevo`) + les clés.
-- **Cartographie** : mettez votre clé `ORS_API_KEY` (OpenRouteService, gratuit)
-  pour des temps de trajet précis.
+- **Trajets du mois** : clé OpenRouteService (gratuite) dans Réglages → Équipe →
+  Trajets, pour les kilomètres payés aux techniciens.
 - **Catalogue, zones, horaires, techniciens** : tout se gère dans
   `/admin` (catalogue, ateliers, formulaire, etc.).
 - **Supprimez le catalogue de démo** et saisissez vos vraies prestations.

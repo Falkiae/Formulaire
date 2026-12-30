@@ -55,12 +55,10 @@ use Keepnew\Availability\ZoneResolver;
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\CartService;
 use Keepnew\Booking\HoldService;
-use Keepnew\Geo\CachingGeoProvider;
 use Keepnew\Geo\ChainGeoProvider;
 use Keepnew\Geo\GeoProviderInterface;
 use Keepnew\Geo\HaversineGeoProvider;
 use Keepnew\Geo\NominatimGeocoder;
-use Keepnew\Geo\OpenRouteServiceProvider;
 use Keepnew\Geo\PostalMatrixGeoProvider;
 use Keepnew\Geo\PostalPointGeoProvider;
 use Keepnew\Http\Api\AvailabilityApiController;
@@ -119,14 +117,12 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Pricing\CartPricer::class),
     ));
 
-    // --- Geo (fournisseur de trajet : cache(ORS) → matrice CP → haversine) --
+    // --- Geo : temps de route du planning, estimé (matrice CP → haversine). Les
+    // kilomètres payés, eux, viennent de RoadDistances (page Trajets).
     $container->singleton(GeoProviderInterface::class, static function (Container $c): GeoProviderInterface {
-        $config = $c->get(Config::class);
         $db = $c->get(Database::class);
-        $ors = new CachingGeoProvider($db, new OpenRouteServiceProvider((string) $config->get('geo.ors_api_key', '')));
 
         return new ChainGeoProvider(
-            $ors,
             new PostalMatrixGeoProvider($db),
             new HaversineGeoProvider(),
             // Adresse pas encore connue (réservation en ligne) : centre du code postal.
@@ -504,6 +500,31 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         $c->get(\Keepnew\TimeClock\WorkDayService::class),
         $c->get(\Keepnew\TimeClock\TimeClockStats::class),
+    ));
+    // --- Trajets du mois (indemnités de mobilité, CP 121) ---
+    $container->singleton(\Keepnew\Travel\TravelRates::class, static fn (Container $c): \Keepnew\Travel\TravelRates => new \Keepnew\Travel\TravelRates($c->get(Database::class)));
+    $container->singleton(\Keepnew\Travel\TravelProfiles::class, static fn (Container $c): \Keepnew\Travel\TravelProfiles => new \Keepnew\Travel\TravelProfiles(
+        $c->get(Database::class),
+        $c->get(NominatimGeocoder::class),
+    ));
+    $container->singleton(\Keepnew\Travel\RoadDistances::class, static fn (Container $c): \Keepnew\Travel\RoadDistances => new \Keepnew\Travel\RoadDistances(
+        $c->get(Database::class),
+        (string) $c->get(Config::class)->get('geo.ors_api_key', ''),
+    ));
+    $container->singleton(\Keepnew\Admin\TravelController::class, static fn (Container $c): \Keepnew\Admin\TravelController => new \Keepnew\Admin\TravelController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        new \Keepnew\Travel\TravelMonth(
+            $c->get(Database::class),
+            $c->get(\Keepnew\Travel\RoadDistances::class),
+            $c->get(\Keepnew\Travel\TravelRates::class),
+            $c->get(\Keepnew\Travel\TravelProfiles::class),
+            $c->get(NominatimGeocoder::class),
+        ),
+        $c->get(\Keepnew\Travel\TravelRates::class),
+        $c->get(\Keepnew\Travel\RoadDistances::class),
     ));
     $container->singleton(\Keepnew\Tech\FieldEditService::class, static fn (Container $c): \Keepnew\Tech\FieldEditService => new \Keepnew\Tech\FieldEditService(
         $c->get(Database::class),
@@ -890,6 +911,9 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Admin\TeamService::class),
         new \Keepnew\Technician\Leave($c->get(Database::class)),
         $c->get(NominatimGeocoder::class),
+        $c->get(\Keepnew\Travel\TravelProfiles::class),
+        $c->get(\Keepnew\Travel\TravelRates::class),
+        $c->get(Database::class),
     ));
     $container->singleton(\Keepnew\Admin\TeamService::class, static fn (Container $c): \Keepnew\Admin\TeamService => new \Keepnew\Admin\TeamService($c->get(Database::class)));
     $container->singleton(NotificationController::class, static fn (Container $c): NotificationController => new NotificationController(
@@ -1119,6 +1143,10 @@ return static function (Router $router, Container $container): void {
             // Statistiques d'équipe (pointage, chrono, productivité)
             $r->get('/statistiques', [\Keepnew\Admin\TimeClockController::class, 'statistics']);
             $r->post('/statistiques/ajuster', [\Keepnew\Admin\TimeClockController::class, 'adjust'], [CsrfMiddleware::class]);
+            // Trajets du mois et leurs tarifs (indemnités de mobilité)
+            $r->get('/trajets', [\Keepnew\Admin\TravelController::class, 'index']);
+            $r->get('/trajets/export', [\Keepnew\Admin\TravelController::class, 'export']);
+            $r->post('/trajets/kilometres', [\Keepnew\Admin\TravelController::class, 'fix'], [CsrfMiddleware::class]);
             // Catalogue — vue d'ensemble
             $r->get('/catalogue', [CatalogController::class, 'index']);
             // Grille tarifaire Keepnew : aperçu (GET) puis application (POST).
@@ -1225,6 +1253,10 @@ return static function (Router $router, Container $container): void {
             // Réglages généraux (contact, CGV, délai libre-service client)
             $r->get('/reglages', [SettingsController::class, 'index']);
             $r->post('/reglages', [SettingsController::class, 'update'], [CsrfMiddleware::class]);
+            $r->get('/reglages/trajets', [\Keepnew\Admin\TravelController::class, 'settingsForm']);
+            $r->post('/reglages/trajets', [\Keepnew\Admin\TravelController::class, 'saveSettings'], [CsrfMiddleware::class]);
+            $r->post('/reglages/trajets/supprimer', [\Keepnew\Admin\TravelController::class, 'deleteRates'], [CsrfMiddleware::class]);
+            $r->post('/reglages/trajets/cle', [\Keepnew\Admin\TravelController::class, 'saveKey'], [CsrfMiddleware::class]);
             $r->get('/reglages/{page}', [SettingsController::class, 'index']);
             $r->post('/reglages/{page}', [SettingsController::class, 'update'], [CsrfMiddleware::class]);
 

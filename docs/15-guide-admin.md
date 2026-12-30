@@ -14,7 +14,7 @@ Les pages de réglages proprement dites :
   (page de réservation, conditions générales, avis), signature des e-mails ;
 - **Réservation en ligne** (`/admin/reglages/reservation`) : horizon, délai
   minimum, pas des créneaux, marge par rendez-vous, durée maximale, délai de
-  modification par le client, créneau gardé, effacement des paniers, clé ORS ;
+  modification par le client, créneau gardé, effacement des paniers ;
 - **Prix et TVA** (`/admin/reglages/prix`) : remise groupée, TVA,
   ticket ou facture (seuil, services toujours facturés), journal des recettes
   (date de départ, heure du rappel).
@@ -28,7 +28,7 @@ remise imposait d'ouvrir phpMyAdmin.
 Deux règles tiennent cette page :
 
 - **On n'affiche que ce qui agit.** Dix clés de la table `settings` ne sont
-  lues par aucun code (`display.timezone`, les `geo.*` autres que la clé ORS,
+  lues par aucun code (`display.timezone`, les `geo.*` autres que la clé OpenRouteService,
   `booking.default_mode`, `booking.auto_advance`,
   `badge.most_requested_min_volume`). Les afficher ferait croire qu'on les
   règle. Elles restent en base, invisibles, jusqu'à ce qu'un code les lise.
@@ -39,6 +39,29 @@ Deux règles tiennent cette page :
 moteur de disponibilité **et** jusqu'où le calendrier du tunnel laisse le
 client avancer. Les deux sont alignés — un client ne peut plus tourner les
 pages du calendrier sur des mois que le moteur ne desservira jamais.
+
+## Trajets du mois
+
+Équipe et zones → **Trajets** (administrateurs seulement) prépare les indemnités
+de mobilité de la CP 121, technicien par technicien, avec deux montants séparés
+pour la fiche de paie : domicile ↔ chantiers (chauffeur ou passager) et entre
+chantiers.
+
+- **Ce qui compte** : les prestations terminées, à domicile ou à l'atelier, et
+  les tapis pris ou rendus chez un client, dans l'ordre réel. Une prestation
+  annulée ou un client absent ne compte pas.
+- **Les kilomètres** viennent d'OpenRouteService, par la route et dans le sens du
+  trajet. Une distance mesurée est gardée : un mois exporté ne bouge plus. S'il en
+  manque une, la case reste à compléter, rien n'est estimé. Un clic sur un jour
+  permet de corriger.
+- **Les montants** : tarif × kilomètres, arrondi une seule fois, au total du mois.
+  Entre chantiers, rien jusqu'à 1 km, puis un minimum par trajet.
+- **Dans le temps** : tarifs, domicile et rôle portent chacun leur date. Les
+  changer ne touche pas les mois précédents.
+- Le domicile et le rôle se règlent dans la fiche du technicien, les tarifs et la
+  clé dans Réglages → Équipe → Trajets.
+- Supprimer définitivement une prestation terminée enlève aussi ses trajets, même
+  dans un mois passé : exportez avant.
 
 ## Ordre d'affichage du catalogue
 

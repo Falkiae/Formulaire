@@ -11,6 +11,7 @@ use Keepnew\Brevo\BrevoSync;
 use Keepnew\Brevo\ContactProfile;
 use Keepnew\Invoice\InvoicePdf;
 use Keepnew\Invoice\InvoiceService;
+use Keepnew\Support\SchemaStatus;
 use Keepnew\Tests\Invoice\InvoicingTestCase;
 
 /**
@@ -136,6 +137,15 @@ final class EraseTest extends InvoicingTestCase
         $this->db->insert('quote_lines', ['quote_id' => $q, 'label' => $tag]);
         $this->db->insert('request_events', ['request_id' => $r, 'kind' => 'received', 'note' => $tag]);
         $this->brevo->enqueueContact($x['c']);
+        // Kilomètres corrigés vers chez ce client, et vers chez un autre.
+        $travel = SchemaStatus::hasColumn($this->db, 'travel_fixes', 'from_key');
+        if ($travel) {
+            $tech = (int) ($this->db->scalar('SELECT MIN(id) FROM technicians') ?? 0) ?: $this->db->insert('technicians', ['first_name' => 'Karim', 'last_name' => 'Test']);
+            $home = $this->db->insert('addresses', ['customer_id' => $x['c'], 'street' => 'Rue ' . $tag, 'postal_code' => '4000', 'city' => 'Liège']);
+            foreach ([['home', 'a' . $home], ['a' . $home, 'a999999999'], ['a999999999', 'home']] as [$from, $to]) {
+                $this->db->insert('travel_fixes', ['technician_id' => $tech, 'work_date' => '2031-03-04', 'from_key' => $from, 'to_key' => $to, 'km' => 12.5, 'updated_at' => '2031-03-05 08:00:00']);
+            }
+        }
         self::assertNotSame([], $this->traces($tag));
 
         $card = $this->erase->customerCard($x['c']);
@@ -154,6 +164,9 @@ final class EraseTest extends InvoicingTestCase
         $this->brevo->process();
         self::assertSame(['DELETE /contacts/' . rawurlencode($x['email'])], $this->calls);
         self::assertSame([], $this->traces($tag));
+        if ($travel) {
+            self::assertSame(['a999999999'], array_column($this->db->select("SELECT from_key FROM travel_fixes WHERE work_date = '2031-03-04'"), 'from_key'), 'seuls ses trajets partent');
+        }
     }
 
     public function testBrevoContactStaysWhenAnotherCustomerHasTheSameAddress(): void

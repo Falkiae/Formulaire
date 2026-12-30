@@ -94,7 +94,10 @@ final class DevResetService
                 $db->run('DELETE FROM receipt_days');
             }
 
-            // Pointages et journées des techniciens.
+            // Pointages et journées des techniciens, kilomètres corrigés.
+            if (\Keepnew\Support\SchemaStatus::hasColumn($db, 'travel_fixes', 'from_key')) {
+                $db->run('DELETE FROM travel_fixes');
+            }
             $db->run('DELETE FROM time_entries');
             $db->run('DELETE FROM work_day_events');
 

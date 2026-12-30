@@ -615,6 +615,10 @@ INSERT IGNORE INTO settings (`key`, `value`, value_type, `group`, label) VALUES
 ('utilities.no',       'Sans eau ni électricité, nous ne pouvons pas nettoyer votre véhicule chez vous. À l''atelier, tout est prévu.', 'string', 'booking', 'Eau et électricité : si le client répond non'),
 ('utilities.prep',     'Un robinet et une prise électrique près du véhicule.', 'string', 'booking', 'Eau et électricité : à prévoir');
 
+-- Trajets du mois : tarifs CP 121 connus fin 2026 (Réglages → Trajets).
+INSERT INTO travel_rates (valid_from, driver_rate, passenger_rate, between_rate, between_min)
+VALUES ('2026-07-01', 0.1929, 0.0965, 0.1095, 2.19);
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- =============================================================================

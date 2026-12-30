@@ -91,6 +91,7 @@ $_knSections = [
         ['label' => 'Équipe et zones', 'icon' => 'team', 'children' => [
             ['label' => 'Techniciens', 'href' => '/admin/techniciens', 'match' => '/admin/technicien',  'roles' => $_knOps],
             ['label' => 'Pointages',   'href' => '/admin/pointages',   'match' => '/admin/pointages',   'roles' => $_knOps],
+            ['label' => 'Trajets',     'href' => '/admin/trajets',     'match' => '/admin/trajets',     'roles' => ['admin']],
             ['label' => 'Statistiques', 'href' => '/admin/statistiques', 'match' => '/admin/statistiques', 'roles' => ['admin']],
             ['label' => 'Zones',       'href' => '/admin/zones',       'match' => '/admin/zones',       'roles' => ['admin']],
             ['label' => 'Ateliers',    'href' => '/admin/ateliers',    'match' => '/admin/ateliers',    'roles' => $_knOps],
@@ -114,6 +115,7 @@ $_knSections = [
             ['group' => 'Facturation', 'label' => 'Codes promo',             'href' => '/admin/codes-promo',          'match' => '/admin/codes-promo',          'roles' => ['admin']],
             ['group' => 'Facturation', 'label' => 'Comptabilité',            'href' => '/admin/reglages/comptabilite', 'match' => '/admin/reglages/comptabilite', 'roles' => ['admin']],
             ['group' => 'Équipe',      'label' => 'Pointage',                'href' => '/admin/reglages/pointage',    'match' => '/admin/reglages/pointage',    'roles' => ['admin']],
+            ['group' => 'Équipe',      'label' => 'Trajets',                 'href' => '/admin/reglages/trajets',     'match' => '/admin/reglages/trajets',     'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Messages aux clients',    'href' => '/admin/notifications',        'match' => '/admin/notifications',        'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Apparence des e-mails',   'href' => '/admin/notifications/apparence', 'match' => '/admin/notifications/apparence', 'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Brevo',                   'href' => '/admin/brevo',                'match' => '/admin/brevo',                'roles' => ['admin']],

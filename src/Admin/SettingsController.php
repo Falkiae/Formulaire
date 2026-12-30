@@ -117,8 +117,6 @@ final class SettingsController
             'help' => 'Les coordonnées laissées sans réservation sont supprimées ensuite (RGPD).'],
         ['page' => 'reservation', 'section' => 'Abonnements', 'key' => 'subscription.low_threshold', 'name' => 'subscription_low_threshold', 'label' => 'E-mail « bientôt épuisé » quand il reste', 'type' => 'int', 'min' => 0, 'max' => 50, 'default' => '4', 'suffix' => 'nettoyages ou moins',
             'help' => 'Envoyé une seule fois par abonnement, avec un bouton pour renouveler. 0 = jamais.'],
-        ['page' => 'reservation', 'section' => 'Trajets entre rendez-vous', 'key' => 'geo.ors_api_key', 'name' => 'geo_ors_api_key', 'label' => 'Clé OpenRouteService', 'type' => 'secret',
-            'help' => 'Calcule le temps de route entre deux rendez-vous. Laisser vide garde la clé actuelle.'],
         ['page' => 'reservation', 'section' => 'Tests du formulaire', 'key' => \Keepnew\Security\AbuseGuard::WHITELIST_KEY, 'name' => 'security_test_whitelist', 'label' => 'Appareils et e-mails de test', 'type' => 'textarea',
             'help' => 'Une adresse IP ou un e-mail par ligne. Les réservations venant de ces adresses ne sont pas limitées (10 par jour par appareil, 3 par client, 20 secondes minimum). Les vrais clients restent protégés.'],
 
