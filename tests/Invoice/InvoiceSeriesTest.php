@@ -109,8 +109,17 @@ final class InvoiceSeriesTest extends TestCase
         self::assertSame("Rue de Fragnée 12\n4020 Liège", $invoice['bill_address']);
         self::assertSame('compta-' . $this->tag . '@example.test', $invoice['bill_email']);
 
-        // Le client change ensuite : la facture émise ne bouge pas.
+        // Autre rue de facturation : l'ancienne position ne la suit pas.
         $customerId = (int) $this->db->scalar('SELECT customer_id FROM bookings WHERE id = :b', ['b' => $booking]);
+        $address = (int) $this->db->scalar('SELECT billing_address_id FROM customers WHERE id = :c', ['c' => $customerId]);
+        $this->db->run('UPDATE addresses SET lat = 50.62, lng = 5.58 WHERE id = :a', ['a' => $address]);
+        $bill = ['bill_edit' => '1', 'bill_kind' => 'entreprise', 'bill_company' => 'Garage ' . $this->tag, 'bill_vat' => 'BE0417497106', 'bill_number' => '12', 'bill_postal' => '4020', 'bill_city' => 'Liège'];
+        self::assertNull($billing->save($booking, ['bill_street' => 'Rue de Fragnée'] + $bill));
+        self::assertEqualsWithDelta(50.62, (float) $this->db->scalar('SELECT lat FROM addresses WHERE id = :a', ['a' => $address]), 0.0001);
+        self::assertNull($billing->save($booking, ['bill_street' => 'Rue Neuve'] + $bill));
+        self::assertSame(['lat' => null, 'lng' => null], $this->db->selectOne('SELECT lat, lng FROM addresses WHERE id = :a', ['a' => $address]));
+
+        // Le client change ensuite : la facture émise ne bouge pas.
         $this->db->run("UPDATE customers SET company_name = 'Autre nom' WHERE id = :id", ['id' => $customerId]);
         $stored = $this->db->selectOne('SELECT bill_name FROM invoices WHERE id = :id', ['id' => (int) $invoice['id']]);
         self::assertSame('Garage ' . $this->tag, $stored['bill_name']);

@@ -200,8 +200,10 @@ final class BillingProfile
                 $billingAddressId = null;
             } elseif ($billingAddressId !== null) {
                 $db->run(
-                    'UPDATE addresses SET street = :street, number = :number, box = NULL, postal_code = :postal_code, city = :city WHERE id = :id',
-                    $address + ['id' => $billingAddressId],
+                    // Autre rue : l'ancienne position serait fausse (lue avant d'être remplacée, dans cet ordre).
+                    'UPDATE addresses SET lat = IF(street = :s2 AND postal_code = :p2 AND number <=> :n2, lat, NULL), lng = IF(lat IS NULL, NULL, lng),
+                            street = :street, number = :number, box = NULL, postal_code = :postal_code, city = :city WHERE id = :id',
+                    $address + ['s2' => $address['street'], 'p2' => $address['postal_code'], 'n2' => $address['number'], 'id' => $billingAddressId],
                 );
             } else {
                 $billingAddressId = $db->insert('addresses', $address + ['customer_id' => $customerId, 'label' => 'Facturation', 'number' => $address['number'] ?: null]);

@@ -41,6 +41,25 @@ php bin/postal-points.php openaddress-bewal.csv openaddress-bevlg.csv openaddres
     > config/postal-points.php
 ```
 
+## Position des rues
+
+`config/street-points.tsv` donne le milieu et l'étendue de chaque rue des trois
+provinces. Il sert à refuser la rue du même nom d'une autre commune, que la
+recherche sur la carte (Nominatim) propose quand elle ne connaît pas le numéro :
+
+- la position trouvée est dans la rue, à 500 m près : elle est gardée ;
+- sinon, c'est le milieu de la bonne rue qui est retenu ;
+- rue absente du registre : le code postal du résultat doit correspondre.
+
+`AddressCheck` recontrôle une seule fois les positions déjà enregistrées (tâche
+planifiée et page Trajets) et remet au milieu de leur rue celles qui en sont loin. Pour
+tout recontrôler, supprimer les réglages `geo.checked.addresses` et
+`geo.checked.technician_homes`. Pour refaire le fichier :
+
+```sh
+php -d memory_limit=1G bin/street-points.php openaddress-bewal.csv > config/street-points.tsv
+```
+
 ## API
 
 - `GET /api/zones/check?postal=4600` renvoie aussi `localities` (la principale d'abord).

@@ -556,6 +556,8 @@ final class TechnicianController
             if ($point !== null) {
                 $lat = (string) $point['lat'];
                 $lng = (string) $point['lng'];
+            } else {
+                $lat = $lng = ''; // l'ancienne position serait fausse : le planning part du code postal
             }
         }
 

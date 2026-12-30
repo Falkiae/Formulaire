@@ -161,7 +161,13 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Booking\BookingEditService::class),
     ));
     $container->singleton(HoldService::class, static fn (Container $c): HoldService => new HoldService($c->get(Database::class)));
-    $container->singleton(NominatimGeocoder::class, static fn (): NominatimGeocoder => new NominatimGeocoder());
+    // Registre officiel des rues : une adresse trouvée doit être dans la bonne commune.
+    $container->singleton(\Keepnew\Geo\StreetPoints::class, static fn (): \Keepnew\Geo\StreetPoints => new \Keepnew\Geo\StreetPoints(__DIR__ . '/street-points.tsv'));
+    $container->singleton(NominatimGeocoder::class, static fn (Container $c): NominatimGeocoder => new NominatimGeocoder(streets: $c->get(\Keepnew\Geo\StreetPoints::class)));
+    $container->singleton(\Keepnew\Geo\AddressCheck::class, static fn (Container $c): \Keepnew\Geo\AddressCheck => new \Keepnew\Geo\AddressCheck(
+        $c->get(Database::class),
+        $c->get(\Keepnew\Geo\StreetPoints::class),
+    ));
     $container->singleton(BookingService::class, static function (Container $c): BookingService {
         $service = new BookingService(
             $c->get(Database::class),
@@ -536,6 +542,7 @@ return static function (Router $router, Container $container): void {
         ),
         $c->get(\Keepnew\Travel\TravelRates::class),
         $c->get(\Keepnew\Travel\RoadDistances::class),
+        $c->get(\Keepnew\Geo\AddressCheck::class),
     ));
     $container->singleton(\Keepnew\Tech\FieldEditService::class, static fn (Container $c): \Keepnew\Tech\FieldEditService => new \Keepnew\Tech\FieldEditService(
         $c->get(Database::class),

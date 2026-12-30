@@ -10,6 +10,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Geo\AddressCheck;
 use Keepnew\Support\Clock;
 use Keepnew\Travel\RoadDistances;
 use Keepnew\Travel\TravelMonth;
@@ -37,6 +38,7 @@ final class TravelController
         private readonly TravelMonth $travel,
         private readonly TravelRates $rates,
         private readonly RoadDistances $roads,
+        private readonly ?AddressCheck $addresses = null,
     ) {
     }
 
@@ -225,6 +227,7 @@ final class TravelController
     /** @return array<string, mixed> le mois, en demandant ce qui manque sauf juste après un échec */
     private function load(string $month): array
     {
+        $this->addresses?->run(); // des kilomètres payés ne partent pas d'une adresse mal placée
         $pause = (array) $this->session->get('travel_pause', []);
         $paused = ($pause['until'] ?? 0) > time();
         $lost = (array) $this->session->get('travel_lost', []);

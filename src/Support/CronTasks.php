@@ -153,7 +153,17 @@ final class CronTasks
                 $log('Instagram : ÉCHEC ' . $e->getMessage());
             }
 
-            // 1 quater. Distances de la page Trajets, mesurées d'avance.
+            // 1 quater. Positions enregistrées avant la vérification de la
+            //           commune, puis distances de la page Trajets, mesurées
+            //           d'avance.
+            try {
+                $places = $container->get(\Keepnew\Geo\AddressCheck::class)->run();
+                if ($places !== null) {
+                    $log("Adresses : {$places['checked']} contrôlée(s), {$places['moved']} replacée(s)");
+                }
+            } catch (\Throwable $e) {
+                $log('Adresses : ÉCHEC ' . $e->getMessage());
+            }
             try {
                 $km = $container->get(\Keepnew\Travel\DistanceFiller::class)->run();
                 if ($km !== null) {
