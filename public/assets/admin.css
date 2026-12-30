@@ -4448,6 +4448,10 @@ li.kn-tr-leg { min-height: 40px; }
 .kn-tr-rate .kn-set-suffix { width: 82px; }
 .kn-tr-key { flex: 1 1 320px !important; }
 .kn-tr-key .kn-btn { flex: none; min-height: 42px; }
+.kn-tr-key { flex-wrap: wrap; }
+.kn-tr-key input { flex: 1 1 100%; }
+@media (max-width: 640px) { .kn-tr-key .kn-btn { flex: 1; } }
+#cle { scroll-margin-top: 140px; }
 .kn-tr-none { margin: 0 0 16px; font-size: 14px; color: var(--kn-muted); }
 .kn-tr-rates { list-style: none; margin: 0; padding: 0; }
 .kn-tr-rates li { display: flex; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid #EFEAE0; }

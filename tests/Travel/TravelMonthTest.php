@@ -33,6 +33,7 @@ final class TravelMonthTest extends TestCase
     /** @var list<int> nombre de points de chaque appel au faux service */
     private array $calls = [];
     private int $status = 200;
+    private string $body = '';
     /** Point que le service refuse, avec tout le lot. */
     private ?float $offRoad = null;
 
@@ -60,7 +61,7 @@ final class TravelMonthTest extends TestCase
             $points = json_decode($body, true)['locations'];
             $this->calls[] = count($points);
             if ($this->status !== 200) {
-                return ['status' => $this->status, 'body' => ''];
+                return ['status' => $this->status, 'body' => $this->body];
             }
             $km = array_map(static fn (array $p): float => ($p[1] - 50) * 100, $points); // [longitude, latitude]
             if ($this->offRoad !== null && array_filter($km, fn (float $k): bool => abs($k - $this->offRoad) < 0.01) !== []) {
@@ -366,8 +367,35 @@ final class TravelMonthTest extends TestCase
         self::assertNull($this->roads()->check($pair));
         $this->status = 403;
         self::assertSame('refused', $this->roads()->check($pair));
+
+        // Le refus dit pourquoi, et la limite du jour n'est pas une mauvaise clé.
+        foreach ([
+            '{"error":"Access to this API has been disallowed"}' => ['refused', 'Access to this API has been disallowed (403)'],
+            '{"error":{"code":5004,"message":"Quota exceeded"}}' => ['quota', 'Quota exceeded (403)'],
+            '<html><b>Forbidden</b></html>' => ['refused', '(403)'],
+        ] as $this->body => [$problem, $answer]) {
+            $roads = $this->roads();
+            self::assertSame([$problem, $answer], [$roads->check($pair), $roads->answer()]);
+        }
+        $this->status = 0;
+        self::assertSame('down', $roads->check($pair));
+        self::assertSame('', $roads->answer());
+
         $this->roads()->saveKey('');
         self::assertSame('no_key', $this->roads()->check($pair));
+    }
+
+    public function testPastedKeyIsCleaned(): void
+    {
+        $key = 'eyJvcmciOiI1YjNj' . str_repeat('Ab1+/', 10) . 'fQ==';
+        foreach ([" {$key}\n", "\"{$key}\"", "Bearer {$key}", "Authorization: Bearer {$key}", "Authorization: {$key}", "api_key={$key}", "\u{200B}{$key}\u{FEFF}", "«\u{00A0}{$key}\u{00A0}»", substr($key, 0, 30) . "\r\n" . substr($key, 30)] as $pasted) {
+            self::assertSame($key, RoadDistances::clean($pasted), json_encode($pasted) ?: '');
+        }
+        $this->roads()->saveKey(" {$key} ");
+        self::assertSame($key, $this->roads()->apiKey());
+        self::assertSame('eyJv…fQ==, ' . strlen($key) . ' caractères', $this->roads()->keyHint());
+        $this->roads()->saveKey('court');
+        self::assertSame('5 caractères', $this->roads()->keyHint(), 'une clé courte n\'est jamais montrée');
     }
 
     public function testInactiveTechnicianKeepsPastMonths(): void

@@ -30,6 +30,9 @@ final class RoadDistances
 
     private ?string $problem = null;
 
+    /** Ce que le service a répondu au dernier refus, mot pour mot. */
+    private string $answer = '';
+
     /** @var \Closure(string, string, string): array{status:int, body:string} */
     private readonly \Closure $http;
 
@@ -49,7 +52,25 @@ final class RoadDistances
     {
         $saved = trim((string) $this->db->scalar('SELECT `value` FROM settings WHERE `key` = :k', ['k' => self::SETTING_KEY]));
 
-        return $saved !== '' ? $saved : trim($this->envKey);
+        return self::clean($saved !== '' ? $saved : $this->envKey);
+    }
+
+    /** La clé seule : un copier-coller emporte souvent des espaces, un retour à la ligne, des guillemets ou « Bearer ». */
+    public static function clean(string $key): string
+    {
+        $key = (string) preg_replace('/[\s\p{Cf}\x{00A0}"\'`«»“”‘’]+/u', ' ', $key);
+        $key = trim((string) preg_replace('/^\s*(authorization\s*:|api_?key\s*=|bearer\s)+\s*/i', '', trim($key)));
+
+        return str_replace(' ', '', (string) preg_replace('/^bearer\s+/i', '', $key));
+    }
+
+    /** « eyJv…PQ==, 124 caractères » : assez pour la comparer à celle du compte, sans la montrer. */
+    public function keyHint(): string
+    {
+        $key = $this->apiKey();
+        $n = strlen($key);
+
+        return $n === 0 ? '' : ($n > 20 ? substr($key, 0, 4) . '…' . substr($key, -4) . ', ' : '') . $n . ' caractère' . ($n > 1 ? 's' : '');
     }
 
     public function saveKey(string $key): void
@@ -57,7 +78,7 @@ final class RoadDistances
         $this->db->run(
             "INSERT INTO settings (`key`, `value`, value_type, `group`, label) VALUES (:k, :v, 'string', 'integrations', 'Clé API OpenRouteService')
              ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)",
-            ['k' => self::SETTING_KEY, 'v' => $key],
+            ['k' => self::SETTING_KEY, 'v' => self::clean($key)],
         );
     }
 
@@ -75,10 +96,16 @@ final class RoadDistances
         }
         [$status, $found] = $this->ask([self::key(...$pair) => $pair], $key);
 
-        return $status === 200 && $found !== [] ? null : self::problemFor($status);
+        return $status === 200 && $found !== [] ? null : $this->problemFor($status);
     }
 
-    /** Ce qui a empêché la dernière mesure : no_key, refused, busy, down ; null = rien. */
+    /** La réponse du service au dernier refus : « Access to this API… (403) » ; '' = aucune. */
+    public function answer(): string
+    {
+        return $this->answer;
+    }
+
+    /** Ce qui a empêché la dernière mesure : no_key, refused, quota, busy, down ; null = rien. */
     public function problem(): ?string
     {
         return $this->problem;
@@ -88,7 +115,8 @@ final class RoadDistances
     {
         return match ($problem) {
             'no_key' => 'Il manque la clé OpenRouteService : les distances par la route ne sont pas calculées.',
-            'refused' => 'OpenRouteService refuse la clé, ou la limite gratuite du jour est atteinte.',
+            'refused' => 'OpenRouteService refuse la clé.',
+            'quota' => 'La limite gratuite du jour est atteinte chez OpenRouteService : rouvrez cette page demain.',
             'busy' => 'Trop de demandes à la fois chez OpenRouteService : rouvrez cette page dans une minute.',
             default => 'OpenRouteService ne répond pas pour le moment : rouvrez cette page plus tard.',
         };
@@ -165,18 +193,20 @@ final class RoadDistances
                 }
                 continue;
             }
-            $this->problem = self::problemFor($status);
+            $this->problem = $this->problemFor($status);
             break;
         }
 
         return $known;
     }
 
-    private static function problemFor(int $status): string
+    private function problemFor(int $status): string
     {
-        return match ($status) {
-            401, 403 => 'refused',
-            429 => 'busy',
+        // Le même code 403 sert pour une mauvaise clé et pour la limite du jour :
+        // seul le texte de la réponse les distingue.
+        return match (true) {
+            in_array($status, [401, 403], true) => preg_match('/quota|limit/i', $this->answer) === 1 ? 'quota' : 'refused',
+            $status === 429 => 'busy',
             default => 'down',
         };
     }
@@ -223,10 +253,18 @@ final class RoadDistances
             }
         }
         $r = ($this->http)(self::ENDPOINT, (string) json_encode(['locations' => $locations, 'metrics' => ['distance'], 'units' => 'm']), $key);
+        $this->answer = '';
+        $json = json_decode($r['body'], true);
         if ($r['status'] !== 200) {
+            $said = is_array($json) ? ($json['error'] ?? $json['message'] ?? '') : '';
+            $said = is_array($said) ? ($said['message'] ?? '') : $said;
+            // Une page HTML plutôt qu'une réponse : le code suffit.
+            $said = is_string($said) ? mb_substr(trim(strip_tags($said)), 0, 160) : '';
+            $this->answer = $r['status'] !== 0 ? trim($said . ' (' . $r['status'] . ')') : '';
+
             return [$r['status'], []];
         }
-        $rows = json_decode($r['body'], true)['distances'] ?? null;
+        $rows = is_array($json) ? ($json['distances'] ?? null) : null;
         if (!is_array($rows)) {
             return [0, []];
         }
@@ -257,7 +295,7 @@ final class RoadDistances
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 4,
             CURLOPT_TIMEOUT => 12,
-            CURLOPT_HTTPHEADER => ['Authorization: ' . $key, 'Content-Type: application/json', 'Accept: application/json'],
+            CURLOPT_HTTPHEADER => ['Authorization: ' . $key, 'Content-Type: application/json', 'Accept: application/json', 'User-Agent: Booking/1.0'],
         ]);
         $response = curl_exec($ch);
         $status = $response === false ? 0 : (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);

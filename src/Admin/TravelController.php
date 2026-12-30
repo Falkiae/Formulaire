@@ -146,6 +146,7 @@ final class TravelController
             // Jamais une date passée d'office : elle changerait des mois déjà payés.
             'from' => $this->session->pullFlash('travel_from') ?? max($this->thisMonth() . '-01', $all[count($all) - 1]['valid_from']),
             'has_key' => $this->roads->apiKey() !== '',
+            'key_hint' => $this->roads->keyHint(),
             'flash' => $this->session->pullFlash('travel_ok'),
             'error' => $this->session->pullFlash('travel_error'),
             'user_name' => $this->session->get('user_name'),
@@ -195,17 +196,24 @@ final class TravelController
     /** POST /admin/reglages/trajets/cle — enregistre la clé et l'essaie aussitôt. */
     public function saveKey(Request $request): Response
     {
-        $key = trim($request->string('ors_key'));
-        if ($key !== '' && TravelMonth::enabled($this->db)) {
-            $this->roads->saveKey($key);
+        // Champ vide : la clé déjà enregistrée est essayée de nouveau.
+        $key = RoadDistances::clean($request->string('ors_key'));
+        if (TravelMonth::enabled($this->db) && ($key !== '' || $this->roads->apiKey() !== '')) {
+            if ($key !== '') {
+                $this->roads->saveKey($key);
+            }
             $this->session->forget('travel_pause');
             $problem = $this->roads->check(self::CHECK);
-            $problem === null
-                ? $this->session->flash('travel_ok', 'Clé enregistrée. Elle fonctionne : les distances sont calculées par la route.')
-                : $this->session->flash('travel_error', 'Clé enregistrée, mais l\'essai a échoué. ' . RoadDistances::explain($problem));
+            if ($problem === null) {
+                $this->session->flash('travel_ok', ($key !== '' ? 'Clé enregistrée. ' : '') . 'La clé fonctionne : les distances sont calculées par la route.');
+            } else {
+                $this->session->flash('travel_error', ($key !== '' ? 'Clé enregistrée, mais l\'essai a échoué. ' : '') . RoadDistances::explain($problem)
+                    . ($problem === 'refused' && strlen($this->roads->apiKey()) < 50 ? ' Elle est très courte (' . $this->roads->keyHint() . ') : elle n\'a sans doute pas été copiée en entier.' : '')
+                    . ($this->roads->answer() !== '' ? ' Sa réponse : ' . $this->roads->answer() : ''));
+            }
         }
 
-        return Response::redirect('/admin/reglages/trajets');
+        return Response::redirect('/admin/reglages/trajets#cle');
     }
 
     /** @return array<string, mixed> le mois, en demandant ce qui manque sauf juste après un échec */

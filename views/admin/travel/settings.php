@@ -39,15 +39,17 @@ $row = static function (string $name, string $label, string $help, string $unit)
             <section class="kn-set-card" id="cle" aria-labelledby="tr-h-key">
                 <h2 id="tr-h-key">Calcul des distances</h2>
                 <div class="kn-set-row">
-                    <div class="kn-set-lab"><label for="tr-key">Clé OpenRouteService</label><span id="tr-key-help">Mesure les kilomètres par la route, d'une adresse à l'autre. La clé est gratuite, elle est essayée dès que vous l'enregistrez.</span></div>
+                    <div class="kn-set-lab"><label for="tr-key">Clé OpenRouteService</label><span id="tr-key-help">Mesure les kilomètres par la route, d'une adresse à l'autre. La clé est gratuite, elle est essayée dès que vous l'enregistrez.<?php if ($data['key_hint'] !== ''): ?><br>Enregistrée : <?= $e($data['key_hint']) ?>.<?php endif; ?></span></div>
                     <div class="kn-set-ctl kn-tr-key">
-                        <input type="password" id="tr-key" name="ors_key" required autocomplete="off" placeholder="<?= $data['has_key'] ? '•••••••• (clé enregistrée)' : 'Aucune clé enregistrée' ?>" aria-describedby="tr-key-help">
+                        <input type="text" id="tr-key" name="ors_key"<?= $data['has_key'] ? '' : ' required' ?> autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="<?= $data['has_key'] ? 'Coller une autre clé' : 'Aucune clé enregistrée' ?>" aria-describedby="tr-key-help">
                         <button type="submit" class="kn-btn kn-btn-ghost"><?= $data['has_key'] ? 'Remplacer' : 'Enregistrer' ?></button>
+                        <?php if ($data['has_key']): ?><button type="submit" form="kn-tr-retry" class="kn-btn kn-btn-ghost">Réessayer</button><?php endif; ?>
                     </div>
                 </div>
             </section>
         </form>
 
+        <form method="post" action="/admin/reglages/trajets/cle" id="kn-tr-retry"><?= $data['csrf'] ?></form>
         <form method="post" action="/admin/reglages/trajets" id="kn-tr-rates">
             <?= $data['csrf'] ?>
             <section class="kn-set-card" aria-labelledby="tr-h-home">
