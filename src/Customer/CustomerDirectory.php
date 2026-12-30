@@ -6,6 +6,7 @@ namespace Keepnew\Customer;
 
 use Keepnew\Core\Database;
 use Keepnew\Support\Clock;
+use Keepnew\Support\SchemaStatus;
 
 /**
  * Vue « carnet de clients » : liste filtrable (à venir, fidèles, sans
@@ -288,12 +289,45 @@ final class CustomerDirectory
         return substr($d, -9); // 0470 12 34 56 = +32 470 12 34 56
     }
 
+    /** « Laisser séparées » est possible (migration 040 importée). */
+    public function canKeepApart(): bool
+    {
+        return SchemaStatus::hasColumn($this->db, 'customer_distinct', 'customer_a_id');
+    }
+
+    /**
+     * Fiches laissées séparées, deux par deux.
+     *
+     * @return array<string, true> « plus petit id-plus grand id »
+     */
+    private function apart(): array
+    {
+        $out = [];
+        if ($this->canKeepApart()) {
+            foreach ($this->db->select('SELECT customer_a_id AS a, customer_b_id AS b FROM customer_distinct') as $r) {
+                $out[$r['a'] . '-' . $r['b']] = true;
+            }
+        }
+
+        return $out;
+    }
+
+    private static function pair(int $x, int $y): string
+    {
+        return min($x, $y) . '-' . max($x, $y);
+    }
+
     /**
      * Groupes de fiches qui partagent un e-mail ou un téléphone.
      *
+     * Deux fiches laissées séparées ne se relient plus. Une nouvelle fiche avec
+     * le même contact les ramène : « apart » dit alors, pour chacune, desquelles
+     * elle avait été séparée.
+     *
+     * @param bool $kept true : les fiches laissées séparées, au lieu des doublons
      * @return list<array{reason:string, customers:list<array<string,mixed>>}>
      */
-    public function duplicates(): array
+    public function duplicates(bool $kept = false): array
     {
         $rows = $this->db->select(
             "SELECT c.id, c.first_name, c.last_name, c.company_name, c.email, c.phone, c.created_at,
@@ -311,6 +345,7 @@ final class CustomerDirectory
         $find = static function (int $x) use (&$parent, &$find): int {
             return $parent[$x] === $x ? $x : ($parent[$x] = $find($parent[$x]));
         };
+        $apart = $this->apart();
         $byKey = [];
         $why = [];
         foreach ($rows as $r) {
@@ -326,12 +361,15 @@ final class CustomerDirectory
             }
         }
         foreach ($byKey as $key => $ids) {
-            if (count($ids) < 2) {
-                continue;
-            }
-            foreach ($ids as $id) {
-                $why[$id][str_starts_with($key, 'e:') ? 'e-mail' : 'téléphone'] = true;
-                $parent[$find($id)] = $find($ids[0]);
+            $what = str_starts_with($key, 'e:') ? 'e-mail' : 'téléphone';
+            foreach ($ids as $i => $id) {
+                foreach (array_slice($ids, $i + 1) as $other) {
+                    if (isset($apart[self::pair($id, $other)]) !== $kept) {
+                        continue;
+                    }
+                    $why[$id][$what] = $why[$other][$what] = true;
+                    $parent[$find($other)] = $find($id);
+                }
             }
         }
 
@@ -348,6 +386,12 @@ final class CustomerDirectory
             }
             // La fiche la plus fournie d'abord : c'est elle qu'on propose de garder.
             usort($members, static fn (array $a, array $b): int => [(int) $b['bookings'], (int) $b['spent_cents'], -(int) $a['id']] <=> [(int) $a['bookings'], (int) $a['spent_cents'], -(int) $b['id']]);
+            foreach ($members as $n => $m) {
+                $members[$n]['apart'] = array_values(array_filter(
+                    array_map('intval', array_column($members, 'id')),
+                    static fn (int $id): bool => isset($apart[self::pair($id, (int) $m['id'])]),
+                ));
+            }
             $out[] = ['reason' => 'même ' . implode(' et même ', array_keys($reasons)), 'customers' => $members];
         }
 
@@ -357,6 +401,51 @@ final class CustomerDirectory
     public function duplicateCount(): int
     {
         return count($this->duplicates());
+    }
+
+    /**
+     * Laisse ces fiches séparées : elles ne sont plus signalées entre elles.
+     * Rien d'autre ne change sur les fiches.
+     *
+     * @param list<int> $ids
+     * @return int fiches concernées (0 : il n'y en avait pas deux)
+     */
+    public function keepApart(array $ids, ?int $userId): int
+    {
+        $in = implode(',', array_map('intval', $ids));
+        $n = $in === '' ? 0 : (int) $this->db->scalar("SELECT COUNT(*) FROM customers WHERE anonymized_at IS NULL AND id IN ({$in})");
+        if ($n < 2) {
+            return 0;
+        }
+        $this->db->run(
+            "INSERT IGNORE INTO customer_distinct (customer_a_id, customer_b_id, created_by)
+             SELECT a.id, b.id, :u FROM customers a JOIN customers b ON b.id > a.id
+              WHERE a.id IN ({$in}) AND b.id IN ({$in}) AND a.anonymized_at IS NULL AND b.anonymized_at IS NULL",
+            ['u' => $userId],
+        );
+
+        return $n;
+    }
+
+    private static function separate(Database $db, int $x, int $y, ?int $userId): void
+    {
+        $db->run(
+            'INSERT IGNORE INTO customer_distinct (customer_a_id, customer_b_id, created_by) VALUES (:a, :b, :u)',
+            ['a' => min($x, $y), 'b' => max($x, $y), 'u' => $userId],
+        );
+    }
+
+    /**
+     * Signale à nouveau ces fiches comme doublons.
+     *
+     * @param list<int> $ids
+     */
+    public function flagAgain(array $ids): void
+    {
+        $in = implode(',', array_map('intval', $ids));
+        if ($in !== '') {
+            $this->db->run("DELETE FROM customer_distinct WHERE customer_a_id IN ({$in}) AND customer_b_id IN ({$in})");
+        }
     }
 
     /**
@@ -396,6 +485,16 @@ final class CustomerDirectory
                 // Même relance déjà notée sur les deux fiches : une seule suffit.
                 $db->run('UPDATE IGNORE customer_followups SET customer_id = :k WHERE customer_id = :o', ['k' => $keepId, 'o' => $otherId]);
                 $db->run('DELETE FROM customer_followups WHERE customer_id = :o', ['o' => $otherId]);
+
+                // « Laisser séparées » suit : la fiche gardée reste séparée des mêmes.
+                if ($this->canKeepApart()) {
+                    foreach ($db->select('SELECT customer_a_id AS a, customer_b_id AS b, created_by FROM customer_distinct WHERE customer_a_id = :a OR customer_b_id = :b', ['a' => $otherId, 'b' => $otherId]) as $r) {
+                        $third = (int) ((int) $r['a'] === $otherId ? $r['b'] : $r['a']);
+                        if ($third !== $keepId) {
+                            self::separate($db, $keepId, $third, $r['created_by'] !== null ? (int) $r['created_by'] : null);
+                        }
+                    }
+                }
 
                 // Complète les champs vides de la fiche gardée.
                 $fill = [];

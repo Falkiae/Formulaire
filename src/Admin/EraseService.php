@@ -567,6 +567,9 @@ final class EraseService
         foreach (['customer_followups', 'brevo_rebook_signals', 'coupon_redemptions', 'brevo_sync_queue', 'short_links', 'consents', 'customer_notes'] as $t) {
             $this->db->run("DELETE FROM {$t} WHERE customer_id = :c", ['c' => $id]);
         }
+        if (SchemaStatus::hasColumn($this->db, 'customer_distinct', 'customer_a_id')) {
+            $this->db->run('DELETE FROM customer_distinct WHERE customer_a_id = :a OR customer_b_id = :b', ['a' => $id, 'b' => $id]);
+        }
         $this->forget("entity_type = 'customer' AND entity_id = :id", $id);
         $this->forgetNews(['client-' . $id], ['/admin/client/' . $id]);
 

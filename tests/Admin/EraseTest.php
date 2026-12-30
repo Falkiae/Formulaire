@@ -159,9 +159,11 @@ final class EraseTest extends InvoicingTestCase
     public function testBrevoContactStaysWhenAnotherCustomerHasTheSameAddress(): void
     {
         $x = $this->fullBooking('z' . bin2hex(random_bytes(5)));
-        $this->db->insert('customers', ['type' => 'b2c', 'first_name' => 'Léo', 'email' => $x['email']]);
+        $twin = $this->db->insert('customers', ['type' => 'b2c', 'first_name' => 'Léo', 'email' => $x['email']]);
+        (new \Keepnew\Customer\CustomerDirectory($this->db))->keepApart([$x['c'], $twin], null);
         $this->erase->eraseCustomer($x['c']);
         self::assertSame(0, $this->rows('brevo_sync_queue', "kind = 'delete' AND email = :e", ['e' => $x['email']]));
+        self::assertSame(0, $this->rows('customer_distinct', 'customer_a_id = :a OR customer_b_id = :b', ['a' => $x['c'], 'b' => $x['c']]), '« Laisser séparées » part avec la fiche');
     }
 
     public function testTicketAndPaymentStay(): void

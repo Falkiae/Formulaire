@@ -109,6 +109,68 @@ final class CustomerMergeTest extends TestCase
         self::assertSame(12100, $this->dir->profile($keep)['spent_cents']);
     }
 
+    /**
+     * Les groupes où figure cette fiche : [ids triés, …].
+     *
+     * @return list<list<int>>
+     */
+    private function groupsWith(int $id, bool $kept = false): array
+    {
+        $out = [];
+        foreach ($this->dir->duplicates($kept) as $g) {
+            $ids = array_map('intval', array_column($g['customers'], 'id'));
+            sort($ids);
+            if (in_array($id, $ids, true)) {
+                $out[] = $ids;
+            }
+        }
+
+        return $out;
+    }
+
+    public function testCardsKeptApartAreNoLongerFlagged(): void
+    {
+        $phone = '04' . random_int(60, 99) . ' ' . random_int(100000, 999999);
+        $a = $this->customer(['first_name' => 'Ana', 'email' => "ana.{$this->tag}@exemple.be", 'phone' => $phone]);
+        $b = $this->customer(['first_name' => 'Marc', 'email' => "marc.{$this->tag}@exemple.be", 'phone' => $phone]);
+        self::assertSame([[$a, $b]], $this->groupsWith($a));
+        $count = $this->dir->duplicateCount();
+
+        self::assertSame(2, $this->dir->keepApart([$b, $a], null));
+        self::assertSame([], $this->groupsWith($a), 'plus signalées');
+        self::assertSame($count - 1, $this->dir->duplicateCount(), 'le compteur suit');
+        self::assertSame([[$a, $b]], $this->groupsWith($a, true), 'mais listées à part');
+        self::assertSame(2, $this->dir->keepApart([$a, $b], null), 'deux fois de suite : rien de cassé');
+
+        // Une troisième fiche avec le même téléphone : le groupe revient.
+        $c = $this->customer(['first_name' => 'A.', 'email' => "a.{$this->tag}@exemple.be", 'phone' => $phone]);
+        self::assertSame([[$a, $b, $c]], $this->groupsWith($c));
+        foreach ($this->dir->duplicates() as $g) {
+            $apart = array_column($g['customers'], 'apart', 'id');
+            if (isset($apart[$a])) {
+                self::assertSame([[$b], [$a], []], [$apart[$a], $apart[$b], $apart[$c]], 'on dit lesquelles étaient déjà séparées');
+            }
+        }
+
+        // C'était Ana : on fusionne, elle reste séparée de Marc.
+        self::assertSame(1, $this->dir->merge($c, [$a], null));
+        self::assertSame([], $this->groupsWith($c));
+        self::assertSame([[$b, $c]], $this->groupsWith($c, true));
+
+        $this->dir->flagAgain([$b, $c]);
+        self::assertSame([[$b, $c]], $this->groupsWith($c), 'retour en arrière');
+        self::assertSame([], $this->groupsWith($c, true));
+    }
+
+    public function testKeepingApartNeedsTwoRealCards(): void
+    {
+        $a = $this->customer(['first_name' => 'Seule', 'email' => "seule.{$this->tag}@exemple.be"]);
+        self::assertSame(0, $this->dir->keepApart([], null));
+        self::assertSame(0, $this->dir->keepApart([$a, $a, 0, 999999999], null));
+        $this->dir->flagAgain([]);
+        self::assertSame(0, (int) $this->db->scalar('SELECT COUNT(*) FROM customer_distinct WHERE customer_a_id = :a OR customer_b_id = :b', ['a' => $a, 'b' => $a]));
+    }
+
     /** Toute table qui a une colonne customer_id doit suivre : la liste vient de la base, pas du code. */
     public function testMergeLeavesNothingOnTheDeletedCard(): void
     {

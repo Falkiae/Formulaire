@@ -49,6 +49,7 @@ final class SchemaStatus
         '036_cloche.sql' => ['user_news', null],
         '037_recettes_du_jour.sql' => ['receipt_days', null],
         '038_suppression.sql' => ['invoices', 'work_ref'],
+        '040_fiches_separees.sql' => ['customer_distinct', null],
     ];
 
     /** @var array<string, bool> */

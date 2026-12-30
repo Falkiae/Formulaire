@@ -1881,3 +1881,16 @@ CREATE TABLE push_job_state (
     scheduled_start  DATETIME        NOT NULL,
     PRIMARY KEY (job_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Doublons laissés séparés : ces deux fiches partagent un contact, mais ne sont
+-- pas à fusionner (migration 040).
+CREATE TABLE customer_distinct (
+    customer_a_id  BIGINT UNSIGNED NOT NULL,              -- toujours le plus petit des deux
+    customer_b_id  BIGINT UNSIGNED NOT NULL,
+    created_by     BIGINT UNSIGNED NULL,
+    created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (customer_a_id, customer_b_id),
+    KEY idx_distinct_b (customer_b_id),
+    CONSTRAINT fk_distinct_a FOREIGN KEY (customer_a_id) REFERENCES customers(id) ON DELETE CASCADE,
+    CONSTRAINT fk_distinct_b FOREIGN KEY (customer_b_id) REFERENCES customers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

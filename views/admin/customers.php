@@ -72,7 +72,7 @@ $counts = $data['counts'];
             <a class="kn-cl-dup" href="/admin/clients/doublons">
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
                 <span><b><?= (int) $data['duplicates'] ?> doublon<?= $data['duplicates'] > 1 ? 's' : '' ?> possible<?= $data['duplicates'] > 1 ? 's' : '' ?></b> : même téléphone ou même e-mail sur plusieurs fiches.</span>
-                <span class="kn-cl-dup-go">Vérifier et fusionner ›</span>
+                <span class="kn-cl-dup-go">Vérifier ›</span>
             </a>
         <?php endif; ?>
 

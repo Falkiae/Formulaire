@@ -95,14 +95,47 @@ final class CustomerController
 
     public function duplicates(Request $request): Response
     {
+        $canKeep = $this->directory->canKeepApart();
+        $kept = $canKeep ? $this->directory->duplicates(true) : [];
+        $showKept = $canKeep && $request->string('vue') === 'separees';
+
         return $this->view->render('admin/customer/duplicates', [
             'csrf' => $this->csrf->field(),
-            'groups' => $this->directory->duplicates(),
+            'groups' => $showKept ? $kept : $this->directory->duplicates(),
+            'show_kept' => $showKept,
+            'kept_count' => count($kept),
+            'can_keep' => $canKeep,
             'can_edit' => $this->canEdit(),
             'flash' => $this->session->pullFlash('customer_ok'),
             'error' => $this->session->pullFlash('customer_error'),
             'user_name' => $this->session->get('user_name'),
         ]);
+    }
+
+    /** « Laisser séparées » : ces fiches ne sont plus signalées entre elles. */
+    public function keepApart(Request $request): Response
+    {
+        $n = $this->directory->canKeepApart()
+            ? $this->directory->keepApart(array_map('intval', $request->array('groupe')), $this->session->userId())
+            : 0;
+        if ($n > 0) {
+            $this->session->flash('customer_ok', $n . ' fiches laissées séparées : elles ne sont plus signalées.');
+        } else {
+            $this->session->flash('customer_error', 'Ces fiches n\'existent plus : la liste est à jour.');
+        }
+
+        return Response::redirect('/admin/clients/doublons');
+    }
+
+    /** Retour en arrière : ces fiches sont de nouveau signalées. */
+    public function flagAgain(Request $request): Response
+    {
+        if ($this->directory->canKeepApart()) {
+            $this->directory->flagAgain(array_map('intval', $request->array('groupe')));
+            $this->session->flash('customer_ok', 'Ces fiches sont de nouveau signalées comme doublons possibles.');
+        }
+
+        return Response::redirect('/admin/clients/doublons');
     }
 
     public function merge(Request $request): Response

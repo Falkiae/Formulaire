@@ -1362,6 +1362,8 @@ return static function (Router $router, Container $container): void {
             $r->get('/clients/nouveau', [CustomerController::class, 'createForm']);
             $r->get('/clients/doublons', [CustomerController::class, 'duplicates']);
             $r->post('/clients/fusionner', [CustomerController::class, 'merge'], [CsrfMiddleware::class]);
+            $r->post('/clients/separer', [CustomerController::class, 'keepApart'], [CsrfMiddleware::class]);
+            $r->post('/clients/signaler', [CustomerController::class, 'flagAgain'], [CsrfMiddleware::class]);
             $r->post('/clients', [CustomerController::class, 'create'], [CsrfMiddleware::class]);
             $r->get('/client/{id}/editer', [CustomerController::class, 'edit']);
             $r->post('/client/{id}', [CustomerController::class, 'update'], [CsrfMiddleware::class]);
