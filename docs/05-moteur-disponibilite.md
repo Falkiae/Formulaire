@@ -25,6 +25,8 @@ AvailabilityService
 
 - `GeoProviderInterface` — `travelSeconds(from, to): ?int`.
 - `PostalMatrixGeoProvider` — table `postal_travel_matrix`, si elle est remplie.
+  Répond aussi pour deux adresses du même code postal : positions exactes +
+  3 min (5 min au moins), ou 10 min si une adresse n'est pas encore connue.
 - `HaversineGeoProvider` — estimation hors ligne (distance × détour), avec une
   vitesse par palier : ville (10 premiers km), route (jusqu'à 30 km), autoroute.
 - `PostalPointGeoProvider` — dernier repli : un point sans coordonnées est placé
