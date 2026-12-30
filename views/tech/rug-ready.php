@@ -17,7 +17,7 @@ $bar = [
     'back' => '/tech', 'back_label' => 'Retour à ma journée', 'chip' => Ui::type('tap'),
 ];
 ?>
-<body>
+<body data-refresh>
     <?php include __DIR__ . '/_bar.php'; ?>
     <main class="tk-main">
         <?php include __DIR__ . '/_flash.php'; ?>

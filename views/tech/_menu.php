@@ -20,6 +20,7 @@ $menuBoss = AgendaService::isManager((string) $data['role']);
         <?php if ($menuBoss): ?><a class="is-main" href="/admin/accueil"><?= Ui::icon('building', 20) ?> Passer au bureau</a><?php endif; ?>
         <?php if (!empty($data['push'])): ?><a href="/tech/notifications"><?= Ui::icon('bell', 20) ?> Mes notifications</a><?php endif; ?>
         <?php if ($data['cash']): ?><a href="/tech/cash"><?= Ui::icon('cash', 20) ?> Mon cash</a><?php endif; ?>
+        <button type="button" data-refresh-now><?= Ui::icon('refresh', 20) ?> Actualiser</button>
         <a href="/admin/deconnexion"><?= Ui::icon('out', 20) ?> Se déconnecter</a>
     </div>
 </details>

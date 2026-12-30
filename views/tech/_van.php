@@ -4,6 +4,7 @@
  *
  * @var list<array<string,mixed>> $taken
  * @var string $vanBack page où revenir
+ * @var bool|null $vanLine une ligne de « À ne pas oublier », au lieu de la carte
  * @var array<string,mixed> $data
  * @var callable $e
  */
@@ -12,10 +13,12 @@ use Keepnew\Tech\Ui;
 if ($taken === []) {
     return;
 }
+$vanLine ??= false;
 ?>
-<details class="tk-van">
-    <summary><?= Ui::icon('rug', 20) ?><span><b><?= count($taken) ?> tapis dans la camionnette</b>à déposer à l'atelier</span><em>Déposer</em></summary>
-    <form method="post" action="/tech/tapis/deposer">
+<details class="<?= $vanLine ? 'tk-list-open' : 'tk-van' ?>">
+    <?php if ($vanLine): ?><summary class="tk-list-row"><span><?= count($taken) ?> tapis à déposer à l'atelier</span><?= Ui::icon('chev', 18) ?></summary>
+    <?php else: ?><summary><?= Ui::icon('rug', 20) ?><span><b><?= count($taken) ?> tapis dans la camionnette</b>à déposer à l'atelier</span><em>Déposer</em></summary><?php endif; ?>
+    <form<?= $vanLine ? ' class="tk-list-in"' : '' ?> method="post" action="/tech/tapis/deposer">
         <?= $data['csrf'] ?>
         <input type="hidden" name="back" value="<?= $e($vanBack) ?>">
         <span class="tk-muted">Cochez les tapis que vous déposez maintenant.</span>

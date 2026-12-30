@@ -51,6 +51,8 @@ final class Ui
         'check-circle' => '<circle cx="12" cy="12" r="9"/><path d="M8 12.2l2.8 2.8 5.4-5.8"/>',
         'mail' => '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3.5 7l8.5 6 8.5-6"/>',
         'list' => '<path d="M9 6h11M9 12h11M9 18h11M4 6v.01M4 12v.01M4 18v.01"/>',
+        'team' => '<circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0M16 5.2a3.2 3.2 0 0 1 0 5.6M18 14.5a6 6 0 0 1 3 5.5"/>',
+        'refresh' => '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/>',
         'swap' => '<path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4"/>',
         'out' => '<path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9"/>',
         'euro' => '<path d="M18 6a7 7 0 1 0 0 12M4 10h9M4 14h9"/>',

@@ -7,7 +7,9 @@
  * @var callable $e
  */
 use Keepnew\Support\Clock;
+use Keepnew\Support\DateFmt;
 use Keepnew\Support\Money;
+use Keepnew\Tech\AgendaService;
 use Keepnew\Tech\Ui;
 
 $j = $data['job'];
@@ -16,6 +18,7 @@ $s = (string) $j['status'];
 $onsite = $j['mode'] !== 'workshop';
 $open = in_array($s, ['scheduled', 'en_route', 'in_progress'], true);
 $working = $s === 'in_progress';
+$ahead = AgendaService::isAhead($j); // un jour à venir : pas encore de « Je pars »
 $local = static fn (?string $utc, string $f = 'H:i'): ?string => $utc ? Clock::format(new DateTimeImmutable($utc, new DateTimeZone('UTC')), $f) : null;
 $start = $local($j['scheduled_start'] ?? null);
 $end = $local($j['scheduled_end'] ?? null);
@@ -61,16 +64,18 @@ $contact = static function (bool $withAddress) use ($e, $onsite, $address, $maps
     </div>
 <?php };
 
+$day = !empty($j['scheduled_start']) ? (string) $local((string) $j['scheduled_start'], 'Y-m-d') : '';
+$toAgenda = $day !== '' && ($data['from_agenda'] || $day !== $local('now', 'Y-m-d'));
 $title = $person;
 include __DIR__ . '/_head.php';
 $bar = [
     'title' => $companyName !== '' ? $companyName : $person,
     'sub' => trim(($start ? $start . ($end ? ' – ' . $end : '') : 'Sans horaire') . ' · ' . ($onsite ? (string) ($j['city'] ?? '') : 'Atelier'), ' ·'),
-    'back' => ($data['from_agenda'] ? '/tech/agenda' : '/tech') . (!empty($j['scheduled_start']) ? '?date=' . $local((string) $j['scheduled_start'], 'Y-m-d') : ''),
-    'back_label' => $data['from_agenda'] ? 'Retour à l\'agenda' : 'Retour à ma journée', 'chip' => $chip,
+    'back' => $toAgenda ? '/tech/agenda?date=' . $day : '/tech',
+    'back_label' => $toAgenda ? 'Retour à l\'agenda' : 'Retour à ma journée', 'chip' => $chip,
 ];
 ?>
-<body>
+<body data-refresh>
     <?php include __DIR__ . '/_bar.php'; ?>
     <?php if ($open || $s === 'completed') { echo Ui::steps($labels, $step); } ?>
 
@@ -84,7 +89,7 @@ $bar = [
             <?php $day = (string) $local($j['scheduled_start'] ?? null, 'Y-m-d'); ?>
             <?php if ($day !== ''): ?>
                 <section class="tk-card tk-when" aria-label="Date et heure">
-                    <span><b><?= $e(ucfirst(\Keepnew\Support\DateFmt::long($day, false))) ?></b><span><?= $e($start . ($end ? ' – ' . $end : '')) ?></span></span>
+                    <span><b><?= $e(ucfirst(DateFmt::long($day, false))) ?></b><span><?= $e($start . ($end ? ' – ' . $end : '')) ?></span></span>
                     <?php if ($data['can_move']): ?>
                         <div class="tk-btns">
                             <a class="tk-btn" href="/tech/job/<?= $id ?>/deplacer"><?= Ui::icon('calendar') ?> Déplacer</a>
@@ -204,6 +209,11 @@ $bar = [
 
     <?php if ($open): ?>
         <div class="tk-foot">
+            <?php if ($ahead): ?>
+                <?php $dayName = DateFmt::long($day, false); ?>
+                <p class="tk-foot-text">« <?= $onsite ? 'Je pars' : 'Commencer' ?> » s'affichera ici <b>le <?= $e($dayName) ?></b>.</p>
+                <?php if ($data['can_move']): ?><button type="button" class="tk-link is-center" data-open="tk-today">Je le fais aujourd'hui</button><?php endif; ?>
+            <?php else: ?>
             <button type="button" class="tk-link is-center" data-open="tk-absent">Client absent ou problème ?</button>
             <?php if ($working && $rvLeft > 0): ?>
                 <button class="tk-cta" type="button" disabled>J'ai terminé</button>
@@ -220,12 +230,27 @@ $bar = [
                 </form>
                 <span class="tk-foot-hint"><?= $go ? ($onsite ? 'Le chrono démarre à votre arrivée' : 'Pas de trajet : le chrono démarre maintenant') : '« Je pars » envoie le SMS « en route » au client' ?></span>
             <?php endif; ?>
+            <?php endif; ?>
         </div>
+        <?php if ($ahead && $data['can_move']): ?>
+            <dialog class="tk-sheet" id="tk-today" aria-labelledby="h-today">
+                <form method="post" action="/tech/job/<?= $id ?>/aujourdhui">
+                    <?= $data['csrf'] ?>
+                    <div class="tk-sighead"><h2 id="h-today">Faire ce rendez-vous aujourd'hui ?</h2><button type="button" class="tk-x" data-close aria-label="Fermer"><?= Ui::icon('x', 20, 2.2) ?></button></div>
+                    <p>Il passe du <b><?= $e($dayName) ?></b> à <b>maintenant</b>. Le client ne reçoit aucun message de changement : mettez-vous d'accord avec lui avant.</p>
+                    <?php if ($phone !== ''): ?><a class="tk-btn" href="<?= $e($tel) ?>"><?= Ui::icon('phone') ?> Appeler le client</a><?php endif; ?>
+                    <button class="tk-cta" type="submit">Oui, je le fais aujourd'hui</button>
+                    <?php if ($onsite): ?><span class="tk-foot-hint">Ensuite, « Je pars » envoie le SMS « en route ».</span><?php endif; ?>
+                </form>
+            </dialog>
+        <?php endif; ?>
         <?php
-        $absentAction = '/tech/job/' . $id . '/statut';
-        $absentPhone = $phone;
-        $absentHint = 'Le rendez-vous passe « Client absent » ; le bureau recontacte le client.';
-        include __DIR__ . '/_absent.php';
+        if (!$ahead) {
+            $absentAction = '/tech/job/' . $id . '/statut';
+            $absentPhone = $phone;
+            $absentHint = 'Le rendez-vous passe « Client absent » ; le bureau recontacte le client.';
+            include __DIR__ . '/_absent.php';
+        }
         ?>
         <dialog class="tk-sheet" id="tk-agsheet" aria-label="Rendez-vous"></dialog>
     <?php endif; ?>

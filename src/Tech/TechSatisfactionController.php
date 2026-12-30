@@ -17,7 +17,7 @@ use Keepnew\Review\SatisfactionService;
 
 /**
  * App technicien, « Le client est-il satisfait ? » : un visage à la fin de la
- * prestation (ou plus tard, depuis Ma journée). Ce que chaque visage
+ * prestation (ou plus tard, depuis « Aujourd'hui »). Ce que chaque visage
  * déclenche : SatisfactionService.
  */
 final class TechSatisfactionController
@@ -92,7 +92,7 @@ final class TechSatisfactionController
             $line = (string) ($this->satisfaction->techCard($bookingId, $jobId, $from)['sent_line'] ?? 'C\'est noté.');
             $this->session->flash('tech_ok', $name . ' : ' . Face::LABELS[$face] . '. ' . $line);
 
-            return Response::redirect('/tech');
+            return Response::redirect('/tech?noter=1#a-noter');
         }
 
         return Response::redirect(self::backUrl($from, $jobId) . '#avis');

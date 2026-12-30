@@ -732,10 +732,15 @@ final class BookingService
      * `$previousStart` : prochain horaire AVANT le changement
      * (nextAppointmentStart() lu par l'appelant).
      */
-    public function afterScheduleChange(int $bookingId, ?string $previousStart, ?int $userId = null): void
+    public function afterScheduleChange(int $bookingId, ?string $previousStart, ?int $userId = null, bool $tell = true): void
     {
         $statusBefore = (string) ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) ?? '');
         $this->syncStatusFromJobs($bookingId, $userId);
+        if (!$tell) {
+            $this->notifications->reconcileReminders($bookingId); // les rappels suivent, sans message de changement
+
+            return;
+        }
         $this->notifyScheduleChange($bookingId, $statusBefore, $previousStart);
     }
 

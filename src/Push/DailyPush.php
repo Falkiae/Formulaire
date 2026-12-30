@@ -77,7 +77,7 @@ final class DailyPush
             $end = self::end($stops);
             $this->queue->add([$userId => $who], 'tomorrow', 'Demain : ' . $n . ' arrêt' . ($n > 1 ? 's' : ''),
                 ($n > 1 ? 'Premier à ' : 'À ') . $first['start_local'] . $at . ($end !== null ? ', fin prévue vers ' . $end : '') . '.',
-                '/tech?date=' . $date, 'demain', ['dedupe' => 'demain-' . $date], $now);
+                '/tech/agenda?date=' . $date, 'demain', ['dedupe' => 'demain-' . $date], $now);
         }
     }
 

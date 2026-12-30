@@ -24,15 +24,16 @@ $slotOf = static function (array $s): string {
 };
 $currentId = $todo !== [] ? (int) $todo[0]['id'] : 0;
 
+$isToday = (string) $tour['tour_date'] === \Keepnew\Support\Clock::format(\Keepnew\Support\Clock::nowUtc(), 'Y-m-d');
 $title = 'Tournée tapis';
 include __DIR__ . '/_head.php';
 $bar = [
     'title' => 'Tournée tapis',
     'sub' => ucfirst(RugTourService::whenLabel((string) $tour['tour_date'], (string) $tour['window_from'], (string) $tour['window_to'])),
-    'back' => '/tech?date=' . $tour['tour_date'], 'back_label' => 'Retour à ma journée', 'chip' => Ui::type('tap'),
+    'back' => $isToday ? '/tech' : '/tech/agenda?date=' . $tour['tour_date'], 'back_label' => $isToday ? 'Retour à ma journée' : 'Retour à l\'agenda', 'chip' => Ui::type('tap'),
 ];
 ?>
-<body>
+<body data-refresh>
     <?php include __DIR__ . '/_bar.php'; ?>
     <main class="tk-main<?= $todo !== [] && $locked === null ? ' has-foot' : '' ?>">
         <?php include __DIR__ . '/_flash.php'; ?>

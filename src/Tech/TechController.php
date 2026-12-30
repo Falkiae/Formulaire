@@ -103,9 +103,15 @@ final class TechController
             ], 403);
         }
 
+        // Cet écran ne montre qu'aujourd'hui : un autre jour se lit dans l'agenda.
         $today = Clock::format(Clock::nowUtc(), 'Y-m-d');
         $date = $request->string('date');
-        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) === 1 && \DateTimeImmutable::createFromFormat('!Y-m-d', $date) !== false ? $date : $today;
+        if ($date !== '' && $date !== $today) {
+            return Response::redirect('/tech/agenda?date=' . rawurlencode($date));
+        }
+        $date = $today;
+        $me = (int) $tech['id'];
+        $access = AgendaService::access($tech, (string) $this->session->get('user_role', ''));
         $next = (new \DateTimeImmutable($date))->modify('+1 day')->format('Y-m-d');
         $rugs = \Keepnew\Rug\RugService::enabled($this->db);
 
@@ -113,19 +119,22 @@ final class TechController
             'csrf' => $this->csrf->field(),
             'tech' => $tech,
             'date' => $date,
-            'is_today' => $date === $today,
-            'stops' => $this->agenda->stops($date, $date, [(int) $tech['id']], true),
-            'tomorrow' => ['date' => $next, 'count' => count(array_filter($this->agenda->stops($next, $next, [(int) $tech['id']], true), AgendaService::counts(...)))],
+            'now' => Clock::format(Clock::nowUtc(), 'H:i'),
+            'team_tab' => $access['sees_team'] && count($this->agenda->team()) > 1,
+            'stops' => $this->agenda->stops($date, $date, [$me], true),
+            'tomorrow' => ['date' => $next, 'count' => count(array_filter($this->agenda->stops($next, $next, [$me], true), AgendaService::counts(...)))],
+            // Retour après avoir noté un client : la liste reste ouverte.
+            'rating' => $request->bool('noter'),
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
             'rugs_taken' => $this->rugsTaken((int) $tech['id']),
-            'rugs_ready' => $date === $today ? $this->rugsReady() : 0,
+            'rugs_ready' => $this->rugsReady(),
             'push' => \Keepnew\Push\PushDevices::enabled($this->db),
             'bell' => \Keepnew\Push\Bell::badge($this->db, (int) $this->session->userId()),
-            'to_rate' => $date === $today ? $this->satisfaction()->toRate((int) $tech['id']) : [],
-            // En congé ce jour-là : rien à pointer (voir Leave::days()).
-            'leave' => (new \Keepnew\Technician\Leave($this->db))->days($date, $date, [(int) $tech['id']])[(int) $tech['id']][$date] ?? null,
-            'work_day' => $date === $today ? $this->workDays()?->day((int) $tech['id'], $date) : null,
+            'to_rate' => $this->satisfaction()->toRate($me),
+            // En congé : rien à pointer (voir Leave::days()).
+            'leave' => (new \Keepnew\Technician\Leave($this->db))->days($date, $date, [$me])[$me][$date] ?? null,
+            'work_day' => $this->workDays()?->day($me, $date),
             'now_ts' => Clock::nowUtc()->getTimestamp(),
             'cash' => $this->cashReady(),
             'role' => (string) $this->session->get('user_role', ''),
@@ -135,10 +144,7 @@ final class TechController
                 static fn (array $c): bool => $c['at'] > (string) $request->cookie('kn_vu', ''),
             )),
             // Créneaux où il accueille les tapis à l'atelier.
-            'rug_atelier' => $this->rugTours !== null && $rugs ? array_values(array_filter(
-                $this->rugTours->atelierAgenda($date, $date),
-                static fn (array $s): bool => in_array((int) $tech['id'], array_column($s['who'], 'id'), true),
-            )) : [],
+            'presence' => $this->rugTours !== null && $rugs ? AgendaService::presence($this->rugTours->atelierAgenda($date, $date), [$me]) : [],
         ]);
     }
 
@@ -770,6 +776,12 @@ final class TechController
             return Response::redirect('/tech/job/' . (int) $job['id']);
         }
         if (in_array($job['status'], ['completed', 'cancelled', 'no_show'], true)) {
+            return Response::redirect('/tech/job/' . (int) $job['id']);
+        }
+        // Un jour à venir : « Je pars » enverrait le SMS « en route » au client.
+        if (AgendaService::isAhead($job)) {
+            $this->session->flash('tech_error', 'Ce rendez-vous est prévu un autre jour. Touchez « Je le fais aujourd\'hui » ou « Déplacer » d\'abord.');
+
             return Response::redirect('/tech/job/' . (int) $job['id']);
         }
         // La fin passe toujours par son écran : paiement, puis ticket ou facture.

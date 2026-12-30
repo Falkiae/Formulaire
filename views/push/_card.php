@@ -1,6 +1,6 @@
 <?php
 /**
- * « Ma journée » : proposer d'activer les notifications. La carte reste
+ * Écran « Aujourd'hui » : proposer d'activer les notifications. La carte reste
  * cachée jusqu'à ce que push.js sache si ce téléphone peut les recevoir.
  *
  * @var callable $e

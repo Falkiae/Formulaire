@@ -20,6 +20,22 @@
         $$("details.tk-menu[open]").forEach(function (d) { if (!d.contains(ev.target)) d.removeAttribute("open"); });
     });
 
+    // ---- Une app, pas une page web : pas de zoom ---------------------------
+    // L'iPhone ne tient pas toujours compte de la balise « viewport ».
+    document.addEventListener("gesturestart", function (ev) { ev.preventDefault(); });
+    document.addEventListener("touchmove", function (ev) { if (ev.touches.length > 1 && ev.cancelable) ev.preventDefault(); }, { passive: false });
+
+    // Message bref en bas de l'écran.
+    var toastTimer = 0;
+    var toast = function (text) {
+        var t = $(".tk-toast") || document.body.appendChild(Object.assign(document.createElement("div"), { className: "tk-toast" }));
+        t.setAttribute("role", "status");
+        t.textContent = text;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { t.remove(); }, 3500);
+    };
+    var OFFLINE = "Pas de connexion. Réessayez dans un instant.";
+
     // ---- Chronos : temps sur place et temps de travail -------------------
     $$("[data-since], [data-wd-worked]").forEach(function (el) {
         if (el.dataset.paused === "1") return;
@@ -48,12 +64,16 @@
     });
 
     // ---- Agenda : un rendez-vous s'ouvre dans la fenêtre du bas ------------
-    // Sans réseau, session expirée ou autre souci : on suit simplement le lien.
-    var part = function (url, done) {
-        fetch(url, { credentials: "same-origin", cache: "no-store", headers: { "X-Tech-Sheet": "1" } })
-            .then(function (r) { if (!r.ok || r.redirected) throw 0; return r.text(); })
-            .then(done)
-            .catch(function () { location.href = url; });
+    // Session expirée ou autre souci : on suit simplement le lien. Sans réseau,
+    // on reste sur l'écran : l'app installée n'a pas de bouton pour revenir.
+    var part = function (url, done, failed, whole) {
+        fetch(url, { credentials: "same-origin", cache: "no-store", headers: whole ? {} : { "X-Tech-Sheet": "1" } })
+            .then(function (r) {
+                if (!r.ok || r.redirected) { location.href = url; return null; }
+                return r.text();
+            })
+            .then(function (html) { if (html !== null) done(html); })
+            .catch(function () { if (failed) failed(); toast(OFFLINE); });
     };
     var sheet = $("#tk-agsheet");
     if (sheet) document.addEventListener("click", function (ev) {
@@ -71,9 +91,111 @@
         var f = ev.target.closest("form[data-assign]");
         if (f) $("[data-assign-go]", f).textContent = "Confier à " + ev.target.dataset.name;
     });
-    // La personne affichée reste visible dans la rangée de noms.
-    var picked = $(".tk-who [aria-current]");
-    if (picked) picked.parentNode.scrollLeft = Math.max(0, picked.offsetLeft - 90);
+
+    // ---- Agenda et Équipe : changer de jour ou de semaine ------------------
+    // Toute la semaine est dans la page : toucher un jour y descend, faire
+    // défiler la liste change le jour choisi. Une autre semaine (ou un autre
+    // jour de l'équipe) remplace la barre de dates et la liste, sans recharger.
+    (function () {
+        var body = document.body, day = body.dataset.agenda;
+        if (!day) return;
+        var today = body.dataset.today, whole = body.dataset.mode === "week";
+        var head = $(".tk-head"), wanted = day, turn = 0, byHand = false;
+
+        var add = function (d, n) { var t = new Date(d + "T12:00:00Z"); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+        var monday = function (d) { return add(d, -((new Date(d + "T12:00:00Z").getUTCDay() + 6) % 7)); };
+        var withDay = function (href, d) { var u = new URL(href, location.href); u.searchParams.set("date", d); return u.pathname + u.search; };
+        var section = function (d) { return $('.tk-day[data-day="' + d + '"]'); };
+        var headHeight = function () { return getComputedStyle(head).position === "sticky" ? head.offsetHeight : 0; };
+
+        // Le jour choisi : dans la barre, l'adresse et les liens qui le gardent.
+        var mark = function (d) {
+            day = d;
+            $$(".tk-strip a").forEach(function (a) { if (a.dataset.goto === d) a.setAttribute("aria-current", "date"); else a.removeAttribute("aria-current"); });
+            show($(".tk-now-btn"), d !== today);
+            $$("a[data-keep-day]").forEach(function (a) { a.setAttribute("href", withDay(a.href, d)); });
+            history.replaceState(null, "", withDay(location.href, d));
+        };
+        var place = function (d, smooth) {
+            byHand = false;
+            var el = whole ? section(d) : null, first = $(".tk-day:not([hidden])");
+            var top = !el || el === first ? 0 : el.getBoundingClientRect().top + window.scrollY - headHeight() - 4;
+            window.scrollTo({ top: top, behavior: smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
+        };
+        var load = function (d) {
+            var mine = ++turn, main = $(".tk-main"), url = withDay(location.href, d);
+            wanted = d;
+            main.setAttribute("aria-busy", "true");
+            part(url, function (html) {
+                if (mine !== turn) return; // Une autre semaine a été demandée entre-temps.
+                var page = new DOMParser().parseFromString(html, "text/html");
+                $$("[data-swap]").forEach(function (old) {
+                    var fresh = $('[data-swap="' + old.dataset.swap + '"]', page);
+                    if (fresh) old.replaceWith(document.importNode(fresh, true));
+                });
+                mark(d);
+                place(d, false);
+            }, function () {
+                if (mine !== turn) return;
+                wanted = day;
+                main.removeAttribute("aria-busy");
+            }, true);
+        };
+        var goTo = function (d) {
+            if (whole && monday(d) === monday(day) && wanted === day) {
+                // Un samedi ou un dimanche vide ne se montre que si on le touche.
+                $$(".tk-day[data-empty]").forEach(function (s) { show(s, s.dataset.day === d); });
+                wanted = d;
+                mark(d);
+                place(d, true);
+            } else load(d);
+        };
+        var turnWeek = function (n) {
+            var m = add(monday(wanted), 7 * n);
+            load(m === monday(today) ? today : m);
+        };
+
+        document.addEventListener("click", function (ev) {
+            var a = ev.target.closest("a[data-week], a[data-goto]");
+            if (!a || ev.ctrlKey || ev.metaKey) return;
+            ev.preventDefault();
+            var d = a.closest("dialog");
+            if (d) d.close();
+            if (a.dataset.goto) goTo(a.dataset.goto); else turnWeek(Number(a.dataset.week));
+        });
+
+        // Glisser la barre de dates : semaine suivante ou précédente.
+        var from = null;
+        head.addEventListener("touchstart", function (ev) {
+            var t = ev.touches[0];
+            from = ev.touches.length === 1 && ev.target.closest(".tk-datebar") ? [t.clientX, t.clientY] : null;
+        }, { passive: true });
+        head.addEventListener("touchend", function (ev) {
+            if (!from) return;
+            var x = ev.changedTouches[0].clientX - from[0], y = ev.changedTouches[0].clientY - from[1];
+            from = null;
+            if (Math.abs(x) < 45 || Math.abs(x) < 1.5 * Math.abs(y)) return;
+            if (ev.cancelable) ev.preventDefault();
+            turnWeek(x < 0 ? 1 : -1);
+        });
+
+        if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+        if (whole) {
+            ["touchstart", "wheel", "keydown", "mousedown"].forEach(function (t) { window.addEventListener(t, function () { byHand = true; }, { passive: true }); });
+            window.addEventListener("scroll", function () {
+                if (!byHand || wanted !== day) return;
+                // Le repère est sous la barre de dates ; il descend en fin de
+                // page, sinon les derniers jours ne seraient jamais atteints.
+                var max = document.documentElement.scrollHeight - window.innerHeight, room = Math.min(max, window.innerHeight * .6);
+                var end = room > 0 ? Math.max(0, Math.min(1, (window.scrollY - max + room) / room)) : 0;
+                var line = headHeight() + 30, seen = null;
+                line += (window.innerHeight - 90 - line) * end;
+                $$(".tk-day:not([hidden])").forEach(function (s) { if (!seen || s.getBoundingClientRect().top <= line) seen = s; });
+                if (seen && seen.dataset.day !== day) { wanted = seen.dataset.day; mark(wanted); }
+            }, { passive: true });
+        }
+        place(day, false);
+    })();
 
     // ---- « Votre planning a changé » : J'ai vu ----------------------------
     $$("[data-seen]").forEach(function (b) {
@@ -251,6 +373,105 @@
         ["pointerup", "pointercancel"].forEach(function (t) { canvas.addEventListener(t, function () { drawing = false; }); });
         $("[data-sig-clear]").addEventListener("click", reset);
     });
+
+    // ---- Actualiser : en tirant, depuis le menu, ou en revenant sur l'app --
+    (function () {
+        if (!document.body.hasAttribute("data-refresh")) return;
+        var ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 5v6h-6"/></svg>';
+        var FAR = 64, pill = null, start = null, pulled = 0, busy = false, camera = false, leaving = false, hiddenAt = 0;
+
+        // Quelque chose est ouvert ou en cours de saisie : on n'y touche pas.
+        var inUse = function () {
+            return leaving || !!$("dialog[open], details.tk-menu[open]") || $$("input, textarea, select").some(function (i) {
+                if (i.type === "hidden") return false;
+                if (i.type === "checkbox" || i.type === "radio") return i.checked !== i.defaultChecked;
+                if (i.type === "file") return i.files.length > 0;
+                if (i.tagName === "SELECT") return false;
+                return i.value !== i.defaultValue;
+            });
+        };
+        var move = function (y, text) {
+            if (!pill) {
+                pill = document.body.appendChild(document.createElement("div"));
+                pill.innerHTML = ICON + "<span></span>";
+            }
+            var bar = $(".tk-head, .tk-bar"), top = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;
+            pill.className = "tk-ptr";
+            pill.style.top = (top - 52) + "px";
+            pill.style.transform = "translate(-50%, " + y + "px)";
+            pill.style.opacity = Math.min(1, y / 30);
+            $("svg", pill).style.transform = "rotate(" + y * 4 + "deg)";
+            $("span", pill).textContent = text;
+        };
+        var back = function () {
+            if (!pill) return;
+            pill.className = "tk-ptr is-back";
+            pill.style.transform = "translate(-50%, 0)";
+            pill.style.opacity = 0;
+        };
+        // On vérifie le réseau avant de recharger : sans lui, l'écran affiché
+        // reste utilisable au lieu d'une page d'erreur.
+        var refresh = function (quiet) {
+            if (busy) return;
+            busy = true;
+            if (!quiet) {
+                move(FAR, "Actualisation…");
+                pill.setAttribute("role", "status");
+                pill.classList.add("is-busy");
+            }
+            fetch("/assets/app-badge.png", { method: "HEAD", cache: "no-store" })
+                .then(function (r) {
+                    if (!r.ok) throw 0;
+                    if (quiet && inUse()) { busy = false; return; }
+                    location.reload();
+                })
+                .catch(function () { busy = false; back(); if (!quiet) toast(OFFLINE); });
+        };
+
+        document.addEventListener("touchstart", function (ev) {
+            start = null;
+            if (ev.touches.length !== 1 || busy || window.scrollY > 0 || ev.target.closest("dialog, canvas, input, textarea, select") || inUse()) return;
+            start = [ev.touches[0].clientX, ev.touches[0].clientY, false];
+            pulled = 0;
+        }, { passive: true });
+        document.addEventListener("touchmove", function (ev) {
+            if (!start) return;
+            var x = ev.touches[0].clientX - start[0], y = ev.touches[0].clientY - start[1];
+            if (!start[2]) {
+                // Les dix premiers pixels ne sont pas un geste : un doigt qui
+                // tremble en touchant un bouton doit rester un toucher.
+                if (Math.abs(x) < 10 && Math.abs(y) < 10) return;
+                if (y < 0 || Math.abs(x) > y || ev.touches.length > 1) { start = null; return; }
+                start[2] = true;
+            }
+            if (ev.cancelable) ev.preventDefault();
+            pulled = Math.max(0, Math.min(FAR + 16, (y - 10) * .55));
+            move(pulled, pulled >= FAR ? "Relâchez pour actualiser" : "Tirez pour actualiser");
+        }, { passive: false });
+        ["touchend", "touchcancel"].forEach(function (t) {
+            document.addEventListener(t, function () {
+                if (!start || !start[2]) { start = null; return; }
+                start = null;
+                if (t === "touchend" && pulled >= FAR) refresh(false); else back();
+            });
+        });
+        document.addEventListener("click", function (ev) {
+            if (ev.target.closest("[data-refresh-now]")) { $$("details.tk-menu[open]").forEach(function (d) { d.removeAttribute("open"); }); refresh(false); }
+            var pick = ev.target.closest("label, input[type=file]");
+            if (pick && (pick.type === "file" || $("input[type=file]", pick))) camera = true;
+        });
+        document.addEventListener("submit", function (ev) { if (!ev.defaultPrevented) leaving = true; });
+
+        // De retour après plus d'une minute (appel, itinéraire, écran éteint) :
+        // le planning a pu changer. Pas au retour de l'appareil photo.
+        document.addEventListener("visibilitychange", function () {
+            if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
+            var away = hiddenAt ? Date.now() - hiddenAt : 0;
+            if (camera) { camera = false; return; }
+            if (away > 60000 && !inUse()) refresh(true);
+        });
+        window.addEventListener("pageshow", function (ev) { if (ev.persisted) { leaving = false; busy = false; back(); refresh(true); } });
+    })();
 
     // ---- Fin de prestation, passage d'abonnement, tapis rendus ------------
     var form = $("form[data-end]");

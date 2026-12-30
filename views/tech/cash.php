@@ -13,7 +13,7 @@ include __DIR__ . '/_head.php';
 $bar = ['title' => 'Mon cash', 'sub' => 'Ce que vous avez sur vous', 'back' => '/tech', 'back_label' => 'Retour à ma journée'];
 $signed = static fn (int $c): string => ($c > 0 ? '+ ' : ($c < 0 ? '− ' : '')) . Ui::eur(abs($c));
 ?>
-<body>
+<body data-refresh>
     <?php include __DIR__ . '/_bar.php'; ?>
     <main class="tk-main">
         <section class="tk-card tk-cash">

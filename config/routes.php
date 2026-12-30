@@ -455,6 +455,7 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         $c->get(\Keepnew\Tech\AgendaService::class),
         $c->get(\Keepnew\Cash\CashService::class),
+        $c->get(\Keepnew\Rug\RugTourService::class),
     ));
     $container->singleton(TechController::class, static fn (Container $c): TechController => new TechController(
         $c->get(View::class),
@@ -1494,9 +1495,11 @@ return static function (Router $router, Container $container): void {
         $r->post('/job/{id}/terminer', [TechController::class, 'complete'], [CsrfMiddleware::class]);
         // Agenda de l'équipe
         $r->get('/agenda', [\Keepnew\Tech\AgendaController::class, 'index']);
+        $r->get('/agenda/mois', [\Keepnew\Tech\AgendaController::class, 'month']);
         $r->get('/agenda/rdv/{id}', [\Keepnew\Tech\AgendaController::class, 'sheet']);
         $r->get('/agenda/rdv/{id}/confier', [\Keepnew\Tech\AgendaController::class, 'assignForm']);
         $r->post('/agenda/rdv/{id}/confier', [\Keepnew\Tech\AgendaController::class, 'assign'], [CsrfMiddleware::class]);
+        $r->post('/job/{id}/aujourdhui', [\Keepnew\Tech\AgendaController::class, 'today'], [CsrfMiddleware::class]);
         $r->get('/job/{id}/deplacer', [\Keepnew\Tech\AgendaController::class, 'moveForm']);
         $r->post('/job/{id}/deplacer', [\Keepnew\Tech\AgendaController::class, 'move'], [CsrfMiddleware::class]);
         // Tournées tapis

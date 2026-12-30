@@ -18,7 +18,7 @@ $here = match (true) {
 $title = 'Notifications';
 include dirname(__DIR__) . '/tech/_head.php';
 ?>
-<body class="kb-page">
+<body class="kb-page" data-refresh>
     <?php $bar = ['title' => 'Notifications', 'sub' => $data['who'], 'back' => $data['back'], 'chip' => '<a class="kb-set" href="' . $e($data['settings']) . '">Réglages</a>']; include dirname(__DIR__) . '/tech/_bar.php'; ?>
     <main class="tk-main">
         <section class="tk-card kp-card" data-push-card="cloche" data-install="/mes-notifications/installer<?= $data['back'] === '/admin' ? '?depuis=bureau' : '' ?>" hidden>

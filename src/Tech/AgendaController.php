@@ -12,6 +12,8 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Rug\RugService;
+use Keepnew\Rug\RugTourService;
 use Keepnew\Support\Clock;
 
 /**
@@ -20,8 +22,6 @@ use Keepnew\Support\Clock;
  */
 final class AgendaController
 {
-    private const DAYS_BELOW = 6;
-
     public function __construct(
         private readonly View $view,
         private readonly Session $session,
@@ -29,6 +29,7 @@ final class AgendaController
         private readonly Database $db,
         private readonly AgendaService $agenda,
         private readonly CashService $cash,
+        private readonly RugTourService $tours,
     ) {
     }
 
@@ -53,7 +54,34 @@ final class AgendaController
     }
 
     /**
-     * GET /tech/agenda?date=&qui=moi|equipe|{id}
+     * L'agenda demandé : le mien, l'équipe, ou un collègue.
+     *
+     * @param array<string, mixed> $tech
+     * @param array{me:int, manager:bool, sees_team:bool, move:string} $access
+     * @return array{view:string, person:?array<string, mixed>, team:array<int, array<string, mixed>>, shown:list<int>, query:string}
+     */
+    private function scope(Request $request, array $tech, array $access): array
+    {
+        $me = $access['me'];
+        $team = array_replace(
+            [$me => ['id' => $me, 'first' => trim((string) $tech['first_name']), 'last' => trim((string) $tech['last_name']), 'phone' => trim((string) ($tech['phone'] ?? ''))]],
+            array_column($this->agenda->team(), null, 'id'),
+        );
+        $qui = $request->string('qui');
+        $view = !$access['sees_team'] || count($team) < 2 ? 'moi' : ($qui === 'equipe' ? 'equipe' : (ctype_digit($qui) && (int) $qui !== $me && isset($team[(int) $qui]) ? 'autre' : 'moi'));
+
+        return [
+            'view' => $view,
+            'person' => $view === 'autre' ? $team[(int) $qui] : null,
+            'team' => $team,
+            'shown' => $view === 'equipe' ? array_keys($team) : [$view === 'autre' ? (int) $qui : $me],
+            'query' => $view === 'equipe' ? '&qui=equipe' : ($view === 'autre' ? '&qui=' . (int) $qui : ''),
+        ];
+    }
+
+    /**
+     * GET /tech/agenda?date=&qui=equipe|{id} — une semaine entière (la mienne
+     * ou celle d'un collègue), ou une journée de toute l'équipe.
      */
     public function index(Request $request): Response
     {
@@ -65,30 +93,29 @@ final class AgendaController
         $nowLocal = Clock::toDisplay(Clock::nowUtc());
         $today = $nowLocal->format('Y-m-d');
         $date = self::date($request->string('date'), $today);
+        $scope = $this->scope($request, $tech, $access);
+        $shown = $scope['shown'];
+        $whole = $scope['view'] !== 'equipe';
 
-        $team = array_column($this->agenda->team(), null, 'id');
-        $me = $access['me'];
-        $team = array_replace([$me => ['id' => $me, 'first' => trim((string) $tech['first_name']), 'last' => trim((string) $tech['last_name']), 'phone' => trim((string) ($tech['phone'] ?? ''))]], $team);
-        $qui = $request->string('qui');
-        $view = !$access['sees_team'] ? 'moi' : ($qui === 'equipe' ? 'equipe' : (ctype_digit($qui) && (int) $qui !== $me && isset($team[(int) $qui]) ? 'autre' : 'moi'));
-        $shown = $view === 'equipe' ? array_keys($team) : [$view === 'autre' ? (int) $qui : $me];
-
-        $d = new \DateTimeImmutable($date);
-        $monday = $d->modify('-' . ((int) $d->format('N') - 1) . ' days');
-        $sunday = $monday->modify('+6 days')->format('Y-m-d');
-        $until = $view === 'equipe' ? $date : $d->modify('+' . self::DAYS_BELOW . ' days')->format('Y-m-d');
-        $stops = $this->agenda->stops($monday->format('Y-m-d'), max($sunday, $until), $shown, $view === 'moi');
+        $monday = AgendaService::monday($date);
+        $sunday = (new \DateTimeImmutable($monday))->modify('+6 days')->format('Y-m-d');
+        $stops = $this->agenda->stops($monday, $sunday, $shown, $scope['view'] === 'moi');
+        if ($whole && RugService::enabled($this->db)) {
+            $stops = [...$stops, ...AgendaService::presence($this->tours->atelierAgenda($monday, $sunday), $shown)];
+        }
         $byDay = [];
         foreach ($stops as $s) {
             $byDay[$s['date']][] = $s;
         }
+        $schedules = $this->agenda->schedules($whole ? $monday : $date, $whole ? $sunday : $date, $shown);
         $week = [];
         for ($i = 0; $i < 7; $i++) {
-            $day = $monday->modify('+' . $i . ' days')->format('Y-m-d');
-            $week[$day] = count(array_filter($byDay[$day] ?? [], AgendaService::counts(...)));
+            $day = (new \DateTimeImmutable($monday))->modify('+' . $i . ' days')->format('Y-m-d');
+            $n = count(array_filter($byDay[$day] ?? [], AgendaService::counts(...)));
+            $week[$day] = ['n' => $n, 'dots' => AgendaService::dots($n, count($shown)), 'off' => $whole && $n === 0 && $schedules[$shown[0]][$day]['off']];
         }
 
-        return $this->view->render('tech/agenda', [
+        return $this->view->render('tech/agenda', $scope + [
             'csrf' => $this->csrf->field(),
             'tech' => $tech,
             'access' => $access,
@@ -99,17 +126,74 @@ final class AgendaController
             'date' => $date,
             'today' => $today,
             'now' => (int) $nowLocal->format('G') * 60 + (int) $nowLocal->format('i'),
-            'view' => $view,
-            'person' => $view === 'autre' ? $team[(int) $qui] : null,
-            'team' => $team,
             'week' => $week,
             'days' => $byDay,
-            'until' => $until,
-            'schedules' => $this->agenda->schedules($date, $until, $shown),
+            'schedules' => $schedules,
             'moved' => $this->session->pullFlash('tech_moved'),
             'flash' => $this->session->pullFlash('tech_ok'),
             'flash_error' => $this->session->pullFlash('tech_error'),
         ]);
+    }
+
+    /**
+     * GET /tech/agenda/mois?mois=Y-m&date=&qui= — calendrier pour aller à une
+     * date (fenêtre du bas, ou page entière sans JavaScript).
+     */
+    public function month(Request $request): Response
+    {
+        $who = $this->who();
+        if ($who === null) {
+            return $this->noProfile();
+        }
+        [$tech, $access] = $who;
+        $today = Clock::format(Clock::nowUtc(), 'Y-m-d');
+        $date = self::date($request->string('date'), $today);
+        $month = $request->string('mois');
+        $month = preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $month) === 1 ? $month : substr($date, 0, 7);
+        $scope = $this->scope($request, $tech, $access);
+
+        $from = AgendaService::monday($month . '-01');
+        $to = (new \DateTimeImmutable($from))->modify('+41 days')->format('Y-m-d');
+        $count = [];
+        foreach ($this->agenda->stops($from, $to, $scope['shown'], $scope['view'] === 'moi') as $s) {
+            $count[$s['date']] = ($count[$s['date']] ?? 0) + (AgendaService::counts($s) ? 1 : 0);
+        }
+
+        return $this->view->render('tech/agenda-month', $scope + [
+            'partial' => $request->header('X-Tech-Sheet') !== null,
+            'back' => '/tech/agenda?date=' . $date . $scope['query'],
+            'date' => $date,
+            'today' => $today,
+            'month' => $month,
+            'from' => $from,
+            'to' => $to,
+            'count' => $count,
+        ]);
+    }
+
+    /**
+     * POST /tech/job/{id}/aujourdhui — « Je le fais aujourd'hui » : un
+     * rendez-vous à venir passe à maintenant.
+     */
+    public function today(Request $request): Response
+    {
+        $who = $this->who();
+        if ($who === null) {
+            return $this->noProfile();
+        }
+        $access = $who[1];
+        $job = $this->job($request, $access);
+        $page = '/tech/job/' . (int) $job['id'];
+        if ((int) $job['technician_id'] !== $access['me']) {
+            return Response::redirect('/tech/agenda/rdv/' . (int) $job['id']);
+        }
+        if (!AgendaService::canMove($access, $job)) {
+            $this->session->flash('tech_error', 'Vous ne pouvez pas changer la date : demandez au bureau.');
+        } elseif ($this->agenda->doToday($job, $this->session->userId())) {
+            $this->session->flash('tech_ok', 'Le rendez-vous est maintenant aujourd\'hui.');
+        }
+
+        return Response::redirect($page);
     }
 
     /**

@@ -577,7 +577,7 @@ final class PushFlowTest extends TestCase implements PushTransport
         $lines = $this->bell->lines($this->user['lucas'], false, Clock::fromDisplay($this->day . ' 18:06'));
         $tomorrow = array_values(array_filter($lines, static fn (array $l): bool => $l['type'] === 'tomorrow'));
         self::assertSame([true, false], array_column($tomorrow, 'new'));
-        self::assertSame('/tech?date=' . $next, $tomorrow[0]['url']);
+        self::assertSame('/tech/agenda?date=' . $next, $tomorrow[0]['url']);
     }
 
     public function testCorrectedFaceLeavesTheBellEvenAfterItRang(): void

@@ -209,7 +209,83 @@ final class AgendaService
     /** @param array<string, mixed> $stop un client absent ne compte pas dans le nombre d'arrêts */
     public static function counts(array $stop): bool
     {
-        return $stop['status'] !== 'no_show';
+        return $stop['status'] !== 'no_show' && empty($stop['presence']);
+    }
+
+    /**
+     * Créneaux où ces techniciens accueillent les clients des tapis à
+     * l'atelier, en lignes de l'agenda. Ce ne sont pas des arrêts : rien ne
+     * s'ouvre et rien n'est compté.
+     *
+     * @param list<array<string, mixed>> $slots voir RugTourService::atelierAgenda()
+     * @param list<int> $techIds
+     * @return list<array<string, mixed>>
+     */
+    public static function presence(array $slots, array $techIds): array
+    {
+        $out = [];
+        foreach ($slots as $s) {
+            foreach (array_intersect(array_map('intval', array_column($s['who'], 'id')), $techIds) as $id) {
+                $n = count($s['expected']);
+                $out[] = [
+                    'id' => 0, 'tech' => $id, 'date' => $s['date'], 'type' => 'tap', 'href' => null, 'status' => 'scheduled',
+                    'presence' => true, 'locked' => true, 'moved' => false,
+                    'customer' => ($s['kind'] === 'pickup' ? 'Retraits' : 'Dépôts') . ' à l\'atelier',
+                    'services' => $n === 0 ? 'Aucun client attendu pour l\'instant' : $n . ' client' . ($n > 1 ? 's' : '') . ' : ' . implode(', ', $s['expected']),
+                    'place' => '', 'address' => '', 'phone' => null, 'due' => 0, 'rugs' => 0, 'notes' => '',
+                    'start_local' => $s['from'], 'end_local' => $s['to'],
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    // ------------------------------------------------------------------
+    // Semaines
+    // ------------------------------------------------------------------
+
+    public static function monday(string $date): string
+    {
+        $d = new \DateTimeImmutable($date);
+
+        return $d->modify('-' . ((int) $d->format('N') - 1) . ' days')->format('Y-m-d');
+    }
+
+    /** « Cette semaine », « Semaine prochaine », « Dans 3 semaines »… */
+    public static function weekName(string $date, string $today): string
+    {
+        $n = intdiv((int) (new \DateTimeImmutable(self::monday($today)))->diff(new \DateTimeImmutable(self::monday($date)))->format('%r%a'), 7);
+
+        return match (true) {
+            $n === 0 => 'Cette semaine',
+            $n === 1 => 'Semaine prochaine',
+            $n === -1 => 'Semaine passée',
+            $n > 0 => 'Dans ' . $n . ' semaines',
+            default => 'Il y a ' . -$n . ' semaines',
+        };
+    }
+
+    /** « 18 – 24 janvier », « 28 décembre – 3 janvier ». */
+    public static function weekRange(string $date): string
+    {
+        $monday = self::monday($date);
+        $sunday = (new \DateTimeImmutable($monday))->modify('+6 days')->format('Y-m-d');
+        $words = static fn (string $d): string => implode(' ', array_slice(explode(' ', DateFmt::long($d, false)), 1, 2));
+
+        return (substr($monday, 0, 7) === substr($sunday, 0, 7) ? (string) (int) substr($monday, 8) : $words($monday)) . ' – ' . $words($sunday);
+    }
+
+    /** Le jour affiché en arrivant sur une semaine : aujourd'hui, sinon le lundi. */
+    public static function weekStart(string $date, string $today): string
+    {
+        return self::monday($date) === self::monday($today) ? $today : self::monday($date);
+    }
+
+    /** Points sous une date : un par arrêt ; pour l'équipe, la charge moyenne par personne. */
+    public static function dots(int $stops, int $people = 1): int
+    {
+        return min(4, (int) ceil($stops / max(1, $people)));
     }
 
     // ------------------------------------------------------------------
@@ -421,6 +497,47 @@ final class AgendaService
         ) > 0;
 
         return ['ok' => true, 'error' => '', 'told' => $told];
+    }
+
+    /** Un rendez-vous d'un jour à venir : ni trajet, ni arrivée, ni « absent » avant ce jour-là. */
+    public static function isAhead(array $job): bool
+    {
+        return ($job['status'] ?? '') === 'scheduled' && !empty($job['scheduled_start'])
+            && Clock::format(new \DateTimeImmutable((string) $job['scheduled_start'], new \DateTimeZone('UTC')), 'Y-m-d') > Clock::format(Clock::nowUtc(), 'Y-m-d');
+    }
+
+    /**
+     * « Je le fais aujourd'hui » : le rendez-vous passe à maintenant, même
+     * durée. Le technicien est chez le client, ou s'est arrangé avec lui : pas
+     * de créneau à vérifier, pas de message de changement.
+     *
+     * @param array<string, mixed> $job
+     */
+    public function doToday(array $job, ?int $userId): bool
+    {
+        if (!self::isAhead($job)) {
+            return false;
+        }
+        $utc = new \DateTimeZone('UTC');
+        $now = Clock::nowUtc();
+        $start = $now->setTime((int) $now->format('H'), intdiv((int) $now->format('i'), 5) * 5);
+        $length = $job['scheduled_end'] !== null
+            ? (new \DateTimeImmutable((string) $job['scheduled_end'], $utc))->getTimestamp() - (new \DateTimeImmutable((string) $job['scheduled_start'], $utc))->getTimestamp()
+            : 60 * max(1, (int) $job['active_duration_min']);
+        $at = $start->format('Y-m-d H:i:s');
+        $bookingId = (int) $job['booking_id'];
+        $previous = $this->bookings->nextAppointmentStart($bookingId);
+        $this->db->run(
+            "UPDATE jobs SET scheduled_start = :s, scheduled_end = :e,
+                    arrival_from = IF(arrival_from IS NULL, NULL, :af), arrival_to = IF(arrival_to IS NULL, NULL, :at)
+              WHERE id = :id AND status = 'scheduled'",
+            ['s' => $at, 'e' => $start->modify('+' . $length . ' seconds')->format('Y-m-d H:i:s'), 'af' => $at, 'at' => $start->modify('+120 minutes')->format('Y-m-d H:i:s'), 'id' => (int) $job['id']],
+        );
+        $this->trace('tech.move', $job, (int) $job['technician_id'], $at, 'Fait plus tôt', $userId, 'Avancé à aujourd\'hui par ' . self::who($this->db, $userId)
+            . ' (prévu le ' . DateFmt::utc($job['scheduled_start']) . ')');
+        $this->bookings->afterScheduleChange($bookingId, $previous, $userId, false);
+
+        return true;
     }
 
     /**

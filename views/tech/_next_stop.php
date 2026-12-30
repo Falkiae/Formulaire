@@ -27,8 +27,13 @@ $stopOn = in_array($stop['status'], ['en_route', 'in_progress'], true);
     <?php if ($stop['notes'] !== ''): ?><span class="tk-note"><?= $e($stop['notes']) ?></span><?php endif; ?>
     <?php if ($stop['type'] === 'tap'): ?>
         <a class="tk-cta" href="<?= $e($stop['href']) ?>"><?= $stopOn ? 'Continuer la tournée' : 'Ouvrir la tournée' ?></a>
-    <?php elseif ($stop['status'] === 'in_progress'): ?>
+    <?php elseif ($stop['status'] === 'in_progress' && $stop['rugs'] > 0): ?>
         <a class="tk-cta" href="<?= $e($stop['href']) ?>">Continuer sur place</a>
+    <?php elseif ($stop['status'] === 'in_progress'): ?>
+        <div class="tk-btns is-lead">
+            <a class="tk-cta" href="<?= $e($stop['href']) ?>/fin">J'ai terminé</a>
+            <a class="tk-btn" href="<?= $e($stop['href']) ?>">Voir</a>
+        </div>
     <?php else: ?>
         <?php $stopGo = $stop['status'] === 'en_route' || $stop['type'] === 'atl' || $stop['place'] === 'Atelier'; ?>
         <div class="tk-btns is-lead">

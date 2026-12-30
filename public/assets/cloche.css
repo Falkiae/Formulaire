@@ -15,7 +15,6 @@
     display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2.5px var(--kb-bar);
 }
 .kn-topbar .kn-bell, .kn-side .kn-bell { --kb-bar: var(--kn-navy-deep, #1B2A4A); }
-.tk-day-top .kn-bell { margin-left: auto; }
 
 /* Bureau, téléphone : la cloche à gauche du « + », le logo reste au milieu. */
 .kn-topbar.has-bell { display: grid; grid-template-columns: 1fr auto 1fr; gap: 0; }

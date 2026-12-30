@@ -13,11 +13,18 @@ use Keepnew\Availability\ZoneResolver;
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\CartService;
 use Keepnew\Booking\HoldService;
+use Keepnew\Cash\CashService;
 use Keepnew\Catalog\CartPricingService;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Catalog\LineResolver;
 use Keepnew\Core\Config;
+use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
+use Keepnew\Core\Request;
+use Keepnew\Core\Response;
+use Keepnew\Core\Session;
+use Keepnew\Core\View;
+use Keepnew\Customer\BillingProfile;
 use Keepnew\Form\FormRepository;
 use Keepnew\Geo\HaversineGeoProvider;
 use Keepnew\Notification\LogMailer;
@@ -26,8 +33,15 @@ use Keepnew\Notification\NullSmsProvider;
 use Keepnew\Notification\TemplateRenderer;
 use Keepnew\Pricing\CartPricer;
 use Keepnew\Pricing\PriceCalculator;
+use Keepnew\Rug\RugSettings;
+use Keepnew\Rug\RugTourService;
 use Keepnew\Support\Clock;
+use Keepnew\Support\ImageUpload;
+use Keepnew\Tech\AgendaController;
 use Keepnew\Tech\AgendaService;
+use Keepnew\Tech\FieldEditService;
+use Keepnew\Tech\TechController;
+use Keepnew\Tech\TimeEntryService;
 use Keepnew\Tests\Support\Sandbox;
 use PHPUnit\Framework\TestCase;
 
@@ -48,6 +62,8 @@ final class AgendaServiceTest extends TestCase
     private AgendaService $agenda;
     private BookingService $bookings;
     private DispatchService $dispatch;
+    private NotificationService $notifications;
+    private ?Session $session = null;
 
     private function connect(): void
     {
@@ -58,7 +74,7 @@ final class AgendaServiceTest extends TestCase
         $pricing = new CartPricingService($this->db, $resolver, new CartPricer($calc));
         $cart = new CartService($this->db, $catalog, $resolver, $calc, $pricing);
         $geo = new HaversineGeoProvider();
-        $notifications = new NotificationService($this->db, new TemplateRenderer(), new LogMailer(sys_get_temp_dir() . '/keepnew-tests'), new NullSmsProvider(), new Config([]));
+        $notifications = $this->notifications = new NotificationService($this->db, new TemplateRenderer(), new LogMailer(sys_get_temp_dir() . '/keepnew-tests'), new NullSmsProvider(), new Config([]));
         $this->bookings = new BookingService($this->db, $cart, $catalog, $pricing, new HoldService($this->db), new FormRepository($this->db), new \Keepnew\Geo\NominatimGeocoder(), $notifications);
         $repo = new AvailabilityRepository($this->db);
         $zones = new ZoneResolver();
@@ -75,6 +91,9 @@ final class AgendaServiceTest extends TestCase
 
     protected function tearDown(): void
     {
+        foreach (['user_id', 'user_role'] as $key) {
+            $this->session?->forget($key);
+        }
         $this->closeSandbox();
     }
 
@@ -113,6 +132,33 @@ final class AgendaServiceTest extends TestCase
     private function messages(int $bookingId, string $event): int
     {
         return (int) $this->db->scalar("SELECT COUNT(*) FROM notifications_log WHERE booking_id = :b AND event_key = :e AND status IN ('queued','sent')", ['b' => $bookingId, 'e' => $event]);
+    }
+
+    private function signIn(string $who, string $role = 'technician'): Session
+    {
+        $this->session = new Session(false);
+        $this->session->set('user_id', $this->user[$who]);
+        $this->session->set('user_role', $role);
+
+        return $this->session;
+    }
+
+    private function agendaPages(): AgendaController
+    {
+        return new AgendaController(new View(dirname(__DIR__, 2) . '/views'), $this->session, new Csrf($this->session), $this->db, $this->agenda, new CashService($this->db),
+            new RugTourService($this->db, new RugSettings($this->db), new HaversineGeoProvider()));
+    }
+
+    private function techPages(): TechController
+    {
+        return new TechController(new View(dirname(__DIR__, 2) . '/views'), $this->session, new Csrf($this->session), $this->db, new TimeEntryService($this->db), $this->notifications,
+            new ImageUpload(sys_get_temp_dir() . '/keepnew-tests'), $this->bookings, new BillingProfile($this->db),
+            (new \ReflectionClass(FieldEditService::class))->newInstanceWithoutConstructor(), $this->agenda);
+    }
+
+    private static function location(Response $r): string
+    {
+        return $r->headers()['location'] ?? '';
     }
 
     public function testRights(): void
@@ -359,5 +405,187 @@ final class AgendaServiceTest extends TestCase
         foreach (['Rue Haute 3', '€', '/admin/job/' . $id, '/confier'] as $shown) {
             self::assertStringContainsString($shown, $boss);
         }
+    }
+
+    // --- Naviguer ----------------------------------------------------------------
+
+    public function testWeeksInWords(): void
+    {
+        $today = '2026-12-30'; // un mercredi
+        foreach ([
+            '2026-12-28' => 'Cette semaine', '2027-01-03' => 'Cette semaine', '2027-01-04' => 'Semaine prochaine',
+            '2026-12-27' => 'Semaine passée', '2027-01-20' => 'Dans 3 semaines', '2026-12-14' => 'Il y a 2 semaines',
+        ] as $date => $name) {
+            self::assertSame($name, AgendaService::weekName($date, $today), $date);
+        }
+        // Le changement d'heure ne décale pas le compte.
+        self::assertSame('Semaine prochaine', AgendaService::weekName('2027-03-29', '2027-03-26'));
+        self::assertSame('28 décembre – 3 janvier', AgendaService::weekRange($today));
+        self::assertSame('18 – 24 janvier', AgendaService::weekRange('2027-01-20'));
+        self::assertSame($today, AgendaService::weekStart('2027-01-02', $today));
+        self::assertSame('2027-01-04', AgendaService::weekStart('2027-01-06', $today));
+        self::assertSame([0, 1, 4, 4], [AgendaService::dots(0), AgendaService::dots(1), AgendaService::dots(4), AgendaService::dots(9)]);
+        self::assertSame([1, 2, 4], [AgendaService::dots(3, 6), AgendaService::dots(7, 6), AgendaService::dots(40, 6)]);
+    }
+
+    public function testTheAgendaShowsTheWholeWeekAndTheWayToTheNextOne(): void
+    {
+        $this->connect();
+        $this->book('karim', '10:00');
+        $this->book('karim', '10:00', $this->plus(2));
+        $this->signIn('karim');
+        $html = $this->agendaPages()->index(new Request('GET', '/tech/agenda', ['date' => $this->day]))->body();
+
+        foreach (range(-1, 5) as $i) {
+            self::assertStringContainsString('data-goto="' . $this->plus($i) . '"', $html);
+            self::assertStringContainsString('data-day="' . $this->plus($i) . '"', $html);
+        }
+        self::assertSame(2, substr_count($html, '<em>Domicile</em>'));
+        self::assertSame(3, substr_count($html, 'Rien de prévu') - substr_count($html, 'data-empty'));
+        // Le week-end vide attend qu'on le touche.
+        self::assertStringContainsString('data-day="' . $this->plus(4) . '" aria-labelledby="j-' . $this->plus(4) . '" data-empty hidden', $html);
+        self::assertStringContainsString('Libre de 8:00', str_replace('08:', '8:', $html));
+        self::assertStringContainsString('href="/tech/agenda?date=' . $this->plus(6) . '" data-week="1"', $html);
+        self::assertStringContainsString('href="/tech/agenda?date=' . $this->day . '&amp;qui=equipe" data-keep-day', $html);
+        self::assertStringContainsString('user-scalable=no', $html);
+    }
+
+    public function testWithoutTeamAccessThereIsNoTeamTab(): void
+    {
+        $this->connect();
+        $this->db->run('UPDATE technicians SET sees_team = 0 WHERE id = :id', ['id' => $this->tech['karim']]);
+        $this->book('lucas', '10:00');
+        $this->signIn('karim');
+        foreach (['equipe', (string) $this->tech['lucas']] as $qui) {
+            $html = $this->agendaPages()->index(new Request('GET', '/tech/agenda', ['date' => $this->day, 'qui' => $qui]))->body();
+            self::assertStringNotContainsString('qui=equipe', $html);
+            self::assertStringNotContainsString('Lucas', $html);
+            self::assertStringNotContainsString('Claire Agenda', $html);
+        }
+        self::assertStringNotContainsString('qui=equipe', $this->techPages()->planning(new Request('GET', '/tech'))->body());
+    }
+
+    public function testAColleaguesLeaveIsOnlyCalledAbsent(): void
+    {
+        $this->connect();
+        $this->db->insert('technician_time_off', ['technician_id' => $this->tech['lucas'], 'starts_at' => Clock::fromDisplay($this->day . ' 00:00')->format('Y-m-d H:i:s'),
+            'ends_at' => Clock::fromDisplay($this->plus(1) . ' 00:00')->format('Y-m-d H:i:s'), 'reason' => 'Rendez-vous médical']);
+        $week = ['date' => $this->day, 'qui' => (string) $this->tech['lucas']];
+        $this->signIn('karim');
+        $html = $this->agendaPages()->index(new Request('GET', '/tech/agenda', $week))->body();
+        self::assertStringContainsString('<span>Absent</span>', $html);
+        self::assertStringNotContainsString('médical', $html);
+        self::assertStringNotContainsString('congé', $html);
+        $this->signIn('lucas');
+        self::assertStringContainsString('<span>En congé</span>', $this->agendaPages()->index(new Request('GET', '/tech/agenda', ['date' => $this->day]))->body());
+    }
+
+    public function testTheCalendarCountsStopsAndLeadsToTheDay(): void
+    {
+        $this->connect();
+        $this->book('karim', '10:00');
+        $this->book('karim', '13:00');
+        $this->signIn('karim');
+        $month = substr($this->day, 0, 7);
+        $ask = fn (array $query, array $headers = []): string => $this->agendaPages()->month(new Request('GET', '/tech/agenda/mois', $query, [], [], $headers))->body();
+
+        $sheet = $ask(['mois' => $month, 'date' => $this->day], ['x-tech-sheet' => '1']);
+        self::assertStringNotContainsString('<html', $sheet);
+        self::assertSame(42, substr_count($sheet, 'data-goto=') - 1); // six semaines, plus « Aujourd'hui »
+        self::assertStringContainsString(', 2 arrêts">' . (int) substr($this->day, 8) . '<i><u></u><u></u></i>', $sheet);
+        // Sans JavaScript : la même chose en page entière. Mois illisible : celui de la date.
+        self::assertStringContainsString('<html', $ask(['mois' => '2027-99', 'date' => $this->day]));
+        self::assertStringContainsString('&amp;qui=equipe', $ask(['date' => $this->day, 'qui' => 'equipe']));
+    }
+
+    public function testWorkshopRugSlotsAreInTheAgendaButAreNotStops(): void
+    {
+        $rows = AgendaService::presence([
+            ['date' => '2027-01-14', 'kind' => 'pickup', 'from' => '16:00', 'to' => '18:00', 'who' => [['id' => 2], ['id' => 5]], 'expected' => ['Anne', 'Marc']],
+            ['date' => '2027-01-15', 'kind' => 'dropoff', 'from' => '09:00', 'to' => '10:00', 'who' => [['id' => 5]], 'expected' => []],
+        ], [2]);
+        self::assertCount(1, $rows);
+        self::assertSame(['Retraits à l\'atelier', '2 clients : Anne, Marc', '16:00'], [$rows[0]['customer'], $rows[0]['services'], $rows[0]['start_local']]);
+        self::assertFalse(AgendaService::counts($rows[0]));
+        self::assertNull($rows[0]['href']);
+    }
+
+    // --- Aujourd'hui, et pas un autre jour -----------------------------------------
+
+    public function testTheDayScreenIsTodayOnly(): void
+    {
+        $this->connect();
+        $this->signIn('karim');
+        $today = Clock::format(Clock::nowUtc(), 'Y-m-d');
+        // Les anciennes notifications « Demain » menaient ici avec une date.
+        self::assertSame('/tech/agenda?date=' . $this->day, self::location($this->techPages()->planning(new Request('GET', '/tech', ['date' => $this->day]))));
+        foreach ([[], ['date' => $today]] as $query) {
+            $html = $this->techPages()->planning(new Request('GET', '/tech', $query))->body();
+            self::assertStringContainsString('Bonjour Karim', $html);
+            self::assertStringContainsString('Demain : aucun arrêt', $html);
+        }
+    }
+
+    public function testNobodyLeavesForAnAppointmentOfAnotherDay(): void
+    {
+        $this->connect();
+        $id = $this->book('karim', '10:00');
+        $bookingId = (int) $this->job($id)['booking_id'];
+        $this->signIn('karim');
+        foreach (['en_route', 'in_progress', 'no_show', 'completed'] as $status) {
+            $r = $this->techPages()->status(new Request('POST', '/', [], ['status' => $status, 'reason' => TechController::ABSENT_REASONS[0]], ['id' => (string) $id]));
+            self::assertSame('/tech/job/' . $id, self::location($r));
+            self::assertStringContainsString('prévu un autre jour', (string) $this->session->pullFlash('tech_error'));
+            self::assertSame('scheduled', $this->job($id)['status']);
+        }
+        self::assertSame(0, $this->messages($bookingId, 'technician_en_route'));
+        $html = $this->techPages()->job(new Request('GET', '/', [], [], ['id' => (string) $id]))->body();
+        self::assertStringContainsString('/aujourdhui', $html);
+        self::assertStringNotContainsString('/tech/job/' . $id . '/statut"', $html);
+    }
+
+    public function testDoingItTodayMovesItNowWithoutTellingTheCustomer(): void
+    {
+        $this->connect();
+        // Dans quelques jours : ses rappels sont déjà prévus.
+        $soon = new \DateTimeImmutable('+2 days');
+        while ($soon->format('N') > 5) {
+            $soon = $soon->modify('+1 day');
+        }
+        $id = $this->book('karim', '10:00', $soon->format('Y-m-d'));
+        $bookingId = (int) $this->job($id)['booking_id'];
+        self::assertGreaterThan(0, $this->messages($bookingId, 'appointment_reminder'));
+        $this->signIn('karim');
+        $r = $this->agendaPages()->today(new Request('POST', '/', [], [], ['id' => (string) $id]));
+        self::assertSame('/tech/job/' . $id, self::location($r));
+
+        $job = $this->job($id);
+        $start = new \DateTimeImmutable((string) $job['scheduled_start'], new \DateTimeZone('UTC'));
+        self::assertLessThan(400, abs($start->getTimestamp() - time()));
+        self::assertSame(90 * 60, (new \DateTimeImmutable((string) $job['scheduled_end'], new \DateTimeZone('UTC')))->getTimestamp() - $start->getTimestamp());
+        self::assertSame($this->tech['karim'], (int) $job['technician_id']);
+        self::assertFalse(AgendaService::isAhead($job));
+        // Ni « déplacé », ni rappel pour l'ancienne date ; l'historique le dit.
+        self::assertSame(0, $this->messages($bookingId, NotificationService::RESCHEDULED));
+        self::assertSame(0, (int) $this->db->scalar("SELECT COUNT(*) FROM notifications_log WHERE booking_id = :b AND event_key = 'appointment_reminder' AND status = 'queued'", ['b' => $bookingId]));
+        self::assertSame(1, (int) $this->db->scalar("SELECT COUNT(*) FROM booking_status_history WHERE booking_id = :b AND note LIKE 'Avancé à aujourd%'", ['b' => $bookingId]));
+        // Une deuxième fois : plus rien à avancer.
+        self::assertFalse($this->agenda->doToday($job, null));
+    }
+
+    public function testOnlyThePersonWhoMayMoveItCanDoItToday(): void
+    {
+        $this->connect();
+        $id = $this->book('karim', '10:00');
+        $ask = fn (): Response => $this->agendaPages()->today(new Request('POST', '/', [], [], ['id' => (string) $id]));
+        // Le rendez-vous d'un collègue : jamais, même quand on voit l'équipe.
+        $this->signIn('lucas');
+        self::assertSame('/tech/agenda/rdv/' . $id, self::location($ask()));
+        $this->db->run("UPDATE technicians SET can_move = 'none' WHERE id = :id", ['id' => $this->tech['karim']]);
+        $this->signIn('karim');
+        $ask();
+        self::assertStringContainsString('demandez au bureau', (string) $this->session->pullFlash('tech_error'));
+        self::assertTrue(AgendaService::isAhead($this->job($id)));
+        self::assertStringNotContainsString('/aujourdhui', $this->techPages()->job(new Request('GET', '/', [], [], ['id' => (string) $id]))->body());
     }
 }

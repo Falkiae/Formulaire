@@ -982,7 +982,7 @@ final class RugWorkflowTest extends RugTestCase
 
         return $view->render('tech/planning', [
             'csrf' => '', 'tech' => ['id' => $this->tech['id'], 'first_name' => 'Test', 'last_name' => 'Tech'],
-            'date' => $this->today(), 'is_today' => true,
+            'date' => $this->today(), 'now' => '07:00', 'team_tab' => false, 'rating' => false,
             'stops' => [[
                 'id' => $tourId, 'type' => 'tap', 'href' => '/tech/tapis/' . $tourId, 'status' => 'scheduled', 'locked' => $locked,
                 'customer' => 'Tournée tapis', 'phone' => '', 'services' => '1 enlèvement', 'place' => '', 'address' => '', 'due' => 0, 'rugs' => 0,
@@ -990,7 +990,7 @@ final class RugWorkflowTest extends RugTestCase
             ]],
             'tomorrow' => ['date' => $this->today(1), 'count' => 0],
             'flash' => null, 'flash_error' => null, 'rugs_taken' => [], 'work_day' => null,
-            'now_ts' => time(), 'rug_atelier' => [], 'cash' => false,
+            'now_ts' => time(), 'presence' => [], 'to_rate' => [], 'rugs_ready' => 0, 'cash' => false,
             'role' => 'technician', 'changes' => [],
         ])->body();
     }
