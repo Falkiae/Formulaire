@@ -193,14 +193,18 @@ $init = [
                             <label class="kn-check" style="margin:0;"><input type="checkbox" name="channels[]" value="sms" id="kn-ch-sms" <?= in_array('sms', $channels, true) ? 'checked' : '' ?>> Par SMS</label>
                         </div>
                         <?php if ($m = $err('channels')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?>
+                        <p class="kn-util-info" data-new-util-link hidden><span class="kn-util-icos"><?= \Keepnew\Tech\Ui::icon('drop', 18) ?><?= \Keepnew\Tech\Ui::icon('plug', 18) ?></span><span>Le client devra d'abord répondre « Oui » à l'eau et l'électricité. Sinon, le lien lui propose l'atelier.</span></p>
                     </div>
                 </div>
-                <label class="kn-choice"><input type="radio" name="action" value="plan" <?= $action === 'plan' ? 'checked' : '' ?>>
-                    <span><strong>Je fixe la date moi-même</strong><small>Le choix du créneau s'ouvre sur la fiche, juste après. Le client reçoit sa confirmation.</small></span>
-                </label>
+                <div class="kn-choice"><input type="radio" name="action" value="plan" id="kn-act-plan" <?= $action === 'plan' ? 'checked' : '' ?>>
+                    <div style="flex:1;min-width:0;"><label for="kn-act-plan" style="cursor:pointer;"><strong>Je fixe la date moi-même</strong><small>Le choix du créneau s'ouvre sur la fiche, juste après. Le client reçoit sa confirmation.</small></label>
+                        <div data-new-util-slot="plan"></div>
+                    </div>
+                </div>
                 <?php if ($canRepeat): ?>
                     <div class="kn-choice"><input type="radio" name="action" value="repeat" id="kn-act-repeat" <?= $action === 'repeat' ? 'checked' : '' ?>>
-                        <div style="flex:1;min-width:0;"><label for="kn-act-repeat" style="cursor:pointer;"><strong>Le rendez-vous se répète</strong><small>Vous fixez le rythme, les dates se calculent toutes seules.</small></label>
+                        <div style="flex:1;min-width:0;"><label for="kn-act-repeat" style="cursor:pointer;"><strong>Le rendez-vous se répète</strong><small>Vous fixez le rythme, les dates se calculent toutes seules.<span data-new-util-repeat hidden> L'eau et l'électricité se demandent une seule fois pour toute la série.</span></small></label>
+                            <div data-new-util-slot="repeat"></div>
                             <div data-new-repeat>
                                 <?php
                                 $tomorrow = new \DateTimeImmutable('tomorrow', new \DateTimeZone('Europe/Brussels'));
@@ -213,9 +217,15 @@ $init = [
                         </div>
                     </div>
                 <?php endif; ?>
+                <div data-new-util hidden>
+                    <?php $uaName = 'utilities'; $uaTitle = null; $uaValue = $old['utilities'] ?? null; include dirname(__DIR__) . '/_utilities_ask.php'; ?>
+                    <?php if ($m = $err('utilities')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?>
+                </div>
+                <p class="kn-util-info" data-new-util-done hidden></p>
             </section>
 
             <div class="kn-actions">
+                <p class="kn-muted" data-new-hint style="margin:0 auto 0 0;align-self:center;"></p>
                 <a class="kn-btn kn-btn-ghost" href="/admin/prestations">Annuler</a>
                 <button type="submit" class="kn-btn kn-btn-primary" id="kn-submit">Créer et envoyer le lien</button>
             </div>

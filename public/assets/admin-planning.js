@@ -581,7 +581,7 @@
     var force = dialog.querySelector("[data-kn-force]");
     force.parentNode.hidden = !o.force;
     force.textContent = o.force || "";
-    force.onclick = function () { pending.force = true; save(); };
+    force.onclick = o.onForce || function () { pending.force = true; save(); };
     busy(false);
     if (!dialog.open) dialog.showModal();
     ok.focus();
@@ -604,7 +604,7 @@
       method: "POST",
       credentials: "same-origin",
       headers: { "Content-Type": "application/json", "Accept": "application/json", "X-CSRF-Token": csrf },
-      body: JSON.stringify({ job_id: +p.jobId, technician_id: +p.techId, start_utc: localToIso(p.date, p.minutes), force: p.force ? 1 : 0 }),
+      body: JSON.stringify({ job_id: +p.jobId, technician_id: +p.techId, start_utc: localToIso(p.date, p.minutes), force: p.force ? 1 : 0, utilities: p.utilities || "" }),
     })
       .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
       .then(function (res) {
@@ -612,6 +612,19 @@
           var text = p.label + " est placé avec " + p.tech + ", " + frenchDate(p.date) + " à " + hhmm(p.minutes) + ".";
           try { sessionStorage.setItem("kn-plan-flash", JSON.stringify({ text: text })); } catch (err) {}
           location.reload();
+          return;
+        }
+        // Un véhicule à domicile : pas de date avant « Oui ».
+        if (res && res.utilities) {
+          show({
+            title: "Le client peut-il fournir l'eau et l'électricité ?",
+            text: "À domicile, un véhicule ne se nettoie pas sans un robinet et une prise.",
+            note: "Le rendez-vous est placé seulement après « Oui ».",
+            ok: "Oui, placer",
+            onOk: function () { p.utilities = "yes"; save(); },
+            force: "Non : atelier ou annulation",
+            onForce: function () { location.href = "/admin/job/" + p.jobId + "?eau=non"; },
+          });
           return;
         }
         // Le planning a changé entre-temps, ou la route n'était pas encore connue.

@@ -131,6 +131,7 @@ $bar = [
         $absentAction = '/tech/tapis/arret/' . (int) $s['id'] . '/absent';
         $absentPhone = $phone;
         $absentHint = 'L\'arrêt passe « Absent » ; le bureau recontacte le client.';
+        $absentUtilities = false;
         include __DIR__ . '/_absent.php';
         endif; ?>
     <?php elseif ($early === 'offer' && $earlyRugs !== []): ?>

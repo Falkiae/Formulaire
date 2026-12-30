@@ -93,7 +93,7 @@ $balance = $total - ($kind === 'reprise' ? (int) $val('used_before', '0') : 0);
                             <?php foreach ($data['services'] as $g): ?>
                                 <optgroup label="<?= $e($g['category']) ?>">
                                     <?php foreach ($g['options'] as $o): ?>
-                                        <option value="<?= $e($o['value']) ?>" data-price="<?= (int) round($o['price'] * 1.21) ?>"<?= $o['value'] === $service ? ' selected' : '' ?>><?= $e($o['label']) ?></option>
+                                        <option value="<?= $e($o['value']) ?>" data-price="<?= (int) round($o['price'] * 1.21) ?>"<?= in_array((int) $o['value'], $data['utility_ids'] ?? [], true) ? ' data-utilities="1"' : '' ?><?= $o['value'] === $service ? ' selected' : '' ?>><?= $e($o['label']) ?></option>
                                     <?php endforeach; ?>
                                 </optgroup>
                             <?php endforeach; ?>
@@ -186,6 +186,11 @@ $balance = $total - ($kind === 'reprise' ? (int) $val('used_before', '0') : 0);
                         <input type="text" name="note" maxlength="2000" value="<?= $e($val('note')) ?>" placeholder="Clés à l'accueil, parking derrière le bâtiment…">
                     </label>
                 </div>
+                <div data-ab-util hidden>
+                    <?php $uaName = 'utilities'; $uaTitle = null; $uaValue = $val('utilities') ?: null; include dirname(__DIR__) . '/_utilities_ask.php'; ?>
+                    <p class="kn-muted kn-mt-sm">Une seule réponse pour tous les passages. Les abonnements se font sur place : sans eau ni électricité, ils ne sont pas possibles.</p>
+                    <?php if ($err('utilities')): ?><small class="kn-ab-err"><?= $e($err('utilities')) ?></small><?php endif; ?>
+                </div>
                 <div class="kn-ab-step-foot">
                     <button type="submit" class="kn-btn <?= $plan === null ? 'kn-btn-primary' : 'kn-btn-ghost' ?>"><?= $plan === null ? 'Vérifier les dates' : 'Recalculer les dates' ?></button>
                     <span class="kn-muted">Rien n'est enregistré avant « Créer l'abonnement ».</span>
@@ -267,6 +272,7 @@ $balance = $total - ($kind === 'reprise' ? (int) $val('used_before', '0') : 0);
             if (n > 0 && p > 0) parts.push(eur(Math.round(p * 100 / n)) + " / voiture");
             if (normal > 0) parts.push("prix normal : " + eur(normal) + " / voiture");
             unit.textContent = parts.join(" · ");
+            form.querySelector("[data-ab-util]").hidden = !(opt && opt.dataset.utilities);
             var c = Math.max(1, +cars.value || 1), used = form.classList.contains("is-reprise") ? (+form.used_before.value || 0) : 0;
             var left = Math.max(0, n - used), auto = Math.ceil(left / c);
             cover.textContent = left > 0 ? "Auto : " + auto + " passage" + (auto > 1 ? "s" : "") + " pour couvrir les " + left + " nettoyages." : "";

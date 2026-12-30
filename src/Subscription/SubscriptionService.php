@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Keepnew\Subscription;
 
 use Keepnew\Booking\BookingEditService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Core\Database;
+use Keepnew\Core\Exception\HttpException;
 use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Core\Exception\ValidationException;
 use Keepnew\Customer\BillingProfile;
@@ -53,7 +55,10 @@ final class SubscriptionService
         private readonly CatalogRepository $catalog,
         private readonly BookingEditService $edits,
     ) {
+        $this->utilities = new Utilities($db);
     }
+
+    private readonly Utilities $utilities;
 
     /** La migration 021 est-elle importée ? */
     public static function enabled(Database $db): bool
@@ -503,6 +508,13 @@ final class SubscriptionService
         if ($to === '' || strcmp(str_pad($to, 5, '0', STR_PAD_LEFT), str_pad($from, 5, '0', STR_PAD_LEFT)) <= 0) {
             $to = (new \DateTimeImmutable('2000-01-01 ' . $from))->modify('+60 minutes')->format('H:i');
         }
+        // Véhicule à domicile : pas de passage sans eau ni électricité.
+        $utilities = $this->utilities->serviceNeeds($serviceId);
+        if ($utilities && ($in['utilities'] ?? '') !== 'yes') {
+            $errors['utilities'] = ($in['utilities'] ?? '') === 'no'
+                ? 'Sans eau ni électricité, pas de passage à domicile : l\'abonnement ne peut pas être créé.'
+                : 'Demandez au client s\'il peut fournir l\'eau et l\'électricité.';
+        }
         $techId = (int) ($in['technician_id'] ?? 0) ?: null;
         $firstDate = (string) ($in['first_date'] ?? $start);
         if (\DateTimeImmutable::createFromFormat('!Y-m-d', $firstDate) === false) {
@@ -524,7 +536,7 @@ final class SubscriptionService
             'start_date' => $start, 'limit_date' => $limit !== '' ? $limit : null,
             'rhythm' => $rhythm, 'cars_per_passage' => $cars, 'arrival_from' => $from, 'arrival_to' => $to,
             'technician_id' => $techId, 'first_date' => $firstDate, 'passages' => min(200, $passages),
-            'balance' => $balance, 'unit_duration' => $unitDuration,
+            'balance' => $balance, 'unit_duration' => $unitDuration, 'utilities' => $utilities,
             'note' => mb_substr(trim((string) ($in['note'] ?? '')), 0, 2000),
         ];
     }
@@ -569,6 +581,9 @@ final class SubscriptionService
                 $db->insert('subscription_ledger', ['subscription_id' => $id, 'delta' => $v['total_cleanings'], 'kind' => 'purchase', 'note' => 'Achat', 'created_by' => $userId]);
             }
 
+            if (!empty($v['utilities'])) {
+                $this->utilities->confirmAll('subscriptions', $id);
+            }
             $sub = $db->selectOne('SELECT * FROM subscriptions WHERE id = :id', ['id' => $id]) ?? [];
             $left = (int) $v['balance'];
             foreach ($plan as $p) {
@@ -652,7 +667,9 @@ final class SubscriptionService
         $active = $unitDuration * $cars;
         $terms = $db->scalar('SELECT id FROM terms_versions WHERE is_current = 1 LIMIT 1');
         $status = $startUtc !== null ? 'confirmed' : 'pending';
-        $bookingId = $db->insert('bookings', [
+        // Eau et électricité : la réponse vaut pour tout l'abonnement.
+        $answer = ($sub['utilities_at'] ?? null) !== null ? ['utilities_at' => $sub['utilities_at'], 'utilities_by' => 'office'] : [];
+        $bookingId = $db->insert('bookings', $answer + [
             'reference' => 'TMP-' . bin2hex(random_bytes(6)),
             'customer_id' => (int) $sub['customer_id'],
             'subscription_id' => (int) $sub['id'],
@@ -739,6 +756,9 @@ final class SubscriptionService
         $sub = $this->find($id);
         if ($sub === null || $sub['status'] === 'cancelled') {
             throw new NotFoundException('Abonnement introuvable.');
+        }
+        if ($this->utilities->subscriptionWaiting($sub)) {
+            throw new HttpException(422, Utilities::refusal());
         }
 
         return $this->db->transaction(function (Database $db) use ($sub, $plan, $cars): array {

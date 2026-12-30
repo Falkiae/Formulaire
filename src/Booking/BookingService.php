@@ -41,7 +41,10 @@ final class BookingService
         private readonly NominatimGeocoder $geocoder,
         private readonly NotificationService $notifications,
     ) {
+        $this->utilities = new Utilities($db);
     }
+
+    private readonly Utilities $utilities;
 
     private ?RugService $rugService = null;
 
@@ -216,7 +219,10 @@ final class BookingService
      * @param array<string, mixed> $address   street, number, postal_code, city, lat, lng, access_notes
      * @param array{onsite?:array{technician_id:int,start_utc:string}, workshop?:array{technician_id:int,bay_id:int,start_utc:string}} $slots
      * @param array<string, mixed> $answers   réponses au formulaire (field_key => value)
-     * @return array{reference:string, manage_token:string, booking_id:int}
+     * @return array{reference:string, manage_token:string, booking_id:int, bookings:list<array<string, mixed>>}
+     *         Une commande à deux lieux (canapé à domicile, véhicule à
+     *         l'atelier) donne deux réservations : `bookings` les liste, la
+     *         première est aussi à la racine.
      */
     public function createFromCart(string $token, array $customer, array $address, array $slots, array $answers = []): array
     {
@@ -225,10 +231,12 @@ final class BookingService
         if ($lines === []) {
             throw new HttpException(422, 'Le panier est vide.');
         }
-        // Filet à la soumission : un panier constitué avant l'entrée en vigueur
-        // de la règle du mode unique (durée de vie 7 jours) ne doit pas créer
-        // deux rendez-vous à planifier séparément.
-        self::assertSingleMode($lines);
+        // Filet à la soumission : domicile et atelier ne se mélangent que pour
+        // un véhicule passé à l'atelier faute d'eau ou d'électricité.
+        $refusal = $this->cart->mixRefusal($token);
+        if ($refusal !== null) {
+            throw new HttpException(422, $refusal);
+        }
 
         // Le serveur exige ce sans quoi la prestation ne peut pas avoir lieu.
         // Il ne validait jusqu'ici que le honeypot, le consentement et le
@@ -243,6 +251,12 @@ final class BookingService
         $isQuote = $this->requiresQuote($lines);
         if ($isQuote) {
             $slots = [];
+        }
+
+        // Véhicule à domicile : pas de réservation sans eau ni électricité.
+        $utilities = ($cart['utilities_at'] ?? null) !== null;
+        if (!$isQuote && !$utilities && $this->utilities->linesNeed($lines)) {
+            throw new HttpException(422, Utilities::refusal());
         }
 
         // Tapis : emportés pendant le passage (commande de tapis liée, payée au
@@ -297,7 +311,36 @@ final class BookingService
             $fieldIdByKey[$f['field_key']] = $f['id'];
         }
 
-        $result = $this->db->transaction(function (Database $db) use ($cart, $lines, $customer, $address, $slots, $answers, $quote, $jobDurations, $fieldIdByKey, $isQuote, $coupon, $rugLine): array {
+        // Une réservation par lieu, dans l'ordre domicile puis atelier.
+        $parts = [];
+        foreach (['onsite', 'workshop'] as $mode) {
+            $own = array_values(array_filter($lines, static fn (array $l): bool => $l['mode'] === $mode));
+            if ($own === []) {
+                continue;
+            }
+            $parts[$mode] = [
+                'lines' => $own,
+                'quote' => $quote->place($mode),
+                'slots' => array_intersect_key($slots, [$mode => true]),
+                'durations' => array_intersect_key($jobDurations, [$mode => true]),
+                'rugs' => $mode === 'onsite' ? $rugLine : null,
+                'answers' => $answers,
+            ];
+        }
+        $slots = array_intersect_key($slots, $parts);
+        if (count($parts) > 1) {
+            foreach ($parts as $mode => $part) {
+                $parts[$mode]['answers'] = $this->answersFor($mode, $part['lines'], $answers);
+            }
+            if ($slots !== [] && count($slots) < count($parts)) {
+                throw new HttpException(422, 'Choisissez un rendez-vous pour chaque lieu.');
+            }
+            if (count($slots) === 2 && self::sameTechnicianAtOnce($slots, $jobDurations)) {
+                throw new HttpException(409, 'Vos deux rendez-vous se chevauchent. Choisissez une autre heure pour l\'un des deux.');
+            }
+        }
+
+        $result = $this->db->transaction(function (Database $db) use ($cart, $parts, $customer, $address, $slots, $quote, $jobDurations, $fieldIdByKey, $isQuote, $coupon, $utilities): array {
             // 1. Verrou : vérifier que les créneaux choisis sont toujours libres.
             foreach (['onsite', 'workshop'] as $mode) {
                 if (!isset($slots[$mode], $jobDurations[$mode])) {
@@ -327,64 +370,39 @@ final class BookingService
                 $addressId = $this->createAddress($db, $customerId, $address);
             }
 
-            // 3. Réservation.
-            // Sans créneau choisi (demande de rappel depuis le tunnel quand
-            // aucune disponibilité n'est trouvée), la commande est une DEMANDE,
-            // pas une confirmation : les jobs sont créés `unscheduled` et le
-            // client posera sa date via son lien de gestion.
-            $initialStatus = $slots === [] ? 'pending' : 'confirmed';
-            $bookingId = $this->insertBooking($db, $customerId, $addressId, (int) $cart['id'], $quote, $initialStatus, $coupon !== null ? (int) $coupon['id'] : null);
-
-            // 4. Lignes + jobs.
-            $this->insertItemsAndJobs($db, $bookingId, $addressId, $lines, $slots, $jobDurations);
-
-            // 4 bis. Tapis emportés pendant le passage, payés au retour au prix
-            // mesuré (remise et part du code promo figées sur la commande).
-            $rugOrderId = null;
-            if ($rugLine !== null && $this->rugs() !== null) {
-                $rugCoupon = null;
-                if ($coupon !== null && $quote->deferredCouponCents > 0) {
-                    $rugCoupon = ['id' => (int) $coupon['id'], 'type' => (string) $coupon['discount_type'],
-                        'value' => (string) $coupon['discount_type'] === 'percent' ? (int) $coupon['discount_value'] : Money::addVat($quote->deferredCouponCents, $quote->vatRateBp)];
+            // 3. Une réservation par lieu.
+            $created = [];
+            foreach ($parts as $mode => $part) {
+                $partCoupon = count($parts) > 1 && $part['quote']->couponDiscountCents === 0 ? null : $coupon;
+                $created[] = ['mode' => $mode] + $this->createPart($db, $customer, $customerId, $addressId, (int) $cart['id'], $part, $fieldIdByKey, $isQuote, $partCoupon);
+                if ($mode === 'onsite' && $utilities && $this->utilities->linesNeed($part['lines'])) {
+                    $this->utilities->confirm($created[array_key_last($created)]['booking_id'], 'client');
                 }
-                $rugOrderId = $this->rugs()->create([
-                    'customer_id' => $customerId,
-                    'address_id' => $addressId,
-                    'mode' => 'home',
-                    'rugs' => array_map(static fn (array $sz): array => ['length' => $sz[0], 'width' => $sz[1]], (array) $rugLine['rug_sizes']),
-                    'visit_booking_id' => $bookingId,
-                    'multi_skip_first' => 0,
-                    'coupon' => $rugCoupon,
-                    'source' => 'site',
-                ], null, true);
             }
+
+            // Une seule utilisation du code promo par commande, rattachée au
+            // rendez-vous qui en profite le plus.
             if ($coupon !== null && $quote->couponDiscountCents > 0) {
-                (new CouponService($db))->redeem((int) $coupon['id'], $bookingId, $rugOrderId, $customerId, (string) ($customer['email'] ?? ''), Money::addVat($quote->couponDiscountCents, $quote->vatRateBp));
+                $best = $created[0];
+                foreach ($created as $c) {
+                    if ($c['coupon_cents'] > $best['coupon_cents']) {
+                        $best = $c;
+                    }
+                }
+                (new CouponService($db))->redeem((int) $coupon['id'], $best['booking_id'], $best['rug_order_id'], $customerId, (string) ($customer['email'] ?? ''), Money::addVat($quote->couponDiscountCents, $quote->vatRateBp));
             }
 
-            // 5. Réponses au formulaire + historique.
-            $this->insertAnswers($db, $bookingId, $answers, $fieldIdByKey);
-            $db->insert('booking_status_history', [
-                'booking_id' => $bookingId,
-                'new_status' => $initialStatus,
-                'note' => $isQuote
-                    ? 'Demande de devis depuis le tunnel (prix et date à confirmer)'
-                    : ($slots === []
-                        ? 'Demande sans créneau depuis le tunnel (rappel à planifier)'
-                        : 'Réservation créée depuis le tunnel'),
-            ]);
-
-            // 6. Conversion du panier + libération des holds.
+            // 4. Conversion du panier + libération des holds.
             $db->run("UPDATE carts SET status = 'converted' WHERE id = :id", ['id' => (int) $cart['id']]);
             $this->holds->releaseForCart($db, (int) $cart['id']);
 
-            $reference = $this->reference($db, $bookingId);
-            $manageToken = (string) $db->scalar('SELECT manage_token FROM bookings WHERE id = :id', ['id' => $bookingId]);
+            $bookings = array_map(static fn (array $c): array => array_intersect_key($c, array_flip(['mode', 'reference', 'manage_token', 'booking_id', 'total_cents'])), $created);
 
             return [
-                'reference' => $reference,
-                'manage_token' => $manageToken,
-                'booking_id' => $bookingId,
+                'reference' => $bookings[0]['reference'],
+                'manage_token' => $bookings[0]['manage_token'],
+                'booking_id' => $bookings[0]['booking_id'],
+                'bookings' => $bookings,
                 // Ce qui a RÉELLEMENT été fait, et non ce qui a été demandé : un
                 // créneau reçu pour une prestation sur devis est ignoré. Le
                 // contrôleur s'en sert pour choisir les notifications.
@@ -392,9 +410,117 @@ final class BookingService
                 'is_quote' => $isQuote,
             ];
         });
-        $this->news?->booked($result['booking_id'], $isQuote);
+        foreach ($result['bookings'] as $b) {
+            $this->news?->booked($b['booking_id'], $isQuote);
+        }
 
         return $result;
+    }
+
+    /**
+     * Une réservation d'un panier : commande, lignes, rendez-vous, tapis
+     * emportés, réponses et historique. Dans la transaction de l'appelant.
+     *
+     * @param array<string, mixed> $customer
+     * @param array{lines:list<array<string, mixed>>, quote:CartQuote, slots:array<string, mixed>, durations:array<string, mixed>, rugs:?array<string, mixed>, answers:array<string, mixed>} $part
+     * @param array<string, int> $fieldIdByKey
+     * @param array<string, mixed>|null $coupon
+     * @return array{booking_id:int, reference:string, manage_token:string, total_cents:int, coupon_cents:int, rug_order_id:?int}
+     */
+    private function createPart(Database $db, array $customer, int $customerId, ?int $addressId, int $cartId, array $part, array $fieldIdByKey, bool $isQuote, ?array $coupon): array
+    {
+        $quote = $part['quote'];
+        $slots = $part['slots'];
+        // Sans créneau choisi (demande de rappel depuis le tunnel quand aucune
+        // disponibilité n'est trouvée), la commande est une DEMANDE, pas une
+        // confirmation : les jobs sont créés `unscheduled` et le client posera
+        // sa date via son lien de gestion.
+        $status = $slots === [] ? 'pending' : 'confirmed';
+        $bookingId = $this->insertBooking($db, $customerId, $addressId, $cartId, $quote, $status, $coupon !== null ? (int) $coupon['id'] : null);
+        $this->insertItemsAndJobs($db, $bookingId, $addressId, $part['lines'], $slots, $part['durations']);
+
+        // Tapis emportés pendant le passage, payés au retour au prix mesuré
+        // (remise et part du code promo figées sur la commande).
+        $rugOrderId = null;
+        if ($part['rugs'] !== null && $this->rugs() !== null) {
+            $rugCoupon = null;
+            if ($coupon !== null && $quote->deferredCouponCents > 0) {
+                $rugCoupon = ['id' => (int) $coupon['id'], 'type' => (string) $coupon['discount_type'],
+                    'value' => (string) $coupon['discount_type'] === 'percent' ? (int) $coupon['discount_value'] : Money::addVat($quote->deferredCouponCents, $quote->vatRateBp)];
+            }
+            $rugOrderId = $this->rugs()->create([
+                'customer_id' => $customerId,
+                'address_id' => $addressId,
+                'mode' => 'home',
+                'rugs' => array_map(static fn (array $sz): array => ['length' => $sz[0], 'width' => $sz[1]], (array) $part['rugs']['rug_sizes']),
+                'visit_booking_id' => $bookingId,
+                'multi_skip_first' => 0,
+                'coupon' => $rugCoupon,
+                'source' => 'site',
+            ], null, true);
+        }
+
+        $this->insertAnswers($db, $bookingId, $part['answers'], $fieldIdByKey);
+        $db->insert('booking_status_history', [
+            'booking_id' => $bookingId,
+            'new_status' => $status,
+            'note' => $isQuote
+                ? 'Demande de devis depuis le tunnel (prix et date à confirmer)'
+                : ($slots === []
+                    ? 'Demande sans créneau depuis le tunnel (rappel à planifier)'
+                    : 'Réservation créée depuis le tunnel'),
+        ]);
+
+        return [
+            'booking_id' => $bookingId,
+            'reference' => $this->reference($db, $bookingId),
+            'manage_token' => (string) $db->scalar('SELECT manage_token FROM bookings WHERE id = :id', ['id' => $bookingId]),
+            'total_cents' => $quote->dueNow()['total'],
+            'coupon_cents' => $quote->couponDiscountCents,
+            'rug_order_id' => $rugOrderId,
+        ];
+    }
+
+    /**
+     * Les deux créneaux choisis tombent-ils sur le même technicien en même temps ?
+     *
+     * @param array<string, array<string, mixed>> $slots
+     * @param array<string, array<string, mixed>> $durations
+     */
+    private static function sameTechnicianAtOnce(array $slots, array $durations): bool
+    {
+        if ((int) $slots['onsite']['technician_id'] !== (int) $slots['workshop']['technician_id']) {
+            return false;
+        }
+        $at = static fn (string $m): int => (new \DateTimeImmutable((string) $slots[$m]['start_utc'], new \DateTimeZone('UTC')))->getTimestamp();
+        $end = static fn (string $m): int => $at($m) + 60 * (int) ($durations[$m]['active'] ?? 0);
+
+        return $at('onsite') < $end('workshop') && $at('workshop') < $end('onsite');
+    }
+
+    /**
+     * Commande à deux lieux : les réponses utiles à ce rendez-vous (questions
+     * de ses prestations, sans celles du domicile pour l'atelier).
+     *
+     * @param list<array<string, mixed>> $lines
+     * @param array<string, mixed> $answers
+     * @return array<string, mixed>
+     */
+    private function answersFor(string $mode, array $lines, array $answers): array
+    {
+        $own = $this->forms->publishedFormForServices(array_values(array_unique(array_map(static fn (array $l): int => (int) $l['service_id'], $lines))));
+        $all = $this->forms->publishedForm();
+        $keep = $known = [];
+        foreach ($all['fields'] ?? [] as $f) {
+            $known[(string) $f['field_key']] = true;
+        }
+        foreach ($own['fields'] ?? [] as $f) {
+            if ($mode === 'onsite' || empty($f['config']['onsite_only'])) {
+                $keep[(string) $f['field_key']] = true;
+            }
+        }
+
+        return array_filter($answers, static fn ($k): bool => isset($keep[$k]) || !isset($known[$k]), ARRAY_FILTER_USE_KEY);
     }
 
     /**
@@ -642,6 +768,8 @@ final class BookingService
             'status' => $booking['status'],
             'first_name' => (string) ($customer['first_name'] ?? ''),
             'needs_slot' => $booking['status'] !== 'cancelled' && $open !== [],
+            // Véhicule à domicile sans réponse : la question passe avant la date.
+            'ask_utilities' => $booking['status'] !== 'cancelled' && $open !== [] && $this->utilities->waiting($bookingId),
             'job_id' => $job !== null ? (int) $job['id'] : null,
             'mode' => $job['mode'] ?? null,
             'place' => $place,
@@ -672,6 +800,11 @@ final class BookingService
                 $mode = $job['mode'];
                 if (!isset($slots[$mode])) {
                     continue;
+                }
+                // Première date d'un véhicule à domicile : l'eau et
+                // l'électricité d'abord. (Un rendez-vous déjà fixé se déplace.)
+                if ($mode === 'onsite' && $job['status'] === 'unscheduled') {
+                    $this->utilities->assertReady((int) $booking['id']);
                 }
                 $slot = $slots[$mode];
                 $active = (int) $job['active_duration_min'];
@@ -732,7 +865,7 @@ final class BookingService
      * `$previousStart` : prochain horaire AVANT le changement
      * (nextAppointmentStart() lu par l'appelant).
      */
-    public function afterScheduleChange(int $bookingId, ?string $previousStart, ?int $userId = null, bool $tell = true): void
+    public function afterScheduleChange(int $bookingId, ?string $previousStart, ?int $userId = null, bool $tell = true, bool $placeChanged = false): void
     {
         $statusBefore = (string) ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) ?? '');
         $this->syncStatusFromJobs($bookingId, $userId);
@@ -741,7 +874,7 @@ final class BookingService
 
             return;
         }
-        $this->notifyScheduleChange($bookingId, $statusBefore, $previousStart);
+        $this->notifyScheduleChange($bookingId, $statusBefore, $previousStart, false, $placeChanged);
     }
 
     /** Clés d'origine acceptées depuis le tunnel (tout le reste est ignoré). */
@@ -815,14 +948,15 @@ final class BookingService
         return $start !== null ? (string) $start : null;
     }
 
-    private function notifyScheduleChange(int $bookingId, string $statusBefore, ?string $previousStart, bool $byCustomer = false): void
+    private function notifyScheduleChange(int $bookingId, string $statusBefore, ?string $previousStart, bool $byCustomer = false, bool $placeChanged = false): void
     {
         $statusAfter = (string) ($this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]) ?? '');
         $newStart = $this->nextAppointmentStart($bookingId);
 
         if ($statusBefore === 'pending' && $statusAfter === 'confirmed') {
             $this->notifications->trigger('booking_confirmed', $bookingId);
-        } elseif ($statusAfter === 'confirmed' && $previousStart !== null && $newStart !== null && $newStart !== $previousStart) {
+        } elseif ($statusAfter === 'confirmed' && $newStart !== null
+            && ($placeChanged || ($previousStart !== null && $newStart !== $previousStart))) {
             $this->notifications->trigger(NotificationService::RESCHEDULED, $bookingId, $byCustomer);
         }
         $this->notifications->reconcileReminders($bookingId);

@@ -953,6 +953,8 @@ return static function (Router $router, Container $container): void {
         $c->get(BookingService::class),
         $c->get(RescheduleAvailabilityService::class),
         $c->get(AvailabilityService::class),
+        $c->get(\Keepnew\Booking\BookingEditService::class),
+        new \Keepnew\Booking\Utilities($c->get(Database::class)),
     ));
 
     // OUTIL DE DÉVELOPPEMENT — à retirer avant la mise en service.
@@ -1011,6 +1013,8 @@ return static function (Router $router, Container $container): void {
         $c->get(BookingService::class),
         $c->get(RescheduleAvailabilityService::class),
         $c->get(NotificationService::class),
+        $c->get(\Keepnew\Booking\BookingEditService::class),
+        new \Keepnew\Booking\Utilities($c->get(Database::class)),
     ));
     $container->singleton(\Keepnew\Public\SubscriptionPortalController::class, static fn (Container $c): \Keepnew\Public\SubscriptionPortalController => new \Keepnew\Public\SubscriptionPortalController(
         $c->get(View::class),
@@ -1264,6 +1268,7 @@ return static function (Router $router, Container $container): void {
             $r->post('/job/{id}/note-de-credit', [JobController::class, 'creditNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/note', [JobController::class, 'addNote'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/planifier', [JobController::class, 'updateSchedule'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/eau', [JobController::class, 'utilitiesYes'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/serie-appliquer', [JobController::class, 'applyToSeries'], [CsrfMiddleware::class]);
             $r->get('/annuler/prestation/{id}', [\Keepnew\Admin\EraseController::class, 'cancelForm']);
             $r->post('/job/{id}/annuler-commande', [JobController::class, 'cancelBooking'], [CsrfMiddleware::class]);
@@ -1561,6 +1566,7 @@ return static function (Router $router, Container $container): void {
         $r->post('/cart', [CartApiController::class, 'create'], [$cartLimit]);
         $r->get('/cart/{token}', [CartApiController::class, 'show']);
         $r->post('/cart/{token}/items', [CartApiController::class, 'addItem'], [$cartLimit]);
+        $r->post('/cart/{token}/utilities', [CartApiController::class, 'utilities'], [$cartLimit]);
         $r->patch('/cart/{token}/items/{itemId}', [CartApiController::class, 'updateItem'], [$cartLimit]);
         $r->delete('/cart/{token}/items/{itemId}', [CartApiController::class, 'removeItem'], [$cartLimit]);
         $r->post('/cart/{token}/coupon', [CartApiController::class, 'setCoupon'], [$cartLimit]);
@@ -1585,6 +1591,7 @@ return static function (Router $router, Container $container): void {
         $r->post('/bookings/{token}/cancel', [BookingApiController::class, 'cancel'], [$bookingLimit]);
         // Lien « choisissez votre rendez-vous » (prestation préparée dans l'admin).
         $r->get('/bookings/{token}/link', [\Keepnew\Http\Api\BookingLinkApiController::class, 'show'], [$cartLimit]);
+        $r->post('/bookings/{token}/link/utilities', [\Keepnew\Http\Api\BookingLinkApiController::class, 'utilities'], [$bookingLimit]);
         $r->post('/bookings/{token}/link/availability', [\Keepnew\Http\Api\BookingLinkApiController::class, 'availability'], [$availabilityLimit]);
         $r->post('/bookings/{token}/link/choose', [\Keepnew\Http\Api\BookingLinkApiController::class, 'choose'], [$bookingLimit]);
     });
@@ -1598,6 +1605,7 @@ return static function (Router $router, Container $container): void {
         $r->get('/{token}', [ManageBookingController::class, 'show'], [$manageBookingLimit]);
         $r->get('/{token}/creneaux/mois', [ManageBookingController::class, 'slotDates'], [$manageBookingLimit]);
         $r->get('/{token}/creneaux', [ManageBookingController::class, 'slotsForDate'], [$manageBookingLimit]);
+        $r->post('/{token}/eau', [ManageBookingController::class, 'utilities'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->post('/{token}/replanifier', [ManageBookingController::class, 'reschedule'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->post('/{token}/annuler', [ManageBookingController::class, 'cancel'], [$manageBookingLimit, CsrfMiddleware::class]);
         $r->get('/{token}/agenda', [\Keepnew\Public\ShortLinkController::class, 'calendar'], [$manageBookingLimit]);

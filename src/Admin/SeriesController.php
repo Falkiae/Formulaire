@@ -6,6 +6,7 @@ namespace Keepnew\Admin;
 
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\SeriesService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\ValidationException;
@@ -148,6 +149,9 @@ final class SeriesController
         } catch (ValidationException $e) {
             return $this->form($s, 'edit', $input + ['rows_json' => $request->string('rows_json')], $e->errors(), 422);
         }
+        if (($missing = $this->answerUtilities($s, $request)) !== null) {
+            return $this->form($s, 'edit', $input + ['rows_json' => $request->string('rows_json')], ['utilities' => $missing], 422);
+        }
         $r = $this->series->replan(
             (int) $s['id'],
             $rule,
@@ -173,6 +177,9 @@ final class SeriesController
         $count = $request->int('count');
         if ($count < 1 || $count > SeriesService::MAX_DATES) {
             return $this->form($s, 'add', ['count' => $count] + $this->series->rule($s), ['series.count' => 'Indiquez entre 1 et ' . SeriesService::MAX_DATES . ' rendez-vous.'], 422);
+        }
+        if (($missing = $this->answerUtilities($s, $request)) !== null) {
+            return $this->form($s, 'add', ['count' => $count, 'rows_json' => $request->string('rows_json')] + $this->series->rule($s), ['utilities' => $missing], 422);
         }
         $r = $this->series->addDates(
             (int) $s['id'],
@@ -233,6 +240,30 @@ final class SeriesController
         ];
     }
 
+    /**
+     * Série de véhicules à domicile sans réponse : « Oui » vaut pour toutes
+     * ses dates ; sinon, aucune date ne se pose.
+     *
+     * @param array<string, mixed> $s
+     * @return string|null ce qui manque
+     */
+    private function answerUtilities(array $s, Request $request): ?string
+    {
+        $utilities = new Utilities($this->db);
+        if (!$utilities->seriesWaiting($s)) {
+            return null;
+        }
+        if ($request->string('utilities') === 'yes') {
+            $utilities->confirmAll('booking_series', (int) $s['id']);
+
+            return null;
+        }
+
+        return $request->string('utilities') === 'no'
+            ? 'Sans eau ni électricité, pas de rendez-vous à domicile. Ouvrez un rendez-vous de la série pour la passer à l\'atelier, ou arrêtez la série.'
+            : 'Demandez au client s\'il peut fournir l\'eau et l\'électricité.';
+    }
+
     /** Prévient le client si demandé, et le dit à l'équipe. */
     public static function told(SeriesService $series, string $event, int $id): string
     {
@@ -273,6 +304,7 @@ final class SeriesController
             'done' => $done,
             'before' => $kind === 'edit' ? count($this->series->upcomingIds((int) $s['id'])) - count($this->series->rhythmIds($s)) : 0,
             'errors' => $errors,
+            'asks_utilities' => (new Utilities($this->db))->seriesWaiting($s),
             'technicians' => $this->dispatch->activeTechnicians(),
             'csrf' => $this->csrf->field(),
             'user_name' => $this->session->get('user_name'),

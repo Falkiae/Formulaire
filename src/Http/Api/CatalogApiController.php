@@ -61,6 +61,9 @@ final class CatalogApiController
                 // Conseils de préparation (un par ligne en admin), repris sur
                 // l'écran de confirmation comme dans l'e-mail.
                 'prep_tips' => self::tipLines((string) ($s['prep_tips'] ?? '')),
+                // À domicile, le client doit fournir l'eau et l'électricité :
+                // la question est posée avant l'ajout au panier.
+                'needs_utilities' => (int) ($s['needs_utilities'] ?? 0) === 1,
                 // Prix d'appel HTVA (« dès … ») : le moins cher, tous lieux et
                 // variantes confondus. Le prix de base seul affichait 80 € pour
                 // une formule qui en coûte 65 en atelier — l'argument
@@ -141,6 +144,8 @@ final class CatalogApiController
             // condition au démarrage du widget) pour être disponibles dès la
             // première étape, contrairement à /api/form (fetché tardivement).
             'texts' => TunnelTexts::resolve($this->db),
+            // « Pouvez-vous nous fournir l'eau et l'électricité ? » et ses textes.
+            'utilities' => (new \Keepnew\Booking\Utilities($this->db))->texts(),
             // Photo du premier écran, modifiable dans Admin → Textes du formulaire.
             'hero_image' => TunnelTexts::heroImageUrl($this->db),
             // Tarif des tapis (TVAC) pour l'estimation en direct : paliers au m²,

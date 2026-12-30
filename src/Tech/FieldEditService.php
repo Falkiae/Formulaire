@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Tech;
 
 use Keepnew\Booking\BookingEditService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
@@ -184,6 +185,12 @@ final class FieldEditService
                     continue;
                 }
                 $variantId = (int) ($add['variant'] ?? 0);
+                // Véhicule ajouté sur place : le technicien a vu le robinet et la prise.
+                $utilities = new Utilities($this->db);
+                if (($job['mode'] ?? '') === 'onsite' && $utilities->serviceNeeds($serviceId)
+                    && $this->db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => $bookingId]) === null) {
+                    $utilities->confirm($bookingId, 'tech');
+                }
                 $newId = $this->edits->addCatalogLine($bookingId, $jobId, $serviceId, $variantId > 0 ? $variantId : null, $this->qty($add['qty'] ?? 1));
                 foreach ($this->ids($add['extras'] ?? []) as $extraId) {
                     $this->edits->addExtra($bookingId, $newId, $extraId);

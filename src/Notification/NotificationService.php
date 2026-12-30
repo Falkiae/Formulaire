@@ -1325,7 +1325,7 @@ final class NotificationService
         $job ??= $this->db->selectOne($jobSql . ' ORDER BY j.scheduled_start DESC LIMIT 1', ['b' => $bookingId]);
 
         $items = $this->db->select(
-            "SELECT bi.label_snapshot, bi.quantity, bi.service_id, s.name AS service_name, v.label AS variant_name
+            "SELECT bi.label_snapshot, bi.quantity, bi.service_id, bi.mode, s.name AS service_name, v.label AS variant_name
                FROM booking_items bi
                LEFT JOIN services s ON s.id = bi.service_id
                LEFT JOIN service_variants v ON v.id = bi.variant_id
@@ -1815,9 +1815,19 @@ final class NotificationService
         foreach ($this->db->select('SELECT id, name, prep_tips FROM services WHERE id IN (' . implode(',', $ids) . ')') as $row) {
             $rows[(int) $row['id']] = $row;
         }
+        // Véhicule à domicile : un robinet et une prise, avant tout le reste.
+        $utilities = new \Keepnew\Booking\Utilities($this->db);
+        $prep = null;
+        $atHome = [];
+        foreach ($items as $it) {
+            if (($it['mode'] ?? '') === 'onsite' && $utilities->serviceNeeds((int) ($it['service_id'] ?? 0))) {
+                $atHome[(int) $it['service_id']] = true;
+                $prep ??= $utilities->texts()['prep'];
+            }
+        }
         $byService = [];
         foreach ($ids as $id) {
-            $tips = [];
+            $tips = isset($atHome[$id]) ? [(string) $prep] : [];
             foreach (preg_split('/\R/', (string) ($rows[$id]['prep_tips'] ?? '')) ?: [] as $line) {
                 $line = trim(ltrim(trim($line), '-•✦* '));
                 if ($line !== '' && !in_array($line, $tips, true)) {

@@ -6,6 +6,7 @@ namespace Keepnew\Admin;
 
 use Keepnew\Booking\BookingEditService;
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
@@ -75,6 +76,8 @@ final class JobController
         // Prestation tout juste créée « pour la planifier moi-même » : le
         // sélecteur de créneaux s'ouvre directement.
         $data['autoopen_schedule'] = $request->bool('planifier');
+        // Accueil → « Non » : les deux choix (atelier, annuler) sont ouverts.
+        $data['utilities_open'] = $request->string('eau') === 'non';
 
         if ($request->bool('partial')) {
             return Response::html($this->view->capture('admin/job/_panel', $data));
@@ -234,6 +237,8 @@ final class JobController
                 ['mode' => (string) $job['mode']],
             ),
             'edit_block' => $this->editBlockReason($bookingId),
+            'utilities' => $this->utilitiesData($job),
+            'utilities_ask_ids' => $this->utilitiesAskIds((int) $job['id']),
             'answers' => $this->db->select('SELECT field_key, value_text FROM booking_answers WHERE booking_id = :b', ['b' => $bookingId]),
             'photos' => $this->db->select('SELECT kind, file_path FROM booking_photos WHERE job_id = :j', ['j' => $id]),
             'history' => $this->db->select('SELECT old_status, new_status, note, created_at FROM booking_status_history WHERE booking_id = :b ORDER BY id DESC', ['b' => $bookingId]),
@@ -734,13 +739,19 @@ final class JobController
                 $message = 'Prestation sur mesure ajoutée.';
             } else {
                 $variantId = $request->int('variant_id');
-                $this->edits->addCatalogLine(
-                    $bookingId,
-                    $id,
-                    $request->int('service_id'),
-                    $variantId > 0 ? $variantId : null,
-                    $request->int('quantity', 1),
-                );
+                $yes = $request->string('utilities') === 'yes' && in_array($request->int('service_id'), $this->utilitiesAskIds($id), true);
+                $this->db->transaction(function () use ($request, $bookingId, $id, $variantId, $yes): void {
+                    if ($yes) {
+                        $this->utilities()->confirm($bookingId, 'office');
+                    }
+                    $this->edits->addCatalogLine(
+                        $bookingId,
+                        $id,
+                        $request->int('service_id'),
+                        $variantId > 0 ? $variantId : null,
+                        $request->int('quantity', 1),
+                    );
+                });
                 $message = 'Prestation ajoutée.';
             }
             $this->session->flash('job_ok', $message . $this->overlapWarning($id));
@@ -1115,22 +1126,44 @@ final class JobController
             $targetMode = (string) $job['mode'];
         }
 
+        // Autre lieu : la réponse « eau et électricité » et le prix de l'atelier
+        // s'enregistrent avec la nouvelle date, ou pas du tout.
+        $placeChanged = $targetMode !== (string) $job['mode'];
+        $toWorkshop = $placeChanged && $targetMode === 'workshop' && $request->bool('workshop_price');
+        $answered = $targetMode === 'onsite' && $request->string('utilities') === 'yes' && $this->utilities()->bookingNeeds($bookingId, 'onsite');
+        $before = function () use ($id, $bookingId, $toWorkshop, $answered): void {
+            if ($answered) {
+                $this->utilities()->confirm($bookingId, 'office');
+            }
+            if ($toWorkshop) {
+                // « Client absent » faute d'eau : le rendez-vous repart, à l'atelier.
+                $this->db->run("UPDATE jobs SET status = 'unscheduled' WHERE id = :id AND status = 'no_show'", ['id' => $id]);
+                if ($this->editBlockReason($bookingId) === null) {
+                    $this->edits->reprice($bookingId, 'workshop');
+                }
+            }
+        };
+
         // Rendez-vous récurrent, « celui-ci et les suivants » : le rythme
         // repart de la nouvelle date, un seul e-mail pour toutes les dates.
         if ($request->string('scope') === 'following' && $this->series !== null && ($series = $this->series->seriesOf($bookingId)) !== null) {
             $bay = $request->int('bay_id');
             $address = $request->int('address_id');
-            $sameMode = $targetMode === (string) $job['mode'];
-            if (!$sameMode && (($targetMode === 'workshop' && $bay <= 0) || ($targetMode === 'onsite' && $address <= 0))) {
+            if ($placeChanged && (($targetMode === 'workshop' && $bay <= 0) || ($targetMode === 'onsite' && $address <= 0))) {
                 $this->session->flash('job_ok', $targetMode === 'workshop' ? 'Passage en atelier : choisissez un poste de travail.' : 'Passage à domicile : choisissez une adresse.');
 
                 return $this->finish($request, $id);
             }
-            $r = $this->series->moveWithFollowing($bookingId, fn (): array => $sameMode
-                ? $this->dispatch->reassign($id, $technicianId, $startUtc, $userId)
-                : $this->dispatch->reschedule($id, $technicianId, $targetMode, $targetMode === 'workshop' ? $bay : null, $targetMode === 'onsite' ? $address : null, $startUtc, $userId), $userId);
+            $r = $this->series->moveWithFollowing($bookingId, function () use ($before, $placeChanged, $id, $technicianId, $targetMode, $bay, $address, $startUtc, $userId): array {
+                $before();
+
+                return $placeChanged
+                    ? $this->dispatch->reschedule($id, $technicianId, $targetMode, $targetMode === 'workshop' ? $bay : null, $targetMode === 'onsite' ? $address : null, $startUtc, $userId)
+                    : $this->dispatch->reassign($id, $technicianId, $startUtc, $userId);
+            }, $userId, $toWorkshop ? $this->edits : null);
             if (!($r['result']['ok'] ?? false)) {
                 $this->session->flash('job_error', match (true) {
+                    !empty($r['result']['utilities']) => Utilities::refusal() . ' Rien n\'a changé.',
                     !empty($r['result']['off']) => Leave::sentence($r['result']['off']) . '. Rien n\'a changé, ni ce rendez-vous ni les suivants.',
                     !empty($r['result']['unsupported_mode']) => 'Une prestation de ce rendez-vous n\'est pas proposée dans ce lieu. Rien n\'a changé.',
                     !empty($r['result']['too_tight']) => self::tooTight($r['result']),
@@ -1139,7 +1172,10 @@ final class JobController
 
                 return $this->finish($request, $id);
             }
-            $this->session->flash('job_ok', 'Rendez-vous déplacé, avec les ' . $r['count'] . ' suivants.'
+            if ($toWorkshop) {
+                $this->edits->noteWorkshop($bookingId, $userId);
+            }
+            $this->session->flash('job_ok', ($toWorkshop ? 'Passé à l\'atelier' : 'Rendez-vous déplacé') . ', avec les ' . $r['count'] . ' suivants.'
                 . SeriesController::adapted($r['adapted'])
                 . SeriesController::told($this->series, 'series_updated', (int) $series['id']));
 
@@ -1147,13 +1183,15 @@ final class JobController
         }
 
         // Mode inchangé → simple réassignation (conserve poste/adresse).
-        if ($targetMode === (string) $job['mode']) {
-            $result = $this->dispatch->reassign($id, $technicianId, $startUtc, $userId);
+        if (!$placeChanged) {
+            $result = $this->dispatch->orNothing($before, fn (): array => $this->dispatch->reassign($id, $technicianId, $startUtc, $userId));
             if ($result['ok']) {
                 $this->bookings->afterScheduleChange($bookingId, $previousStart, $userId);
             }
 
-            if ($result['off'] !== null) {
+            if (!empty($result['utilities'])) {
+                $this->session->flash('job_error', Utilities::refusal() . ' Rien n\'a changé.');
+            } elseif ($result['off'] !== null) {
                 $this->session->flash('job_error', Leave::sentence($result['off']) . '. Rien n\'a changé.');
             } elseif ($result['conflict']) {
                 $this->session->flash('job_error', 'Conflit : ce technicien est déjà pris sur ce créneau (rendez-vous ou tournée tapis). Rien n\'a changé.');
@@ -1180,7 +1218,7 @@ final class JobController
             return $this->finish($request, $id);
         }
 
-        $result = $this->dispatch->reschedule(
+        $result = $this->dispatch->orNothing($before, fn (): array => $this->dispatch->reschedule(
             $id,
             $technicianId,
             $targetMode,
@@ -1188,12 +1226,18 @@ final class JobController
             $addressId > 0 ? $addressId : null,
             $startUtc,
             $userId,
-        );
+        ));
         if ($result['ok'] ?? false) {
-            $this->bookings->afterScheduleChange($bookingId, $previousStart, $userId);
+            if ($toWorkshop) {
+                $this->edits->noteWorkshop($bookingId, $userId);
+            }
+            // La même heure ailleurs : le client doit connaître l'adresse.
+            $this->bookings->afterScheduleChange($bookingId, $previousStart, $userId, true, true);
         }
 
-        if ($result['off'] !== null) {
+        if (!empty($result['utilities'])) {
+            $this->session->flash('job_error', Utilities::refusal() . ' Rien n\'a changé.');
+        } elseif ($result['off'] !== null) {
             $this->session->flash('job_error', Leave::sentence($result['off']) . '. Rien n\'a changé.');
         } elseif ($result['unsupported_mode']) {
             $this->session->flash('job_ok', 'Une prestation de ce rendez-vous n\'est pas proposée en ' . ($targetMode === 'workshop' ? 'atelier' : 'domicile') . '. Changement refusé.');
@@ -1206,7 +1250,10 @@ final class JobController
         } elseif ($result['too_tight']) {
             $this->session->flash('job_error', self::tooTight($result));
         } else {
-            $this->session->flash('job_ok', 'Mode changé (' . ($targetMode === 'workshop' ? 'atelier' : 'domicile') . ') et rendez-vous replanifié. Prix inchangé.');
+            $total = (int) $this->db->scalar('SELECT total_cents FROM bookings WHERE id = :b', ['b' => $bookingId]);
+            $this->session->flash('job_ok', $toWorkshop
+                ? 'Passée à l\'atelier de Visé, au prix de ' . Money::format($total) . '. Le client est prévenu de la nouvelle adresse.'
+                : 'Mode changé (' . ($targetMode === 'workshop' ? 'atelier' : 'domicile') . ') et rendez-vous replanifié. Prix inchangé.');
         }
 
         return $this->finish($request, $id);
@@ -1296,6 +1343,75 @@ final class JobController
             $queued !== [] => 'Prestation annulée. ' . ucfirst(implode(' et ', $queued)) . ' en attente d\'envoi.',
             default => 'Prestation annulée, mais le client n\'a rien reçu' . ($error !== '' ? ' (' . $error . ')' : '') . ' : prévenez-le par téléphone.',
         };
+    }
+
+    /**
+     * Eau et électricité : la réponse du client, et ce que donnerait l'atelier.
+     *
+     * @param array<string, mixed> $job
+     * @return array{needed:bool, status:string, detail:string, offer:array<string, mixed>|null}
+     */
+    private function utilitiesData(array $job): array
+    {
+        $bookingId = (int) $job['booking_id'];
+        $utilities = $this->utilities();
+        $none = ['needed' => false, 'status' => '', 'detail' => '', 'offer' => null];
+        if (!$utilities->bookingNeeds($bookingId, 'onsite') || in_array($job['status'], ['completed', 'cancelled'], true)) {
+            return $none;
+        }
+        $state = $job['mode'] === 'onsite' ? $utilities->state($bookingId) : null;
+        $offer = $job['mode'] === 'onsite' ? $this->edits->workshopOffer($bookingId) : null;
+        if ($offer !== null && $this->editBlockReason($bookingId) !== null) {
+            $offer['then_cents'] = $offer['now_cents'];
+        }
+
+        return ['needed' => true, 'offer' => $offer] + ($state ?? ['status' => 'unknown', 'detail' => '']);
+    }
+
+    /**
+     * POST /admin/job/{id}/eau — « Oui, sur place », dit par le bureau.
+     */
+    public function utilitiesYes(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]) ?? 0);
+        if ($bookingId === 0) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        $this->utilities()->confirm($bookingId, 'office');
+        if ($request->string('retour') === 'accueil') {
+            $left = count($this->utilities()->toCheck());
+            $this->session->flash('home_ok', $left === 0 ? 'Tout est vérifié. Ce bloc ne reviendra plus.' : 'Eau et électricité confirmées.');
+
+            return Response::redirect('/admin/accueil');
+        }
+        $this->session->flash('job_ok', 'Eau et électricité confirmées.');
+
+        return $this->finish($request, $id);
+    }
+
+    /**
+     * Services dont l'ajout à ce rendez-vous déjà daté demande d'abord l'eau et
+     * l'électricité.
+     *
+     * @return list<int>
+     */
+    private function utilitiesAskIds(int $jobId): array
+    {
+        $j = $this->db->selectOne('SELECT booking_id, mode, status FROM jobs WHERE id = :id', ['id' => $jobId]);
+        if ($j === null || $j['mode'] !== 'onsite' || !in_array($j['status'], ['scheduled', 'en_route'], true)
+            || $this->utilities()->bookingNeeds((int) $j['booking_id'])
+            || !Utilities::enabled($this->db)
+            || $this->db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => (int) $j['booking_id']]) !== null) {
+            return [];
+        }
+
+        return $this->utilities()->serviceIds();
+    }
+
+    private function utilities(): Utilities
+    {
+        return new Utilities($this->db);
     }
 
     private function finish(Request $request, int $id): Response

@@ -144,6 +144,9 @@ $nextFirst = $lastStart !== null ? Clock::toDisplay($lastStart)->modify('+1 mont
                                 </label>
                             </div>
                             <p class="kn-muted kn-mt-sm">Arrivée <?= $e($window) ?>. Si le technicien n'est pas libre, un autre est choisi, ou le jour suivant.</p>
+                            <?php if (!empty($data['asks_utilities'])): ?>
+                                <label class="kn-check"><input type="checkbox" name="utilities" value="yes" required> <span>Le client fournit l'eau et l'électricité sur place</span></label>
+                            <?php endif; ?>
                             <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Ajouter au planning</button>
                         </form>
                     </details>

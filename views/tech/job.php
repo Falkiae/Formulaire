@@ -107,6 +107,15 @@ $bar = [
             <?php endif; ?>
         <?php endif; ?>
 
+        <?php if ($open && ($data['utilities'] ?? null) !== null): ?>
+            <?php $utOk = $data['utilities']['status'] === 'yes'; ?>
+            <section class="tk-card tk-util<?= $utOk ? '' : ' is-ask' ?>">
+                <span class="tk-util-icos"><?= Ui::icon('drop', 20) ?><?= Ui::icon('plug', 20) ?></span>
+                <span><?= $utOk ? 'Eau et électricité sur place' : 'Eau et électricité : demandez au client avant de partir' ?></span>
+                <?php if ($utOk): ?><span class="tk-util-ok"><?= Ui::icon('check', 18, 2.6) ?></span><?php endif; ?>
+            </section>
+        <?php endif; ?>
+
         <?php $history = $data['history'] ?? []; include __DIR__ . '/_history.php'; ?>
 
         <section class="tk-card" aria-labelledby="h-items">
@@ -249,6 +258,7 @@ $bar = [
             $absentAction = '/tech/job/' . $id . '/statut';
             $absentPhone = $phone;
             $absentHint = 'Le rendez-vous passe « Client absent » ; le bureau recontacte le client.';
+            $absentUtilities = ($data['utilities'] ?? null) !== null;
             include __DIR__ . '/_absent.php';
         }
         ?>

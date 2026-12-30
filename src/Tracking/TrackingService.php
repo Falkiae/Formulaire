@@ -26,7 +26,11 @@ final class TrackingService
      * Déclenche l'événement serveur d'une réservation : Purchase, ou Lead
      * pour une demande de devis (ce n'est pas encore une vente).
      */
-    public function purchaseFromBooking(int $bookingId, string $eventId, ?string $clientIp, ?string $userAgent, bool $isQuote = false): void
+    /**
+     * @param list<int> $alsoBookings autres réservations de la même commande
+     *                                (deux lieux) : un seul achat, au total
+     */
+    public function purchaseFromBooking(int $bookingId, string $eventId, ?string $clientIp, ?string $userAgent, bool $isQuote = false, array $alsoBookings = []): void
     {
         $booking = $this->db->selectOne(
             'SELECT b.total_cents, c.email, c.phone, c.first_name, c.last_name
@@ -36,6 +40,8 @@ final class TrackingService
         if ($booking === null) {
             return;
         }
+        $ids = implode(',', array_map('intval', [$bookingId, ...$alsoBookings]));
+        $total = (int) $this->db->scalar("SELECT COALESCE(SUM(total_cents), 0) FROM bookings WHERE id IN ({$ids})");
         $city = (string) ($this->db->scalar(
             'SELECT a.city FROM jobs j JOIN addresses a ON a.id = j.address_id WHERE j.booking_id = :b LIMIT 1',
             ['b' => $bookingId],
@@ -47,7 +53,7 @@ final class TrackingService
                 'quantity' => (int) $it['quantity'],
                 'item_price' => ((int) $it['unit_price_cents']) / 100,
             ],
-            $this->db->select('SELECT service_id, quantity, unit_price_cents FROM booking_items WHERE booking_id = :b', ['b' => $bookingId]),
+            $this->db->select("SELECT service_id, quantity, unit_price_cents FROM booking_items WHERE booking_id IN ({$ids}) ORDER BY id"),
         );
 
         $user = array_filter([
@@ -61,7 +67,7 @@ final class TrackingService
         $sent = $this->meta->purchase(
             $eventId,
             $user,
-            ['value' => ((int) $booking['total_cents']) / 100, 'currency' => 'EUR', 'contents' => $contents],
+            ['value' => $total / 100, 'currency' => 'EUR', 'contents' => $contents],
             $clientIp,
             $userAgent,
             $isQuote ? 'Lead' : 'Purchase',

@@ -116,7 +116,39 @@ $intro = match (true) {
         <p class="rdv-old">Ancienne date : <s><?= $e($data['moved_from']) ?></s></p>
     <?php endif; ?>
 
-    <?php if ($p['can_change'] && $p['awaiting']): ?>
+    <?php if ($p['can_change'] && $p['utilities'] !== null): $q = $p['utilities']; ?>
+        <section class="rdv-card" aria-label="Eau et électricité">
+            <?php if (empty($data['utilities_no'])): ?>
+                <h2 class="rdv-h2"><?= $e($q['question']) ?></h2>
+                <p class="rdv-intro"><?= $e($q['help']) ?></p>
+                <form method="post" action="/rdv/<?= $e($data['token']) ?>/eau">
+                    <?= $data['csrf'] ?>
+                    <input type="hidden" name="reponse" value="oui">
+                    <button type="submit" class="rdv-btn rdv-btn-primary" style="width:100%">Oui, j'ai les deux</button>
+                </form>
+                <a class="rdv-btn rdv-btn-sec" href="/rdv/<?= $e($data['token']) ?>?eau=non">Non, il me manque l'un ou l'autre</a>
+            <?php elseif ($q['offer']['possible']): ?>
+                <h2 class="rdv-h2">Venez plutôt à notre atelier</h2>
+                <p class="rdv-intro"><?= $e($q['no']) ?></p>
+                <?php if ($q['offer']['then_cents'] !== $q['offer']['now_cents']): ?>
+                    <p class="rdv-intro">Prix à l'atelier : <b><?= $e(\Keepnew\Support\Money::format($q['offer']['then_cents'])) ?></b> au lieu de <?= $e(\Keepnew\Support\Money::format($q['offer']['now_cents'])) ?>.</p>
+                <?php endif; ?>
+                <form method="post" action="/rdv/<?= $e($data['token']) ?>/eau">
+                    <?= $data['csrf'] ?>
+                    <input type="hidden" name="reponse" value="atelier">
+                    <button type="submit" class="rdv-btn rdv-btn-primary" style="width:100%">Passer à l'atelier</button>
+                </form>
+                <a class="rdv-btn rdv-btn-sec" href="/rdv/<?= $e($data['token']) ?>">Revenir en arrière</a>
+            <?php else: ?>
+                <h2 class="rdv-h2">Parlons-en</h2>
+                <p class="rdv-intro">Sans eau ni électricité, nous ne pouvons pas nettoyer votre véhicule chez vous. Appelez-nous : nous trouvons une solution ensemble.</p>
+                <?php if ($phone !== ''): ?>
+                    <a class="rdv-btn rdv-btn-primary" href="tel:<?= $e($tel) ?>"><?= $e($phone) ?></a>
+                <?php endif; ?>
+                <a class="rdv-btn rdv-btn-sec" href="/rdv/<?= $e($data['token']) ?>">Revenir en arrière</a>
+            <?php endif; ?>
+        </section>
+    <?php elseif ($p['can_change'] && $p['awaiting']): ?>
         <button type="button" class="rdv-btn rdv-btn-primary" data-rdv-open>Choisir ma date</button>
     <?php elseif ($p['can_change'] || $p['calendar_url'] !== ''): ?>
         <div class="rdv-actions">
@@ -202,7 +234,7 @@ $intro = match (true) {
     <p class="rdv-ref">Réservation <?= $e($p['reference']) ?></p>
 </main>
 
-<?php if ($p['can_change'] && $p['job_id'] !== null): ?>
+<?php if ($p['can_change'] && $p['job_id'] !== null && $p['utilities'] === null): ?>
 <section class="rdv-main rdv-change" data-rdv-change hidden
          data-token="<?= $e($data['token']) ?>" data-job-id="<?= (int) $p['job_id'] ?>"
          data-current="<?= $e($p['current_date']) ?>" data-month="<?= $e($p['current_month']) ?>"

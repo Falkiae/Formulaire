@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Booking\Utilities;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Catalog\ExtraRepository;
 use Keepnew\Core\Csrf;
@@ -124,6 +125,7 @@ final class CatalogController
         return $this->view->render('admin/catalog/service', [
             'csrf' => $this->csrf->field(),
             'service' => $service,
+            'utilities' => Utilities::enabled($this->db) ? (new Utilities($this->db))->texts() : null,
             'categories' => $this->catalog->allCategories(),
             'modes' => $this->catalog->serviceModes($id),
             'variants' => $this->catalog->serviceVariants($id, false),
@@ -180,7 +182,10 @@ final class CatalogController
             'description' => trim((string) $request->string('description')),
             'prep_tips' => (string) $request->string('prep_tips'),
             'booking_mode' => $request->string('booking_mode', (string) $service['booking_mode']),
-        ]);
+        ] + ($request->bool('utilities_shown') ? ['needs_utilities' => $request->bool('needs_utilities')] : []));
+        if ($request->bool('utilities_shown') && $request->bool('needs_utilities')) {
+            (new Utilities($this->db))->saveTexts($request->array('utilities'));
+        }
 
         // Prix de départ actuel du lieu principal : sert à reconnaître une
         // taille dont le prix affiché n'a pas été touché.

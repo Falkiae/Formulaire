@@ -19,6 +19,8 @@ final class Ui
         'next' => '<path d="M9 5l7 7-7 7"/>',
         'grip' => '<circle cx="9" cy="6" r="1.4" fill="currentColor"/><circle cx="15" cy="6" r="1.4" fill="currentColor"/><circle cx="9" cy="12" r="1.4" fill="currentColor"/><circle cx="15" cy="12" r="1.4" fill="currentColor"/><circle cx="9" cy="18" r="1.4" fill="currentColor"/><circle cx="15" cy="18" r="1.4" fill="currentColor"/>',
         'x' => '<path d="M6 6l12 12M18 6L6 18"/>',
+        'drop' => '<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/>',
+        'plug' => '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
         'pin' => '<path d="M12 21s7-6.3 7-12a7 7 0 0 0-14 0c0 5.7 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>',
         'edit' => '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
         'plus' => '<path d="M12 5v14M5 12h14"/>',

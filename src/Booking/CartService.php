@@ -37,11 +37,11 @@ final class CartService
         private readonly PriceCalculator $calculator,
         private readonly CartPricingService $pricing,
     ) {
+        $this->utilities = new Utilities($db);
     }
 
-    /**
-     * Crée un panier vide et renvoie son token.
-     */
+    private readonly Utilities $utilities;
+
     /**
      * Durée de vie d'un panier, réglable depuis /admin/reglages. Le réglage
      * `cart.expiry_days` existait en base sans qu'aucun code ne le lise.
@@ -53,6 +53,7 @@ final class CartService
         return max(1, min(90, (int) ($v ?? self::EXPIRY_DAYS_DEFAULT)));
     }
 
+    /** Crée un panier vide et renvoie son token. */
     public function create(): string
     {
         $token = bin2hex(random_bytes(20)); // 40 caractères
@@ -99,7 +100,7 @@ final class CartService
         if ((string) ($service['kind'] ?? 'standard') === 'rug') {
             throw new \InvalidArgumentException('Indiquez les dimensions de vos tapis.');
         }
-        $this->assertSameMode((int) $cart['id'], $mode);
+        $this->assertSameMode((int) $cart['id'], $mode, $serviceId);
 
         // Résolution + calcul → snapshot de prix/durée et libellé.
         $input = $this->resolver->resolve($serviceId, $mode, $variantId, $extraIds, $quantity);
@@ -155,32 +156,147 @@ final class CartService
     }
 
     /**
-     * Un panier ne mélange jamais domicile et atelier.
+     * Un panier ne mélange pas domicile et atelier : une commande donne lieu à
+     * UN rendez-vous. Le tunnel fait choisir le lieu à la première étape ;
+     * cette vérification ferme la porte côté serveur.
      *
-     * Une commande donne lieu à UN rendez-vous, donc à un seul créneau : mêler
-     * les deux modes produirait deux interventions à planifier séparément, ce
-     * qui ne correspond à aucune réalité d'exploitation. Le tunnel public fait
-     * déjà choisir le mode à la première étape et n'expose ensuite que les
-     * prestations compatibles ; cette vérification ferme la porte côté serveur
-     * (appel direct à POST /api/cart/{token}/items).
+     * Une exception : un véhicule passé à l'atelier faute d'eau ou
+     * d'électricité, alors que le reste se fait à domicile. Le client choisit
+     * alors un rendez-vous pour chaque lieu et la commande donne deux
+     * réservations.
      */
-    private function assertSameMode(int $cartId, string $mode): void
+    private function assertSameMode(int $cartId, string $mode, ?int $serviceId = null): void
     {
-        $existing = $this->db->scalar(
-            'SELECT mode FROM cart_items WHERE cart_id = :c LIMIT 1',
+        $lines = $this->db->select(
+            'SELECT ci.service_id, ci.mode, s.booking_mode' . (SchemaStatus::hasColumn($this->db, 'services', 'kind') ? ', s.kind' : ", 'standard' AS kind") . '
+               FROM cart_items ci JOIN services s ON s.id = ci.service_id WHERE ci.cart_id = :c',
             ['c' => $cartId],
         );
-
-        if ($existing !== null && (string) $existing !== $mode) {
-            if ($mode === 'workshop' && $this->rugItem($cartId) !== null) {
-                throw new HttpException(422, 'Les tapis ne se combinent pas avec une prestation à l\'atelier. Terminez cette commande, puis passez-en une seconde.');
-            }
-            throw new HttpException(
-                422,
-                'Une même commande ne peut pas mélanger une prestation à domicile et une prestation en atelier. '
-                . 'Terminez cette commande, puis passez-en une seconde pour l\'autre formule.',
-            );
+        if ($lines === [] || !in_array(true, array_map(static fn (array $l): bool => $l['mode'] !== $mode, $lines), true)) {
+            return;
         }
+        if ($serviceId !== null) {
+            $lines[] = ['service_id' => $serviceId, 'mode' => $mode, 'kind' => 'standard',
+                'booking_mode' => (string) $this->db->scalar('SELECT booking_mode FROM services WHERE id = :id', ['id' => $serviceId])];
+        } else {
+            $lines[] = ['service_id' => 0, 'mode' => $mode, 'kind' => 'rug', 'booking_mode' => 'instant'];
+        }
+        $refusal = $this->twoPlacesRefusal($lines);
+        if ($refusal !== null) {
+            throw new HttpException(422, $refusal);
+        }
+    }
+
+    /**
+     * Pourquoi ces lignes ne peuvent pas partager une commande (null = elles
+     * le peuvent, ou elles se font toutes au même endroit).
+     *
+     * @param list<array<string, mixed>> $lines service_id, mode, kind, booking_mode
+     */
+    private function twoPlacesRefusal(array $lines): ?string
+    {
+        $workshop = array_filter($lines, static fn (array $l): bool => $l['mode'] === 'workshop');
+        $onsite = array_filter($lines, static fn (array $l): bool => $l['mode'] === 'onsite');
+        if ($workshop === [] || $onsite === []) {
+            return null;
+        }
+        if (array_filter($onsite, static fn (array $l): bool => $l['kind'] !== 'rug') === []) {
+            return 'Les tapis ne se combinent pas avec une prestation à l\'atelier. Terminez cette commande, puis passez-en une seconde.';
+        }
+        $vehicles = array_filter($workshop, fn (array $l): bool => $this->utilities->serviceNeeds((int) $l['service_id']));
+        $quote = array_filter($lines, static fn (array $l): bool => $l['booking_mode'] === 'request');
+        if (count($vehicles) !== count($workshop) || $quote !== []) {
+            return 'Une même commande ne peut pas mélanger une prestation à domicile et une prestation en atelier. '
+                . 'Terminez cette commande, puis passez-en une seconde pour l\'autre formule.';
+        }
+
+        return null;
+    }
+
+    // --- Eau et électricité ------------------------------------------------------------
+
+    /** « Oui » : le client fournit l'eau et l'électricité (une fois par commande). */
+    public function confirmUtilities(string $token): void
+    {
+        $cart = $this->getOrFail($token);
+        if (Utilities::enabled($this->db)) {
+            $this->db->run('UPDATE carts SET utilities_at = UTC_TIMESTAMP() WHERE id = :id', ['id' => (int) $cart['id']]);
+        }
+    }
+
+    /**
+     * « Non » : les véhicules du panier passent à l'atelier, à son tarif. Ce
+     * que l'atelier ne propose pas est retiré.
+     */
+    public function vehiclesToWorkshop(string $token): void
+    {
+        $cart = $this->getOrFail($token);
+        $this->db->transaction(function (Database $db) use ($cart, $token): void {
+            foreach ($this->lines($token) as $l) {
+                if ($l['mode'] !== 'onsite' || isset($l['rug_sizes']) || !$this->utilities->serviceNeeds((int) $l['service_id'])) {
+                    continue;
+                }
+                if ($this->catalog->serviceMode((int) $l['service_id'], 'workshop') === null) {
+                    $db->run('DELETE FROM cart_items WHERE id = :id', ['id' => (int) $l['cart_item_id']]);
+                    continue;
+                }
+                $line = $this->calculator->calculateLine($this->resolver->resolve((int) $l['service_id'], 'workshop', $l['variant_id'], $l['extra_ids'], (int) $l['quantity']));
+                $db->run(
+                    "UPDATE cart_items SET mode = 'workshop', unit_price_cents = :p, unit_duration_min = :d WHERE id = :id",
+                    ['p' => $line->unitPriceCents, 'd' => $line->unitDurationMin, 'id' => (int) $l['cart_item_id']],
+                );
+            }
+            if (Utilities::enabled($db)) {
+                $db->run('UPDATE carts SET utilities_at = NULL WHERE id = :id', ['id' => (int) $cart['id']]);
+            }
+            $this->touch($db, (int) $cart['id']);
+            $refusal = $this->mixRefusal($token);
+            if ($refusal !== null) {
+                throw new HttpException(422, $refusal);
+            }
+        });
+    }
+
+    /**
+     * Ce que coûtent les véhicules du panier chez le client et à l'atelier
+     * (TVAC), ou null si l'atelier ne les propose pas tous.
+     *
+     * @param list<array<string, mixed>> $lines
+     * @return array{label:string, now_cents:int, then_cents:int}|null
+     */
+    private function workshopOffer(array $lines, int $vatBp): ?array
+    {
+        $names = [];
+        $sum = ['onsite' => 0, 'workshop' => 0];
+        foreach ($lines as $l) {
+            if ($l['mode'] !== 'onsite' || isset($l['rug_sizes']) || !$this->utilities->serviceNeeds((int) $l['service_id'])) {
+                continue;
+            }
+            if ($this->catalog->serviceMode((int) $l['service_id'], 'workshop') === null) {
+                return null;
+            }
+            foreach (array_keys($sum) as $mode) {
+                $line = $this->calculator->calculateLine($this->resolver->resolve((int) $l['service_id'], $mode, $l['variant_id'], $l['extra_ids'], (int) $l['quantity']));
+                $sum[$mode] += Money::addVat($line->unitPriceCents * (int) $l['quantity'], $vatBp);
+            }
+            $names[(string) ($l['variant_id'] !== null
+                ? $this->db->scalar('SELECT label FROM service_variants WHERE id = :id', ['id' => (int) $l['variant_id']])
+                : $this->db->scalar('SELECT name FROM services WHERE id = :id', ['id' => (int) $l['service_id']]))] = true;
+        }
+
+        return $names === [] ? null : ['label' => implode(' + ', array_keys($names)), 'now_cents' => $sum['onsite'], 'then_cents' => $sum['workshop']];
+    }
+
+    /** Raison qui empêche de réserver ce panier tel quel, ou null. */
+    public function mixRefusal(string $token): ?string
+    {
+        $cart = $this->getOrFail($token);
+
+        return $this->twoPlacesRefusal($this->db->select(
+            'SELECT ci.service_id, ci.mode, s.booking_mode' . (SchemaStatus::hasColumn($this->db, 'services', 'kind') ? ', s.kind' : ", 'standard' AS kind") . '
+               FROM cart_items ci JOIN services s ON s.id = ci.service_id WHERE ci.cart_id = :c',
+            ['c' => (int) $cart['id']],
+        ));
     }
 
     public function updateItemQuantity(string $token, int $itemId, int $quantity): void
@@ -429,6 +545,9 @@ final class CartService
                 'extras' => array_map(static fn (array $e): array => ['label' => $e['label_snapshot'], 'price_cents' => (int) $e['unit_price_cents']], $extras),
                 'service_id' => (int) $item['service_id'],
                 'booking_mode' => (string) ($item['booking_mode'] ?? 'instant'),
+                // Véhicule qui demande l'eau et l'électricité chez le client.
+                'vehicle' => $vehicle = $this->utilities->serviceNeeds((int) $item['service_id']),
+                'needs_utilities' => $vehicle && $item['mode'] === 'onsite',
             ];
             $sizes = str_contains((string) $item['config_snapshot'], '"rugs"') ? self::rugSizes($item['config_snapshot']) : [];
             if ($sizes !== []) {
@@ -478,6 +597,8 @@ final class CartService
             ];
         }
 
+        $needsUtilities = $this->utilities->linesNeed($lines);
+
         return [
             'token' => $token,
             'item_count' => count($displayItems),
@@ -491,6 +612,14 @@ final class CartService
             'pricing' => $pricing,
             'rugs' => $rugsBlock,
             'multi_percent' => $this->multiBp() / 100,
+            // Véhicule à domicile : l'eau et l'électricité doivent être
+            // confirmées avant de choisir une date.
+            'needs_utilities' => $needsUtilities,
+            'utilities_ok' => ($cart['utilities_at'] ?? null) !== null,
+            'workshop_offer' => $needsUtilities && ($cart['utilities_at'] ?? null) === null && $quote !== null ? $this->workshopOffer($lines, $quote->vatRateBp) : null,
+            // Domicile et atelier dans la même commande : un rendez-vous par lieu.
+            'two_places' => count(array_unique(array_column($lines, 'mode'))) > 1,
+            'blocked' => $this->mixRefusal($token),
         ];
     }
 

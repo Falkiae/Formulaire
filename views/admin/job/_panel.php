@@ -217,7 +217,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
             </form>
         </div>
     <?php endif; ?>
-    <?php if ($isException): ?>
+    <?php if ($isException && !($j['status'] === 'no_show' && ($data['utilities']['status'] ?? '') === 'missing')): ?>
         <p class="kn-alert"><?= $j['status'] === 'cancelled' ? 'Prestation annulée.' : 'Le client était absent.' ?></p>
     <?php elseif ($late): ?>
         <p class="kn-alert">L'heure est passée : marquez la prestation terminée (ou client absent dans « ⋯ »).</p>
@@ -232,6 +232,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
             <?php $i++; endforeach; ?>
         </ol>
     <?php endif; ?>
+    <?php include __DIR__ . '/_utilities.php'; ?>
 
     <div class="kn-jf-cols">
     <aside class="kn-jf-side">
@@ -319,6 +320,29 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <?php endif; ?>
             </div>
 
+            <?php
+            // À domicile, un véhicule : pas de créneau avant « Oui ».
+            $ut = $data['utilities'] ?? ['needed' => false];
+            $utAsk = !empty($ut['needed']) && $ut['status'] !== 'yes';
+            $utHere = $j['mode'] === 'onsite';
+            $utOffer = $ut['offer'] ?? null;
+            ?>
+            <?php if ($utAsk): ?>
+                <div data-util-date hidden
+                     data-home="<?= $utHere ? '1' : '0' ?>"
+                     data-possible="<?= $utHere && !empty($utOffer['possible']) ? '1' : '0' ?>"
+                     data-text="<?= $e($utHere ? (!empty($utOffer['possible'])
+                         ? ((int) $utOffer['then_cents'] !== (int) $utOffer['now_cents']
+                             ? 'À l\'atelier de Visé, ce nettoyage coûte ' . \Keepnew\Support\Money::format((int) $utOffer['then_cents']) . ' au lieu de ' . \Keepnew\Support\Money::format((int) $utOffer['now_cents']) . '.'
+                             : 'À l\'atelier de Visé, le prix reste le même.')
+                         : (string) ($utOffer['reason'] ?? '')) : '') ?>"
+                     data-cancel="/admin/annuler/prestation/<?= (int) $j['id'] ?>">
+                    <?php $uaName = ''; $uaTitle = 'À domicile, le client peut-il fournir l\'eau et l\'électricité ?'; $uaValue = null; include dirname(__DIR__) . '/_utilities_ask.php'; ?>
+                    <p class="kn-util-wait" data-util-wait>Les créneaux à domicile s'affichent après « Oui ».</p>
+                </div>
+            <?php endif; ?>
+            <p class="kn-util-note" data-util-note hidden></p>
+
             <div class="kn-resched-picker" id="kn-resched-picker" data-month="<?= $j['scheduled_start'] !== null ? $e(\Keepnew\Support\Clock::format(new \DateTimeImmutable((string) $j['scheduled_start'], new \DateTimeZone('UTC')), 'Y-m')) : '' ?>" data-job-id="<?= (int) $j['id'] ?>" data-current-tech="<?= (int) ($j['technician_id'] ?? 0) ?>" data-current-mode="<?= $e($j['mode']) ?>" data-default-address-id="<?= (int) ($data['customer_addresses'][0]['id'] ?? 0) ?>"<?= !empty($data['autoopen_schedule']) ? ' data-autoopen="1"' : '' ?>>
                 <div class="kn-resched-cal">
                     <div class="kn-resched-cal-head">
@@ -352,6 +376,8 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <input type="hidden" name="technician_id" id="kn-resched-tech">
                 <input type="hidden" name="mode" id="kn-resched-mode-input" value="<?= $e($j['mode']) ?>">
                 <input type="hidden" name="bay_id" id="kn-resched-bay-input" value="<?= (int) ($j['bay_id'] ?? 0) ?>">
+                <input type="hidden" name="utilities" id="kn-resched-utilities" value="">
+                <input type="hidden" name="workshop_price" id="kn-resched-workshop-price" value="">
                 <input type="hidden" name="address_id" id="kn-resched-address-input" value="<?= (int) ($j['address_id'] ?? 0) ?>">
             </form>
     </section>
@@ -690,7 +716,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         <label for="kn-add-service">Depuis le catalogue</label>
                         <select id="kn-add-service" name="service_id" required>
                             <?php foreach ($data['catalog_services'] as $s): ?>
-                                <option value="<?= (int) $s['id'] ?>"><?= $e($s['name']) ?> — <?= $e($eur($tvac((int) ($s['price_cents'] ?? 0)))) ?> €</option>
+                                <option value="<?= (int) $s['id'] ?>"<?= in_array((int) $s['id'], $data['utilities_ask_ids'] ?? [], true) ? ' data-util' : '' ?>><?= $e($s['name']) ?> — <?= $e($eur($tvac((int) ($s['price_cents'] ?? 0)))) ?> €</option>
                             <?php endforeach; ?>
                         </select>
                     </div>
@@ -699,6 +725,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         <input id="kn-add-qty" type="number" name="quantity" min="1" aria-label="Quantité" value="1">
                     </div>
                     <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Ajouter</button>
+                    <?php if (($data['utilities_ask_ids'] ?? []) !== []): ?><label class="kn-check kn-util-add"><input type="checkbox" name="utilities" value="yes"> <span>Le client fournit l'eau et l'électricité sur place</span></label><?php endif; ?>
                 </form>
 
                 <form method="post" action="/admin/job/<?= $jobId ?>/ligne" class="kn-row" style="margin-top:8px;">

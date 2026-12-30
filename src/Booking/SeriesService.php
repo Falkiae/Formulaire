@@ -49,7 +49,10 @@ final class SeriesService
         private readonly SubscriptionService $subscriptions,
         private readonly NotificationService $notifications,
     ) {
+        $this->utilities = new Utilities($db);
     }
+
+    private readonly Utilities $utilities;
 
     /** La migration 031 est-elle importée ? */
     public static function enabled(Database $db): bool
@@ -521,6 +524,8 @@ final class SeriesService
      */
     public function createFrom(int $bookingId, array $rule, array $rows, ?int $userId): array
     {
+        $this->utilities->assertReady($bookingId);
+
         return $this->db->transaction(function (Database $db) use ($bookingId, $rule, $rows, $userId): array {
             $tpl = $this->snapshot($bookingId);
             $plan = $this->plan($rows, $rule['arrival_time'], $this->work($tpl), $rule['technician_id']);
@@ -532,7 +537,7 @@ final class SeriesService
                 'label' => mb_substr(self::label($tpl), 0, 255),
                 'template' => json_encode($tpl, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
                 'created_by' => $userId,
-            ] + self::ruleColumns($rule));
+            ] + (Utilities::enabled($db) ? ['utilities_at' => $db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => $bookingId])] : []) + self::ruleColumns($rule));
             foreach ($plan as $i => $row) {
                 $bid = $i === 0 ? $bookingId : $this->cloneBooking($id, $tpl);
                 $this->place($bid, $row, $tpl, $id, $userId);
@@ -563,6 +568,11 @@ final class SeriesService
         $t = self::totals($tpl);
         $terms = $db->scalar('SELECT id FROM terms_versions WHERE is_current = 1 LIMIT 1');
         $columns = SchemaStatus::hasColumn($db, 'bookings', 'bill_full') ? ['bill_full' => (int) $tpl['bill_full']] : [];
+        // Eau et électricité : la réponse vaut pour toute la série.
+        if (Utilities::enabled($db) && $tpl['mode'] === 'onsite') {
+            $at = $db->scalar('SELECT utilities_at FROM booking_series WHERE id = :s', ['s' => $seriesId]);
+            $columns += $at !== null ? ['utilities_at' => $at, 'utilities_by' => 'office'] : [];
+        }
         $bookingId = $db->insert('bookings', $columns + [
             'reference' => 'TMP-' . bin2hex(random_bytes(6)),
             'customer_id' => (int) $db->scalar('SELECT customer_id FROM booking_series WHERE id = :s', ['s' => $seriesId]),
@@ -648,7 +658,7 @@ final class SeriesService
      * @param callable():array<string, mixed> $move renvoie le résultat de DispatchService
      * @return array{result:array<string, mixed>, count:int, adapted:int}
      */
-    public function moveWithFollowing(int $bookingId, callable $move, ?int $userId): array
+    public function moveWithFollowing(int $bookingId, callable $move, ?int $userId, ?BookingEditService $reprice = null): array
     {
         $series = $this->seriesOf($bookingId);
         if ($series === null) {
@@ -658,7 +668,8 @@ final class SeriesService
         $failed = null;
         $adapted = 0;
         try {
-            $this->db->transaction(function (Database $db) use ($bookingId, $move, $userId, $series, $following, &$failed, &$adapted): void {
+            $modeBefore = $this->snapshot($bookingId)['mode'];
+            $this->db->transaction(function (Database $db) use ($bookingId, $move, $userId, $series, $following, $modeBefore, $reprice, &$failed, &$adapted): void {
                 // Les suivants libèrent leur place : celui-ci peut la prendre.
                 if ($following !== []) {
                     $db->run("UPDATE jobs SET status = 'unscheduled', scheduled_start = NULL, scheduled_end = NULL WHERE status = 'scheduled' AND booking_id IN (" . implode(',', $following) . ')');
@@ -683,14 +694,25 @@ final class SeriesService
                 $plan = $this->plan($rows, $rule['arrival_time'], ['skills' => $this->work($tpl)['skills']] + $this->work($now), $rule['technician_id'], $following);
                 foreach ($plan as $i => $row) {
                     $own = $this->snapshot($following[$i]);
+                    if ($reprice !== null && $own['mode'] !== $now['mode']) {
+                        $reprice->reprice($following[$i], (string) $now['mode']);
+                        $own = $this->snapshot($following[$i]);
+                    }
                     if ($own['mode'] !== $now['mode'] || $own['address_id'] !== $now['address_id']) {
                         $own = $this->relocate($following[$i], $own, $now);
                     }
                     $this->place($following[$i], $row, $own, (int) $series['id'], $userId);
                     $adapted += $row['state'] !== 'free' ? 1 : 0;
                 }
+                if ($reprice !== null && $tpl['mode'] !== $now['mode']) {
+                    $tpl = $reprice->templateAt($tpl, (string) $tpl['mode'], (string) $now['mode']);
+                }
                 foreach (['mode', 'location_id', 'address_id'] as $k) {
                     $tpl[$k] = $now[$k];
+                }
+                // Changement de lieu : l'eau et l'électricité suivent aussi.
+                if ($now['mode'] !== $modeBefore) {
+                    $this->utilities->copyTo($bookingId, (int) $series['id'], $following);
                 }
                 if ($rule['end_mode'] === 'date' && $dates !== []) {
                     $rule['end_date'] = max((string) $rule['end_date'], end($dates));
@@ -792,6 +814,7 @@ final class SeriesService
     public function replan(int $seriesId, array $rule, array $rows, ?int $userId): array
     {
         $series = $this->find($seriesId);
+        $this->assertUtilities($series);
         $upcoming = $this->rhythmIds($series);
         $cancelled = [];
         $kept = [];
@@ -823,9 +846,14 @@ final class SeriesService
      *
      * @return array{count:int, adapted:int}
      */
-    public function addDates(int $seriesId, array $rows, ?int $userId): array
+    public function addDates(int $seriesId, array $rows, ?int $userId, bool $byCron = false): array
     {
         $series = $this->find($seriesId);
+        // Une série sans fin commencée avant la règle continue : elle reste
+        // dans la liste « à vérifier » de l'accueil.
+        if (!$byCron) {
+            $this->assertUtilities($series);
+        }
         $added = [];
         $plan = $this->db->transaction(function (Database $db) use ($series, $seriesId, $rows, $userId, &$added): array {
             $tpl = json_decode((string) $series['template'], true);
@@ -933,11 +961,19 @@ final class SeriesService
                 $dates = $this->nextDates($s, $missing);
             }
             if ($dates !== []) {
-                $n += $this->addDates((int) $s['id'], self::rowsFrom('', $dates), null)['count'];
+                $n += $this->addDates((int) $s['id'], self::rowsFrom('', $dates), null, true)['count'];
             }
         }
 
         return $n;
+    }
+
+    /** @param array<string, mixed> $series */
+    private function assertUtilities(array $series): void
+    {
+        if ($this->utilities->seriesWaiting($series)) {
+            throw new HttpException(422, Utilities::refusal());
+        }
     }
 
     /** @param list<int> $ids */

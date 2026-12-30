@@ -60,6 +60,11 @@
             var on = !!r && r.value === "Autre raison";
             show(other, on);
             $("input", other).required = on;
+            // La suite dépend de la raison (« pas d'eau » : atelier ou annulation).
+            var hint = $("[data-absent-hint]", d);
+            if (!hint) return;
+            hint.dataset.usual = hint.dataset.usual || hint.textContent;
+            hint.textContent = (r && r.dataset.hint) || hint.dataset.usual;
         });
     });
 

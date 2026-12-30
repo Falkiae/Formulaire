@@ -31,7 +31,19 @@ final readonly class CartQuote
         public int $deferredCumulCents = 0,
         public int $deferredCouponCents = 0,
         private ?array $dueNow = null,
+        /** @var array<string, self> un devis par lieu, quand la commande en a deux */
+        private array $byPlace = [],
     ) {
+    }
+
+    /**
+     * Part d'un lieu (domicile, atelier) d'une commande à deux lieux : ses
+     * lignes, sa remise, sa part du code promo. Les parts retombent
+     * exactement sur le total affiché. Un seul lieu : le devis entier.
+     */
+    public function place(string $addressKey): self
+    {
+        return $this->byPlace[$addressKey] ?? $this;
     }
 
     public function totalDiscountCents(): int
@@ -98,6 +110,8 @@ final readonly class CartQuote
             'due_now_tvac_cents' => $this->dueNow()['total'],
             // Remise « prestations suivantes » sur ce qui est payé au passage (sans les tapis).
             'due_now_cumul_cents' => $this->cumulDiscountCents - $this->deferredCumulCents,
+            // Commande à deux lieux : le total de chacun.
+            'places' => array_map(static fn (self $q): int => $q->totalTvacCents, $this->byPlace),
         ];
     }
 }

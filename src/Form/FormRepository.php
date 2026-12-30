@@ -279,7 +279,7 @@ final class FormRepository
                     ),
                     'service_ids' => $f['service_ids'],
                 ],
-                $this->fields($versionId),
+                array_values(array_filter($this->fields($versionId), static fn (array $f): bool => (int) ($f['is_active'] ?? 1) === 1)),
             ),
             'conditions' => array_map(
                 static fn (array $c): array => [

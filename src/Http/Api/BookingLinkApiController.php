@@ -7,7 +7,9 @@ namespace Keepnew\Http\Api;
 use Keepnew\Admin\RescheduleAvailabilityService;
 use Keepnew\Availability\AvailabilityService;
 use Keepnew\Availability\TimeSlot;
+use Keepnew\Booking\BookingEditService;
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Exception\HttpException;
 use Keepnew\Core\Request;
 use Keepnew\Core\Response;
@@ -29,6 +31,8 @@ final class BookingLinkApiController
         private readonly BookingService $bookings,
         private readonly RescheduleAvailabilityService $slots,
         private readonly AvailabilityService $availability,
+        private readonly BookingEditService $edits,
+        private readonly Utilities $utilities,
     ) {
     }
 
@@ -37,8 +41,42 @@ final class BookingLinkApiController
      */
     public function show(Request $request): Response
     {
-        return Response::json($this->bookings->linkView($this->token($request)))
-            ->withHeader('Cache-Control', 'no-store');
+        return $this->view($this->token($request));
+    }
+
+    /**
+     * POST /api/bookings/{token}/link/utilities — réponse à « eau et
+     * électricité » : { answer: "yes" } ouvre le choix de la date,
+     * { answer: "workshop" } passe la prestation à l'atelier, à son tarif.
+     */
+    public function utilities(Request $request): Response
+    {
+        $token = $this->token($request);
+        $view = $this->bookings->linkView($token);
+        if (!$view['ask_utilities']) {
+            return $this->view($token); // déjà répondu (double clic, autre onglet)
+        }
+        $bookingId = (int) $this->bookings->findByManageToken($token)['id'];
+        match ($request->string('answer')) {
+            'yes' => $this->utilities->confirm($bookingId, 'client'),
+            'workshop' => $this->edits->moveUndatedToWorkshop($bookingId),
+            default => throw new HttpException(422, 'Réponse invalide.'),
+        };
+
+        return $this->view($token);
+    }
+
+    private function view(string $token): Response
+    {
+        $view = $this->bookings->linkView($token);
+        // Sans eau ni électricité : ce que coûte l'atelier, s'il est possible.
+        $view['workshop_offer'] = null;
+        if ($view['ask_utilities']) {
+            $offer = $this->edits->workshopOffer((int) $this->bookings->findByManageToken($token)['id']);
+            $view['workshop_offer'] = $offer['possible'] ? ['now_cents' => $offer['now_cents'], 'then_cents' => $offer['then_cents']] : null;
+        }
+
+        return Response::json($view)->withHeader('Cache-Control', 'no-store');
     }
 
     /**
@@ -50,6 +88,9 @@ final class BookingLinkApiController
         $view = $this->bookings->linkView($this->token($request));
         if (!$view['needs_slot'] || $view['job_id'] === null) {
             return Response::json(['error' => 'Aucune date à choisir.'], 409);
+        }
+        if ($view['ask_utilities']) {
+            return Response::json(['error' => Utilities::refusal()], 409);
         }
 
         $month = $request->string('month');
@@ -110,7 +151,7 @@ final class BookingLinkApiController
             ],
         ]);
 
-        return Response::json($this->bookings->linkView($token));
+        return $this->view($token);
     }
 
     private function token(Request $request): string

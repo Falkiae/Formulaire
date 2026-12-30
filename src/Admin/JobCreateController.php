@@ -6,6 +6,7 @@ namespace Keepnew\Admin;
 
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\SeriesService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
@@ -121,6 +122,8 @@ final class JobCreateController
                 default => 'plan',
             },
             'series' => SeriesController::ruleInput($request),
+            // « Le client peut-il fournir l'eau et l'électricité ? »
+            'utilities' => in_array($request->string('utilities'), ['yes', 'no'], true) ? $request->string('utilities') : '',
             'rows_json' => $request->string('rows_json'),
             'channels' => array_values(array_intersect(['email', 'sms'], array_map('strval', $request->array('channels')))),
         ];
@@ -140,12 +143,24 @@ final class JobCreateController
                 $extraErrors = $e->errors();
             }
         }
+        // Un véhicule à domicile ne reçoit une date qu'après « Oui ». Avec le
+        // lien, c'est le client qui répond, avant de voir le calendrier.
+        $utilities = new Utilities($this->db);
+        $asks = $old['action'] !== 'link' && $utilities->linesNeed(array_map(
+            static fn (array $l): array => ['service_id' => (int) ($l['service_id'] ?? 0), 'mode' => $old['mode']],
+            $lines,
+        ));
+        if ($asks && $old['utilities'] !== 'yes') {
+            $extraErrors['utilities'] = $old['utilities'] === 'no'
+                ? 'Sans eau ni électricité, pas de rendez-vous à domicile : passez à l\'atelier, ou annulez.'
+                : 'Demandez au client s\'il peut fournir l\'eau et l\'électricité.';
+        }
 
         $created = null;
         try {
             // Rendez-vous récurrents : la première commande et toutes ses
             // copies sont créées ensemble, ou pas du tout.
-            $result = $this->db->transaction(function () use ($old, $lines, $extraErrors, $rule, &$created): array {
+            $result = $this->db->transaction(function () use ($old, $lines, $extraErrors, $rule, $asks, $utilities, &$created): array {
                 $result = $this->bookings->createByAdmin(
                     $old['customer_id'] > 0 ? $old['customer_id'] : null,
                     $old['customer'],
@@ -155,6 +170,9 @@ final class JobCreateController
                     $lines,
                     $extraErrors,
                 );
+                if ($asks) {
+                    $utilities->confirm($result['booking_id'], 'office');
+                }
                 if ($rule !== null) {
                     $created = $this->series->createFrom(
                         $result['booking_id'],

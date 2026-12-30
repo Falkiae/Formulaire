@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Keepnew\Public;
 
 use Keepnew\Admin\RescheduleAvailabilityService;
+use Keepnew\Booking\BookingEditService;
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
@@ -38,6 +40,8 @@ final class ManageBookingController
         private readonly BookingService $bookings,
         private readonly RescheduleAvailabilityService $availability,
         private readonly NotificationService $notifications,
+        private readonly BookingEditService $edits,
+        private readonly Utilities $utilities,
     ) {
     }
 
@@ -63,7 +67,37 @@ final class ManageBookingController
             'moved_from' => $moved ? $this->dayAndHour(Clock::fromDisplay(str_replace('T', ' ', $before) . ':00')) : null,
             'msg' => $request->string('msg'),
             'msg_type' => $request->string('msgtype') === 'ok' ? 'ok' : 'error',
+            'utilities_no' => $request->string('eau') === 'non',
         ] + $this->contact());
+    }
+
+    /**
+     * POST /rdv/{token}/eau — véhicule à domicile, avant la première date :
+     * « Oui » ouvre le calendrier ; « atelier » y passe la prestation.
+     */
+    public function utilities(Request $request): Response
+    {
+        $token = $this->token($request);
+        try {
+            $bookingId = (int) $this->bookings->findByManageToken($token)['id'];
+        } catch (NotFoundException) {
+            return Response::redirect('/rdv/' . $token);
+        }
+        if (!$this->bookings->linkView($token)['ask_utilities']) {
+            return Response::redirect('/rdv/' . $token);
+        }
+        if ($request->string('reponse') === 'atelier') {
+            try {
+                $this->edits->moveUndatedToWorkshop($bookingId);
+            } catch (HttpException $e) {
+                return $this->redirectWithFlash($token, $e->getMessage());
+            }
+
+            return $this->redirectWithFlash($token, 'C\'est noté : votre véhicule vient à l\'atelier. Choisissez votre date.', 'ok');
+        }
+        $this->utilities->confirm($bookingId, 'client');
+
+        return $this->redirectWithFlash($token, 'Parfait. Il reste à choisir votre date.', 'ok');
     }
 
     /**
@@ -127,7 +161,7 @@ final class ManageBookingController
 
         $vatBp = (int) $booking['vat_rate_bp'];
         $items = $this->db->select(
-            'SELECT service_id, label_snapshot, quantity, line_total_cents FROM booking_items WHERE booking_id = :b ORDER BY id',
+            'SELECT service_id, mode, label_snapshot, quantity, line_total_cents FROM booking_items WHERE booking_id = :b ORDER BY id',
             ['b' => $bookingId],
         );
         // Passage d'un abonnement prépayé : lien vers l'espace abonnement.
@@ -184,8 +218,15 @@ final class ManageBookingController
             }
         }
 
+        // Véhicule à domicile, sans date : la question eau et électricité d'abord.
+        $question = null;
+        if ($awaiting && $this->utilities->waiting($bookingId)) {
+            $question = $this->utilities->texts() + ['offer' => $this->edits->workshopOffer($bookingId)];
+        }
+
         return [
             'reference' => (string) $booking['reference'],
+            'utilities' => $question,
             'status' => $status,
             'first_name' => trim((string) ($customer['first_name'] ?? '')),
             'job_id' => $job !== null ? (int) $job['id'] : null,

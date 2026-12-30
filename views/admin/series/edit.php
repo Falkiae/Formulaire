@@ -50,6 +50,11 @@ $heading = $add ? 'Ajouter des dates' : 'Modifier la série';
                         <h2 class="kn-sp-h">Le rythme</h2>
                         <?php include __DIR__ . '/_rhythm.php'; ?>
                     <?php endif; ?>
+                    <?php if (!empty($data['asks_utilities'])): ?>
+                        <?php $uaName = 'utilities'; include dirname(__DIR__) . '/_utilities_ask.php'; ?>
+                        <p class="kn-muted kn-mt-sm">Une seule réponse pour toute la série.</p>
+                        <?php if (isset($srErrors['utilities'])): ?><p class="kn-field-error"><?= $e($srErrors['utilities']) ?></p><?php endif; ?>
+                    <?php endif; ?>
                 </section>
                 <?php if (!$add): ?>
                     <p class="kn-alert kn-alert-warning"><?= $before > 0 ? 'Les dates à partir de celle-ci sont recalculées. ' . ($before > 1 ? 'Les ' . $before . ' rendez-vous d\'avant ne bougent pas.' : 'Le rendez-vous d\'avant ne bouge pas.') : 'Toutes les dates à venir sont recalculées.' . ($data['done'] > 0 ? ' Les rendez-vous déjà faits ne changent pas.' : '') ?> Pour changer une seule date, ouvrez-la depuis la série.</p>

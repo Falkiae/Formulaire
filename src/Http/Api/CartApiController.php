@@ -73,6 +73,11 @@ final class CartApiController
             throw new HttpException(422, 'Prestation ou mode invalide.');
         }
 
+        // « Oui » à la question eau et électricité, posée juste avant l'ajout.
+        if ($request->bool('utilities')) {
+            $this->cart->confirmUtilities($token);
+        }
+
         try {
             $this->cart->addItem(
                 $token,
@@ -87,6 +92,23 @@ final class CartApiController
         }
 
         return Response::json($this->cart->snapshot($token), 201);
+    }
+
+    /**
+     * POST /api/cart/{token}/utilities — réponse à « eau et électricité » pour
+     * les véhicules déjà dans le panier : { answer: "yes" } ou
+     * { answer: "workshop" } (ils passent à l'atelier, à son tarif).
+     */
+    public function utilities(Request $request): Response
+    {
+        $token = (string) $request->attribute('token');
+        match ($request->string('answer')) {
+            'yes' => $this->cart->confirmUtilities($token),
+            'workshop' => $this->cart->vehiclesToWorkshop($token),
+            default => throw new HttpException(422, 'Réponse invalide.'),
+        };
+
+        return Response::json($this->cart->snapshot($token));
     }
 
     /**

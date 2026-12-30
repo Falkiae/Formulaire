@@ -295,6 +295,30 @@ $on = (int) $s['is_active'] === 1;
                             <p class="kn-cf-hint">Pour proposer aussi ce service à domicile, cochez « Chez le client » puis enregistrez : son prix de départ apparaîtra dans « Tailles et prix ».</p>
                         </div>
                     <?php endif; ?>
+                    <?php if ($data['utilities'] !== null): ?>
+                        <?php $needs = (int) ($s['needs_utilities'] ?? 0) === 1; ?>
+                        <div class="kn-util-set" data-kn-util<?= isset($modes['onsite']) ? '' : ' hidden' ?>>
+                            <input type="hidden" name="utilities_shown" value="1">
+                            <label class="kn-util-set-head">
+                                <span class="kn-util-icos"><?= \Keepnew\Tech\Ui::icon('drop', 18) ?><?= \Keepnew\Tech\Ui::icon('plug', 18) ?></span>
+                                <span><b>À domicile, le client doit fournir l'eau et l'électricité</b><small>La question est posée avant l'ajout au panier. « Non » propose l'atelier.</small></span>
+                                <input type="checkbox" class="kn-util-switch" role="switch" name="needs_utilities" value="1"<?= $needs ? ' checked' : '' ?>>
+                            </label>
+                            <div class="kn-util-texts" data-kn-util-texts<?= $needs ? '' : ' hidden' ?>>
+                                <p><b>Textes montrés au client</b><small>Communs à tous les services qui posent la question</small></p>
+                                <?php foreach (['question' => 'La question', 'help' => 'L\'explication', 'no' => 'Si le client répond non', 'prep' => 'À prévoir (fiche, confirmation, rappel)'] as $uk => $ul): ?>
+                                    <div class="kn-field">
+                                        <label for="util_<?= $uk ?>"><?= $e($ul) ?></label>
+                                        <?php if (in_array($uk, ['help', 'no'], true)): ?>
+                                            <textarea id="util_<?= $uk ?>" name="utilities[<?= $uk ?>]" rows="2" maxlength="400"><?= $e($data['utilities'][$uk]) ?></textarea>
+                                        <?php else: ?>
+                                            <input type="text" id="util_<?= $uk ?>" name="utilities[<?= $uk ?>]" maxlength="400" value="<?= $e($data['utilities'][$uk]) ?>">
+                                        <?php endif; ?>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        </div>
+                    <?php endif; ?>
                 </fieldset>
 
                 <fieldset class="kn-sv-fs">
@@ -348,6 +372,12 @@ $on = (int) $s['is_active'] === 1;
         form.addEventListener("input", markDirty);
         form.addEventListener("change", markDirty);
         form.addEventListener("submit", function () { dirty = false; });
+        // Eau et électricité : seulement pour un service fait chez le client.
+        var util = form.querySelector("[data-kn-util]");
+        if (util) {
+            form.elements.mode_onsite.addEventListener("change", function () { util.hidden = !this.checked; });
+            form.elements.needs_utilities.addEventListener("change", function () { util.querySelector("[data-kn-util-texts]").hidden = !this.checked; });
+        }
         window.addEventListener("beforeunload", function (ev) {
             if (dirty) { ev.preventDefault(); ev.returnValue = ""; }
         });

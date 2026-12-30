@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\NotFoundException;
@@ -207,6 +208,7 @@ final class SubscriptionController
         return $this->view->render('admin/subscription', [
             'csrf' => $this->csrf->field(),
             's' => $s,
+            'asks_utilities' => ($sub = $this->subs->find($id)) !== null && (new Utilities($this->db))->subscriptionWaiting($sub),
             'messages' => $messages,
             'technicians' => $this->technicians(),
             'can_edit' => $this->canEdit(),
@@ -234,6 +236,15 @@ final class SubscriptionController
     {
         $id = $this->idOrFail($request);
         $sub = $this->subs->find($id) ?? throw new NotFoundException('Abonnement introuvable.');
+        $utilities = new Utilities($this->db);
+        if ($utilities->subscriptionWaiting($sub)) {
+            if ($request->string('utilities') !== 'yes') {
+                $this->session->flash('sub_err', Utilities::refusal());
+
+                return Response::redirect('/admin/abonnement/' . $id);
+            }
+            $utilities->confirmAll('subscriptions', $id);
+        }
         $count = max(1, min(60, $request->int('nombre')));
         $cars = max(1, min(50, $request->int('voitures', (int) $sub['cars_per_passage'])));
         $first = $request->string('premiere');
@@ -295,7 +306,7 @@ final class SubscriptionController
     {
         $keys = ['kind', 'customer_id', 'address_id', 'service', 'total_cleanings', 'price', 'used_before',
             'start_date', 'limit_date', 'rhythm', 'cars_per_passage', 'arrival_from', 'arrival_to',
-            'technician_id', 'first_date', 'passages', 'note', 'renews_id'];
+            'technician_id', 'first_date', 'passages', 'note', 'renews_id', 'utilities'];
         $in = [];
         foreach ($keys as $k) {
             $in[$k] = $request->string($k);
@@ -393,6 +404,7 @@ final class SubscriptionController
             'renews' => $renews,
             'customer' => $customer,
             'services' => $this->services(),
+            'utility_ids' => (new Utilities($this->db))->serviceIds(),
             'technicians' => $this->technicians(),
             'rhythms' => SubscriptionService::RHYTHMS,
             'user_name' => $this->session->get('user_name'),

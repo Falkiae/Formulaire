@@ -7,6 +7,7 @@ namespace Keepnew\Tech;
 use Keepnew\Admin\DispatchService;
 use Keepnew\Admin\RescheduleAvailabilityService;
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Database;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Notification\SendingPause;
@@ -482,7 +483,7 @@ final class AgendaService
             ? $this->dispatch->reschedule($id, $techId, 'workshop', $free[$time], null, $start, $userId)
             : $this->dispatch->reassign($id, $techId, $start, $userId);
         if (!$r['ok']) {
-            return ['ok' => false, 'error' => 'Ce créneau n\'est plus libre. Choisissez-en un autre.', 'told' => false];
+            return ['ok' => false, 'error' => !empty($r['utilities']) ? Utilities::refusal() : 'Ce créneau n\'est plus libre. Choisissez-en un autre.', 'told' => false];
         }
         $by = self::who($this->db, $userId);
         $this->backToScheduled($job, $userId);
@@ -619,7 +620,7 @@ final class AgendaService
             default => $this->dispatch->reassign($id, $technicianId, null, $userId, true),
         };
         if (!$r['ok']) {
-            return ['ok' => false, 'error' => $to['first'] . ' n\'est plus libre à ce moment-là. Rien n\'a changé.', 'travel_fits' => false];
+            return ['ok' => false, 'error' => !empty($r['utilities']) ? Utilities::refusal() : $to['first'] . ' n\'est plus libre à ce moment-là. Rien n\'a changé.', 'travel_fits' => false];
         }
         $this->backToScheduled($job, $userId);
         $this->trace('tech.assign', $job, $technicianId, (string) $job['scheduled_start'], '', $userId,

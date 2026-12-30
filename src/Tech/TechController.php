@@ -7,6 +7,7 @@ namespace Keepnew\Tech;
 use Keepnew\Cash\CashService;
 use Keepnew\Customer\BillingProfile;
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
@@ -51,6 +52,17 @@ final class TechController
 
     /** Raisons de « Client absent ou problème » (la dernière demande une précision). */
     public const ABSENT_REASONS = ['Personne, j\'ai attendu 10 minutes', 'Accès impossible (parking, code…)', 'Le client annule sur place', 'Autre raison'];
+
+    /**
+     * Raisons proposées : « Pas d'eau ou pas d'électricité » en premier quand
+     * le rendez-vous en a besoin.
+     *
+     * @return list<string>
+     */
+    public static function absentReasons(bool $utilities): array
+    {
+        return $utilities ? [Utilities::REASON, ...self::ABSENT_REASONS] : self::ABSENT_REASONS;
+    }
 
     /** Pointage de la journée, si la migration 022 est passée. */
     private function workDays(): ?\Keepnew\TimeClock\WorkDayService
@@ -350,7 +362,10 @@ final class TechController
             'document' => $job['status'] === 'completed' ? InvoiceDispatcher::document($this->db, $bookingId) : null,
             'flash_error' => $this->session->pullFlash('tech_error'),
             'started_at' => $this->startedAt((int) $job['id']),
-            'answers' => $this->db->select('SELECT field_key, value_text FROM booking_answers WHERE booking_id = :b', ['b' => $bookingId]),
+            // Les anciennes réponses « eau » et « électricité » ont leur propre ligne.
+            'answers' => $this->db->select('SELECT field_key, value_text FROM booking_answers WHERE booking_id = :b'
+                . (Utilities::enabled($this->db) ? " AND field_key NOT IN ('water_access','power_access')" : ''), ['b' => $bookingId]),
+            'utilities' => (new Utilities($this->db))->state($bookingId),
             // Les signatures partagent la table (kind « intake ») : on ne montre ici que les photos.
             'photos' => $this->db->select("SELECT id, kind FROM booking_photos WHERE job_id = :j AND kind IN ('before','after') ORDER BY id", ['j' => (int) $job['id']]),
             'payment' => $payment,
@@ -790,7 +805,12 @@ final class TechController
         }
 
         $note = 'Mise à jour terrain';
-        if ($status === 'no_show') {
+        $utilities = new Utilities($this->db);
+        $noUtilities = $status === 'no_show' && $request->string('reason') === Utilities::REASON
+            && $utilities->bookingNeeds((int) $job['booking_id']);
+        if ($noUtilities) {
+            $note = 'Sur place : ' . Utilities::REASON;
+        } elseif ($status === 'no_show') {
             $reason = self::absentReason($request);
             if ($reason === null) {
                 $this->session->flash('tech_error', 'Choisissez ce qui s\'est passé.');
@@ -814,7 +834,10 @@ final class TechController
         $autoStarted = in_array($status, ['en_route', 'in_progress'], true)
             && ($this->workDays()?->ensureStarted((int) $tech['id'], $this->session->userId()) ?? false);
 
-        $this->db->transaction(function (Database $db) use ($job, $status, $note): void {
+        $this->db->transaction(function (Database $db) use ($job, $status, $note, $noUtilities, $utilities): void {
+            if ($noUtilities) {
+                $utilities->markMissing((int) $job['booking_id']);
+            }
             $db->run('UPDATE jobs SET status = :s WHERE id = :id', ['s' => $status, 'id' => (int) $job['id']]);
             $db->insert('booking_status_history', [
                 'booking_id' => (int) $job['booking_id'], 'job_id' => (int) $job['id'],
@@ -842,7 +865,7 @@ final class TechController
             // Dernier rendez-vous d'une commande déjà faite en partie : elle
             // est terminée, son ticket ou sa facture part maintenant.
             $this->dispatcher?->settle((int) $job['booking_id']);
-            $this->session->flash('tech_ok', 'Noté. Le bureau est prévenu et recontacte le client.');
+            $this->session->flash('tech_ok', $noUtilities ? 'Noté. Le bureau propose l\'atelier au client ou annule.' : 'Noté. Le bureau est prévenu et recontacte le client.');
 
             return Response::redirect('/tech');
         }

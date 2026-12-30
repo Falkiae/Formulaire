@@ -43,6 +43,10 @@ final class SlotChoiceController
         if (!$link['needs_slot']) {
             return Response::redirect('/rdv/' . $token . '?msg=' . rawurlencode('Votre rendez-vous a déjà une date.') . '&msgtype=ok');
         }
+        // Véhicule à domicile : la question eau et électricité passe avant.
+        if ($link['ask_utilities']) {
+            return Response::redirect($this->notifications->scheduleUrl($token));
+        }
         $start = $request->string('debut');
         $slot = $this->suggestions->find((int) $link['job_id'], $start);
 
@@ -66,6 +70,9 @@ final class SlotChoiceController
         }
         if (!$link['needs_slot']) {
             return Response::redirect('/rdv/' . $token . '?msg=' . rawurlencode('Votre rendez-vous a déjà une date.') . '&msgtype=ok');
+        }
+        if ($link['ask_utilities']) {
+            return Response::redirect($this->notifications->scheduleUrl($token));
         }
         $start = $request->string('debut');
         $slot = $this->suggestions->find((int) $link['job_id'], $start);

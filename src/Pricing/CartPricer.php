@@ -105,6 +105,26 @@ final class CartPricer
 
         $totalDuration = max(0, $rawDuration - $durationDiscount);
 
+        // Deux lieux : chacun donne sa propre réservation. Le total affiché est
+        // la somme des deux, au centime près.
+        $byPlace = [];
+        $places = array_values(array_unique(array_map(static fn (array $l): string => (string) $l['address_key'], $lineQuotes)));
+        if (count($places) > 1) {
+            $netHtva = $vat = 0;
+            foreach ($places as $n => $place) {
+                $byPlace[$place] = $this->placeQuote($place, $lines, $lineQuotes, $units, $n === 0 ? max(0, $travelSurchargeCents) : 0, $rules);
+                $netHtva += $byPlace[$place]->netHtvaCents;
+                $vat += $byPlace[$place]->vatCents;
+            }
+        }
+
+        $due = $deferredParts['subtotal'] > 0 ? $this->dueNow($mainParts, $linesSubtotal, $cumulDiscount, $couponDiscount, $deferredParts, $travelSurchargeCents, $rules->vatRateBp) : null;
+        if ($due !== null && $byPlace !== []) {
+            foreach (array_keys($due) as $k) {
+                $due[$k] = array_sum(array_map(static fn (CartQuote $q): int => $q->dueNow()[$k], $byPlace));
+            }
+        }
+
         return new CartQuote(
             lines: $lineQuotes,
             linesSubtotalCents: $linesSubtotal,
@@ -119,7 +139,66 @@ final class CartPricer
             deferredSubtotalCents: $deferredParts['subtotal'],
             deferredCumulCents: $deferredParts['cumul'],
             deferredCouponCents: $deferredParts['coupon'],
-            dueNow: $deferredParts['subtotal'] > 0 ? $this->dueNow($mainParts, $linesSubtotal, $cumulDiscount, $couponDiscount, $deferredParts, $travelSurchargeCents, $rules->vatRateBp) : null,
+            dueNow: $due,
+            byPlace: $byPlace,
+        );
+    }
+
+    /**
+     * Devis d'un seul lieu, à partir des remises déjà réparties par unité.
+     *
+     * @param list<array<string, mixed>> $lines
+     * @param list<array{line:LineQuote, address_key:string}> $lineQuotes
+     * @param list<array<string, mixed>> $units
+     */
+    private function placeQuote(string $place, array $lines, array $lineQuotes, array $units, int $travel, PricingRules $rules): CartQuote
+    {
+        $own = [];
+        $all = [];
+        $main = [];
+        foreach ($lineQuotes as $i => $l) {
+            if ((string) $l['address_key'] !== $place) {
+                continue;
+            }
+            $own[] = $l;
+            $all[] = $l['line']->linePriceCents;
+            if (empty($lines[$i]['deferred'])) {
+                $main[] = $l['line']->linePriceCents;
+            }
+        }
+        $cumul = $coupon = $duration = 0;
+        $deferred = ['subtotal' => 0, 'cumul' => 0, 'coupon' => 0];
+        foreach ($units as $u) {
+            if ((string) $u['address_key'] !== $place) {
+                continue;
+            }
+            $cumul += $u['cumul'];
+            $coupon += $u['coupon'];
+            $duration += $u['duration'] - ($u['cumul_duration'] ?? 0);
+            if ($u['deferred']) {
+                $deferred['subtotal'] += $u['price'];
+                $deferred['cumul'] += $u['cumul'];
+                $deferred['coupon'] += $u['coupon'];
+            }
+        }
+        $subtotal = array_sum($all);
+        $t = Money::totalsFromTvacLines([...$all, -$cumul, -$coupon, $travel], $rules->vatRateBp);
+
+        return new CartQuote(
+            lines: $own,
+            linesSubtotalCents: $subtotal,
+            cumulDiscountCents: $cumul,
+            couponDiscountCents: $coupon,
+            travelSurchargeCents: $travel,
+            netHtvaCents: $t['net'],
+            vatRateBp: $rules->vatRateBp,
+            vatCents: $t['vat'],
+            totalTvacCents: $t['total'],
+            totalActiveDurationMin: max(0, $duration),
+            deferredSubtotalCents: $deferred['subtotal'],
+            deferredCumulCents: $deferred['cumul'],
+            deferredCouponCents: $deferred['coupon'],
+            dueNow: $deferred['subtotal'] > 0 ? $this->dueNow($main, $subtotal, $cumul, $coupon, $deferred, $travel, $rules->vatRateBp) : null,
         );
     }
 
@@ -178,7 +257,8 @@ final class CartPricer
                 $d = Money::percentOf($units[$idx]['price'], $rules->multiItemPercentBp);
                 $units[$idx]['cumul'] = $d;
                 $priceDiscount += $d;
-                $durationDiscount += Money::percentOf($units[$idx]['duration'], $rules->durationCumulPercentBp);
+                $units[$idx]['cumul_duration'] = Money::percentOf($units[$idx]['duration'], $rules->durationCumulPercentBp);
+                $durationDiscount += $units[$idx]['cumul_duration'];
             }
         }
 

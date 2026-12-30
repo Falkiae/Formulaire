@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Admin;
 
 use Keepnew\Availability\EngineConfig;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
 use Keepnew\Geo\GeoProviderInterface;
@@ -34,6 +35,53 @@ final class DispatchService
     ) {
         $this->route = new RouteCheck($db, $geo);
         $this->leave = new Leave($db);
+        $this->utilities = new Utilities($db);
+    }
+
+    private readonly Utilities $utilities;
+
+    /**
+     * Ce qui accompagne un déplacement (réponse du client, prix de l'atelier)
+     * n'est gardé que si le déplacement est accepté.
+     *
+     * @param callable():void $before
+     * @param callable():array<string, mixed> $move
+     * @return array<string, mixed>
+     */
+    public function orNothing(callable $before, callable $move): array
+    {
+        $result = [];
+        try {
+            $this->db->transaction(static function () use ($before, $move, &$result): void {
+                $before();
+                $result = $move();
+                if (!($result['ok'] ?? false)) {
+                    throw new \DomainException('Déplacement refusé');
+                }
+            });
+        } catch (\DomainException $e) {
+            if ($result === []) {
+                throw $e;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * Véhicule à domicile sans eau ni électricité confirmées : pas de date.
+     * Un rendez-vous déjà fixé avant la règle se déplace encore ; pas celui
+     * dont le technicien a signalé qu'il en manquait.
+     *
+     * @param array<string, mixed> $job
+     */
+    private function needsUtilities(array $job, string $mode): bool
+    {
+        if ($mode !== 'onsite' || !$this->utilities->waiting((int) $job['booking_id'], 'onsite')) {
+            return false;
+        }
+
+        return $job['mode'] !== 'onsite' || $job['status'] === 'unscheduled' || $this->utilities->missing((int) $job['booking_id']);
     }
 
     /**
@@ -464,6 +512,12 @@ final class DispatchService
         $startStr = $start->format('Y-m-d H:i:s');
         $endStr = $end->format('Y-m-d H:i:s');
         $at = $this->placeOf($job);
+        if ($this->needsUtilities($job, (string) $job['mode'])) {
+            return [
+                'ok' => false, 'off' => null, 'conflict' => false, 'too_tight' => false, 'utilities' => true,
+                'travel_fits' => true, 'travel_in_min' => 0, 'travel_out_min' => 0, 'town' => $at['town'], 'route' => null,
+            ];
+        }
 
         return $this->db->transaction(function (Database $db) use ($jobId, $technicianId, $start, $startStr, $endStr, $active, $at, $userId, $force): array {
             $off = $this->leave->blocking($technicianId, $startStr, $endStr);
@@ -575,7 +629,7 @@ final class DispatchService
         $fail = static function (string $key): array {
             $r = [
                 'ok' => false, 'off' => null, 'conflict' => false, 'bay_conflict' => false,
-                'unsupported_mode' => false, 'invalid' => false, 'too_tight' => false,
+                'unsupported_mode' => false, 'invalid' => false, 'too_tight' => false, 'utilities' => false,
                 'travel_fits' => false, 'travel_in_min' => 0, 'travel_out_min' => 0,
             ];
             $r[$key] = true;
@@ -605,6 +659,9 @@ final class DispatchService
                 : $this->recomputeDurations($db, $jobId, $mode);
             if ($dur === null) {
                 return $fail('unsupported_mode');
+            }
+            if ($this->needsUtilities($job, $mode)) {
+                return $fail('utilities');
             }
             $active = $dur['active'];
             $occupancy = $mode === 'workshop' ? max($dur['occupancy'], $active) : $active;
@@ -694,6 +751,11 @@ final class DispatchService
 
             // Cohérence : les lignes de ce job suivent le nouveau mode (prix inchangé).
             $db->run('UPDATE booking_items SET mode = :m WHERE job_id = :j', ['m' => $mode, 'j' => $jobId]);
+            // À l'atelier, l'eau et l'électricité du client ne servent plus :
+            // un retour à domicile repose la question.
+            if ($mode === 'workshop' && $job['mode'] === 'onsite') {
+                $this->utilities->forget((int) $job['booking_id']);
+            }
 
             $db->insert('audit_log', [
                 'user_id' => $userId,

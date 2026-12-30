@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Admin;
 
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Request;
@@ -139,12 +140,21 @@ final class DispatchController
         $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $jobId]) ?? 0);
         $previousStart = $bookingId > 0 ? $this->bookings->nextAppointmentStart($bookingId) : null;
 
-        $result = $this->dispatch->reassign(
-            $jobId,
-            $request->int('technician_id'),
-            $request->string('start_utc') ?: null,
-            $this->session->userId(),
-            $request->bool('force'),
+        // « Oui, le client a l'eau et l'électricité » : gardé avec la place.
+        $answered = $bookingId > 0 && $request->string('utilities') === 'yes';
+        $result = $this->dispatch->orNothing(
+            function () use ($answered, $bookingId): void {
+                if ($answered) {
+                    (new Utilities($this->db))->confirm($bookingId, 'office');
+                }
+            },
+            fn (): array => $this->dispatch->reassign(
+                $jobId,
+                $request->int('technician_id'),
+                $request->string('start_utc') ?: null,
+                $this->session->userId(),
+                $request->bool('force'),
+            ),
         );
 
         // Statut de la commande, confirmation d'une demande planifiée,
@@ -153,7 +163,9 @@ final class DispatchController
             $this->bookings->afterScheduleChange($bookingId, $previousStart, $this->session->userId());
         }
 
-        if ($result['off'] !== null) {
+        if (!empty($result['utilities'])) {
+            $result['message'] = Utilities::refusal();
+        } elseif ($result['off'] !== null) {
             $result['message'] = Leave::sentence($result['off']);
         }
         $status = $result['ok'] ? 200 : 409;

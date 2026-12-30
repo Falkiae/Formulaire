@@ -43,7 +43,7 @@ foreach ($data['fields'] as $f) { $fieldsById[(int) $f['id']] = $f; }
                         <?php foreach ($data['fields'] as $f): ?>
                             <tr draggable="true" data-id="<?= (int) $f['id'] ?>">
                                 <td><code><?= $e($f['field_key']) ?></code></td>
-                                <td><?= $e($f['label']) ?></td>
+                                <td><?= $e($f['label']) ?><?php if ((int) ($f['is_active'] ?? 1) === 0): ?><br><small class="kn-muted"><?= in_array($f['field_key'], ['water_access', 'power_access'], true) ? 'Remplacée par la question « eau et électricité », avant le panier.' : 'Désactivée.' ?></small><?php endif; ?></td>
                                 <td><span class="kn-badge"><?= $e($f['field_type']) ?></span></td>
                                 <td><?= (int) $f['step'] ?></td>
                                 <td><?= (int) $f['is_required'] === 1 ? 'oui' : 'non' ?></td>

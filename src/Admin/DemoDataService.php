@@ -148,7 +148,7 @@ final class DemoDataService
                     default => 'confirmed',
                 };
 
-                $bookingId = $db->insert('bookings', [
+                $bookingId = $db->insert('bookings', (\Keepnew\Booking\Utilities::enabled($db) ? ['utilities_by' => 'client', 'utilities_at' => Clock::nowUtc()->format('Y-m-d H:i:s')] : []) + [
                     'reference' => 'TMP-' . bin2hex(random_bytes(6)),
                     'customer_id' => $customerId,
                     'address_id' => $addressId,

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Admin;
 
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\Utilities;
 use Keepnew\Core\Database;
 use Keepnew\Subscription\SubscriptionService;
 use Keepnew\Support\Clock;
@@ -132,6 +133,10 @@ final class EntrustService
             ? $this->dispatch->reschedule($jobId, $technicianId, 'workshop', (int) $to['bay_id'], null, $start, $userId)
             : $this->dispatch->reassign($jobId, $technicianId, $start, $userId);
         if (!$r['ok']) {
+            if (!empty($r['utilities'])) {
+                return ['ok' => false, 'text' => Utilities::refusal()];
+            }
+
             return ['ok' => false, 'text' => 'Cette place vient d\'être prise. Choisissez une autre heure.'];
         }
         $this->bookings->afterScheduleChange($o['booking_id'], $previous, $userId);

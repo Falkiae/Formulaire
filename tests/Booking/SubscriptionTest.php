@@ -69,7 +69,7 @@ final class SubscriptionTest extends TestCase
         $v = $this->subs->validate($over + [
             'kind' => 'new', 'customer_id' => $c, 'address_id' => $a, 'service_id' => 1,
             'total_cleanings' => 6, 'price' => '350', 'start_date' => '2027-03-01',
-            'rhythm' => 'monthly_nth', 'cars_per_passage' => 2, 'arrival_from' => '08:30', 'arrival_to' => '09:30',
+            'utilities' => 'yes', 'rhythm' => 'monthly_nth', 'cars_per_passage' => 2, 'arrival_from' => '08:30', 'arrival_to' => '09:30',
             'first_date' => '2027-03-10', 'technician_id' => 1,
         ]);
         $dates = SubscriptionService::dates($v['rhythm'], $v['first_date'], $passages, $v['limit_date']);

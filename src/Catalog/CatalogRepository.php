@@ -262,6 +262,10 @@ final class CatalogRepository
                 'id' => $serviceId,
             ]);
         }
+        // À domicile, le client doit fournir l'eau et l'électricité (migration 041).
+        if (array_key_exists('needs_utilities', $data) && \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'services', 'needs_utilities')) {
+            $this->db->run('UPDATE services SET needs_utilities = :n WHERE id = :id', ['n' => $data['needs_utilities'] ? 1 : 0, 'id' => $serviceId]);
+        }
     }
 
     /**
@@ -617,7 +621,7 @@ final class CatalogRepository
                 'booking_mode' => $service['booking_mode'],
                 'is_active' => 0,
                 'sort_order' => (int) $service['sort_order'] + 1,
-            ]);
+            ] + (array_key_exists('needs_utilities', $service) ? ['needs_utilities' => (int) $service['needs_utilities']] : []));
 
             foreach ($db->select('SELECT * FROM service_delivery_modes WHERE service_id = :id', ['id' => $serviceId]) as $m) {
                 $db->insert('service_delivery_modes', [

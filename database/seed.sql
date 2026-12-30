@@ -603,6 +603,18 @@ INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, 
    WHERE e.event_key = 'series_stopped'
      AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
 
+-- -----------------------------------------------------------------------------
+--  Eau et électricité : question obligatoire avant tout nettoyage de véhicule à
+--  domicile (elle remplace les deux anciennes questions du formulaire).
+-- -----------------------------------------------------------------------------
+UPDATE services SET needs_utilities = 1 WHERE id IN (1, 2, 3);
+UPDATE form_fields SET is_active = 0 WHERE field_key IN ('water_access', 'power_access');
+INSERT IGNORE INTO settings (`key`, `value`, value_type, `group`, label) VALUES
+('utilities.question', 'Pouvez-vous nous fournir l''eau et l''électricité ?', 'string', 'booking', 'Eau et électricité : la question'),
+('utilities.help',     'C''est indispensable pour nettoyer un véhicule à domicile. Nous apportons tout le reste.', 'string', 'booking', 'Eau et électricité : l''explication'),
+('utilities.no',       'Sans eau ni électricité, nous ne pouvons pas nettoyer votre véhicule chez vous. À l''atelier, tout est prévu.', 'string', 'booking', 'Eau et électricité : si le client répond non'),
+('utilities.prep',     'Un robinet et une prise électrique près du véhicule.', 'string', 'booking', 'Eau et électricité : à prévoir');
+
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- =============================================================================

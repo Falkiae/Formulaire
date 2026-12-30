@@ -182,6 +182,8 @@ final class HomeService
             'todo_more' => $todoMore,
             'route' => $this->route($from, $to, $nowUtc),
             'moved' => AgendaService::changes($this->db),
+            // Rendez-vous pris avant la question « eau et électricité ».
+            'utilities' => (new \Keepnew\Booking\Utilities($this->db))->toCheck(),
             'payments_fixed' => \Keepnew\Invoice\PaymentCorrection::recent($this->db),
         ];
     }
@@ -226,6 +228,7 @@ final class HomeService
         $tracked = \Keepnew\Support\SchemaStatus::hasColumn($this->db, 'jobs', 'field_edit_before');
         $edited = $tracked ? 'j.field_edit_before, j.field_edited_at,' : 'NULL AS field_edit_before, NULL AS field_edited_at,';
         $base = "SELECT j.id, j.status, j.mode, j.scheduled_start, j.created_at, j.updated_at,
+                        " . (\Keepnew\Booking\Utilities::enabled($this->db) ? 'b.utilities_by' : 'NULL AS utilities_by') . ",
                         b.reference, b.total_cents, b.link_sent_at, b.link_reminded_at,
                         c.first_name, c.last_name, c.company_name, c.phone,
                         a.street, a.number, a.city, l.name AS location_name,
@@ -339,7 +342,12 @@ final class HomeService
                 'detail' => 'Demandé le ' . $date($r['created_at'], 'd/m') . ($place !== '' ? ' · ' . $place : '') . ($isQuote ? ' · prix à fixer avant de planifier' : ''),
                 'action' => $isQuote ? 'Chiffrer' : 'Planifier',
             ],
-            'absent' => [
+            'absent' => ($r['utilities_by'] ?? '') === 'missing' ? [
+                'label' => 'À décider',
+                'variant' => 'late',
+                'detail' => 'Rendez-vous du ' . $date($r['scheduled_start'], 'd/m à H:i') . ($tech !== '' ? ' avec ' . $tech : '') . ' · pas d\'eau ou pas d\'électricité · atelier ou annulation',
+                'action' => 'Décider',
+            ] : [
                 'label' => 'Client absent',
                 'variant' => 'late',
                 'detail' => 'Rendez-vous du ' . $date($r['scheduled_start'], 'd/m à H:i') . ($tech !== '' ? ' avec ' . $tech : '') . $this->absentReason((int) $r['id']) . ' · à recontacter',

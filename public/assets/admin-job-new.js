@@ -70,13 +70,13 @@
       });
     });
   }
-  function quote(ls) {
+  function quote(ls, at) {
     return getJSON("/api/quote", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         lines: ls.map(function (l) {
-          return { service_id: l.service_id, mode: mode(), variant_id: l.variant_id || null, extra_ids: l.extra_ids || [], quantity: l.quantity || 1 };
+          return { service_id: l.service_id, mode: at || mode(), variant_id: l.variant_id || null, extra_ids: l.extra_ids || [], quantity: l.quantity || 1 };
         }),
       }),
     });
@@ -392,6 +392,7 @@
     linesInput.value = JSON.stringify(lines);
     if (priceEl) priceEl.textContent = "—";
     refreshSeries();
+    if (util) syncUtilities();
     var body = linesTable.tBodies[0];
     body.innerHTML = "";
     linesTable.hidden = !lines.length;
@@ -436,6 +437,105 @@
     });
   }
 
+  // --- Eau et électricité ------------------------------------------------------------
+  // Un véhicule à domicile : la date se fixe seulement après « Oui ». « Non »
+  // propose l'atelier avec son prix. Avec le lien, c'est le client qui répond.
+  var util = form.querySelector("[data-new-util]");
+  var utilDone = form.querySelector("[data-new-util-done]");
+  var utilHint = form.querySelector("[data-new-hint]");
+  var utilSeq = 0;
+  var broughtToWorkshop = false;
+
+  function action() {
+    var a = form.querySelector('input[name="action"]:checked');
+    return a ? a.value : "link";
+  }
+  function utilAnswer() {
+    var r = util.querySelector("input:checked");
+    return r ? r.value : "";
+  }
+  function needsUtilities() {
+    return mode() === "onsite" && lines.some(function (l) {
+      var svc = findService(l.service_id);
+      return !!svc && !!svc.needs_utilities;
+    });
+  }
+  function utilBlocks() {
+    return needsUtilities() && action() !== "link" && utilAnswer() !== "yes";
+  }
+  function syncUtilities() {
+    var needed = needsUtilities();
+    var a = action();
+    form.querySelector("[data-new-util-link]").hidden = !needed || a !== "link";
+    var repeatNote = form.querySelector("[data-new-util-repeat]");
+    if (repeatNote) repeatNote.hidden = !needed || a === "repeat";
+    var slot = form.querySelector('[data-new-util-slot="' + a + '"]');
+    if (slot && util.parentNode !== slot) slot.appendChild(util);
+    util.hidden = !needed || !slot;
+    if (mode() === "onsite") broughtToWorkshop = false;
+    utilDone.hidden = !broughtToWorkshop;
+    var blocked = utilBlocks();
+    submitBtn.disabled = blocked && a === "plan";
+    utilHint.textContent = !blocked ? "" : utilAnswer() === "no" ? "Passez à l'atelier, ou annulez." : "Répondez à la question pour continuer.";
+    form.toggleAttribute("data-util-block", blocked);
+    document.dispatchEvent(new CustomEvent("kn:util-block"));
+    renderUtilNo();
+  }
+  function renderUtilNo() {
+    var box = util.querySelector("[data-util-no]");
+    var mySeq = ++utilSeq;
+    if (util.hidden || utilAnswer() !== "no") {
+      box.hidden = true;
+      return;
+    }
+    var stuck = lines.filter(function (l) {
+      var svc = findService(l.service_id);
+      return svc && svc.modes.indexOf("workshop") < 0;
+    });
+    var fill = function (text, button) {
+      if (mySeq !== utilSeq) return;
+      box.innerHTML = "<p><b>Pas de rendez-vous à domicile</b>" + esc(text) + "</p>";
+      if (button) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "kn-btn kn-btn-primary kn-btn-sm";
+        b.textContent = "Passer à l'atelier";
+        b.addEventListener("click", bringToWorkshop);
+        box.appendChild(b);
+      }
+      box.hidden = false;
+    };
+    if (stuck.length) {
+      fill("À faire à domicile : " + stuck.map(function (l) { return l._label; }).join(", ") + ". Retirez le véhicule, puis créez-lui une prestation à l'atelier.", false);
+      return;
+    }
+    Promise.all([quote(lines), quote(lines, "workshop")]).then(function (q) {
+      fill(q[0].total_tvac_formatted === q[1].total_tvac_formatted ? "À l'atelier de Visé, le prix reste le même."
+        : "À l'atelier de Visé, ce nettoyage coûte " + q[1].total_tvac_formatted + " au lieu de " + q[0].total_tvac_formatted + ".", true);
+    }).catch(function () { fill("Le nettoyage peut se faire à l'atelier de Visé.", true); });
+  }
+  function setMode(value) {
+    form.querySelectorAll('input[name="mode"]').forEach(function (r) { r.checked = r.value === value; });
+    syncMode();
+  }
+  function bringToWorkshop() {
+    util.querySelectorAll("input").forEach(function (r) { r.checked = false; });
+    broughtToWorkshop = true;
+    setMode("workshop");
+    utilDone.innerHTML = "<span style=\"flex:1 1 auto\"><b>Passée à l'atelier de Visé</b><span data-new-util-price></span></span>";
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "kn-btn kn-btn-ghost kn-btn-sm";
+    b.textContent = "Remettre à domicile";
+    b.addEventListener("click", function () { setMode("onsite"); });
+    utilDone.appendChild(b);
+    quote(lines).then(function (q) {
+      var at = utilDone.querySelector("[data-new-util-price]");
+      if (at) at.textContent = ", " + q.total_tvac_formatted;
+    }).catch(function () {});
+  }
+  util.addEventListener("change", syncUtilities);
+
   // --- 5. Envoi ------------------------------------------------------------------
   // Rendez-vous récurrents : l'aperçu des dates (admin-series.js) dépend du
   // lieu et de la durée des prestations.
@@ -450,6 +550,7 @@
       if (repeat) refreshSeries();
     }
     submitBtn.textContent = a && a.value === "plan" ? "Créer et choisir la date" : "Créer et envoyer le lien";
+    syncUtilities();
   }
   form.querySelectorAll('input[name="action"]').forEach(function (r) {
     r.addEventListener("change", syncSubmit);
@@ -467,6 +568,11 @@
       e.preventDefault();
       linePrice.textContent = "Ajoutez au moins une prestation.";
       serviceSelect.focus();
+      return;
+    }
+    if (utilBlocks()) {
+      e.preventDefault();
+      util.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     [submitBtn, form.querySelector("[data-sp-submit]")].forEach(function (b) {
@@ -493,6 +599,7 @@
     catalog = d;
     vatBp = d.vat_rate_bp || 2100;
     fillServices();
+    syncUtilities();
   }).catch(function () {
     serviceSelect.innerHTML = '<option value="">Catalogue indisponible — rechargez la page</option>';
   });

@@ -21,10 +21,9 @@
   }
 
   function initPicker(root) {
-    var toggleBtn = root.querySelector("#kn-open-resched");
     var panel = root.querySelector("#kn-resched-panel");
     var picker = root.querySelector("#kn-resched-picker");
-    if (!toggleBtn || !panel || !picker) return;
+    if (!panel || !picker) return;
 
     var jobId = picker.getAttribute("data-job-id");
     var currentTech = parseInt(picker.getAttribute("data-current-tech"), 10) || 0;
@@ -126,6 +125,8 @@
         }
         setPending(null);
         slotList.innerHTML = "";
+        if (priceInput) priceInput.value = "";
+        if (note) note.hidden = true;
         loadMonth();
       });
     });
@@ -134,6 +135,107 @@
         setPending(null);
         var sel = calGrid.querySelector(".kn-resched-cal-day.is-selected");
         if (selectedDate && sel) selectDate(selectedDate, sel);
+      });
+    }
+
+    // Eau et électricité : à domicile, pas de créneau avant « Oui ». « Non »
+    // propose l'atelier (ou de garder l'atelier), jamais une date à domicile.
+    var ask = panel.querySelector("[data-util-date]");
+    var note = panel.querySelector("[data-util-note]");
+    var utilitiesInput = root.querySelector("#kn-resched-utilities");
+    var priceInput = root.querySelector("#kn-resched-workshop-price");
+    var answer = "";
+
+    function button(label, primary, onClick) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "kn-btn kn-btn-sm " + (primary ? "kn-btn-primary" : "kn-btn-ghost");
+      b.textContent = label;
+      b.addEventListener("click", onClick);
+      return b;
+    }
+
+    // Faut-il attendre la réponse avant de montrer les créneaux ?
+    function utilitiesHold() {
+      if (!ask) return false;
+      var home = targetMode === "onsite";
+      ask.hidden = !home;
+      var hold = home && answer !== "yes";
+      picker.hidden = hold;
+      ask.querySelector("[data-util-wait]").hidden = !hold || answer === "no";
+      if (utilitiesInput) utilitiesInput.value = home && answer === "yes" ? "yes" : "";
+      return hold;
+    }
+
+    function setMode(value) {
+      modeToggle.forEach(function (r) {
+        r.checked = r.value === value;
+        if (r.checked) r.dispatchEvent(new Event("change"));
+      });
+    }
+
+    function toWorkshop() {
+      panel.removeAttribute("hidden");
+      setMode("workshop");
+      if (priceInput) priceInput.value = "1";
+      if (note) {
+        note.hidden = false;
+        note.textContent = "Passage à l'atelier de Visé : choisissez l'heure. Le client reçoit ensuite la nouvelle adresse.";
+      }
+      if (panel.scrollIntoView) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    function renderRefusal() {
+      var box = ask.querySelector("[data-util-no]");
+      box.innerHTML = "";
+      box.hidden = answer !== "no";
+      if (box.hidden) return;
+      var home = ask.getAttribute("data-home") === "1";
+      var text = document.createElement("p");
+      var b = document.createElement("b");
+      b.textContent = home ? "Pas de rendez-vous à domicile" : "Le rendez-vous reste à l'atelier";
+      text.appendChild(b);
+      text.appendChild(document.createTextNode(home ? ask.getAttribute("data-text") : "Sans eau ni électricité, pas de nettoyage à domicile."));
+      box.appendChild(text);
+      var actions = document.createElement("span");
+      if (!home) {
+        actions.appendChild(button("Garder l'atelier", true, function () { setMode("workshop"); }));
+      } else {
+        if (ask.getAttribute("data-possible") === "1") actions.appendChild(button("Passer à l'atelier", true, toWorkshop));
+        var cancel = document.createElement("a");
+        cancel.className = "kn-btn kn-btn-sm kn-btn-ghost";
+        cancel.href = ask.getAttribute("data-cancel");
+        cancel.setAttribute("data-ask", "");
+        cancel.textContent = "Annuler la prestation";
+        actions.appendChild(cancel);
+      }
+      box.appendChild(actions);
+    }
+
+    if (ask) {
+      ask.querySelectorAll('input[type="radio"]').forEach(function (r) {
+        r.addEventListener("change", function () {
+          answer = r.value;
+          renderRefusal();
+          if (!utilitiesHold()) loadMonth();
+        });
+      });
+      utilitiesHold();
+    }
+
+    // La ligne « Eau et électricité » de la fiche.
+    var block = root.querySelector("[data-util-block]");
+    if (block) {
+      var row = block.querySelector("[data-util-row]");
+      var stop = block.querySelector("[data-util-stop]");
+      var toggle = function (open) {
+        if (row) row.hidden = open;
+        stop.hidden = !open;
+      };
+      block.addEventListener("click", function (ev) {
+        if (ev.target.closest("[data-util-open]")) toggle(true);
+        else if (ev.target.closest("[data-util-back]")) toggle(false);
+        else if (ev.target.closest("[data-util-workshop]")) toWorkshop();
       });
     }
 
@@ -176,8 +278,13 @@
     }
 
     function loadMonth() {
+      if (utilitiesHold()) return;
       var ym = viewYear + "-" + pad(viewMonth + 1);
       monthLabel.textContent = MONTHS[viewMonth] + " " + viewYear;
+      if (targetMode === "onsite" && resolvedAddressId() === "0") {
+        calGrid.innerHTML = '<p class="kn-muted" style="grid-column:1/-1">Ce client n\'a pas d\'adresse : ajoutez-la sur sa fiche, puis choisissez la date.</p>';
+        return;
+      }
       calGrid.innerHTML = '<p class="kn-muted">Chargement…</p>';
       fetchJson("/admin/job/" + jobId + "/creneaux/mois?month=" + ym + querySuffix())
         .then(function (data) {

@@ -10,6 +10,7 @@ use Keepnew\Core\Exception\HttpException;
 use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Invoice\InvoiceService;
 use Keepnew\Support\Money;
+use Keepnew\Support\SchemaStatus;
 
 /**
  * Retouche d'une commande déjà passée, depuis le back-office : corriger un
@@ -49,7 +50,10 @@ final class BookingEditService
         private readonly Database $db,
         private readonly CatalogRepository $catalog,
     ) {
+        $this->utilities = new Utilities($db);
     }
+
+    private readonly Utilities $utilities;
 
     /**
      * Vérifie qu'une commande est modifiable et la renvoie.
@@ -117,6 +121,15 @@ final class BookingEditService
         $mode = (string) $job['mode'];
 
         [$unitPrice, $unitDuration, $label, $variantId] = $this->catalogUnit($serviceId, $variantId, $mode);
+
+        // Véhicule ajouté à un rendez-vous à domicile déjà fixé : l'eau et
+        // l'électricité d'abord.
+        if ($mode === 'onsite' && in_array($job['status'], ['scheduled', 'en_route'], true)
+            && $this->utilities->serviceNeeds($serviceId)
+            && $this->db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => $bookingId]) === null
+            && !$this->utilities->bookingNeeds($bookingId)) {
+            throw new HttpException(422, Utilities::refusal());
+        }
 
         $id = $this->insertLine($bookingId, $jobId, $mode, $serviceId, $variantId, $label, $unitPrice, $unitDuration, max(1, $quantity));
         $this->shiftDuration($bookingId, $jobId, $unitDuration * max(1, $quantity));
@@ -420,6 +433,194 @@ final class BookingEditService
                 'end' => $job['scheduled_end'],
             ],
         ) > 0;
+    }
+
+    // --- Pas d'eau ou pas d'électricité : passer à l'atelier -----------------------
+
+    /**
+     * Ce que devient la commande à l'atelier : son prix, et ce qui ne peut pas
+     * y aller (un canapé se nettoie toujours à domicile).
+     *
+     * @return array{possible:bool, now_cents:int, then_cents:int, blocked:list<string>, reason:string}
+     */
+    public function workshopOffer(int $bookingId): array
+    {
+        $booking = $this->db->selectOne('SELECT * FROM bookings WHERE id = :id', ['id' => $bookingId]);
+        if ($booking === null) {
+            throw new NotFoundException('Commande introuvable.');
+        }
+        $offer = ['possible' => true, 'now_cents' => (int) $booking['total_cents'], 'then_cents' => (int) $booking['total_cents'], 'blocked' => [], 'reason' => ''];
+        foreach ($this->db->select('SELECT service_id, label_snapshot FROM booking_items WHERE booking_id = :b ORDER BY id', ['b' => $bookingId]) as $it) {
+            if ($it['service_id'] !== null && $this->catalog->serviceMode((int) $it['service_id'], 'workshop') === null) {
+                $offer['blocked'][] = (string) $it['label_snapshot'];
+            }
+        }
+        if (SchemaStatus::hasColumn($this->db, 'rug_orders', 'visit_booking_id')
+            && $this->db->scalar("SELECT 1 FROM rug_orders WHERE visit_booking_id = :b AND status <> 'cancelled' LIMIT 1", ['b' => $bookingId]) !== null) {
+            $offer['blocked'][] = 'Tapis à emporter';
+        }
+        if (!empty($booking['subscription_id'])) {
+            $offer['reason'] = 'Les passages d\'un abonnement se font à domicile.';
+        } elseif ($offer['blocked'] !== []) {
+            $offer['reason'] = 'À faire à domicile : ' . implode(', ', $offer['blocked']) . '.';
+        }
+        if ($offer['reason'] !== '') {
+            $offer['possible'] = false;
+
+            return $offer;
+        }
+        $offer['then_cents'] = $this->repriced($booking, 'workshop')['total'];
+
+        return $offer;
+    }
+
+    /**
+     * Applique le tarif d'un lieu aux lignes encore au tarif du catalogue de
+     * l'autre lieu. Un prix fixé à la main ne bouge pas ; la remise suit en
+     * proportion (un code promo à montant fixe reste entier).
+     */
+    public function reprice(int $bookingId, string $mode): void
+    {
+        $booking = $this->assertEditable($bookingId);
+        $new = $this->repriced($booking, $mode);
+        foreach ($new['lines'] as $itemId => $unit) {
+            $this->db->run('UPDATE booking_items SET unit_price_cents = :p WHERE id = :id', ['p' => $unit, 'id' => $itemId]);
+            $this->refreshLineTotal($itemId);
+        }
+        $this->db->run('UPDATE bookings SET discount_cents = :d WHERE id = :id', ['d' => $new['discount'], 'id' => $bookingId]);
+        $this->recomputeTotals($bookingId);
+    }
+
+    /**
+     * Prestation sans date : passe à l'atelier (lieu, durée, prix). Une date
+     * déjà fixée se change dans le planning, où l'atelier a ses propres heures.
+     */
+    public function moveUndatedToWorkshop(int $bookingId, ?int $userId = null): void
+    {
+        $offer = $this->workshopOffer($bookingId);
+        if (!$offer['possible']) {
+            throw new HttpException(422, $offer['reason']);
+        }
+        $this->db->transaction(function (Database $db) use ($bookingId, $userId): void {
+            $job = $db->selectOne("SELECT * FROM jobs WHERE booking_id = :b AND mode = 'onsite' AND status = 'unscheduled' ORDER BY id LIMIT 1 FOR UPDATE", ['b' => $bookingId]);
+            if ($job === null) {
+                throw new HttpException(409, 'Ce rendez-vous a déjà une date : déplacez-le à l\'atelier.');
+            }
+            $before = $this->jobMinutes((int) $job['id'], 'onsite');
+            $after = $this->jobMinutes((int) $job['id'], 'workshop');
+            $active = max(0, (int) $job['active_duration_min'] + $after['active'] - $before['active']);
+            $location = $db->scalar('SELECT id FROM locations WHERE is_active = 1 ORDER BY sort_order LIMIT 1');
+            $db->run(
+                "UPDATE jobs SET mode = 'workshop', location_id = :l, address_id = NULL, active_duration_min = :a, occupancy_duration_min = :o WHERE id = :id",
+                ['l' => $location !== null ? (int) $location : null, 'a' => $active, 'o' => max($after['occupancy'], $active), 'id' => (int) $job['id']],
+            );
+            $db->run('UPDATE bookings SET total_duration_min = GREATEST(0, total_duration_min + :d) WHERE id = :id', ['d' => $active - (int) $job['active_duration_min'], 'id' => $bookingId]);
+            $this->reprice($bookingId, 'workshop');
+            $db->run("UPDATE booking_items SET mode = 'workshop' WHERE booking_id = :b", ['b' => $bookingId]);
+            $this->utilities->forget($bookingId);
+            $this->noteWorkshop($bookingId, $userId);
+        });
+    }
+
+    /** Trace du passage à l'atelier dans l'historique de la commande. */
+    public function noteWorkshop(int $bookingId, ?int $userId): void
+    {
+        $status = (string) $this->db->scalar('SELECT status FROM bookings WHERE id = :id', ['id' => $bookingId]);
+        $this->db->insert('booking_status_history', [
+            'booking_id' => $bookingId, 'old_status' => $status, 'new_status' => $status, 'changed_by' => $userId,
+            'note' => 'Pas d\'eau ou pas d\'électricité : passée à l\'atelier, au prix de l\'atelier',
+        ]);
+    }
+
+    /** @return array{active:int, occupancy:int} */
+    private function jobMinutes(int $jobId, string $mode): array
+    {
+        $active = $occupancy = 0;
+        foreach ($this->db->select('SELECT service_id, variant_id, quantity, unit_duration_min FROM booking_items WHERE job_id = :j', ['j' => $jobId]) as $it) {
+            $q = max(1, (int) $it['quantity']);
+            if ($it['service_id'] === null) {
+                $minutes = (int) $it['unit_duration_min'] * $q;
+                $slot = 0;
+            } else {
+                $minutes = $this->catalogUnit((int) $it['service_id'], $it['variant_id'] !== null ? (int) $it['variant_id'] : null, $mode)[1] * $q;
+                $slot = (int) ($this->catalog->serviceMode((int) $it['service_id'], $mode)['occupancy_duration_min'] ?? 0);
+            }
+            $active += $minutes;
+            $occupancy += max($slot, $minutes);
+        }
+
+        return ['active' => $active, 'occupancy' => $occupancy];
+    }
+
+    /** Prix d'une unité dans l'autre lieu, si elle est au tarif du catalogue ; sinon son prix, inchangé. */
+    public function unitAt(int $serviceId, ?int $variantId, string $from, string $to, int $unit): int
+    {
+        try {
+            return $this->catalogUnit($serviceId, $variantId, $from)[0] === $unit ? $this->catalogUnit($serviceId, $variantId, $to)[0] : $unit;
+        } catch (HttpException | NotFoundException) {
+            return $unit; // service retiré du catalogue
+        }
+    }
+
+    /**
+     * Commande type d'une série (SeriesService::snapshot) au tarif de l'autre lieu.
+     *
+     * @param array<string, mixed> $tpl
+     * @return array<string, mixed>
+     */
+    public function templateAt(array $tpl, string $from, string $to): array
+    {
+        $before = $after = 0;
+        foreach ($tpl['items'] as $k => $i) {
+            $unit = $i['service_id'] !== null ? $this->unitAt((int) $i['service_id'], $i['variant_id'], $from, $to, (int) $i['unit_price_cents']) : (int) $i['unit_price_cents'];
+            $extras = array_sum(array_map(static fn (array $x): int => (int) $x['unit_price_cents'], $i['extras']));
+            $before += (int) $i['line_total_cents'];
+            $tpl['items'][$k]['unit_price_cents'] = $unit;
+            $tpl['items'][$k]['line_total_cents'] = ($unit + $extras) * (int) $i['quantity'];
+            $after += $tpl['items'][$k]['line_total_cents'];
+        }
+        $tpl['discount_cents'] = $before > 0 ? min($after, (int) round((int) $tpl['discount_cents'] * $after / $before)) : 0;
+
+        return $tpl;
+    }
+
+    /**
+     * @param array<string, mixed> $booking
+     * @return array{lines:array<int, int>, discount:int, total:int} prix unitaires qui changent (HTVA), remise, total TVAC
+     */
+    private function repriced(array $booking, string $mode): array
+    {
+        $changed = [];
+        $totals = [];
+        $before = $after = 0;
+        foreach ($this->db->select('SELECT * FROM booking_items WHERE booking_id = :b ORDER BY id', ['b' => (int) $booking['id']]) as $it) {
+            $unit = (int) $it['unit_price_cents'];
+            if ($it['service_id'] !== null && $it['mode'] !== $mode) {
+                $unit = $this->unitAt((int) $it['service_id'], $it['variant_id'] !== null ? (int) $it['variant_id'] : null, (string) $it['mode'], $mode, $unit);
+                if ($unit !== (int) $it['unit_price_cents']) {
+                    $changed[(int) $it['id']] = $unit;
+                }
+            }
+            $extras = (int) $this->db->scalar('SELECT COALESCE(SUM(unit_price_cents), 0) FROM booking_item_extras WHERE booking_item_id = :i', ['i' => (int) $it['id']]);
+            $line = ($unit + $extras) * (int) $it['quantity'];
+            $totals[] = $line;
+            $before += (int) $it['line_total_cents'];
+            $after += $line;
+        }
+        // La part du code promo à montant fixe reste entière ; le reste de la
+        // remise suit le nouveau sous-total.
+        $discount = (int) $booking['discount_cents'];
+        $fixed = 0;
+        if (!empty($booking['coupon_id']) && $this->db->scalar('SELECT discount_type FROM coupons WHERE id = :c', ['c' => (int) $booking['coupon_id']]) !== 'percent') {
+            $fixed = min($discount, (int) ($booking['coupon_discount_cents'] ?? 0));
+        }
+        $discount = min($after, $fixed + ($before > 0 ? (int) round(($discount - $fixed) * $after / $before) : 0));
+
+        return [
+            'lines' => $changed,
+            'discount' => $discount,
+            'total' => Money::totalsFromTvacLines([...$totals, -$discount, (int) $booking['travel_surcharge_cents']], (int) $booking['vat_rate_bp'])['total'],
+        ];
     }
 
     // --- Interne ---------------------------------------------------------------

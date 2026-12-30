@@ -186,6 +186,7 @@ CREATE TABLE services (
     booking_mode        ENUM('instant','request','hybrid') NOT NULL DEFAULT 'instant',
     kind                VARCHAR(20)     NOT NULL DEFAULT 'standard', -- 'rug' : prix selon les mesures (Tapis)
     always_invoice      TINYINT(1)      NOT NULL DEFAULT 0,          -- toujours une facture complète, jamais un ticket
+    needs_utilities     TINYINT(1)      NOT NULL DEFAULT 0,          -- à domicile : le client fournit l'eau et l'électricité
     -- seuils du mode hybride (au-delà → passage en 'request')
     hybrid_max_price_cents INT          NULL,
     hybrid_max_duration_min SMALLINT UNSIGNED NULL,
@@ -631,6 +632,7 @@ CREATE TABLE carts (
     postal_code   VARCHAR(12)     NULL,
     address_id    BIGINT UNSIGNED NULL,
     coupon_id     BIGINT UNSIGNED NULL,
+    utilities_at  DATETIME        NULL,       -- « Oui » à l'eau et l'électricité (véhicule à domicile)
     -- statut : actif, converti (→ booking), expiré, abandonné.
     status        ENUM('active','converted','expired','abandoned') NOT NULL DEFAULT 'active',
     expires_at    DATETIME        NOT NULL,   -- +7 jours par défaut
@@ -725,6 +727,9 @@ CREATE TABLE bookings (
     source             TEXT            NULL,
     -- le client veut une facture complète, même sous le seuil du ticket
     bill_full          TINYINT(1)      NOT NULL DEFAULT 0,
+    -- véhicule à domicile : eau et électricité confirmées (vide = pas de réponse)
+    utilities_at       DATETIME        NULL,
+    utilities_by       VARCHAR(10)     NULL,       -- client, office, tech ; 'missing' = il en manque finalement
     created_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at         DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
@@ -1423,6 +1428,7 @@ CREATE TABLE subscriptions (
     arrival_from      TIME            NULL,                  -- heure locale
     arrival_to        TIME            NULL,
     technician_id     BIGINT UNSIGNED NULL,
+    utilities_at      DATETIME        NULL,                  -- eau et électricité confirmées pour tous les passages
     note              TEXT            NULL,
     low_notified_at   DATETIME        NULL,
     ended_notified_at DATETIME        NULL,
@@ -1764,6 +1770,7 @@ CREATE TABLE booking_series (
     dates_until    DATE            NULL,                  -- dernière date déjà créée (même supprimée depuis)
     status         ENUM('active','cancelled') NOT NULL DEFAULT 'active',
     template       MEDIUMTEXT      NOT NULL,              -- commande type (JSON)
+    utilities_at   DATETIME        NULL,                  -- eau et électricité confirmées pour toute la série
     closed_at      DATETIME        NULL,                  -- « ne pas prolonger »
     created_by     BIGINT UNSIGNED NULL,
     created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,

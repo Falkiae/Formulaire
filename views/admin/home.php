@@ -102,6 +102,14 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
         .kn-avatar { width: 38px; height: 38px; flex-shrink: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; font-size: .85rem; background: var(--kn-blush); color: var(--kn-ink); }
         .kn-home-route .kn-home-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
         .kn-home-route li.is-idle { opacity: .7; }
+        .kn-home-util { margin-bottom: var(--kn-space-5); }
+        .kn-home-util .kn-home-panel-head { align-items: center; padding-bottom: 0; }
+        .kn-home-util .kn-home-panel-head .kn-tag { color: #6B3A0C; font-size: .75rem; }
+        .kn-home-util-intro { margin: 2px 0 0; padding: 0 var(--kn-space-4) var(--kn-space-3); color: var(--kn-muted); font-size: var(--kn-fs-small); }
+        @media (max-width: 639px) {
+            .kn-home-util li { flex-wrap: wrap; }
+            .kn-home-util .kn-home-main { flex-basis: 100%; }
+        }
     </style>
 </head>
 <body>
@@ -147,6 +155,33 @@ $tel = static fn (?string $p): string => 'tel:' . preg_replace('/[^\d+]/', '', (
                 <span class="h">Lien envoyé, pas encore de date choisie ›</span>
             </a>
         </section>
+
+        <?php if ($data['utilities'] !== []): ?>
+            <section class="kn-home-panel kn-home-util" aria-labelledby="h-util">
+                <div class="kn-home-panel-head">
+                    <h2 id="h-util">Rendez-vous pris avant la nouvelle règle</h2>
+                    <span class="kn-tag kn-tag-todo"><?= count($data['utilities']) ?> à vérifier</span>
+                </div>
+                <p class="kn-home-util-intro">Eau et électricité à vérifier une fois. Ce bloc disparaît quand la liste est vide.</p>
+                <ul class="kn-home-list">
+                    <?php foreach (array_slice($data['utilities'], 0, 8) as $u): ?>
+                        <?php $at = Clock::toDisplay(new DateTimeImmutable($u['start'], new DateTimeZone('UTC'))); ?>
+                        <li>
+                            <span class="kn-home-main">
+                                <a class="kn-home-title" href="/admin/job/<?= (int) $u['job_id'] ?>"><?= $e($u['name'] . ' · ' . $u['label']) ?></a>
+                                <span class="kn-home-detail"><?= $e(ucfirst(mb_strtolower(DateFmt::long($at->format('Y-m-d'), false))) . ' à ' . $at->format('G:i') . ($u['city'] !== '' ? ', à ' . $u['city'] : '')) ?><?= $u['count'] > 1 ? $e(' · et ' . ($u['count'] - 1) . ' autre' . ($u['count'] > 2 ? 's' : '') . ' date' . ($u['count'] > 2 ? 's' : '')) : '' ?></span>
+                            </span>
+                            <span class="kn-home-acts">
+                                <?php if ($u['phone'] !== ''): ?><a class="kn-btn kn-btn-ghost kn-btn-sm" href="<?= $e($tel($u['phone'])) ?>">Appeler</a><?php endif; ?>
+                                <a class="kn-btn kn-btn-ghost kn-btn-sm" href="/admin/job/<?= (int) $u['job_id'] ?>?eau=non">Non</a>
+                                <form method="post" action="/admin/job/<?= (int) $u['job_id'] ?>/eau"><?= $data['csrf'] ?? '' ?><input type="hidden" name="retour" value="accueil"><button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Oui, sur place</button></form>
+                            </span>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+                <?php if (($uMore = count($data['utilities']) - 8) > 0): ?><div class="kn-home-foot">+ <?= $uMore ?> autre<?= $uMore > 1 ? 's' : '' ?>, affiché<?= $uMore > 1 ? 's' : '' ?> au fur et à mesure</div><?php endif; ?>
+            </section>
+        <?php endif; ?>
 
         <div class="kn-home-cols">
             <section class="kn-home-panel kn-home-todo" aria-labelledby="h-todo">

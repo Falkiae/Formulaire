@@ -308,6 +308,28 @@
       add_to_cart_error: "Impossible d'ajouter cette prestation au panier.",
       quote_reassurance: "Prix indicatif, confirmé dans votre devis gratuit et sans engagement.",
     },
+    utilities: {
+      yes_button: "Oui, j'ai les deux",
+      no_button: "Non, il me manque l'un ou l'autre",
+      tap_label: "Un robinet",
+      socket_label: "Une prise électrique",
+      workshop_title: "Venez plutôt à notre atelier",
+      workshop_suffix: " à l'atelier",
+      workshop_same: "Même nettoyage. Vous déposez le véhicule et le reprenez une fois prêt.",
+      workshop_button: "Passer à l'atelier",
+      finally_button: "J'ai finalement les deux",
+      skip_button: "Ne pas ajouter ce nettoyage",
+      remove_button: "Retirer ce nettoyage",
+      skipped_notice: "Le nettoyage du véhicule n'a pas été ajouté.",
+      added_workshop_suffix: " ajouté, à l'atelier de Visé",
+      impossible_title: "Pas possible à domicile",
+      impossible_text: "Sans eau ni électricité, nous ne pouvons pas nettoyer ce véhicule chez vous, et cette prestation ne se fait pas à l'atelier.",
+      prep_label: "À prévoir chez vous",
+      prep_title: "Un robinet et une prise électrique",
+      prep_text: "Près du véhicule. Sans eux, le nettoyage est impossible.",
+      two_places: "Deux lieux : vous choisirez un rendez-vous pour chacun.",
+      link_help: "Appelez-nous : nous trouvons une solution ensemble.",
+    },
     cart: {
       title: "Votre panier",
       added_suffix: " ajouté",
@@ -523,6 +545,8 @@
     euro: '<path d="M17 6.5A6 6 0 1 0 17 17.5"/><path d="M4 10h9M4 14h9"/>',
     doc: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/>',
     phone: '<path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/>',
+    drop: '<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z"/>',
+    plug: '<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/>',
     instagram: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.5" cy="6.5" r="1"/>',
     facebook: '<path d="M14 8h3V4h-3a4 4 0 0 0-4 4v3H7v4h3v6h4v-6h3l1-4h-4V8z"/>',
   };
@@ -986,6 +1010,11 @@
     if (step === "details" && !state.serviceId) return "what";
     if ((step === "slot" || step === "contact" || step === "recap") && cartCount() === 0) return state.mode ? "what" : "where";
     if (step === "slot" && isQuoteCart()) return "contact";
+    // Panier repris sans réponse à « eau et électricité », ou impossible tel quel.
+    if ((step === "slot" || step === "contact" || step === "recap") && (cartAsksUtilities() || (state.cart && state.cart.blocked))) {
+      state._openCart = true;
+      return "what";
+    }
     if (step === "done" && !state.booking) return "where";
     return step;
   }
@@ -1796,6 +1825,12 @@
       body.appendChild(xgroup);
     }
 
+    if (needsUtilities(state.serviceId)) {
+      var prep = el('<div class="kn-util-prep"><span class="kn-util-icos">' + icon("drop") + icon("plug") + "</span><span><strong></strong><small></small></span></div>");
+      prep.querySelector("strong").textContent = t("utilities.prep_label");
+      prep.querySelector("small").textContent = catalog.utilities.prep;
+      body.appendChild(prep);
+    }
     body.appendChild(okLine(cfg.booking_mode === "request" ? t("details.quote_reassurance") : t("details.price_reassurance")));
 
     var foot = setFooter(body, {
@@ -1804,7 +1839,9 @@
       button: t("details.add_to_cart_button"),
       icon: "plus",
       onClick: function () {
-        addToCart();
+        // Véhicule à domicile : l'eau et l'électricité d'abord.
+        if (needsUtilities(state.serviceId) && !(state.cart && state.cart.utilities_ok)) askBeforeAdding(cfg);
+        else addToCart();
       },
     });
     livePrice(foot, cfg);
@@ -1847,19 +1884,167 @@
         foot.setHint((err && err.data && err.data.error) || t("details.unavailable_mode_error"));
       });
   }
+  // --- Eau et électricité (véhicules à domicile) -------------------------------
+  // Sans elles, le nettoyage à domicile est impossible : la question est posée
+  // avant l'ajout au panier, et « Non » propose l'atelier avec son prix.
+  function needsUtilities(serviceId) {
+    var s = catalog && catalog.utilities ? findService(serviceId) : null;
+    return !!(s && s.needs_utilities && state.mode === "onsite");
+  }
+  /**
+   * La question, dans le tiroir.
+   * ctx.yes()            « Oui, j'ai les deux »
+   * ctx.offer()          promesse { label, now, then } (prix TVAC) ou null
+   * ctx.workshop()       passer à l'atelier
+   * ctx.skipLabel/skip() renoncer
+   */
+  function askUtilities(ctx) {
+    var T = (catalog && catalog.utilities) || {};
+    var show = ctx.show || sheet;
+    var busy = false;
+    var run = function (fn) {
+      return function () {
+        if (busy) return;
+        busy = true;
+        Promise.resolve(fn()).then(function () { busy = false; }, function () { busy = false; });
+      };
+    };
+    var button = function (cls, label, fn) {
+      var b = el('<button type="button" class="' + cls + '"></button>');
+      b.textContent = label;
+      b.addEventListener("click", run(fn));
+      return b;
+    };
+    var question = function () {
+      show(T.question, function (box) {
+        box.appendChild(el('<p class="kn-util-help">' + esc(T.help) + "</p>"));
+        box.appendChild(el('<div class="kn-util-two"><span>' + icon("drop") + "<strong>" + esc(t("utilities.tap_label")) + "</strong></span><span>" +
+          icon("plug") + "<strong>" + esc(t("utilities.socket_label")) + "</strong></span></div>"));
+        box.appendChild(button("kn-btn kn-btn-primary kn-btn-block", t("utilities.yes_button"), ctx.yes));
+        box.appendChild(button("kn-btn kn-btn-ghost kn-btn-block", t("utilities.no_button"), function () {
+          return ctx.offer().then(refusal, function () { refusal(null); });
+        }));
+      });
+    };
+    var refusal = function (offer) {
+      // Comme les cartes du catalogue : 79,99 € (arrondi de TVA) se lit 80 €.
+      var price = function (c) { return euroRound(c % 100 === 99 ? c + 1 : c); };
+      show(offer ? t("utilities.workshop_title") : t("utilities.impossible_title"), function (box) {
+        box.appendChild(el('<p class="kn-util-help">' + esc(offer ? T.no : ctx.impossible || t("utilities.impossible_text")) + "</p>"));
+        if (offer) {
+          var card = el('<div class="kn-util-offer"><p class="kn-util-price"><strong></strong><span></span></p><p>' + icon("pin", 18) + "<span></span></p><p>" + icon("check", 18) + "<span></span></p></div>");
+          card.querySelector("strong").textContent = offer.label + t("utilities.workshop_suffix");
+          card.querySelector(".kn-util-price span").innerHTML = (offer.then !== offer.now ? "<s>" + esc(price(offer.now)) + "</s> " : "") + "<b>" + esc(price(offer.then)) + "</b>";
+          card.children[1].lastChild.textContent = workshopAddress();
+          card.children[2].lastChild.textContent = t("utilities.workshop_same");
+          box.appendChild(card);
+          box.appendChild(button("kn-btn kn-btn-primary kn-btn-block", t("utilities.workshop_button") + ", " + price(offer.then), ctx.workshop));
+        }
+        box.appendChild(button("kn-btn kn-btn-ghost kn-btn-block", t("utilities.finally_button"), ctx.yes));
+        if (ctx.skip) box.appendChild(button("kn-link kn-util-skip", ctx.skipLabel, ctx.skip));
+        if (!offer) box.appendChild(helpLine());
+      });
+    };
+    question();
+  }
+  function workshopAddress() {
+    return (catalog && catalog.contact && catalog.contact.workshop_address) || t("shared.mode_workshop");
+  }
+  /** Avant l'ajout d'un véhicule à domicile. */
+  function askBeforeAdding(cfg) {
+    var variant = cfg.variants.filter(function (v) { return v.id === state.variantId; })[0];
+    var name = variant ? variant.label : cfg.name;
+    var priced = function (mode) {
+      return api("/quote", { method: "POST", body: { lines: [{
+        service_id: state.serviceId, mode: mode, variant_id: state.variantId || 0, extra_ids: state.extraIds, quantity: state.quantity,
+      }] } });
+    };
+    askUtilities({
+      yes: function () { return addToCart({ utilities: true }); },
+      offer: function () {
+        return Promise.all([priced("onsite"), priced("workshop")]).then(function (q) {
+          return { label: name, now: q[0].total_tvac_cents, then: q[1].total_tvac_cents };
+        });
+      },
+      workshop: function () { return addToCart({ mode: "workshop" }); },
+      skipLabel: t("utilities.skip_button"),
+      skip: function () {
+        closeCart();
+        state.serviceId = null;
+        state.variantId = null;
+        state.extraIds = [];
+        state._serviceConfig = null;
+        goto("what");
+        flash(t("utilities.skipped_notice"));
+      },
+    });
+  }
+  /** Panier repris (ancien, relance, « réserver à nouveau ») : même question, avant la date. */
+  function askForCart() {
+    var send = function (answer) {
+      return api("/cart/" + state.token + "/utilities", { method: "POST", body: { answer: answer } }).then(function (snap) {
+        state.cart = snap;
+        save();
+        updateHeader(state.step);
+        return snap;
+      }).catch(function (err) {
+        if (err && err.status === 404) {
+          closeCart();
+          dropCart();
+        } else flash((err && err.data && err.data.error) || t("shared.generic_error"));
+        throw err;
+      });
+    };
+    var offer = state.cart.workshop_offer;
+    askUtilities({
+      yes: function () {
+        return send("yes").then(function () {
+          closeCart();
+          goto("slot");
+        });
+      },
+      offer: function () { return Promise.resolve(offer ? { label: offer.label, now: offer.now_cents, then: offer.then_cents } : null); },
+      workshop: function () {
+        return send("workshop").then(function () { openCart(offer.label + t("utilities.added_workshop_suffix"), true); });
+      },
+      skipLabel: t("utilities.remove_button"),
+      skip: function () {
+        var gone = state.cart.items.filter(function (it) { return it.needs_utilities; });
+        return gone.reduce(function (p, it) {
+          return p.then(function () {
+            return api("/cart/" + state.token + "/items/" + it.id, { method: "DELETE" }).then(function (snap) { state.cart = snap; });
+          });
+        }, Promise.resolve()).then(function () {
+          save();
+          updateHeader(state.step);
+          if (cartCount() === 0 && state.step !== "what") {
+            closeCart();
+            goto("what");
+          } else openCart();
+        });
+      },
+    });
+  }
+  function cartAsksUtilities() {
+    return !!(state.cart && state.cart.needs_utilities && !state.cart.utilities_ok && !isQuoteCart());
+  }
+
   var adding = false;
-  function addToCart(retried) {
-    if (adding) return;
+  // opts.utilities : « Oui » à la question ; opts.mode : l'atelier plutôt que chez soi.
+  function addToCart(opts, retried) {
+    if (adding) return Promise.resolve();
     adding = true;
+    opts = opts || {};
     var body = {
       service_id: state.serviceId,
-      mode: state.mode,
+      mode: opts.mode || state.mode,
       variant_id: state.variantId || 0,
       extra_ids: state.extraIds,
       quantity: state.quantity,
     };
-    ensureCart().then(function () {
-      api("/cart/" + state.token + "/items", { method: "POST", body: body })
+    if (opts.utilities) body.utilities = true;
+    return ensureCart().then(function () {
+      return api("/cart/" + state.token + "/items", { method: "POST", body: body })
         .then(function (snap) {
           adding = false;
           // La ligne ajoutée : la plus récente du panier.
@@ -1873,15 +2058,15 @@
           state._serviceConfig = null;
           if (state.categoryId && soleService(findCategory(state.categoryId))) state.categoryId = null;
           goto("what");
-          openCart(added ? added.label : null);
+          if (added && opts.mode === "workshop") openCart(added.label + t("utilities.added_workshop_suffix"), true);
+          else openCart(added ? added.label : null);
         })
         .catch(function (err) {
           adding = false;
           if (err && err.status === 404 && !retried) {
             // Panier expiré : on en ouvre un nouveau et on réessaie.
             dropCart(true);
-            addToCart(true);
-            return;
+            return addToCart(opts, true);
           }
           flash((err && err.data && err.data.error) || t("details.add_to_cart_error"));
         });
@@ -1899,6 +2084,25 @@
   function openCart(addedLabel, rawLabel) {
     renderCartInto(drawerEl, addedLabel, rawLabel);
     if (!drawerOpen && !addedLabel && cartCount() > 0) gaCartEvent("view_cart", state.cart);
+    showDrawer();
+  }
+  /** Autre contenu dans le même tiroir : un titre, une croix, puis fill(box). */
+  function sheet(title, fill) {
+    clear(drawerEl);
+    drawerEl.appendChild(el('<div class="kn-drawer-grip" aria-hidden="true"></div>'));
+    drawerEl.appendChild(drawerHead(title));
+    fill(drawerEl);
+    drawerEl.scrollTop = 0;
+    showDrawer();
+  }
+  function drawerHead(title) {
+    var head = el('<div class="kn-drawer-head"><h2 class="kn-h2" id="kn-drawer-title"></h2><button type="button" class="kn-drawer-close">' + icon("close", 18) + "</button></div>");
+    head.firstChild.textContent = title;
+    head.lastChild.setAttribute("aria-label", title === t("cart.title") ? t("cart.close_label") : "Fermer");
+    head.lastChild.addEventListener("click", function () { closeCart(); });
+    return head;
+  }
+  function showDrawer() {
     if (!drawerOpen) {
       drawerOpen = true;
       drawerReturnFocus = shadow.activeElement || document.activeElement;
@@ -1969,11 +2173,7 @@
       ok.lastChild.textContent = addedLabel + (rawLabel ? "" : t("cart.added_suffix"));
       box.appendChild(ok);
     }
-    var head = el('<div class="kn-drawer-head"><h2 class="kn-h2" id="kn-drawer-title"></h2><button type="button" class="kn-drawer-close">' + icon("close", 18) + "</button></div>");
-    head.firstChild.textContent = t("cart.title");
-    head.lastChild.setAttribute("aria-label", t("cart.close_label"));
-    head.lastChild.addEventListener("click", function () { closeCart(); });
-    box.appendChild(head);
+    box.appendChild(drawerHead(t("cart.title")));
 
     if (cartCount() === 0) {
       box.appendChild(el('<p class="kn-muted">' + esc(t("cart.empty_message")) + "</p>"));
@@ -2003,6 +2203,12 @@
         li.querySelector(".kn-cart-name").textContent = it.label + (it.quantity > 1 ? " ×" + it.quantity : "");
         li.querySelector(".kn-cart-meta").textContent = modeLabel(it.mode) + " · " + it.unit_duration_min * it.quantity + " min";
         li.querySelector(".kn-cart-price").textContent = !it.unit_price_cents ? t("shared.on_quote") : tvacExact(it.unit_price_cents * it.quantity);
+        // Un véhicule passé à l'atelier : où le déposer.
+        if (it.mode === "workshop" && it.vehicle) {
+          var adr = el('<span class="kn-cart-meta"></span>');
+          adr.textContent = workshopAddress();
+          li.querySelector(".kn-cart-txt").appendChild(adr);
+        }
       }
       var del = li.querySelector(".kn-cart-del");
       del.setAttribute("aria-label", t("cart.remove_label") + " " + it.label);
@@ -2059,13 +2265,21 @@
     }
     box.appendChild(el('<p class="kn-cart-foot">' + esc(R && R.alone ? "Vous choisissez ensuite le passage ou le dépôt à l'atelier." : isQuoteCart() ? t("cart.quote_notice") : t("cart.footnote")) + "</p>"));
 
+    if (state.cart.two_places && !state.cart.blocked) box.appendChild(el('<p class="kn-util-note">' + esc(t("utilities.two_places")) + "</p>"));
+    if (state.cart.blocked) box.appendChild(el('<p class="kn-alert">' + esc(state.cart.blocked) + "</p>"));
+
     var go = el('<button class="kn-btn kn-btn-primary kn-btn-block" type="button"></button>');
+    if (state.cart.blocked) go.disabled = true;
     go.innerHTML = "<span>" + esc(rugOnlyCart() ? "Choisir le passage" : isQuoteCart() ? t("cart.checkout_quote_button") : t("cart.checkout_button")) + "</span>" + icon("arrow");
     go.addEventListener("click", function () {
       gaCartEvent("begin_checkout", state.cart);
       // Les questions dépendent du contenu du panier : rechargées à l'écran
       // des coordonnées.
       state._form = null;
+      if (cartAsksUtilities()) {
+        askForCart();
+        return;
+      }
       goto(isQuoteCart() ? "contact" : "slot");
     });
     box.appendChild(go);
@@ -2806,7 +3020,7 @@
       var parts = [];
       if (cartHasMode("onsite")) parts.push(t("shared.mode_onsite") + (state.postal ? " · " + state.postal : ""));
       if (cartHasMode("workshop")) parts.push(t("shared.mode_workshop"));
-      var minutes = cartMinutes();
+      var minutes = state.cart && state.cart.two_places ? 0 : cartMinutes();
       if (minutes) parts.push(t("slot.duration_prefix") + durationLabel(minutes));
       box.lastChild.textContent = parts.join(" · ");
       var banner = resumeBanner();
@@ -2873,7 +3087,10 @@
               body.appendChild(el('<p class="kn-muted">' + esc(mode === "onsite" ? t("slot.empty_onsite") : t("slot.empty_workshop")) + "</p>"));
               return;
             }
-            if (both) body.appendChild(sectionTitle(mode === "onsite" ? t("slot.onsite_heading") : t("slot.workshop_heading")));
+            if (both) {
+              body.appendChild(sectionTitle(mode === "onsite" ? t("slot.onsite_heading") : t("slot.workshop_heading")));
+              body.appendChild(el('<p class="kn-muted kn-util-place">' + esc(placeLabels(mode)) + "</p>"));
+            }
             body.appendChild(slotPicker(mode, block.slots, win.month));
           });
 
@@ -3228,6 +3445,11 @@
     return f ? f.value : "";
   }
 
+  function slotsOfCart() {
+    var out = {};
+    cartModes().forEach(function (m) { if (state.slots && state.slots[m]) out[m] = state.slots[m]; });
+    return out;
+  }
   function submitBooking(opts) {
     opts = opts || {};
     // event_id partagé pixel/serveur pour la déduplication Meta CAPI.
@@ -3238,7 +3460,7 @@
       address: state.address,
       // Demande de rappel : aucun créneau transmis, le serveur crée des jobs
       // non planifiés et accuse réception au lieu de confirmer.
-      slots: opts.dateless ? {} : state.slots,
+      slots: opts.dateless ? {} : slotsOfCart(),
       answers: state.answers,
       consent_terms: !!state._consent,
       event_id: eventId,
@@ -3297,7 +3519,7 @@
           // Créneau pris entre-temps : retour au calendrier.
           if (state.mode && state.slots) state.slots = {};
           goto("slot");
-          flash(t("recap.slot_taken_error"));
+          flash(state.cart && state.cart.two_places && e.data && e.data.error ? e.data.error : t("recap.slot_taken_error"));
           return;
         }
         // L'API renvoie ses erreurs PAR CHAMP (clé `fields`) ; elles étaient
@@ -3582,6 +3804,9 @@
     var hero = el('<div class="kn-cf-hero"><div class="kn-cf-mark">' + icon("check", 30) + '</div><h1 class="kn-h"></h1><p class="kn-cf-ref"></p></div>');
     hero.querySelector("h1").textContent = nbspPunct(withFirstName(titleText, S.first_name));
     var refP = hero.querySelector(".kn-cf-ref");
+    // Deux lieux : deux réservations, chacune avec sa référence et ses liens.
+    var many = S.places && B.bookings && B.bookings.length > 1 ? B.bookings : null;
+    if (many) ref = many.map(function (x) { return x.reference; }).join(" et ");
     refP.appendChild(document.createTextNode(t("done.message_prefix")));
     var refStrong = document.createElement("strong");
     refStrong.textContent = ref;
@@ -3595,7 +3820,9 @@
     var rdv = el('<div class="kn-cf-rdv"></div>');
 
     // Carte du rendez-vous : quand, où, quoi, et ce qui reste à payer.
-    if (!quoteDone && (S.where || S.what)) {
+    var base = apiBase.replace(/\/$/, "");
+    var visit = function (S, token, total) {
+      if (quoteDone || !(S.where || S.what)) return;
       var card = el('<div class="kn-cf-card"></div>');
       [["calendar", t("done.when_label"), S.when || t("recap.date_to_agree")], ["pin", t("done.where_label"), S.where], ["sofa", t("done.what_label"), S.what]]
         .forEach(function (r) {
@@ -3605,27 +3832,30 @@
           row.querySelector("strong").textContent = r[2];
           card.appendChild(row);
         });
-      if (S.total) {
+      if (total) {
         var pay = el('<div class="kn-cf-pay"><span></span><strong></strong></div>');
         pay.firstChild.textContent = t("done.pay_label");
-        pay.lastChild.textContent = S.total;
+        pay.lastChild.textContent = total;
         card.appendChild(pay);
       }
       rdv.appendChild(card);
-    }
-
-    // Agenda et gestion du rendez-vous : les liens que l'e-mail donne aussi.
-    var base = apiBase.replace(/\/$/, "");
-    if (confirmed && B.manage_token) {
+      if (!confirmed || !token) return;
+      // Agenda et gestion du rendez-vous : les liens que l'e-mail donne aussi.
       var acts = el('<div class="kn-cf-actions"></div>');
-      var ag = cfButton("kn-btn-primary", "calendar", t("done.agenda_button"), t("done.agenda_hint"), base + "/rdv/" + encodeURIComponent(B.manage_token) + "/agenda", "confirmation_agenda");
-      var mg = cfButton("kn-btn-ghost", "pencil", t("done.manage_button"), t("done.manage_hint"), base + "/rdv/" + encodeURIComponent(B.manage_token), "confirmation_gerer");
+      var ag = cfButton("kn-btn-primary", "calendar", t("done.agenda_button"), t("done.agenda_hint"), base + "/rdv/" + encodeURIComponent(token) + "/agenda", "confirmation_agenda");
+      var mg = cfButton("kn-btn-ghost", "pencil", t("done.manage_button"), t("done.manage_hint"), base + "/rdv/" + encodeURIComponent(token), "confirmation_gerer");
       mg.target = "_blank";
       mg.rel = "noopener";
       acts.appendChild(ag);
       acts.appendChild(mg);
       rdv.appendChild(acts);
-    }
+    };
+    if (many) {
+      S.places.forEach(function (P) {
+        var own = many.filter(function (x) { return x.mode === P.mode; })[0] || {};
+        visit(P, own.manage_token, own.total_cents ? euro(own.total_cents) : "");
+      });
+    } else visit(S, B.manage_token, S.total);
     if (rdv.childNodes.length) grid.appendChild(rdv);
 
     // Ce qui va se passer ensuite.
@@ -3652,7 +3882,7 @@
 
     // Conseils de préparation des services réservés (fiche du service).
     var pair = el('<div class="kn-cf-pair"></div>');
-    var tips = confirmed ? prepTipsFor(S.service_ids || []) : [];
+    var tips = confirmed ? prepTipsFor(S.service_ids || [], S.home_ids || []) : [];
     if (tips.length) {
       var prep = el('<section class="kn-cf-sec kn-cf-prep"><h2 class="kn-cf-h2">' + esc(t("done.prep_title")) + "</h2></section>");
       var ul = el('<ul class="kn-cf-tips"></ul>');
@@ -3702,8 +3932,10 @@
     if (eventName) a.addEventListener("click", function () { dl(eventName, { kn_reference: (state.booking || {}).reference || "" }); });
     return a;
   }
-  function prepTipsFor(ids) {
+  function prepTipsFor(ids, homeIds) {
     var out = [];
+    // Véhicule à domicile : un robinet et une prise, avant tout le reste.
+    if (catalog && catalog.utilities && (homeIds || []).some(function (id) { var s = findService(id); return s && s.needs_utilities; })) out.push(catalog.utilities.prep);
     ids.forEach(function (id) {
       var svc = catalog ? findService(id) : null;
       ((svc && svc.prep_tips) || []).forEach(function (tip) {
@@ -3772,10 +4004,11 @@
     return f;
   }
   // Ce que l'écran de fin affiche du rendez-vous, figé à l'envoi.
-  function doneSummary(dateless) {
+  function doneSummary(dateless, onlyMode) {
     var cart = state.cart || {};
-    var items = cart.items || [];
-    var mode = state.mode || (items[0] && items[0].mode) || "onsite";
+    var modes = cartModes();
+    var mode = onlyMode || modes[0];
+    var items = (cart.items || []).filter(function (it) { return !onlyMode || it.mode === onlyMode; });
     var slot = state.slots && state.slots[mode];
     var when = "";
     if (!dateless && !isQuoteCart() && slot && slot.start_local) {
@@ -3801,6 +4034,9 @@
       mode: mode,
       total: isQuoteCart() ? "" : cartTotalLabel(),
       service_ids: ids,
+      home_ids: items.filter(function (it) { return it.mode === "onsite"; }).map(function (it) { return it.service_id; }),
+      // Deux lieux : un rendez-vous, donc un résumé, pour chacun.
+      places: !onlyMode && modes.length > 1 ? modes.map(function (m) { return doneSummary(dateless, m); }) : null,
     };
   }
 
@@ -3927,11 +4163,37 @@
   // confirmait un rendez-vous sans revoir ni sa date ni son adresse.
   function recapInfo() {
     var box = el('<dl class="kn-recap-info"></dl>');
-    var mode = state.mode || (state.cart && state.cart.items[0] && state.cart.items[0].mode) || "onsite";
+    var modes = cartModes();
+    var rh = rugOnlyCart() ? state.rugHandover || {} : null;
+    if (rh && rh.mode === "atelier") modes = ["workshop"];
+    modes.forEach(function (mode) { recapPlace(box, mode, rh, modes.length > 1); });
+    if (state.cart && state.cart.needs_utilities) {
+      var up = el('<div class="kn-recap-row kn-util-recap"><dt></dt><dd><strong></strong><small></small></dd></div>');
+      up.querySelector("dt").textContent = t("utilities.prep_label");
+      up.querySelector("strong").textContent = t("utilities.prep_title");
+      up.querySelector("small").textContent = t("utilities.prep_text");
+      box.appendChild(up);
+    }
+    var c = state.customer || {};
+    recapRow(box, t("recap.who_label"), "<strong>" + esc([c.first_name, c.last_name].filter(Boolean).join(" ")) + "</strong>" +
+      "<small>" + esc([formatPhone(c.phone), c.email].filter(Boolean).join(" · ")) + "</small>", "contact");
+    return box;
+  }
+  function recapRow(box, label, html, step) {
+    var item = el('<div class="kn-recap-row"><dt>' + esc(label) + "</dt><dd>" + html + "</dd></div>");
+    if (!(step === "slot" && isQuoteCart())) {
+      var edit = el('<button type="button" class="kn-recap-edit">' + esc(t("recap.edit_link")) + "</button>");
+      edit.addEventListener("click", function () {
+        goto(step);
+      });
+      item.appendChild(edit);
+    }
+    box.appendChild(item);
+  }
+  // Quand et où, pour un lieu. Avec deux lieux, chacun dit ce qui s'y fait.
+  function recapPlace(box, mode, rh, several) {
     var when;
     var slot = state.slots && state.slots[mode];
-    var rh = rugOnlyCart() ? state.rugHandover || {} : null;
-    if (rh && rh.mode === "atelier") mode = "workshop";
     if (rh) {
       when = "<strong>" + esc(rh.mode === "atelier" ? "Dépôt à l'atelier" : "Passage tapis") + "</strong><small>" + esc(rh.label || "") + "</small>";
     } else if (isQuoteCart() || state._dateless || !slot) {
@@ -3947,23 +4209,9 @@
     var a = state.address || {};
     var where = mode === "onsite"
       ? esc([[a.street, a.number].filter(Boolean).join(" "), [a.postal_code, a.city].filter(Boolean).join(" ")].filter(Boolean).join(", "))
-      : esc((catalog && catalog.contact && catalog.contact.workshop_address) || t("shared.mode_workshop"));
-    var c = state.customer || {};
-    var who = "<strong>" + esc([c.first_name, c.last_name].filter(Boolean).join(" ")) + "</strong>" +
-      "<small>" + esc([formatPhone(c.phone), c.email].filter(Boolean).join(" · ")) + "</small>";
-    [[t("recap.when_label"), when, "slot"], [t("recap.where_label"), "<strong>" + modeLabel(mode) + "</strong><small>" + where + "</small>", "contact"], [t("recap.who_label"), who, "contact"]]
-      .forEach(function (row) {
-        var item = el('<div class="kn-recap-row"><dt>' + esc(row[0]) + "</dt><dd>" + row[1] + "</dd></div>");
-        if (!(row[2] === "slot" && isQuoteCart())) {
-          var edit = el('<button type="button" class="kn-recap-edit">' + esc(t("recap.edit_link")) + "</button>");
-          edit.addEventListener("click", function () {
-            goto(row[2]);
-          });
-          item.appendChild(edit);
-        }
-        box.appendChild(item);
-      });
-    return box;
+      : esc(workshopAddress());
+    recapRow(box, t("recap.when_label"), when, "slot");
+    recapRow(box, t("recap.where_label"), "<strong>" + modeLabel(mode) + "</strong><small>" + where + "</small>" + (several ? "<small>" + esc(placeLabels(mode)) + "</small>" : ""), "contact");
   }
   function isQuoteCart() {
     return !!(state.cart && state.cart.requires_quote);
@@ -4126,6 +4374,12 @@
         if (cartCount() !== before) {
           var target = usableStep(state.step);
           if (target !== state.step) goto(target, { replace: true });
+        } else if (usableStep(state.step) !== state.step) {
+          // Le panier attend une réponse (eau et électricité) : on y revient.
+          state._openCart = false;
+          goto(usableStep(state.step), { replace: true });
+          state._openCart = false;
+          openCart();
         }
       })
       .catch(function (err) {
@@ -4139,6 +4393,16 @@
         state.cart = snap;
       })
       .catch(function () {});
+  }
+  // Lieux du panier, dans l'ordre d'affichage.
+  function cartModes() {
+    var modes = ["onsite", "workshop"].filter(cartHasMode);
+    return modes.length ? modes : [state.mode || "onsite"];
+  }
+  function placeLabels(mode) {
+    return ((state.cart && state.cart.items) || []).filter(function (it) { return it.mode === mode; }).map(function (it) {
+      return it.kind === "rug" ? rugsSummary(it) : it.label + (it.quantity > 1 ? " ×" + it.quantity : "");
+    }).join(" · ");
   }
   function cartHasMode(mode) {
     return state.cart && state.cart.items && state.cart.items.some(function (it) {
@@ -4178,6 +4442,8 @@
           linkMessage(panel, t("link.cancelled_title"), t("link.invalid_text"));
         } else if (!v.needs_slot) {
           linkAlready(panel, v);
+        } else if (v.ask_utilities) {
+          linkUtilities(panel, v);
         } else {
           renderLinkSlots(panel, v);
         }
@@ -4187,6 +4453,47 @@
         clear(panel);
         linkMessage(panel, t("link.invalid_title"), t("link.invalid_text"));
       });
+  }
+
+  // Véhicule à domicile : la question passe avant le choix de la date.
+  function linkUtilities(panel, v) {
+    var send = function (answer) {
+      return api("/bookings/" + LINK_TOKEN + "/link/utilities", { method: "POST", body: { answer: answer } }).then(function (next) {
+        if (!panel.isConnected) return;
+        clear(panel);
+        if (!next.needs_slot) linkAlready(panel, next);
+        else renderLinkSlots(panel, next);
+        scrollToWidgetTop();
+      }).catch(function (err) {
+        flash((err && err.data && err.data.error) || t("shared.generic_error"));
+      });
+    };
+    var draw = function () {
+      askUtilities({
+        show: function (title, fill) {
+          clear(panel);
+          var head = el('<div class="kn-title"><h1 class="kn-h"></h1></div>');
+          head.firstChild.textContent = title;
+          panel.appendChild(head);
+          var box = el('<div class="kn-util-inline"></div>');
+          panel.appendChild(box);
+          fill(box);
+          var details = el('<details class="kn-link-sum"><summary></summary></details>');
+          details.firstChild.textContent = t("link.summary_heading") + " (" + v.items.length + ")";
+          details.appendChild(linkSummary(v));
+          panel.appendChild(details);
+        },
+        yes: function () { return send("yes"); },
+        offer: function () {
+          var o = v.workshop_offer;
+          return Promise.resolve(o ? { label: v.items.map(function (it) { return it.label; }).join(" + "), now: o.now_cents, then: o.then_cents } : null);
+        },
+        workshop: function () { return send("workshop"); },
+        impossible: t("utilities.impossible_text") + " " + t("utilities.link_help"),
+      });
+    };
+    panel._knRerender = draw;
+    draw();
   }
 
   function linkMessage(panel, title, text) {
@@ -4669,6 +4976,21 @@
       ".kn-drawer-head{display:flex;align-items:center;justify-content:space-between;gap:12px}" +
       ".kn-drawer-head .kn-h2{margin:0;font-size:26px}" +
       ".kn-drawer-close{width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:#fff;color:var(--navy);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:0 0 auto;padding:0}" +
+      // Question « eau et électricité » (véhicules à domicile).
+      ".kn-util-prep{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px;color:var(--navy)}" +
+      ".kn-util-prep>span:last-child{display:flex;flex-direction:column;gap:2px}.kn-util-prep strong{font-size:15px;font-weight:600}.kn-util-prep small{font-size:14px;color:var(--muted);line-height:1.35}" +
+      ".kn-util-icos{display:flex;gap:6px;flex:0 0 auto}" +
+      ".kn-util-help{font-size:16px;line-height:1.45;color:var(--text-2)}" +
+      ".kn-util-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}" +
+      ".kn-util-two>span{display:flex;flex-direction:column;gap:8px;background:var(--paper);border-radius:10px;padding:14px;color:var(--navy)}.kn-util-two strong{font-size:16px;font-weight:600;line-height:1.3}" +
+      ".kn-util-offer{border:2px solid var(--navy);border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;color:var(--navy);font-size:15px;line-height:1.4}" +
+      ".kn-util-offer p{margin:0;display:flex;gap:9px;align-items:flex-start}.kn-util-offer .kn-ico{flex:0 0 auto;margin-top:2px}" +
+      ".kn-util-offer .kn-util-price{justify-content:space-between;align-items:baseline;font-size:18px}.kn-util-price strong{font-weight:600}.kn-util-price span{white-space:nowrap}.kn-util-price s{color:var(--muted);font-size:16px;margin-right:4px}" +
+      ".kn-util-skip{align-self:center;font-weight:600;font-size:16px;padding:8px 4px}" +
+      ".kn-util-note{background:var(--paper);border-radius:10px;padding:11px 14px;font-size:14.5px;line-height:1.4}" +
+      ".kn-util-place{margin:-6px 0 8px}" +
+      ".kn-util-inline{display:flex;flex-direction:column;gap:14px;margin-bottom:16px}.kn-util-inline p{margin:0}" +
+      ".kn-util-recap{background:#EEF0FB;margin:0 -16px;padding:12px 16px!important}" +
       ".kn-cart-lines{list-style:none;margin:0;padding:0}" +
       ".kn-cart-lines li{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid #EFEAE0}" +
       ".kn-cart-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}" +

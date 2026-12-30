@@ -113,9 +113,14 @@
     });
     foot.textContent = "Cliquez sur une date pour la changer ou la retirer." + (endless ? " La suite s'ajoute toute seule, 6 mois à l'avance." : "");
     foot.hidden = !n;
-    submit.disabled = !n;
+    submit.disabled = !n || form.hasAttribute("data-util-block");
     submit.textContent = label();
   }
+
+  // Eau et électricité sans réponse : les dates se voient, rien ne se crée.
+  document.addEventListener("kn:util-block", function () {
+    if (!box.classList.contains("is-loading")) submit.disabled = !rows.length || form.hasAttribute("data-util-block");
+  });
 
   function load(keep) {
     if (!active()) return;
