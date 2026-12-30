@@ -199,6 +199,11 @@ final class TravelController
         // Champ vide : la clé déjà enregistrée est essayée de nouveau.
         $key = RoadDistances::clean($request->string('ors_key'));
         if (TravelMonth::enabled($this->db) && ($key !== '' || $this->roads->apiKey() !== '')) {
+            if (RoadDistances::masked($key !== '' ? $key : $this->roads->apiKey())) {
+                $this->session->flash('travel_error', 'Cette clé contient des astérisques : c\'est sa version masquée. Sur account.heigit.org, utilisez le bouton de copie à côté de la clé, puis collez-la ici.');
+
+                return Response::redirect('/admin/reglages/trajets#cle');
+            }
             if ($key !== '') {
                 $this->roads->saveKey($key);
             }

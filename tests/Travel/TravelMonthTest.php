@@ -391,6 +391,10 @@ final class TravelMonthTest extends TestCase
         foreach ([" {$key}\n", "\"{$key}\"", "Bearer {$key}", "Authorization: Bearer {$key}", "Authorization: {$key}", "api_key={$key}", "\u{200B}{$key}\u{FEFF}", "«\u{00A0}{$key}\u{00A0}»", substr($key, 0, 30) . "\r\n" . substr($key, 30)] as $pasted) {
             self::assertSame($key, RoadDistances::clean($pasted), json_encode($pasted) ?: '');
         }
+        self::assertFalse(RoadDistances::masked($key));
+        foreach (['eyJvcm************fQ0=', 'eyJv••••fQ0=', 'eyJv…fQ0=', 'eyJv...fQ0='] as $shown) {
+            self::assertTrue(RoadDistances::masked(RoadDistances::clean($shown)), $shown);
+        }
         $this->roads()->saveKey(" {$key} ");
         self::assertSame($key, $this->roads()->apiKey());
         self::assertSame('eyJv…fQ==, ' . strlen($key) . ' caractères', $this->roads()->keyHint());

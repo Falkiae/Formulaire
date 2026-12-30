@@ -64,6 +64,12 @@ final class RoadDistances
         return str_replace(' ', '', (string) preg_replace('/^bearer\s+/i', '', $key));
     }
 
+    /** Le compte OpenRouteService affiche la clé avec des astérisques : ce texte-là n'est pas la clé. */
+    public static function masked(string $key): bool
+    {
+        return preg_match('/[*•…]|\.{3}/u', $key) === 1;
+    }
+
     /** « eyJv…PQ==, 124 caractères » : assez pour la comparer à celle du compte, sans la montrer. */
     public function keyHint(): string
     {
