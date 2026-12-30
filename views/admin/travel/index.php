@@ -134,6 +134,7 @@ $any = array_filter($data['techs'], static fn (array $t): bool => $t['days'] !==
                     </tbody>
                 </table>
                 </div>
+                <p class="kn-tr-source">Distances : © <a href="https://openrouteservice.org" target="_blank" rel="noopener">openrouteservice.org</a> by HeiGIT, données © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors</p>
             </section>
 
             <?php if ($day !== null): $dt = new DateTimeImmutable($day['date']); ?>

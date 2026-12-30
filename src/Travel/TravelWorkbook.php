@@ -16,6 +16,7 @@ final class TravelWorkbook
     private const MONTHS = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin', 'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'];
     private const NAVY = ['bold' => 1, 'color' => 'FFFFFF', 'fill' => '24355C', 'border' => 1];
     private const EUR = '#,##0.00\ "€"';
+    private const SOURCE_STYLE = ['size' => 9, 'color' => '6B7280'];
 
     public static function monthName(string $month): string
     {
@@ -128,6 +129,8 @@ final class TravelWorkbook
             $put($col, $total, ['v' => $cents / 100, 'f' => "ROUND(ROUND(SUM({$c($col)}{$top}:{$c($col)}{$end}),6),2)", 's' => $sum('#,##0.00')]);
         }
 
+        $merge(1, $cSite, $total + 2, ['v' => RoadDistances::SOURCE, 's' => self::SOURCE_STYLE]);
+
         // À reporter en paie.
         $put($label, 1, ['v' => 'À REPORTER EN PAIE', 's' => self::NAVY]);
         $put($km, 1, ['v' => 'Km', 's' => ['h' => 'right'] + self::NAVY]);
@@ -213,6 +216,11 @@ final class TravelWorkbook
         if ($r === 1) {
             $rows[2] = ['cells' => [1 => ['v' => 'Aucun trajet en ' . mb_strtolower(self::monthName($month)) . '.', 's' => []]]];
         }
-        $book->sheet('Détail des trajets', $widths, $rows, [], 1);
+        $merges = [];
+        if ($r > 1) {
+            $rows[$r + 2] = ['cells' => [1 => ['v' => RoadDistances::SOURCE, 's' => self::SOURCE_STYLE]]];
+            $merges[] = 'A' . ($r + 2) . ':D' . ($r + 2);
+        }
+        $book->sheet('Détail des trajets', $widths, $rows, $merges, 1);
     }
 }

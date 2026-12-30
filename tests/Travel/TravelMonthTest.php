@@ -462,6 +462,7 @@ final class TravelMonthTest extends TestCase
             }
             $total = array_search('TOTAL', $cells, true);
             self::assertSame('A35', $total, '31 jours');
+            self::assertSame(RoadDistances::SOURCE, $cells['A37'], 'source des distances');
             // Aller, 3 trajets entre chantiers au moins, retour, puis les deux montants.
             $between = max(3, $t['max_stops'] - 1);
             [$back, $home, $site] = array_map(static fn (int $i): string => chr(ord('B') + $between + $i), [1, 2, 3]);
@@ -481,6 +482,7 @@ final class TravelMonthTest extends TestCase
         }
         $detail = (string) $zip->getFromName('xl/worksheets/sheet' . count($names) . '.xml');
         self::assertStringContainsString('Rue &lt;Haute&gt; &amp; Basse', $detail);
+        self::assertStringContainsString(RoadDistances::SOURCE, $detail);
         $zip->close();
         unlink($file);
     }

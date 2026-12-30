@@ -17,6 +17,9 @@ use Keepnew\Support\Clock;
  */
 final class RoadDistances
 {
+    /** Mention demandée par les conditions d'OpenRouteService, partout où ses distances sont montrées. */
+    public const SOURCE = 'Distances : © openrouteservice.org by HeiGIT, données © OpenStreetMap contributors';
+
     public const SETTING_KEY = 'geo.ors_api_key';
 
     /** L'ancienne adresse (api.openrouteservice.org) ne répond plus depuis le 24/11/2026. */
