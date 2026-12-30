@@ -67,10 +67,10 @@ final class KeepnewCatalogue
                 'address_line' => 'Rue des Cyclistes Frontières 24',
                 'postal_code' => '4600',
                 'city' => 'Visé',
-                // Coordonnées approximatives (centre de Visé) : elles ne
-                // servent qu'à l'affichage sur la carte, pas au prix.
-                'lat' => 50.7375,
-                'lng' => 5.6990,
+                // Position du numéro 24 (BeST Address) : elle sert à
+                // l'itinéraire du client, au planning et aux kilomètres payés.
+                'lat' => 50.74679,
+                'lng' => 5.70658,
             ],
             'categories' => [
                 [
