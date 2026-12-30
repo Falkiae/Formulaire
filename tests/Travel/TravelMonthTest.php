@@ -8,6 +8,8 @@ use Keepnew\Core\Database;
 use Keepnew\Customer\CustomerRepository;
 use Keepnew\Geo\NominatimGeocoder;
 use Keepnew\Tests\Support\Sandbox;
+use Keepnew\Support\Clock;
+use Keepnew\Travel\DistanceFiller;
 use Keepnew\Travel\RoadDistances;
 use Keepnew\Travel\TravelMonth;
 use Keepnew\Travel\TravelProfiles;
@@ -30,12 +32,14 @@ final class TravelMonthTest extends TestCase
     private TravelProfiles $profiles;
     private int $customer;
 
-    /** @var list<int> nombre de points de chaque appel au faux service */
+    /** @var list<bool> un par trajet demandé au faux service : plusieurs routes comparées ? */
     private array $calls = [];
     private int $status = 200;
     private string $body = '';
-    /** Point que le service refuse, avec tout le lot. */
+    /** Point sans route, refusé par le service. */
     private ?float $offRoad = null;
+    /** @var list<array{0:float, 1:int}> autres routes proposées : km et secondes en plus de la plus rapide */
+    private array $others = [];
 
     protected function setUp(): void
     {
@@ -55,22 +59,35 @@ final class TravelMonthTest extends TestCase
 
     private function roads(): RoadDistances
     {
-        return new RoadDistances($this->db, '', function (string $url, string $body, string $key): array {
+        return new RoadDistances($this->db, '', function (string $url, array $bodies, string $key): array {
             self::assertStringStartsWith('https://api.heigit.org/openrouteservice/', $url);
             self::assertSame('cle-test', $key);
-            $points = json_decode($body, true)['locations'];
-            $this->calls[] = count($points);
-            if ($this->status !== 200) {
-                return ['status' => $this->status, 'body' => $this->body];
-            }
-            $km = array_map(static fn (array $p): float => ($p[1] - 50) * 100, $points); // [longitude, latitude]
-            if ($this->offRoad !== null && array_filter($km, fn (float $k): bool => abs($k - $this->offRoad) < 0.01) !== []) {
-                return ['status' => 404, 'body' => '{"error":{"code":6010}}'];
-            }
-            $rows = array_map(static fn (float $a): array => array_map(static fn (float $b): float => abs($a - $b) * 1000 + ($b > $a ? 200 : 0), $km), $km);
 
-            return ['status' => 200, 'body' => (string) json_encode(['distances' => $rows])];
+            return array_map(fn (string $body): array => $this->answer(json_decode($body, true)), $bodies);
         });
+    }
+
+    /** @return array{status:int, body:string} la réponse du faux service pour un trajet */
+    private function answer(array $asked): array
+    {
+        $compare = isset($asked['alternative_routes']);
+        $this->calls[] = $compare;
+        if ($this->status !== 200) {
+            return ['status' => $this->status, 'body' => $this->body];
+        }
+        [$a, $b] = array_map(static fn (array $p): float => ($p[1] - 50) * 100, $asked['coordinates']); // [longitude, latitude]
+        if ($compare && abs($a - $b) > 100) {
+            return ['status' => 400, 'body' => '{"error":{"code":2004,"message":"must not be greater than 100000.0 meters"}}'];
+        }
+        if ($this->offRoad !== null && min(abs($a - $this->offRoad), abs($b - $this->offRoad)) < 0.01) {
+            return ['status' => 404, 'body' => '{"error":{"code":2010,"message":"Could not find routable point"}}'];
+        }
+        $routes = [['summary' => ['distance' => abs($a - $b) * 1000 + ($b > $a ? 200 : 0), 'duration' => 1000]]];
+        foreach ($compare ? $this->others : [] as [$km, $more]) {
+            $routes[] = ['summary' => ['distance' => $km * 1000, 'duration' => 1000 + $more]];
+        }
+
+        return ['status' => 200, 'body' => (string) json_encode(['routes' => $routes])];
     }
 
     /** @return array<string, mixed> */
@@ -338,27 +355,102 @@ final class TravelMonthTest extends TestCase
         self::assertSame([], $this->calls);
     }
 
-    public function testDistancesAreAskedOnceAndInBatches(): void
+    public function testShorterRouteCountsWithinFourMinutes(): void
     {
-        $pairs = [];
-        for ($i = 1; $i <= 80; $i++) {
-            $pairs[] = [[50.0, 6.0], [50 + $i / 100, 6.0]];
+        $pair = static fn (int $i): array => [[50.0, 6 + $i / 100], [50.1, 6 + $i / 100]]; // 10,2 km par la plus rapide
+        foreach ([
+            [[[8.5, 100]], 8500, 'plus courte, presque aussi rapide'],
+            [[[8.5, 240]], 8500, '4 minutes tout juste'],
+            [[[8.5, 241]], 10200, 'plus de 4 minutes en plus'],
+            [[[8.5, 300], [9.1, 200]], 9100, 'la plus courte est trop lente, pas la suivante'],
+            [[[12.0, 10]], 10200, 'autre route plus longue'],
+            [[], 10200, 'une seule route'],
+        ] as $i => [$this->others, $metres, $case]) {
+            self::assertSame([$metres], array_values($this->roads()->measure([$pair($i)])), $case);
         }
-        $roads = $this->roads();
-        self::assertCount(80, $roads->measure($pairs));
-        self::assertSame([50, 32], $this->calls, '50 points au plus par appel');
-        self::assertCount(80, $roads->measure($pairs));
-        self::assertCount(2, $this->calls, 'jamais redemandées');
+        // Une distance gardée ne bouge plus, même si le service change d'avis.
+        $this->others = [[5.0, 0]];
+        self::assertSame([10200], array_values($this->roads()->measure([$pair(5)])));
+    }
 
-        // Un point hors de toute route ne prive pas les autres de leur distance.
+    public function testVeryLongTripsAndPlacesWithoutRoad(): void
+    {
+        // Plus de 100 km : le service ne compare pas, la plus rapide compte.
+        $long = [[50.0, 6.0], [51.3, 6.0]];
+        self::assertSame([130200], array_values($this->roads()->measure([$long])));
+        self::assertSame([true, false], $this->calls);
+
+        // Un point hors de toute route ne prive pas les autres de leur distance…
         $this->calls = [];
         $this->offRoad = 5.0;
         $there = static fn (float $km): array => [[50 + $km / 100, 7.0], [50.0, 7.0]];
-        $found = $roads->measure(array_map($there, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]));
+        $pairs = array_map($there, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0]);
+        $roads = $this->roads();
+        $found = $roads->measure($pairs);
         self::assertCount(7, $found);
         self::assertArrayNotHasKey(RoadDistances::key(...$there(5.0)), $found);
-        self::assertNull($roads->problem());
+        self::assertSame([null, 0], [$roads->problem(), $roads->left()]);
+        self::assertCount(8, $this->calls);
+        // … et n'est pas redemandé à chaque ouverture, mais un mois plus tard.
+        self::assertCount(7, $roads->measure($pairs));
+        self::assertCount(8, $this->calls);
+        $this->db->run('UPDATE travel_distances SET measured_at = :d', ['d' => gmdate('Y-m-d H:i:s', time() - 31 * 86400)]);
+        $this->offRoad = null;
+        self::assertCount(8, $roads->measure($pairs));
+        self::assertCount(9, $this->calls);
+
         self::assertSame(0, $roads->measure([[[50.1, 5.0], [50.1, 5.0]]])[RoadDistances::key([50.1, 5.0], [50.1, 5.0])]);
+    }
+
+    public function testDistancesAreAskedOnceAndAtTheServicePace(): void
+    {
+        $pairs = [];
+        for ($i = 1; $i <= 70; $i++) {
+            $pairs[] = [[50.0, 6.0], [50 + $i / 100, 6.0]];
+        }
+        $roads = $this->roads();
+        foreach ([[30, 40], [60, 10], [70, 0], [70, 0]] as [$known, $left]) {
+            self::assertCount($known, $roads->measure($pairs));
+            self::assertSame([$left, null], [$roads->left(), $roads->problem()]);
+        }
+        self::assertCount(70, $this->calls, 'jamais redemandées');
+        self::assertCount(70, $roads->measure([...$pairs, [[50.0, 6.5], [50.2, 6.5]]], false));
+        self::assertSame(1, $roads->left(), 'sans appel : ce qui manque est compté');
+
+        // Limite par minute atteinte : ce qui est déjà mesuré reste.
+        $this->status = 429;
+        self::assertCount(70, $roads->measure([...$pairs, [[50.0, 6.5], [50.2, 6.5]]]));
+        self::assertSame([1, 'busy'], [$roads->left(), $roads->problem()]);
+    }
+
+    public function testDistancesAreMeasuredAheadByTheScheduledTask(): void
+    {
+        $this->db->run("UPDATE jobs SET status = 'cancelled' WHERE status = 'completed'"); // les prestations de démonstration
+        $today = Clock::toDisplay(Clock::nowUtc());
+        $day = $today->format('Y-m-01');
+        $this->home('karim', 0);
+        $this->job('karim', $day, '00:30', $this->address(10));
+        $this->job('karim', $today->modify('first day of last month')->format('Y-m-d'), '09:00', $this->address(20));
+
+        // Clé refusée : un seul essai, puis une heure d'attente.
+        $this->status = 403;
+        $roads = $this->roads();
+        $run = fn (): ?array => (new DistanceFiller($this->db, new TravelMonth($this->db, $roads, $this->rates, $this->profiles), $roads))->run();
+        self::assertSame(['left' => 2, 'problem' => 'refused'], $run());
+        $tries = count($this->calls);
+        self::assertNull($run());
+        self::assertCount($tries, $this->calls);
+
+        // Une autre clé : on repart aussitôt, mois en cours et mois précédent.
+        $this->status = 200;
+        $roads->saveKey('cle-test');
+        self::assertSame(['left' => 0, 'problem' => null], $run());
+        self::assertCount($tries + 4, $this->calls);
+        self::assertSame(['left' => 0, 'problem' => null], $run());
+        self::assertCount($tries + 4, $this->calls);
+
+        $roads->saveKey('');
+        self::assertNull($run(), 'sans clé, rien à faire');
     }
 
     public function testKeyIsTriedBeforeUse(): void

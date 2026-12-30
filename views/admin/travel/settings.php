@@ -39,7 +39,7 @@ $row = static function (string $name, string $label, string $help, string $unit)
             <section class="kn-set-card" id="cle" aria-labelledby="tr-h-key">
                 <h2 id="tr-h-key">Calcul des distances</h2>
                 <div class="kn-set-row">
-                    <div class="kn-set-lab"><label for="tr-key">Clé OpenRouteService</label><span id="tr-key-help">Mesure les kilomètres par la route, d'une adresse à l'autre. Clé gratuite sur account.heigit.org : copiez-la avec le bouton de copie, elle est essayée dès que vous l'enregistrez.<?php if ($data['key_hint'] !== ''): ?><br>Enregistrée : <?= $e($data['key_hint']) ?>.<?php endif; ?></span></div>
+                    <div class="kn-set-lab"><label for="tr-key">Clé OpenRouteService</label><span id="tr-key-help">Mesure les kilomètres par la route, d'une adresse à l'autre. <?= $e(\Keepnew\Travel\RoadDistances::RULE) ?> Clé gratuite sur account.heigit.org : copiez-la avec le bouton de copie, elle est essayée dès que vous l'enregistrez.<?php if ($data['key_hint'] !== ''): ?><br>Enregistrée : <?= $e($data['key_hint']) ?>.<?php endif; ?></span></div>
                     <div class="kn-set-ctl kn-tr-key">
                         <input type="text" id="tr-key" name="ors_key"<?= $data['has_key'] ? '' : ' required' ?> autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true" placeholder="<?= $data['has_key'] ? 'Coller une autre clé' : 'Aucune clé enregistrée' ?>" aria-describedby="tr-key-help">
                         <button type="submit" class="kn-btn kn-btn-ghost"><?= $data['has_key'] ? 'Remplacer' : 'Enregistrer' ?></button>

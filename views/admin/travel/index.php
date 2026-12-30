@@ -45,7 +45,7 @@ $any = array_filter($data['techs'], static fn (array $t): bool => $t['days'] !==
         <header class="kn-jl-head">
             <div>
                 <h1>Trajets</h1>
-                <p class="kn-cl-sub">Kilomètres entre les chantiers terminés, calculés par la route.</p>
+                <p class="kn-cl-sub">Kilomètres entre les chantiers terminés, par la route la plus courte à 4 minutes près.</p>
             </div>
             <div class="kn-tr-tools">
                 <nav class="kn-tr-month" aria-label="Mois">
@@ -61,7 +61,10 @@ $any = array_filter($data['techs'], static fn (array $t): bool => $t['days'] !==
 
         <?php if (!empty($data['error'])): ?><p class="kn-alert kn-alert-error"><?= $e($data['error']) ?></p><?php endif; ?>
         <?php if (!empty($data['flash'])): ?><p class="kn-alert kn-alert-ok"><?= $e($data['flash']) ?></p><?php endif; ?>
-        <?php if ($data['problem'] !== null): ?>
+        <?php $waiting = $data['left'] > 0 && in_array($data['problem'], [null, 'busy'], true); // le calcul avance, rien n'est en panne ?>
+        <?php if ($waiting): ?>
+            <p class="kn-alert kn-alert-warning"><span>Calcul en cours : il reste <?= $data['left'] === 1 ? '1 distance' : $data['left'] . ' distances' ?> à mesurer. Rouvrez cette page dans une minute, et attendez la fin avant d'exporter.</span></p>
+        <?php elseif ($data['problem'] !== null): ?>
             <p class="kn-alert kn-alert-warning"><span><?= $e(RoadDistances::explain($data['problem'])) ?><?php if (in_array($data['problem'], ['no_key', 'refused'], true)): ?> <a href="/admin/reglages/trajets#cle"><?= $data['problem'] === 'no_key' ? 'Ajouter la clé' : 'Voir la clé' ?></a><?php endif; ?></span></p>
         <?php endif; ?>
 
@@ -90,7 +93,7 @@ $any = array_filter($data['techs'], static fn (array $t): bool => $t['days'] !==
             $between = max(1, $tech['max_stops'] - 1); // colonnes « 1 → 2 », « 2 → 3 »…
             $missing = array_keys(array_filter($tech['days'], static fn (array $d): bool => $d['missing'] > 0));
             ?>
-        <?php if ($tech['missing'] > 0): ?>
+        <?php if ($tech['missing'] > 0 && !$waiting): ?>
             <p class="kn-alert kn-alert-warning"><span><?= $tech['missing'] === 1 ? '1 trajet à compléter' : $tech['missing'] . ' trajets à compléter' ?> :
                 <?php foreach (array_slice($missing, 0, 8) as $i => $d): ?><?= $i > 0 ? ', ' : '' ?><a href="<?= $e($url($month, $techId, $d)) ?>"><?= $e(mb_strtolower($label($d))) ?></a><?php endforeach; ?><?= count($missing) > 8 ? '…' : '.' ?></span></p>
         <?php endif; ?>

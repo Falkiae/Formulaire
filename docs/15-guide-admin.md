@@ -51,9 +51,13 @@ chantiers.
   les tapis pris ou rendus chez un client, dans l'ordre réel. Une prestation
   annulée ou un client absent ne compte pas.
 - **Les kilomètres** viennent d'OpenRouteService, par la route et dans le sens du
-  trajet. Une distance mesurée est gardée : un mois exporté ne bouge plus. S'il en
-  manque une, la case reste à compléter, rien n'est estimé. Un clic sur un jour
-  permet de corriger.
+  trajet : la route la plus courte, si elle prend au plus 4 minutes de plus que la
+  plus rapide (au-delà de 100 km, la plus rapide). Une distance mesurée est
+  gardée : un mois exporté ne bouge plus. S'il en manque une, la case reste à
+  compléter, rien n'est estimé. Un clic sur un jour permet de corriger.
+- **Le rythme** : OpenRouteService accepte 40 trajets par minute et 2 000 par jour.
+  La tâche planifiée mesure d'avance le mois en cours et le précédent, 30 trajets
+  par passage. Chaque trajet n'est demandé qu'une fois.
 - **Les montants** : tarif × kilomètres, arrondi une seule fois, au total du mois.
   Entre chantiers, rien jusqu'à 1 km, puis un minimum par trajet.
 - **Dans le temps** : tarifs, domicile et rôle portent chacun leur date. Les

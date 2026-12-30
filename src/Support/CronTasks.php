@@ -153,6 +153,16 @@ final class CronTasks
                 $log('Instagram : ÉCHEC ' . $e->getMessage());
             }
 
+            // 1 quater. Distances de la page Trajets, mesurées d'avance.
+            try {
+                $km = $container->get(\Keepnew\Travel\DistanceFiller::class)->run();
+                if ($km !== null) {
+                    $log("Trajets : {$km['left']} distance(s) à mesurer" . ($km['problem'] !== null ? ' (' . $km['problem'] . ')' : ''));
+                }
+            } catch (\Throwable $e) {
+                $log('Trajets : ÉCHEC ' . $e->getMessage());
+            }
+
             // 2. Purge des holds expirés. Hygiène seulement : le moteur de
             //    disponibilité filtre déjà `expires_at > now`, un hold périmé n'a
             //    jamais bloqué un créneau.

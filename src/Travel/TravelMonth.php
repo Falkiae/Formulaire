@@ -51,7 +51,7 @@ final class TravelMonth
      * @param string $month AAAA-MM
      * @param bool $call false : n'appelle aucun service, montre ce qui est connu
      * @param list<string> $skip adresses déjà cherchées sans succès
-     * @return array{month:string, rates:array<string, mixed>, problem:?string, techs:list<array<string, mixed>>}
+     * @return array{month:string, rates:array<string, mixed>, problem:?string, left:int, techs:list<array<string, mixed>>}
      */
     public function month(string $month, bool $call = true, array $skip = []): array
     {
@@ -69,7 +69,7 @@ final class TravelMonth
             $fixes[(int) $f['technician_id']][$f['work_date']][$f['from_key'] . '>' . $f['to_key']] = (int) round((float) $f['km'] * 10);
         }
 
-        // Tous les trajets du mois d'abord : les distances se demandent en lots.
+        // Tous les trajets du mois d'abord : les distances se demandent ensemble.
         $techs = $pairs = [];
         foreach ($this->db->select('SELECT id, first_name, last_name, is_active FROM technicians ORDER BY first_name, last_name, id') as $t) {
             $id = (int) $t['id'];
@@ -110,7 +110,7 @@ final class TravelMonth
             $t = $this->count($t, $metres, $rates);
         }
 
-        return ['month' => $month, 'rates' => $rates, 'problem' => $this->roads->problem(), 'techs' => $techs];
+        return ['month' => $month, 'rates' => $rates, 'problem' => $this->roads->problem(), 'left' => $this->roads->left(), 'techs' => $techs];
     }
 
     /**

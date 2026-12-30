@@ -219,7 +219,9 @@ final class TravelWorkbook
         $merges = [];
         if ($r > 1) {
             $rows[$r + 2] = ['cells' => [1 => ['v' => RoadDistances::SOURCE, 's' => self::SOURCE_STYLE]]];
+            $rows[$r + 3] = ['cells' => [1 => ['v' => RoadDistances::RULE, 's' => self::SOURCE_STYLE]]];
             $merges[] = 'A' . ($r + 2) . ':D' . ($r + 2);
+            $merges[] = 'A' . ($r + 3) . ':D' . ($r + 3);
         }
         $book->sheet('Détail des trajets', $widths, $rows, $merges, 1);
     }

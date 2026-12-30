@@ -66,6 +66,7 @@ final class TravelController
             'month_name' => TravelWorkbook::monthName($month),
             'is_current' => $month === $now,
             'problem' => $data['problem'],
+            'left' => $data['left'],
             'rates' => $data['rates'],
             'techs' => $data['techs'],
             'tech' => $tech,
@@ -229,7 +230,7 @@ final class TravelController
         $lost = (array) $this->session->get('travel_lost', []);
         $data = $this->travel->month($month, !$paused, $lost);
         if ($paused) {
-            $data['problem'] = array_sum(array_column($data['techs'], 'missing')) > 0 ? (string) $pause['problem'] : null;
+            $data['problem'] = $data['left'] > 0 ? (string) $pause['problem'] : null;
 
             return $data;
         }

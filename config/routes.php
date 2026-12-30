@@ -511,6 +511,17 @@ return static function (Router $router, Container $container): void {
         $c->get(Database::class),
         (string) $c->get(Config::class)->get('geo.ors_api_key', ''),
     ));
+    $container->singleton(\Keepnew\Travel\DistanceFiller::class, static fn (Container $c): \Keepnew\Travel\DistanceFiller => new \Keepnew\Travel\DistanceFiller(
+        $c->get(Database::class),
+        // Sans recherche d'adresse : la page s'en charge, une fois par visite.
+        new \Keepnew\Travel\TravelMonth(
+            $c->get(Database::class),
+            $c->get(\Keepnew\Travel\RoadDistances::class),
+            $c->get(\Keepnew\Travel\TravelRates::class),
+            $c->get(\Keepnew\Travel\TravelProfiles::class),
+        ),
+        $c->get(\Keepnew\Travel\RoadDistances::class),
+    ));
     $container->singleton(\Keepnew\Admin\TravelController::class, static fn (Container $c): \Keepnew\Admin\TravelController => new \Keepnew\Admin\TravelController(
         $c->get(View::class),
         $c->get(Session::class),
