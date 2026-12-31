@@ -683,6 +683,8 @@ form.tk-inline { margin: 0; min-width: 0; }
 }
 
 /* Eau et électricité : une ligne sur la fiche du rendez-vous. */
+.tk-muted-client { display: grid; gap: 2px; }
+.tk-muted-client span { color: var(--kn-muted); font-size: 14.5px; }
 .tk-util { display: flex; flex-direction: row; align-items: center; gap: 10px; font-weight: 600; }
 .tk-util > span:nth-child(2) { flex: 1 1 auto; min-width: 0; }
 .tk-util-icos { display: inline-flex; gap: 4px; flex: none; }

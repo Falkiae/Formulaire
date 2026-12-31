@@ -12,6 +12,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Notification\ClientMute;
 
 /**
  * Fenêtres « Annuler » (tout le bureau) et « Supprimer définitivement »
@@ -53,6 +54,7 @@ final class EraseController
             throw new NotFoundException('Prestation introuvable.');
         }
         $series = SeriesService::enabled($this->db) ? $this->series->seriesOf((int) $j['booking_id']) : null;
+        $muted = ClientMute::booking($this->db, (int) $j['booking_id']);
         $when = EraseService::when($j['scheduled_start']);
 
         return $this->ask($request, 'admin/_ask_cancel', [
@@ -61,8 +63,9 @@ final class EraseController
             'who' => EraseService::of(EraseService::name($j)),
             'what' => implode(' · ', array_filter([mb_strimwidth((string) $j['services'], 0, 70, '…'), $when !== '' ? $when : 'date à fixer'])),
             'following' => $series !== null ? count($this->series->followingIds((int) $j['booking_id'])) : 0,
-            'channels' => $this->channels('booking_cancelled', $j),
-            'channels_all' => $this->channels('series_stopped', $j),
+            'muted' => $muted,
+            'channels' => $muted ? '' : $this->channels('booking_cancelled', $j),
+            'channels_all' => $muted ? '' : $this->channels('series_stopped', $j),
             'phone' => trim((string) $j['phone']),
         ], self::PAGES['prestation'] . $id);
     }

@@ -46,6 +46,7 @@ $finished = in_array($sum['state'], ['done', 'stopped'], true);
         <header class="kn-ab-head">
             <div>
                 <h1 class="kn-sh-h1"><a href="/admin/client/<?= (int) $s['customer_id'] ?>"><?= $e($name) ?></a> <span class="kn-rec">↻ Récurrent</span>
+                    <?php if (!empty($data['muted'])): ?><span class="kn-ntf-chip">Client non prévenu</span><?php endif; ?>
                     <?php if ($sum['state'] !== 'active'): ?><span class="kn-st <?= $sum['state'] === 'soon' ? 'kn-st-live' : 'kn-st-off' ?>"><?= $e($sum['state_label']) ?></span><?php endif; ?></h1>
                 <p class="kn-cl-sub"><?= $e((string) $s['label']) ?> · <?= $e(SeriesService::rhythm($data['rule'])) ?></p>
             </div>
@@ -58,7 +59,7 @@ $finished = in_array($sum['state'], ['done', 'stopped'], true);
                                 <?= $data['csrf'] ?>
                                 <p class="kn-ab-pophead">Arrêter la série ?</p>
                                 <p class="kn-muted" style="margin:0;"><?= (int) $data['upcoming'] ?> rendez-vous à venir <?= $data['upcoming'] > 1 ? 'seront annulés' : 'sera annulé' ?>. Les rendez-vous déjà faits ne changent pas.</p>
-                                <?php if ($hasEmail): ?><label class="kn-check"><input type="checkbox" name="send_email" value="1" checked> Prévenir le client par e-mail</label><?php endif; ?>
+                                <?php if ($hasEmail && empty($data['muted'])): ?><label class="kn-check"><input type="checkbox" name="send_email" value="1" checked> Prévenir le client par e-mail</label><?php endif; ?>
                                 <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Arrêter la série</button>
                             </form>
                         </details>
@@ -130,6 +131,18 @@ $finished = in_array($sum['state'], ['done', 'stopped'], true);
                 <?php endforeach; ?>
             </div>
         </section>
+        <?php if ($data['can_edit'] && !$finished && !empty($data['can_mute'])): ?>
+            <section class="kn-card" id="messages">
+                <?php
+                $nsAction = '/admin/serie/' . $sid . '/notifications';
+                $nsMuted = !empty($data['muted']);
+                $nsOn = 'Rappels, changements de date, technicien en route.';
+                $nsOff = 'Coupées pour toute la série : ni rappel, ni changement de date.';
+                $csrf = $data['csrf'];
+                include dirname(__DIR__) . '/_notify_switch.php';
+                ?>
+            </section>
+        <?php endif; ?>
         <?php if ($sum['state'] === 'done' && $s['closed_at'] === null): ?>
             <p class="kn-alert kn-alert-warning">Série terminée : prolonger ? Ajoutez des dates au même rythme, ou choisissez « Ne pas prolonger ».</p>
         <?php elseif (!$endless && !$finished && $s['status'] === 'active'): ?>

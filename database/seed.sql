@@ -603,6 +603,17 @@ INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, 
    WHERE e.event_key = 'series_stopped'
      AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
 
+-- Abonnement : toutes les dates modifiées d'un coup (migration 045)
+INSERT INTO notification_events (event_key, label, is_active)
+  SELECT 'subscription_updated', 'Abonnement : dates modifiées', 1 FROM DUAL
+   WHERE NOT EXISTS (SELECT 1 FROM notification_events WHERE event_key = 'subscription_updated');
+
+INSERT INTO notification_templates (event_id, channel, offset_minutes, subject, headline, preheader, body, is_active)
+  SELECT e.id, 'email', 0, 'Vos nouvelles dates de passage', 'Vos nouvelles dates de passage.', 'Elles remplacent les précédentes. Votre solde ne change pas.', 'Bonjour {{customer.first_name}}, nous avons mis à jour les dates de vos passages. Elles remplacent les précédentes.\n\nVotre abonnement et votre solde ne changent pas.', 1
+    FROM notification_events e
+   WHERE e.event_key = 'subscription_updated'
+     AND NOT EXISTS (SELECT 1 FROM notification_templates t WHERE t.event_id = e.id AND t.channel = 'email');
+
 -- -----------------------------------------------------------------------------
 --  Eau et électricité : question obligatoire avant tout nettoyage de véhicule à
 --  domicile (elle remplace les deux anciennes questions du formulaire).

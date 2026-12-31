@@ -51,7 +51,7 @@ $utPrice = (int) ($utOffer['then_cents'] ?? 0) === (int) ($utOffer['now_cents'] 
             <?php if ($utOffer['possible']): ?>
                 <button type="button" class="kn-util-pick is-main" data-util-workshop>
                     <span><?= Ui::icon('pin', 22) ?></span>
-                    <span><b>Passer à l'atelier</b><small><?= $e($utPrice) ?> Vous choisissez l'heure, puis le client reçoit la nouvelle adresse.</small></span>
+                    <span><b>Passer à l'atelier</b><small><?= $e($utPrice) ?> Vous choisissez l'heure, puis <?= !empty($data['muted']) ? 'vous prévenez le client vous-même' : 'le client reçoit la nouvelle adresse' ?>.</small></span>
                 </button>
             <?php else: ?>
                 <div class="kn-util-pick is-off">
@@ -61,7 +61,7 @@ $utPrice = (int) ($utOffer['then_cents'] ?? 0) === (int) ($utOffer['now_cents'] 
             <?php endif; ?>
             <a class="kn-util-pick is-danger" href="/admin/annuler/prestation/<?= (int) $j['id'] ?>" data-ask>
                 <span><?= Ui::icon('x', 22) ?></span>
-                <span><b>Annuler la prestation</b><small>Vous choisissez de prévenir le client ou non.</small></span>
+                <span><b>Annuler la prestation</b><small><?= !empty($data['muted']) ? 'Le client n\'est pas prévenu.' : 'Vous choisissez de prévenir le client ou non.' ?></small></span>
             </a>
         </div>
         <?php if ($ut['status'] !== 'missing'): ?>

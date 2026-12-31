@@ -35,9 +35,9 @@ $heading = $add ? 'Ajouter des dates' : 'Modifier la série';
     <main class="kn-wrap">
         <a class="kn-cf-back" href="/admin/serie/<?= $sid ?>">‹ <?= $e($name) ?></a>
         <h1 style="margin-top:4px;"><?= $e($heading) ?></h1>
-        <p class="kn-muted"><?= $e((string) $s['label']) ?> · <?= $e($data['rhythm']) ?></p>
+        <p class="kn-muted"><?= $e((string) $s['label']) ?> · <?= $add ? '' : 'aujourd\'hui : ' ?><?= $e($data['rhythm']) ?></p>
 
-        <form method="post" action="/admin/serie/<?= $sid ?>/<?= $add ? 'ajouter' : 'modifier' ?>" class="kn-two-col">
+        <form method="post" action="/admin/serie/<?= $sid ?>/<?= $add ? 'ajouter' : 'modifier' ?>" class="kn-two-col kn-two-even">
             <?= $data['csrf'] ?>
             <div>
                 <section class="kn-card">
@@ -47,7 +47,6 @@ $heading = $add ? 'Ajouter des dates' : 'Modifier la série';
                         <?php if (isset($srErrors['series.count'])): ?><p class="kn-field-error"><?= $e($srErrors['series.count']) ?></p><?php endif; ?>
                         <p class="kn-muted">Elles suivent la dernière date de la série, au même rythme, à la même heure et au même prix.</p>
                     <?php else: ?>
-                        <h2 class="kn-sp-h">Le rythme</h2>
                         <?php include __DIR__ . '/_rhythm.php'; ?>
                     <?php endif; ?>
                     <?php if (!empty($data['asks_utilities'])): ?>
@@ -57,7 +56,8 @@ $heading = $add ? 'Ajouter des dates' : 'Modifier la série';
                     <?php endif; ?>
                 </section>
                 <?php if (!$add): ?>
-                    <p class="kn-alert kn-alert-warning"><?= $before > 0 ? 'Les dates à partir de celle-ci sont recalculées. ' . ($before > 1 ? 'Les ' . $before . ' rendez-vous d\'avant ne bougent pas.' : 'Le rendez-vous d\'avant ne bouge pas.') : 'Toutes les dates à venir sont recalculées.' . ($data['done'] > 0 ? ' Les rendez-vous déjà faits ne changent pas.' : '') ?> Pour changer une seule date, ouvrez-la depuis la série.</p>
+                    <?php include __DIR__ . '/_warn.php'; ?>
+                    <p class="kn-muted kn-rh-note"><?= $before > 0 ? 'Les dates à partir de celle-ci sont recalculées. ' . ($before > 1 ? 'Les ' . $before . ' rendez-vous d\'avant ne bougent pas.' : 'Le rendez-vous d\'avant ne bouge pas.') : 'Toutes les dates à venir sont recalculées.' . ($data['done'] > 0 ? ' Les rendez-vous déjà faits ne changent pas.' : '') ?> Pour changer une seule date, ouvrez-la depuis la série.</p>
                 <?php endif; ?>
             </div>
             <aside class="kn-two-side">
@@ -66,6 +66,8 @@ $heading = $add ? 'Ajouter des dates' : 'Modifier la série';
                 $spSeries = $sid;
                 $spRows = (string) ($sr['rows_json'] ?? '');
                 $spEmail = 'Envoyer au client <b>un seul e-mail</b> avec ses dates à jour';
+                $spMuted = !empty($data['muted']);
+                $spTechs = $data['technicians'];
                 include __DIR__ . '/_preview.php';
                 ?>
             </aside>

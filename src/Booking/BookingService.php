@@ -14,6 +14,7 @@ use Keepnew\Core\Exception\ValidationException;
 use Keepnew\Coupon\CouponService;
 use Keepnew\Form\FormRepository;
 use Keepnew\Geo\NominatimGeocoder;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Pricing\CartQuote;
 use Keepnew\Push\OfficeNews;
@@ -577,7 +578,7 @@ final class BookingService
      * @param array<string, string> $extraErrors
      * @return array{booking_id:int, job_id:int, reference:string, manage_token:string, customer_id:int, reused_customer:bool}
      */
-    public function createByAdmin(?int $customerId, array $newCustomer, string $mode, ?int $addressId, array $newAddress, array $lines, array $extraErrors = []): array
+    public function createByAdmin(?int $customerId, array $newCustomer, string $mode, ?int $addressId, array $newAddress, array $lines, array $extraErrors = [], bool $notify = true): array
     {
         $mode = $mode === 'workshop' ? 'workshop' : 'onsite';
         // Erreurs constatées par l'appelant (ex. aucun moyen d'envoi coché) :
@@ -678,7 +679,7 @@ final class BookingService
             }
         }
 
-        return $this->db->transaction(function (Database $db) use ($customer, $newCustomer, $mode, $address, $newAddress, $clean, $quote, $jobDurations): array {
+        return $this->db->transaction(function (Database $db) use ($customer, $newCustomer, $mode, $address, $newAddress, $clean, $quote, $jobDurations, $notify): array {
             $reused = false;
             if ($customer !== null) {
                 $cid = (int) $customer['id'];
@@ -705,6 +706,9 @@ final class BookingService
             }
 
             $bookingId = $this->insertBooking($db, $cid, $addrId, null, $quote, 'pending');
+            if (!$notify) {
+                ClientMute::setBooking($db, $bookingId, false);
+            }
             $this->insertItemsAndJobs($db, $bookingId, $addrId, $clean, [], $jobDurations);
             $db->insert('booking_status_history', [
                 'booking_id' => $bookingId, 'new_status' => 'pending', 'note' => 'Prestation créée dans l\'admin (date à fixer)',

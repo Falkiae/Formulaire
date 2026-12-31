@@ -113,6 +113,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
             <?php if ($passage !== null): ?><p class="kn-jf-ref"><a class="kn-cl-tag" href="/admin/abonnement/<?= (int) $passage['id'] ?>">Abonnement · solde <?= (int) $passage['balance'] ?></a></p><?php endif; ?>
             <?php if ($series !== null): ?><p class="kn-jf-ref"><a class="kn-rec" href="/admin/serie/<?= (int) $series['id'] ?>" title="<?= $e(ucfirst($series['rhythm'])) ?>">↻ Récurrent<?= $series['position'] > 0 ? ' · ' . (int) $series['position'] . ($series['endless'] ? 'ᵉ rendez-vous' : ' sur ' . (int) $series['total']) : '' ?></a></p><?php endif; ?>
             <h2 class="kn-jf-name"><?= $e($customerName) ?></h2>
+            <?php if (!empty($data['muted'])): ?><p class="kn-jf-ref"><a class="kn-ntf-chip" href="#kn-messages">Client non prévenu</a></p><?php endif; ?>
             <p class="kn-jf-when">
                 <strong><?= $e($whenLine) ?></strong>
                 <span>· <?= $e(ucfirst($place)) ?></span>
@@ -142,7 +143,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                                     <div class="kn-jf-pms"><?= $methodRadios('method', null, true) ?></div>
                                 </fieldset>
                                 <?php $_cash = ['choices' => $data['cash_holders'] ?? [], 'selected' => isset($j['technician_id']) ? (int) $j['technician_id'] : null]; include dirname(__DIR__) . '/_cash_holder.php'; ?>
-                                <p class="kn-jf-note">Le client reçoit son décompte par e-mail. Pas de facture si tout est inclus.</p>
+                                <p class="kn-jf-note"><?= !empty($data['muted']) ? 'Le client n\'est pas prévenu.' : 'Le client reçoit son décompte par e-mail.' ?> Pas de facture si tout est inclus.</p>
                                 <button type="submit" class="kn-btn kn-btn-primary kn-btn-full">Terminer le passage</button>
                             <?php else: ?>
                             <?php if ($isPaid): ?>
@@ -212,7 +213,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
             <p><b>Ce rendez-vous diffère du reste de la série</b> (prestations, prix ou adresse). Les autres dates ne bougent pas.</p>
             <form method="post" action="/admin/job/<?= $jobId ?>/serie-appliquer">
                 <?= $data['csrf'] ?>
-                <?php if ($hasEmail): ?><label class="kn-check" style="margin:0;"><input type="checkbox" name="send_email" value="1" checked> Prévenir le client</label><?php endif; ?>
+                <?php if ($hasEmail && empty($data['muted'])): ?><label class="kn-check" style="margin:0;"><input type="checkbox" name="send_email" value="1" checked> Prévenir le client</label><?php endif; ?>
                 <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Appliquer aussi <?= $followers > 1 ? 'aux ' . $followers . ' suivants' : 'au suivant' ?></button>
             </form>
         </div>
@@ -296,7 +297,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
     </aside>
 
     <div class="kn-jf-main">
-    <section class="kn-card kn-jf-card" id="kn-resched-panel" hidden>
+    <section class="kn-card kn-jf-card" id="kn-resched-panel"<?= !empty($data['muted']) ? ' data-muted' : '' ?> hidden>
         <div class="kn-jf-card-head"><h3><?= $j['status'] === 'unscheduled' ? 'Choisir une date' : 'Déplacer le rendez-vous' ?></h3></div>
             <p class="kn-muted">Seuls les créneaux réellement libres (horaires, congés et rendez-vous déjà posés pris en compte) sont proposés.</p>
 
@@ -405,6 +406,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
             <label class="kn-check" style="margin:0;"><input type="checkbox" name="channels[]" value="sms" <?= ($j['phone'] ?? '') === '' ? 'disabled' : '' ?>> Par SMS<?= ($j['phone'] ?? '') === '' ? ' (pas de numéro)' : '' ?></label>
             <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm"><?= $lk['sent_at'] === null ? 'Envoyer le lien' : 'Renvoyer le lien' ?></button>
         </form>
+        <?php if (!empty($data['muted'])): ?><p class="kn-muted" style="font-size:.85rem;margin:6px 0 0;">Envoyer le lien réactive les notifications de ce rendez-vous.</p><?php endif; ?>
         <div class="kn-row" style="margin-top:10px;gap:8px;align-items:center;">
             <input type="text" readonly value="<?= $e($lk['url']) ?>" aria-label="Lien de prise de rendez-vous" style="flex:1 1 240px;min-width:0;font-size:.85rem;">
             <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-kn-copy="<?= $e($lk['url']) ?>">Copier le lien</button>
@@ -799,8 +801,8 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                     </div>
                     <div data-cp-result aria-live="polite"></div>
                     <div data-cp-after hidden>
-                        <p class="kn-muted kn-cp-small">Le montant de la prestation et le brouillon de facture sont mis à jour. Le client n'est pas prévenu (cochez ci-dessous pour lui renvoyer la confirmation).</p>
-                        <label class="kn-check"><input type="checkbox" name="resend" value="1"> Renvoyer la confirmation au client avec le nouveau prix</label>
+                        <p class="kn-muted kn-cp-small">Le montant de la prestation et le brouillon de facture sont mis à jour. Le client n'est pas prévenu<?= empty($data['muted']) ? ' (cochez ci-dessous pour lui renvoyer la confirmation)' : '' ?>.</p>
+                        <?php if (empty($data['muted'])): ?><label class="kn-check"><input type="checkbox" name="resend" value="1"> Renvoyer la confirmation au client avec le nouveau prix</label><?php endif; ?>
                     </div>
                     <div class="kn-svc-dialog-actions">
                         <button type="button" class="kn-btn kn-btn-ghost" data-cp-close>Annuler</button>
@@ -898,19 +900,47 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
     </section>
     <?php endif; ?>
 
-    <?php if (!empty($data['messages'])): ?>
+    <?php if (!empty($data['messages']) || !empty($data['can_mute'])): ?>
     <?php
     $_knEvents = [
         'booking_created' => 'Demande reçue', 'booking_confirmed' => 'Confirmation', 'appointment_reminder' => 'Rappel',
         'booking_rescheduled' => 'Rendez-vous déplacé', 'booking_cancelled' => 'Annulation', 'technician_en_route' => 'Technicien en route',
         'job_completed' => 'Prestation terminée', 'review_request' => 'Demande d\'avis',
+        'series_confirmed' => 'Dates confirmées', 'series_updated' => 'Dates mises à jour', 'series_stopped' => 'Série arrêtée',
         'booking_link' => 'Lien pour choisir la date', 'booking_link_reminder' => 'Relance du lien',
     ];
     $_knState = ['queued' => 'programmé', 'sent' => 'envoyé', 'failed' => 'échec', 'skipped' => 'non envoyé'];
     ?>
-    <section class="kn-card kn-jf-card">
+    <section class="kn-card kn-jf-card" id="kn-messages">
         <div class="kn-jf-card-head"><h3>Messages au client</h3></div>
-        <?php foreach ($data['messages'] as $m): ?>
+        <?php if (!empty($data['can_mute']) && $j['booking_status'] !== 'cancelled'): ?>
+            <?php
+            // Récurrent ou passage d'abonnement : « toute la série » ou ce rendez-vous.
+            $ntMuted = !empty($data['muted']);
+            $ntAll = $series !== null ? 'Toute la série' : ($passage !== null ? 'Tout l\'abonnement' : null);
+            $ntOff = 'Ni rappel, ni changement de date. Vous prévenez le client vous-même.';
+            $ntOn = $j['status'] === 'completed' ? 'Demande d\'avis et relances d\'entretien.' : 'Confirmation, rappels, changement de date, technicien en route.';
+            ?>
+            <form method="post" action="/admin/job/<?= $jobId ?>/notifications" data-ntf-form>
+                <?= $data['csrf'] ?>
+                <input type="hidden" name="notify" value="<?= $ntMuted ? '1' : '0' ?>">
+                <div class="kn-ntf<?= $ntMuted ? ' is-off' : '' ?>">
+                    <span><b>Notifications au client</b><small><?= $e($ntMuted ? $ntOff : $ntOn) ?></small></span>
+                    <button type="<?= $ntAll !== null ? 'button' : 'submit' ?>" class="kn-switch" role="switch" aria-checked="<?= $ntMuted ? 'false' : 'true' ?>" aria-label="Notifications au client"<?= $ntAll !== null ? ' data-ntf-ask' : '' ?>><i></i></button>
+                </div>
+                <?php if ($ntAll !== null): ?>
+                    <div class="kn-ntf-ask" hidden>
+                        <p><?= $ntMuted ? 'Réactiver' : 'Couper' ?> les notifications pour :</p>
+                        <div>
+                            <button type="submit" name="scope" value="all" class="kn-btn kn-btn-primary kn-btn-sm"><?= $e($ntAll) ?></button>
+                            <button type="submit" name="scope" value="one" class="kn-btn kn-btn-ghost kn-btn-sm">Ce rendez-vous</button>
+                            <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-ntf-ask>Annuler</button>
+                        </div>
+                    </div>
+                <?php endif; ?>
+            </form>
+        <?php endif; ?>
+        <?php foreach ($data['messages'] ?? [] as $m): ?>
             <?php $bad = in_array($m['status'], ['failed', 'skipped'], true) || in_array($m['delivery_status'], ['rebond définitif', 'adresse invalide', 'bloqué', 'signalé comme spam', 'erreur', 'refusé'], true); ?>
             <p class="kn-muted" style="margin:4px 0;">
                 <?= $e(\Keepnew\Support\DateFmt::eu((string) ($m['sent_at'] ?? $m['scheduled_at']), true)) ?> —

@@ -119,7 +119,7 @@ $threshold = (int) $data['threshold'];
                             <span class="kn-ab-bar<?= $low ? ' is-low' : '' ?>" aria-hidden="true"><i style="width: <?= $pct ?>%"></i></span>
                             <small><?= $toPlan > 0 ? $e($toPlan . ' à planifier') : ($planned > 0 ? 'tout est planifié' : '') ?></small>
                         </span>
-                        <span role="cell"><small><?= $e(SubscriptionService::RHYTHMS[$r['rhythm']] ?? '') ?> · <?= (int) $r['cars_per_passage'] ?> voiture<?= (int) $r['cars_per_passage'] > 1 ? 's' : '' ?></small></span>
+                        <span role="cell"><small><?= $e(SubscriptionService::rhythmLabel((string) $r['rhythm'])) ?> · <?= (int) $r['cars_per_passage'] ?> voiture<?= (int) $r['cars_per_passage'] > 1 ? 's' : '' ?></small></span>
                         <span role="cell">
                             <?php if ($next !== null): ?>
                                 <b><?= $e(DateFmt::long($next, $next->format('Y') !== date('Y'))) ?></b>

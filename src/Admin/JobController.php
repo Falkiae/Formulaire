@@ -23,6 +23,7 @@ use Keepnew\Invoice\AccountableBridge;
 use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\FullInvoiceRule;
 use Keepnew\Invoice\InvoiceService;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
@@ -157,6 +158,9 @@ final class JobController
         return [
             'csrf' => $this->csrf->field(),
             'csrf_token' => $this->csrf->token(),
+            // Notifications au client coupées pour ce rendez-vous (choix du bureau).
+            'can_mute' => ClientMute::enabled($this->db),
+            'muted' => ClientMute::booking($this->db, $bookingId),
             'passage' => $this->subscriptions?->passageInfo((int) $job['booking_id']),
             // Rendez-vous récurrent : repère, et « celui-ci et les suivants ».
             'series' => $this->series?->infoFor((int) $job['booking_id']),
@@ -596,7 +600,11 @@ final class JobController
         if ($log !== null && $log['status'] === 'sent') {
             return ', et ' . $what . ' est envoyée à ' . $log['recipient'] . '.';
         }
-        $why = $log === null ? 'client sans e-mail, ou message coupé dans Messages aux clients' : (string) ($log['error'] ?? '');
+        $why = match (true) {
+            $log !== null => (string) ($log['error'] ?? ''),
+            ClientMute::booking($this->db, $bookingId) => 'notifications coupées pour ce rendez-vous',
+            default => 'client sans e-mail, ou message coupé dans Messages aux clients',
+        };
 
         return ' ; ' . $what . ' n\'est pas envoyée' . ($why !== '' ? ' (' . $why . ')' : '') . '.';
     }
@@ -650,11 +658,12 @@ final class JobController
         // aussi le client. Seulement sur un vrai changement, pour qu'un
         // second clic n'envoie pas un second SMS.
         $message = 'Statut mis à jour.';
+        $muted = ClientMute::booking($this->db, (int) $job['booking_id']);
         if ($status !== $job['status']) {
             $event = ['en_route' => 'technician_en_route', 'completed' => 'job_completed'][$status] ?? null;
             if ($event !== null) {
                 $this->notifications->trigger($event, (int) $job['booking_id']);
-                $message .= ' Le client est prévenu (voir « Messages au client »).';
+                $message .= $muted ? ' Le client n\'est pas prévenu (notifications coupées).' : ' Le client est prévenu (voir « Messages au client »).';
             }
         }
         if ($passage !== null && $decompte !== null) {
@@ -662,7 +671,7 @@ final class JobController
             $message .= ' Abonnement : ' . \Keepnew\Subscription\SubscriptionService::cleanings((int) $decompte['included']) . ' décompté'
                 . ((int) $decompte['included'] > 1 ? 's' : '') . ', solde ' . (int) $decompte['balance_after'] . '.'
                 . ((int) $decompte['extra'] > 0 ? ' ' . \Keepnew\Subscription\SubscriptionService::cars((int) $decompte['extra']) . ' hors abonnement à facturer.' : '')
-                . ' Le décompte est envoyé au client.';
+                . ($muted ? ' Le client n\'est pas prévenu.' : ' Le décompte est envoyé au client.');
         }
 
         return $message;
@@ -1054,7 +1063,7 @@ final class JobController
         }
 
         // « Prévenir le client ? » : non seulement si le bureau l'a choisi.
-        $notify = $request->string('notify') !== '0';
+        $notify = $request->string('notify') !== '0' && !ClientMute::booking($this->db, (int) $job['booking_id']);
         try {
             if ($request->string('scope') === 'following' && $this->series !== null && ($series = $this->series->seriesOf((int) $job['booking_id'])) !== null) {
                 $n = $this->series->cancelWithFollowing((int) $job['booking_id'], $this->session->userId());
@@ -1090,6 +1099,37 @@ final class JobController
         $this->session->flash('job_ok', 'Changement appliqué aux ' . $r['count'] . ' rendez-vous suivants.'
             . ($r['tight'] > 0 ? ' Attention : ' . $r['tight'] . ' déborde' . ($r['tight'] > 1 ? 'nt' : '') . ' sur un autre rendez-vous, vérifiez le planning.' : '')
             . ($request->bool('send_email') ? SeriesController::told($this->series, 'series_updated', (int) $series['id']) : ''));
+
+        return $this->finish($request, $id);
+    }
+
+    /**
+     * POST /admin/job/{id}/notifications — coupe ou réactive les messages au
+     * client, pour ce rendez-vous ou pour toute sa série (ou son abonnement).
+     */
+    public function notifications(Request $request): Response
+    {
+        $id = (int) $request->attribute('id');
+        $bookingId = (int) ($this->db->scalar('SELECT booking_id FROM jobs WHERE id = :id', ['id' => $id]) ?? 0);
+        if ($bookingId === 0) {
+            throw new NotFoundException('Job introuvable.');
+        }
+        $notify = $request->string('notify') === '1';
+        $where = ' pour ce rendez-vous';
+        $all = $request->string('scope') === 'all';
+        $series = $all ? $this->series?->seriesOf($bookingId) : null;
+        $passage = $all && $series === null ? $this->subscriptions?->passageInfo($bookingId) : null;
+        if ($series !== null) {
+            $this->series->setNotify((int) $series['id'], $notify);
+            $where = ' pour toute la série';
+        } elseif ($passage !== null) {
+            $this->notifications->clientMuteChanged(ClientMute::setAll($this->db, 'subscriptions', (int) $passage['id'], $notify), $notify, null, (int) $passage['id']);
+            $where = ' pour tout l\'abonnement';
+        } else {
+            ClientMute::setBooking($this->db, $bookingId, $notify);
+            $this->notifications->clientMuteChanged([$bookingId], $notify);
+        }
+        $this->session->flash('job_ok', 'Notifications au client ' . ($notify ? 'réactivées' : 'coupées') . $where . '.');
 
         return $this->finish($request, $id);
     }
@@ -1252,7 +1292,7 @@ final class JobController
         } else {
             $total = (int) $this->db->scalar('SELECT total_cents FROM bookings WHERE id = :b', ['b' => $bookingId]);
             $this->session->flash('job_ok', $toWorkshop
-                ? 'Passée à l\'atelier de Visé, au prix de ' . Money::format($total) . '. Le client est prévenu de la nouvelle adresse.'
+                ? 'Passée à l\'atelier de Visé, au prix de ' . Money::format($total) . (ClientMute::booking($this->db, $bookingId) ? '. Le client n\'est pas prévenu (notifications coupées).' : '. Le client est prévenu de la nouvelle adresse.')
                 : 'Mode changé (' . ($targetMode === 'workshop' ? 'atelier' : 'domicile') . ') et rendez-vous replanifié. Prix inchangé.');
         }
 

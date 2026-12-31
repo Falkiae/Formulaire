@@ -264,6 +264,18 @@ final class EmailComposer
                     'button' => $portal,
                 ];
 
+            case 'subscription_updated':
+                $dates = $sub['dates'] ?? [];
+                $shown = array_slice($dates, 0, 12);
+                $rest = count($dates) - count($shown);
+
+                return [
+                    'blocks' => [
+                        EmailLayout::dateList('Vos nouvelles dates', $shown, $rest > 0 ? self::e('… et ' . $rest . ' autre' . ($rest > 1 ? 's' : '') . ' date' . ($rest > 1 ? 's' : '') . ', visibles dans votre espace.') : ''),
+                    ],
+                    'button' => $portal,
+                ];
+
             case 'subscription_usage':
                 $next = (string) ($sub['next_label'] ?? '');
 
@@ -349,7 +361,7 @@ final class EmailComposer
             'review_request' => 'Merci pour votre confiance',
             'maintenance_reminder' => 'Entretien conseillé',
             'winback' => 'Une attention pour vous',
-            'subscription_welcome' => 'Votre abonnement',
+            'subscription_welcome', 'subscription_updated' => 'Votre abonnement',
             'subscription_usage' => 'Votre décompte',
             'subscription_low' => 'Bientôt la fin de votre abonnement',
             'subscription_ended' => 'Abonnement terminé',

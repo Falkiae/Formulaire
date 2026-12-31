@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Keepnew\Subscription;
 
 use Keepnew\Booking\BookingEditService;
+use Keepnew\Booking\SeriesService;
 use Keepnew\Booking\Utilities;
+use Keepnew\Booking\VisitPlanner;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
@@ -13,6 +15,7 @@ use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Core\Exception\ValidationException;
 use Keepnew\Customer\BillingProfile;
 use Keepnew\Invoice\InvoiceService;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\Money;
@@ -38,12 +41,14 @@ use Keepnew\Support\SchemaStatus;
  */
 final class SubscriptionService
 {
-    public const RHYTHMS = [
-        'weekly' => 'Toutes les semaines',
-        'biweekly' => 'Toutes les 2 semaines',
-        'monthly_nth' => 'Tous les mois, même jour de la semaine',
-        'monthly_day' => 'Tous les mois, même date',
+    /** Rythmes d'origine ; les autres s'écrivent w3, m2 (même jour) ou m2_day (même date). */
+    private const RHYTHMS = [
+        'weekly' => [1, 'week', 'nth'], 'biweekly' => [2, 'week', 'nth'],
+        'monthly_nth' => [1, 'month', 'nth'], 'monthly_day' => [1, 'month', 'day'],
     ];
+
+    /** Passages au plus par abonnement et par modification. */
+    public const MAX_PASSAGES = 200;
 
     /** Modifiable par le client jusqu'à 48 h avant un passage. */
     public const CLIENT_WINDOW_HOURS = 48;
@@ -56,9 +61,11 @@ final class SubscriptionService
         private readonly BookingEditService $edits,
     ) {
         $this->utilities = new Utilities($db);
+        $this->planner = new VisitPlanner($db);
     }
 
     private readonly Utilities $utilities;
+    private readonly VisitPlanner $planner;
 
     /** La migration 021 est-elle importée ? */
     public static function enabled(Database $db): bool
@@ -284,6 +291,77 @@ final class SubscriptionService
         return $id !== null ? $this->find((int) $id) : null;
     }
 
+    // --- Rythme ------------------------------------------------------------------
+
+    /** Code enregistré d'un rythme : « toutes les 3 semaines » → w3. */
+    public static function rhythmCode(int $n, string $unit, string $monthMode = 'nth'): string
+    {
+        $n = max(1, min($unit === 'week' ? 52 : 24, $n));
+        $mode = $unit === 'month' && $monthMode === 'day' ? 'day' : 'nth';
+        $known = array_search([$n, $unit === 'week' ? 'week' : 'month', $mode], self::RHYTHMS, true);
+
+        return $known !== false ? (string) $known : ($unit === 'week' ? 'w' : 'm') . $n . ($mode === 'day' ? '_day' : '');
+    }
+
+    /** @return array{0:int, 1:string, 2:string}|null nombre, unité, même jour ou même date */
+    private static function parts(?string $rhythm): ?array
+    {
+        if (isset(self::RHYTHMS[(string) $rhythm])) {
+            return self::RHYTHMS[(string) $rhythm];
+        }
+        if (preg_match('/^(w|m)([1-9]\d?)(_day)?$/', (string) $rhythm, $m) !== 1 || ($m[1] === 'w' && isset($m[3]))) {
+            return null;
+        }
+
+        return [(int) $m[2], $m[1] === 'w' ? 'week' : 'month', isset($m[3]) ? 'day' : 'nth'];
+    }
+
+    public static function isRhythm(string $rhythm): bool
+    {
+        return self::parts($rhythm) !== null;
+    }
+
+    /** @return array{every_n:int, every_unit:string, month_mode:string, anchor_date:string} règle au format des séries */
+    public static function ruleOf(?string $rhythm, string $anchor): array
+    {
+        [$n, $unit, $mode] = self::parts($rhythm) ?? self::RHYTHMS['monthly_nth'];
+
+        return ['every_n' => $n, 'every_unit' => $unit, 'month_mode' => $mode, 'anchor_date' => $anchor];
+    }
+
+    /** « Toutes les 3 semaines » ; avec une date du rythme : « Toutes les 3 semaines, le lundi ». */
+    public static function rhythmLabel(?string $rhythm, ?string $anchor = null): string
+    {
+        if (self::parts($rhythm) === null) {
+            return '';
+        }
+        $rule = self::ruleOf($rhythm, $anchor ?? '2027-01-01');
+
+        return SeriesService::ucfirst(SeriesService::every($rule)) . ($anchor !== null ? ', ' . SeriesService::dayLabel($rule) : '');
+    }
+
+    /**
+     * Fréquences proposées dans une liste déroulante, avec celle de l'abonnement.
+     *
+     * @return array<string, string> code → libellé
+     */
+    public static function rhythmOptions(?string $current = null): array
+    {
+        $out = [];
+        foreach (array_unique(array_filter(['weekly', 'biweekly', 'w3', 'w4', 'monthly_nth', 'monthly_day', 'm2', $current])) as $code) {
+            [, $unit, $mode] = self::parts($code) ?? [0, 'week', 'nth'];
+            $out[$code] = self::rhythmLabel($code) . ($unit === 'month' ? ($mode === 'day' ? ', à la même date' : ', le même jour (ex. 2ᵉ mardi)') : '');
+        }
+
+        return array_filter($out);
+    }
+
+    /** Une date du rythme actuel : celle enregistrée, sinon le prochain passage, sinon le début. */
+    public static function anchorOf(array $sub, ?\DateTimeImmutable $nextUtc = null): string
+    {
+        return (string) (($sub['anchor_date'] ?? null) ?: ($nextUtc !== null ? Clock::format($nextUtc, 'Y-m-d') : $sub['start_date']));
+    }
+
     // --- Création --------------------------------------------------------------
 
     /**
@@ -293,30 +371,11 @@ final class SubscriptionService
      */
     public static function dates(string $rhythm, string $firstDate, int $count, ?string $limitDate = null): array
     {
-        $tz = new \DateTimeZone('Europe/Brussels');
-        $first = \DateTimeImmutable::createFromFormat('!Y-m-d', $firstDate, $tz);
-        if ($first === false || $count < 1) {
+        if ($count < 1 || VisitPlanner::isoDate($firstDate) === null) {
             return [];
         }
-        $limit = $limitDate !== null && $limitDate !== '' ? \DateTimeImmutable::createFromFormat('!Y-m-d', $limitDate, $tz) : false;
-        $nth = (int) ceil((int) $first->format('j') / 7); // 2ᵉ mercredi…
-        $lastWeekday = (int) $first->format('j') + 7 > (int) $first->format('t'); // dernier mercredi du mois
-        $weekday = strtolower($first->format('l'));
-        $out = [];
-        for ($i = 0; $i < min($count, 200); $i++) {
-            $d = match ($rhythm) {
-                'weekly' => $first->modify('+' . $i . ' weeks'),
-                'biweekly' => $first->modify('+' . (2 * $i) . ' weeks'),
-                'monthly_day' => self::sameDayOfMonth($first, $i),
-                default => self::nthWeekday($first->modify('first day of this month')->modify('+' . $i . ' months'), $weekday, $nth, $lastWeekday),
-            };
-            if ($limit !== false && $d > $limit) {
-                break;
-            }
-            $out[] = $d->format('Y-m-d');
-        }
 
-        return $out;
+        return SeriesService::dates(self::ruleOf($rhythm, $firstDate), min($count, self::MAX_PASSAGES), null, $limitDate !== null && $limitDate !== '' ? $limitDate : null);
     }
 
     public static function sameDayOfMonth(\DateTimeImmutable $first, int $i): \DateTimeImmutable
@@ -338,106 +397,79 @@ final class SubscriptionService
     }
 
     /**
-     * Prépare les passages : pour chaque date, le technicien libre (celui
-     * choisi s'il travaille ce jour-là et n'est ni en congé ni déjà pris, sinon
-     * un autre), ou le jour suivant si personne n'est libre.
+     * Prépare les passages : pour chaque date, le technicien choisi, sinon un
+     * collègue libre, sinon le jour suivant. Le jour demandé est tenu, même
+     * hors des horaires habituels (voir VisitPlanner).
      *
-     * @param list<string> $dates Y-m-d locales
-     * @return list<array{date:string, start_utc:string, tech_id:?int, tech_name:string, note:string, moved_from:?string}>
+     * @param list<string|array<string, mixed>> $rows dates locales (Y-m-d), ou lignes de VisitPlanner::rowsFrom()
+     * @param int $unitMin durée d'une voiture ; une ligne sans « cars » compte $cars voitures
+     * @param list<int> $ignoreBookings passages qui vont bouger
+     * @return list<array<string, mixed>>
      */
-    public function plan(array $dates, string $arrivalFrom, int $durationMin, ?int $preferredTech, ?int $ignoreBookingId = null): array
+    public function plan(array $rows, string $arrivalFrom, int $unitMin, ?int $preferredTech, int $cars = 1, array $ignoreBookings = [], bool $keepDay = true): array
     {
-        $techs = $this->db->select('SELECT id, first_name FROM technicians WHERE is_active = 1 ORDER BY first_name');
-        $names = array_column($techs, 'first_name', 'id');
-        $order = array_map('intval', array_column($techs, 'id'));
-        if ($preferredTech !== null && in_array($preferredTech, $order, true)) {
-            $order = array_values(array_unique([$preferredTech, ...$order]));
-        }
-        $out = [];
-        $taken = []; // passages déjà retenus dans ce plan : [tech][start]
-        foreach ($dates as $date) {
-            $picked = null;
-            for ($shift = 0; $shift <= 6 && $picked === null; $shift++) {
-                $day = (new \DateTimeImmutable($date . ' 12:00', new \DateTimeZone('Europe/Brussels')))->modify('+' . $shift . ' days')->format('Y-m-d');
-                $start = Clock::fromDisplay($day . ' ' . substr($arrivalFrom, 0, 5));
-                $end = $start->modify('+' . max(15, $durationMin) . ' minutes');
-                foreach ($order as $techId) {
-                    if (isset($taken[$techId][$start->format('Y-m-d H:i')])) {
-                        continue;
-                    }
-                    $why = $this->unavailableReason($techId, $start, $end, $ignoreBookingId);
-                    if ($why === null) {
-                        $picked = [$day, $start, $techId];
-                        break;
-                    }
-                    if ($techId === $preferredTech && $shift === 0) {
-                        $prefWhy = $why;
-                    }
-                }
-            }
-            if ($picked === null) {
-                // Personne de libre sur 7 jours : la date reste, sans technicien.
-                $start = Clock::fromDisplay($date . ' ' . substr($arrivalFrom, 0, 5));
-                $out[] = ['date' => $date, 'start_utc' => $start->format('Y-m-d H:i:s'), 'tech_id' => null, 'tech_name' => '', 'note' => 'Aucun technicien libre : à attribuer', 'moved_from' => null];
-                continue;
-            }
-            [$day, $start, $techId] = $picked;
-            $taken[$techId][$start->format('Y-m-d H:i')] = true;
-            $note = '';
-            if ($day !== $date) {
-                $note = DateFmt::long(new \DateTimeImmutable($date)) . ' déjà complet';
-            } elseif ($preferredTech !== null && $techId !== $preferredTech) {
-                $note = ($names[$preferredTech] ?? 'Technicien') . ' ' . (($prefWhy ?? '') !== '' ? $prefWhy : 'indisponible');
-            }
-            $out[] = [
-                'date' => $day,
-                'start_utc' => $start->format('Y-m-d H:i:s'),
-                'tech_id' => $techId,
-                'tech_name' => (string) ($names[$techId] ?? ''),
-                'note' => $note,
-                'moved_from' => $day !== $date ? $date : null,
-            ];
-            unset($prefWhy);
-        }
+        $rows = array_map(static function (string|array $r) use ($unitMin, $cars): array {
+            $r = is_string($r) ? ['date' => $r] : $r;
 
-        return $out;
+            return $r + ['active' => $unitMin * max(1, (int) (($r['cars'] ?? null) ?: $cars))];
+        }, $rows);
+        $work = ['mode' => 'onsite', 'active' => $unitMin * $cars, 'occupancy' => 0, 'location_id' => null, 'skills' => []];
+
+        return $this->planner->plan($rows, $arrivalFrom, $work, $preferredTech, $ignoreBookings, $keepDay);
     }
 
-    /** Pourquoi ce technicien ne peut pas prendre ce créneau (null = libre). */
-    public function unavailableReason(int $techId, \DateTimeImmutable $startUtc, \DateTimeImmutable $endUtc, ?int $ignoreBookingId = null, string $mode = 'onsite', array $ignoreBookings = []): ?string
+    /**
+     * Passages d'un nouvel abonnement : dates du rythme, ou celles retouchées à
+     * l'écran, sans dépasser le solde.
+     *
+     * @param array<string, mixed> $v rhythm, first_date, passages (0 = assez pour tout le solde), cars_per_passage, balance,
+     *                                limit_date, arrival_from, unit_duration, technician_id
+     * @return list<array<string, mixed>>
+     */
+    public function planNew(array $v, string $rowsJson = ''): array
     {
-        $off = $this->db->scalar(
-            'SELECT 1 FROM technician_time_off WHERE technician_id = :t AND starts_at < :e AND ends_at > :s LIMIT 1',
-            ['t' => $techId, 's' => $startUtc->format('Y-m-d H:i:s'), 'e' => $endUtc->format('Y-m-d H:i:s')],
-        );
-        if ($off !== null) {
-            return 'en congé';
-        }
-        $localStart = Clock::toDisplay($startUtc);
-        $localEnd = Clock::toDisplay($endUtc);
-        $works = $this->db->scalar(
-            "SELECT 1 FROM technician_availability
-              WHERE technician_id = :t AND weekday = :w AND mode IN (:m, 'both')
-                AND start_time <= :s AND end_time >= :e
-                AND (valid_from IS NULL OR valid_from <= :d) AND (valid_until IS NULL OR valid_until >= :d)
-              LIMIT 1",
-            ['t' => $techId, 'm' => $mode === 'workshop' ? 'workshop' : 'onsite', 'w' => (int) $localStart->format('w'), 's' => $localStart->format('H:i:s'), 'e' => $localEnd->format('H:i:s'), 'd' => $localStart->format('Y-m-d')],
-        );
-        if ($works === null) {
-            return 'ne travaille pas à cette heure';
-        }
-        if ($ignoreBookingId !== null) {
-            $ignoreBookings[] = $ignoreBookingId;
-        }
-        $ignore = implode(',', array_map('intval', $ignoreBookings));
-        $busy = $this->db->scalar(
-            "SELECT 1 FROM jobs WHERE technician_id = :t AND status NOT IN ('cancelled')
-                AND scheduled_start IS NOT NULL AND scheduled_end IS NOT NULL
-                AND scheduled_start < :e AND scheduled_end > :s" . ($ignore !== '' ? " AND booking_id NOT IN ({$ignore})" : '') . ' LIMIT 1',
-            ['t' => $techId, 's' => $startUtc->format('Y-m-d H:i:s'), 'e' => $endUtc->format('Y-m-d H:i:s')],
-        );
+        $cars = self::share((int) $v['balance'], (int) $v['cars_per_passage'], min(self::MAX_PASSAGES, (int) $v['passages'] ?: self::MAX_PASSAGES));
+        $rows = VisitPlanner::rowsFrom($rowsJson, self::dates($v['rhythm'], $v['first_date'], count($cars), $v['limit_date']), self::MAX_PASSAGES, $cars);
 
-        return $busy !== null ? 'déjà pris' : null;
+        return $this->plan(
+            self::within($rows, (int) $v['balance'], (int) $v['cars_per_passage']), $v['arrival_from'], (int) $v['unit_duration'],
+            $v['technician_id'], (int) $v['cars_per_passage'], [], SeriesService::keepsDay(self::ruleOf($v['rhythm'], $v['first_date'])),
+        );
+    }
+
+    /**
+     * Voitures de chaque ligne, sans dépasser le total : les lignes en trop sont retirées.
+     *
+     * @param list<array<string, mixed>> $rows
+     * @return list<array<string, mixed>>
+     */
+    private static function within(array $rows, int $total, int $cars): array
+    {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['cars'] = min((int) ($row['cars'] ?: $cars), $total);
+            $total -= $rows[$i]['cars'];
+        }
+
+        return array_values(array_filter($rows, static fn (array $r): bool => $r['cars'] > 0));
+    }
+
+    /** « 6 passages de 2 voitures », « 7 passages de 2 voitures (1 au dernier) » */
+    public static function countLabel(array $rows): string
+    {
+        $cars = array_map(static fn (array $r): int => (int) $r['cars'], $rows);
+        $n = count($cars);
+        if ($n === 0) {
+            return 'Aucun passage';
+        }
+        $car = static fn (int $c): string => $c . ' voiture' . ($c > 1 ? 's' : '');
+        $same = count(array_unique($cars)) === 1;
+        $body = $n > 1 ? array_slice($cars, 0, -1) : $cars;
+
+        return $n . ' passage' . ($n > 1 ? 's' : '') . match (true) {
+            $same => ' de ' . $car($cars[0]),
+            count(array_unique($body)) === 1 => ' de ' . $car($cars[0]) . ' (' . $cars[$n - 1] . ' au dernier)',
+            default => ', ' . $car(array_sum($cars)) . ' au total',
+        };
     }
 
     /**
@@ -501,13 +533,9 @@ final class SubscriptionService
         if ($limit !== '' && (\DateTimeImmutable::createFromFormat('!Y-m-d', $limit) === false || $limit < $start)) {
             $errors['limit_date'] = 'La date limite doit suivre le début (ou rester vide).';
         }
-        $rhythm = array_key_exists((string) ($in['rhythm'] ?? ''), self::RHYTHMS) ? (string) $in['rhythm'] : 'monthly_nth';
+        $rhythm = self::isRhythm((string) ($in['rhythm'] ?? '')) ? (string) $in['rhythm'] : 'monthly_nth';
         $cars = max(1, min(50, (int) ($in['cars_per_passage'] ?? 1)));
-        $from = preg_match('/^\d{1,2}:\d{2}$/', (string) ($in['arrival_from'] ?? '')) ? (string) $in['arrival_from'] : '08:30';
-        $to = preg_match('/^\d{1,2}:\d{2}$/', (string) ($in['arrival_to'] ?? '')) ? (string) $in['arrival_to'] : '';
-        if ($to === '' || strcmp(str_pad($to, 5, '0', STR_PAD_LEFT), str_pad($from, 5, '0', STR_PAD_LEFT)) <= 0) {
-            $to = (new \DateTimeImmutable('2000-01-01 ' . $from))->modify('+60 minutes')->format('H:i');
-        }
+        [$from, $to] = self::arrival($in);
         // Véhicule à domicile : pas de passage sans eau ni électricité.
         $utilities = $this->utilities->serviceNeeds($serviceId);
         if ($utilities && ($in['utilities'] ?? '') !== 'yes') {
@@ -516,9 +544,9 @@ final class SubscriptionService
                 : 'Demandez au client s\'il peut fournir l\'eau et l\'électricité.';
         }
         $techId = (int) ($in['technician_id'] ?? 0) ?: null;
-        $firstDate = (string) ($in['first_date'] ?? $start);
-        if (\DateTimeImmutable::createFromFormat('!Y-m-d', $firstDate) === false) {
-            $firstDate = $start;
+        $firstDate = VisitPlanner::isoDate($in['first_date'] ?? $start) ?? $start;
+        if ($firstDate < Clock::toDisplay(Clock::nowUtc())->format('Y-m-d')) {
+            $errors['first_date'] = 'Le premier passage est dans le passé.';
         }
         $balance = $total - $used;
         $passages = (int) ($in['passages'] ?? 0);
@@ -538,7 +566,18 @@ final class SubscriptionService
             'technician_id' => $techId, 'first_date' => $firstDate, 'passages' => min(200, $passages),
             'balance' => $balance, 'unit_duration' => $unitDuration, 'utilities' => $utilities,
             'note' => mb_substr(trim((string) ($in['note'] ?? '')), 0, 2000),
+            'notify' => ($in['notify'] ?? '1') !== '0',
         ];
+    }
+
+    /** @return array{0:string, 1:string} fourchette d'arrivée ; une heure par défaut */
+    private static function arrival(array $in): array
+    {
+        $clean = static fn (mixed $v): string => preg_match('/^([01]?\d|2[0-3]):[0-5]\d$/', (string) $v) ? str_pad((string) $v, 5, '0', STR_PAD_LEFT) : '';
+        $from = $clean($in['arrival_from'] ?? '') ?: '08:30';
+        $to = $clean($in['arrival_to'] ?? '');
+
+        return [$from, $to > $from ? $to : (new \DateTimeImmutable('2000-01-01 ' . $from))->modify('+60 minutes')->format('H:i')];
     }
 
     /**
@@ -551,7 +590,7 @@ final class SubscriptionService
     public function create(array $v, array $plan, ?int $userId, ?int $renewsId = null): int
     {
         return $this->db->transaction(function (Database $db) use ($v, $plan, $userId, $renewsId): int {
-            $id = $db->insert('subscriptions', [
+            $id = $db->insert('subscriptions', $this->newColumns((string) $v['first_date']) + ClientMute::columns($db, $v['notify'] ?? true) + [
                 'customer_id' => $v['customer_id'],
                 'address_id' => $v['address_id'],
                 'service_id' => $v['service_id'],
@@ -590,7 +629,7 @@ final class SubscriptionService
                 if ($left <= 0) {
                     break;
                 }
-                $cars = min((int) $v['cars_per_passage'], $left);
+                $cars = min((int) (($p['cars'] ?? null) ?: $v['cars_per_passage']), $left);
                 $this->insertPassage($db, $sub, $cars, $p['start_utc'], $p['tech_id'] ?? null);
                 $left -= $cars;
             }
@@ -605,6 +644,239 @@ final class SubscriptionService
 
             return $id;
         });
+    }
+
+    /** @return array{anchor_date?:string} date du rythme, si la migration 045 est là */
+    private function newColumns(string $anchor): array
+    {
+        return SchemaStatus::hasColumn($this->db, 'subscriptions', 'anchor_date') ? ['anchor_date' => $anchor] : [];
+    }
+
+    /**
+     * Voitures de chaque passage : la même quantité partout, le reste au
+     * dernier.
+     *
+     * @return list<int>
+     */
+    public static function share(int $total, int $cars, ?int $passages = null): array
+    {
+        $out = [];
+        for ($left = $total; $left > 0 && ($passages === null || count($out) < $passages); $left -= $cars) {
+            $out[] = min($cars, $left);
+        }
+
+        return $out;
+    }
+
+    // --- Modifier tous les passages ------------------------------------------------
+
+    /**
+     * Passages qui suivent le nouveau rythme : à venir, ceux d'avant la
+     * première date choisie exceptés (une semaine de marge : le lundi 18 passe
+     * au dimanche 17), et ceux qui n'ont pas encore de date.
+     *
+     * @return array{move:list<array<string, mixed>>, keep:list<array<string, mixed>>}
+     */
+    public function moving(int $id, string $firstDate): array
+    {
+        $today = Clock::toDisplay(Clock::nowUtc())->format('Y-m-d');
+        $after = max($today, (new \DateTimeImmutable($firstDate))->modify('-7 days')->format('Y-m-d'));
+        $out = ['move' => [], 'keep' => []];
+        foreach ($this->passages($id) as $p) {
+            if (!$p['upcoming']) {
+                continue;
+            }
+            $free = in_array($p['status'], ['unscheduled', 'scheduled'], true)
+                && ($p['start'] === null || Clock::format($p['start'], 'Y-m-d') > $after);
+            $out[$free ? 'move' : 'keep'][] = $p;
+        }
+
+        return $out;
+    }
+
+    /**
+     * Saisie de « Modifier les passages ».
+     *
+     * @param array<string, mixed> $in rhythm, first_date, arrival_from, arrival_to, technician_id, cars_per_passage, address_id
+     * @return array<string, mixed>
+     * @throws ValidationException
+     */
+    public function validateReplan(array $sub, array $in): array
+    {
+        $errors = [];
+        $rhythm = (string) ($in['rhythm'] ?? '');
+        if (!self::isRhythm($rhythm)) {
+            $errors['rhythm'] = 'Choisissez la fréquence.';
+        }
+        $first = VisitPlanner::isoDate($in['first_date'] ?? '');
+        if ($first === null || $first <= Clock::toDisplay(Clock::nowUtc())->format('Y-m-d')) {
+            $errors['first_date'] = 'Choisissez une date à partir de demain.';
+        }
+        $cars = (int) ($in['cars_per_passage'] ?? 0);
+        if ($cars < 1 || $cars > 50) {
+            $errors['cars_per_passage'] = 'Indiquez entre 1 et 50 voitures par passage.';
+        }
+        $techId = (int) ($in['technician_id'] ?? 0) ?: null;
+        if ($techId !== null && $this->db->scalar('SELECT 1 FROM technicians WHERE id = :id AND is_active = 1', ['id' => $techId]) === null) {
+            $errors['technician_id'] = 'Technicien introuvable.';
+        }
+        $addressId = (int) ($in['address_id'] ?? 0) ?: (int) $sub['address_id'];
+        if ($this->db->scalar('SELECT 1 FROM addresses WHERE id = :id AND customer_id = :c', ['id' => $addressId, 'c' => (int) $sub['customer_id']]) === null) {
+            $errors['address_id'] = 'Choisissez l\'adresse des passages.';
+        }
+        if ($errors === [] && $this->moving((int) $sub['id'], (string) $first)['move'] === []) {
+            $errors['first_date'] = 'Aucun passage à venir à partir de cette date.';
+        }
+        if ($errors !== []) {
+            throw new ValidationException($errors, (string) reset($errors));
+        }
+        [$from, $to] = self::arrival($in);
+
+        return [
+            'rhythm' => $rhythm, 'first_date' => $first, 'arrival_from' => $from, 'arrival_to' => $to,
+            'technician_id' => $techId, 'cars_per_passage' => $cars, 'address_id' => $addressId,
+        ];
+    }
+
+    /**
+     * Nouvelles dates des passages concernés, avec les technicien·nes libres.
+     * Le nombre de nettoyages planifiés ne change pas : chaque passage garde
+     * ses voitures, ou elles sont réparties autrement si leur nombre par
+     * passage change.
+     *
+     * @param array<string, mixed> $v validateReplan()
+     * @param string $rowsJson dates retouchées à l'écran
+     * @return array{rows:list<array<string, mixed>>, was:array<int, string>, keep:list<array<string, mixed>>, total:int}
+     *         « was » : jour actuel (Y-m-d) du passage de chaque ligne, '' s'il est nouveau
+     */
+    public function planReplan(array $sub, array $v, string $rowsJson = ''): array
+    {
+        ['move' => $move, 'keep' => $keep] = $this->moving((int) $sub['id'], $v['first_date']);
+        $total = array_sum(array_column($move, 'cars'));
+        $cars = (int) $v['cars_per_passage'] === (int) $sub['cars_per_passage'] ? array_column($move, 'cars') : self::share($total, (int) $v['cars_per_passage']);
+        $rows = VisitPlanner::rowsFrom($rowsJson, self::dates($v['rhythm'], $v['first_date'], count($cars)), self::MAX_PASSAGES, $cars);
+        $rows = self::within($rows, $total, (int) $v['cars_per_passage']);
+        [, $unit] = $this->unit((int) $sub['service_id'], $sub['variant_id'] !== null ? (int) $sub['variant_id'] : null);
+        $plan = $this->plan(
+            $rows, $v['arrival_from'], $unit, $v['technician_id'], (int) $v['cars_per_passage'],
+            array_column($move, 'booking_id'), SeriesService::keepsDay(self::ruleOf($v['rhythm'], $v['first_date'])),
+        );
+        $days = self::daysOf($move);
+        [$ids] = VisitPlanner::pair($days, $plan);
+
+        return [
+            'rows' => $plan,
+            'was' => array_map(static fn (?int $id): string => $id !== null ? $days[$id] : '', $ids),
+            'keep' => $keep,
+            'total' => $total,
+        ];
+    }
+
+    /**
+     * Applique les nouvelles dates : les passages existants gardent leur lien
+     * et leur historique, le solde ne bouge pas. Un passage retiré de la liste
+     * est annulé, ses nettoyages redeviennent « à planifier ».
+     *
+     * @param array<string, mixed> $v validateReplan()
+     * @param list<array<string, mixed>> $plan planReplan()['rows']
+     * @return array{count:int, adapted:int, touched:list<int>, cancelled:int}
+     */
+    public function replan(int $id, array $v, array $plan, ?int $userId): array
+    {
+        $sub = $this->find($id);
+        if ($sub === null || $sub['status'] === 'cancelled') {
+            throw new NotFoundException('Abonnement introuvable.');
+        }
+        if ($this->utilities->subscriptionWaiting($sub)) {
+            throw new HttpException(422, Utilities::refusal());
+        }
+        $move = $this->moving($id, $v['first_date'])['move'];
+        if ($plan === [] || $move === []) {
+            throw new HttpException(422, 'Aucun passage à modifier.');
+        }
+        $byId = array_column($move, null, 'booking_id');
+        [$ids, $surplus] = VisitPlanner::pair(self::daysOf($move), $plan);
+
+        $touched = $this->db->transaction(function (Database $db) use ($id, $v, $plan, $ids, $surplus, $byId, $userId): array {
+            $db->run(
+                'UPDATE subscriptions SET rhythm = :r, cars_per_passage = :c, arrival_from = :f, arrival_to = :t, technician_id = :te, address_id = :a WHERE id = :id',
+                [
+                    'r' => $v['rhythm'], 'c' => $v['cars_per_passage'], 'f' => $v['arrival_from'] . ':00', 't' => $v['arrival_to'] . ':00',
+                    'te' => $v['technician_id'], 'a' => $v['address_id'], 'id' => $id,
+                ],
+            );
+            if ($this->newColumns('') !== []) {
+                $db->run('UPDATE subscriptions SET anchor_date = :d WHERE id = :id', ['d' => $v['first_date'], 'id' => $id]);
+            }
+            $sub = $this->find($id) ?? [];
+            $touched = [];
+            foreach ($plan as $i => $row) {
+                if ($ids[$i] === null) {
+                    $touched[] = $this->insertPassage($db, $sub, (int) $row['cars'], $row['start_utc'], $row['tech_id']);
+                    continue;
+                }
+                $this->movePassage($db, $sub, $byId[$ids[$i]], $row, $userId);
+                $touched[] = $ids[$i];
+            }
+            foreach ($surplus as $b) {
+                $db->run("UPDATE jobs SET status = 'cancelled' WHERE booking_id = :b AND status IN ('unscheduled', 'scheduled')", ['b' => $b]);
+                $db->run("UPDATE bookings SET status = 'cancelled' WHERE id = :b", ['b' => $b]);
+                $db->insert('booking_status_history', ['booking_id' => $b, 'new_status' => 'cancelled', 'changed_by' => $userId, 'note' => 'Abonnement modifié : date retirée']);
+            }
+
+            return $touched;
+        });
+
+        return [
+            'count' => count($plan),
+            'adapted' => count(array_filter($plan, static fn (array $r): bool => in_array($r['state'], ['adapted', 'none'], true))),
+            'touched' => [...$touched, ...$surplus],
+            'cancelled' => count($surplus),
+        ];
+    }
+
+    /** @param array<string, mixed> $sub @param array<string, mixed> $p passage actuel @param array<string, mixed> $row nouvelle date */
+    private function movePassage(Database $db, array $sub, array $p, array $row, ?int $userId): void
+    {
+        $bookingId = (int) $p['booking_id'];
+        if ((int) $row['cars'] !== (int) $p['cars'] && ($error = $this->setPassageCars($bookingId, (int) $row['cars'])) !== null) {
+            throw new HttpException(422, $error);
+        }
+        $start = new \DateTimeImmutable((string) $row['start_utc'], new \DateTimeZone('UTC'));
+        $minutes = max(15, (int) $db->scalar('SELECT active_duration_min FROM jobs WHERE id = :j', ['j' => (int) $p['job_id']]));
+        $db->run(
+            "UPDATE jobs SET technician_id = :t, address_id = :ad, scheduled_start = :s, scheduled_end = :e, arrival_from = :af, arrival_to = :at,
+                    travel_in_min = NULL, travel_out_min = NULL, status = 'scheduled'
+              WHERE id = :j AND status IN ('unscheduled', 'scheduled')",
+            [
+                't' => $row['tech_id'], 'ad' => $sub['address_id'], 's' => $row['start_utc'],
+                'e' => $start->modify('+' . $minutes . ' minutes')->format('Y-m-d H:i:s'), 'af' => $row['start_utc'],
+                'at' => $start->modify('+' . $this->windowMinutes($sub) . ' minutes')->format('Y-m-d H:i:s'), 'j' => (int) $p['job_id'],
+            ],
+        );
+        $db->run("UPDATE bookings SET status = 'confirmed', address_id = :a WHERE id = :b", ['a' => $sub['address_id'], 'b' => $bookingId]);
+        $was = $p['start'] !== null ? $p['date_label'] . ' à ' . SeriesService::hour(Clock::format($p['start'], 'H:i')) : 'sans date';
+        $now = DateFmt::long($row['date']) . ' à ' . $row['hour'];
+        if ($was !== $now) {
+            $db->insert('booking_status_history', [
+                'booking_id' => $bookingId, 'job_id' => (int) $p['job_id'], 'new_status' => 'confirmed', 'changed_by' => $userId,
+                'note' => mb_substr('Abonnement modifié : ' . $now . ' (avant : ' . $was . ')', 0, 255),
+            ]);
+        }
+    }
+
+    /**
+     * @param list<array<string, mixed>> $passages
+     * @return array<int, string> passage → jour actuel
+     */
+    private static function daysOf(array $passages): array
+    {
+        $out = [];
+        foreach ($passages as $p) {
+            $out[(int) $p['booking_id']] = $p['start'] !== null ? Clock::format($p['start'], 'Y-m-d') : '';
+        }
+
+        return $out;
     }
 
     /**
@@ -669,6 +941,7 @@ final class SubscriptionService
         $status = $startUtc !== null ? 'confirmed' : 'pending';
         // Eau et électricité : la réponse vaut pour tout l'abonnement.
         $answer = ($sub['utilities_at'] ?? null) !== null ? ['utilities_at' => $sub['utilities_at'], 'utilities_by' => 'office'] : [];
+        $answer += ClientMute::columns($db, (int) ($sub['notify_client'] ?? 1) === 1);
         $bookingId = $db->insert('bookings', $answer + [
             'reference' => 'TMP-' . bin2hex(random_bytes(6)),
             'customer_id' => (int) $sub['customer_id'],
@@ -764,7 +1037,7 @@ final class SubscriptionService
         return $this->db->transaction(function (Database $db) use ($sub, $plan, $cars): array {
             $ids = [];
             foreach ($plan as $p) {
-                $ids[] = $this->insertPassage($db, $sub, max(1, $cars), $p['start_utc'], $p['tech_id'] ?? null);
+                $ids[] = $this->insertPassage($db, $sub, max(1, (int) (($p['cars'] ?? null) ?: $cars)), $p['start_utc'], $p['tech_id'] ?? null);
             }
             if ($sub['status'] === 'finished' && $ids !== []) {
                 $db->run("UPDATE subscriptions SET status = 'active' WHERE id = :id", ['id' => (int) $sub['id']]);

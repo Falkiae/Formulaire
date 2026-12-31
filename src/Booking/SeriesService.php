@@ -8,6 +8,7 @@ use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
 use Keepnew\Core\Exception\NotFoundException;
 use Keepnew\Core\Exception\ValidationException;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Subscription\SubscriptionService;
 use Keepnew\Support\Clock;
@@ -38,9 +39,6 @@ final class SeriesService
     /** Horizon toujours rempli d'une série « sans fin ». */
     private const ENDLESS_MONTHS = 6;
 
-    /** Un rendez-vous complet cherche une place les jours suivants. */
-    private const MAX_SHIFT_DAYS = 6;
-
     private const UPCOMING = "b.status IN ('pending','confirmed') AND j.status IN ('unscheduled','scheduled')";
 
     public function __construct(
@@ -50,9 +48,11 @@ final class SeriesService
         private readonly NotificationService $notifications,
     ) {
         $this->utilities = new Utilities($db);
+        $this->planner = new VisitPlanner($db);
     }
 
     private readonly Utilities $utilities;
+    private readonly VisitPlanner $planner;
 
     /** La migration 031 est-elle importée ? */
     public static function enabled(Database $db): bool
@@ -78,7 +78,7 @@ final class SeriesService
             $errors['series.every_n'] = $unit === 'week' ? 'Indiquez un nombre de semaines entre 1 et 52.' : 'Indiquez un nombre de mois entre 1 et 24.';
         }
         $today = Clock::toDisplay(Clock::nowUtc())->format('Y-m-d');
-        $first = self::isoDate($in['first_date'] ?? '');
+        $first = VisitPlanner::isoDate($in['first_date'] ?? '');
         if ($first === null) {
             $errors['series.first_date'] = 'Indiquez la date du premier rendez-vous.';
         } elseif ($first < $today) {
@@ -99,7 +99,7 @@ final class SeriesService
             $errors['series.count'] = 'Indiquez entre 1 et ' . self::MAX_DATES . ' rendez-vous.';
         }
         if ($endMode === 'date') {
-            $endDate = self::isoDate($in['end_date'] ?? '');
+            $endDate = VisitPlanner::isoDate($in['end_date'] ?? '');
             if ($endDate === null || ($first !== null && $endDate < $first)) {
                 $errors['series.end_date'] = 'Indiquez une date de fin après le premier rendez-vous.';
             }
@@ -234,177 +234,38 @@ final class SeriesService
     // --- Planification ------------------------------------------------------------
 
     /**
-     * Cherche une place pour chaque date : technicien habituel, sinon un
-     * collègue libre, sinon un des jours suivants (sauf date choisie à la
-     * main). À l'atelier, un poste libre est réservé en plus.
+     * Cherche une place pour chaque date (voir VisitPlanner::plan).
      *
      * @param list<array{date:string, series_date?:?string, fixed?:bool, tech?:?int}> $rows
      * @param array{mode:string, active:int, occupancy:int, location_id:?int, skills:list<int>} $work
      * @param list<int> $ignoreBookings rendez-vous de la série qui vont bouger
      * @return list<array<string, mixed>>
      */
-    public function plan(array $rows, string $time, array $work, ?int $preferredTech, array $ignoreBookings = []): array
+    public function plan(array $rows, string $time, array $work, ?int $preferredTech, array $ignoreBookings = [], bool $keepDay = false): array
     {
-        $workshop = $work['mode'] === 'workshop';
-        $techs = $this->db->select('SELECT id, first_name FROM technicians WHERE is_active = 1 ORDER BY first_name');
-        $names = array_column($techs, 'first_name', 'id');
-        $skilled = [];
-        foreach ($this->db->select('SELECT technician_id, skill_id FROM technician_skills') as $s) {
-            $skilled[(int) $s['technician_id']][] = (int) $s['skill_id'];
-        }
-        $locationId = $workshop ? $this->workshopId($work['location_id']) : null;
-        $out = [];
-        $taken = [];
-        foreach ($rows as $row) {
-            $pref = ($row['tech'] ?? null) ?: $preferredTech;
-            $order = array_map('intval', array_keys($names));
-            if ($pref !== null && isset($names[$pref])) {
-                $order = array_values(array_unique([$pref, ...$order]));
-            }
-            $picked = null;
-            $prefWhy = null;
-            $maxShift = !empty($row['fixed']) ? 0 : self::MAX_SHIFT_DAYS;
-            for ($shift = 0; $shift <= $maxShift && $picked === null; $shift++) {
-                $day = (new \DateTimeImmutable($row['date']))->modify('+' . $shift . ' days')->format('Y-m-d');
-                $start = Clock::fromDisplay($day . ' ' . $time . ':00');
-                $end = $start->modify('+' . max(15, $work['active']) . ' minutes');
-                $busyEnd = $workshop ? $start->modify('+' . max(15, $work['occupancy']) . ' minutes') : $end;
-                $bay = null;
-                if ($workshop) {
-                    $bay = $this->freeBay($locationId, $start, $busyEnd, $ignoreBookings, $taken);
-                    if ($bay === null) {
-                        continue;
-                    }
-                }
-                foreach ($order as $techId) {
-                    if (isset($taken['t' . $techId . '|' . $start->format('Y-m-d H:i')])) {
-                        $why = 'déjà pris';
-                    } elseif (array_diff($work['skills'], $skilled[$techId] ?? []) !== []) {
-                        $why = 'pas formé à cette prestation';
-                    } else {
-                        $why = $this->subscriptions->unavailableReason($techId, $start, $end, null, $work['mode'], $ignoreBookings);
-                    }
-                    if ($why === null) {
-                        $picked = [$day, $start, $techId, $bay];
-                        break;
-                    }
-                    if ($shift === 0 && $techId === $pref) {
-                        $prefWhy = $why;
-                    }
-                }
-            }
-
-            $wanted = (string) $row['date'];
-            if ($picked === null) {
-                $start = Clock::fromDisplay($wanted . ' ' . $time . ':00');
-                $out[] = self::planRow($row, $wanted, $start, null, null, '', 'none', 'Personne n\'est libre : technicien à choisir');
-                continue;
-            }
-            [$day, $start, $techId, $bay] = $picked;
-            $taken['t' . $techId . '|' . $start->format('Y-m-d H:i')] = true;
-            if ($bay !== null) {
-                $taken['b' . $bay . '|' . $start->format('Y-m-d H:i')] = true;
-            }
-            $note = '';
-            if ($day !== $wanted) {
-                $next = (new \DateTimeImmutable($wanted))->modify('+1 day')->format('Y-m-d') === $day;
-                $note = self::ucfirst(DateFmt::long($wanted, false)) . ' complet : ' . ($next ? 'jour suivant' : 'premier jour libre');
-            } elseif ($pref !== null && $techId !== $pref) {
-                $why = $prefWhy ?? 'indisponible';
-                $note = ($names[$pref] ?? 'Technicien') . ' ' . ($why === 'ne travaille pas à cette heure' ? $why : 'est ' . $why) . ' : ' . ($names[$techId] ?? '') . ' proposé';
-            }
-            $out[] = self::planRow($row, $day, $start, $techId, $bay, (string) ($names[$techId] ?? ''), $note === '' ? 'free' : 'adapted', $note);
-        }
-
-        return $out;
+        return $this->planner->plan($rows, $time, $work, $preferredTech, $ignoreBookings, $keepDay);
     }
 
-    /** @return array<string, mixed> */
-    private static function planRow(array $row, string $day, \DateTimeImmutable $start, ?int $tech, ?int $bay, string $name, string $state, string $note): array
+    /** « Le dimanche », « le 2ᵉ mardi » : le jour est demandé, il ne glisse pas. « Le 12 » : il peut. */
+    public static function keepsDay(array $rule): bool
     {
-        return [
-            'date' => $day,
-            'series_date' => $row['series_date'] ?? $row['date'],
-            'fixed' => !empty($row['fixed']),
-            'start_utc' => $start->format('Y-m-d H:i:s'),
-            'tech_id' => $tech,
-            'bay_id' => $bay,
-            'tech_name' => $name,
-            'state' => $state,
-            'note' => $note,
-            'label' => self::ucfirst(DateFmt::long($day)),
-            'hour' => self::hour(Clock::format($start, 'H:i')),
-        ];
+        return $rule['every_unit'] === 'week' || $rule['month_mode'] !== 'day';
     }
 
-    /** @param array<string, bool> $taken */
-    private function freeBay(?int $locationId, \DateTimeImmutable $start, \DateTimeImmutable $end, array $ignore, array $taken): ?int
+    /** Dates à vérifier : décalées, confiées à un collègue ou sans technicien. */
+    private static function countAdapted(array $plan): int
     {
-        if ($locationId === null) {
-            return null;
-        }
-        $p = ['s' => $start->format('Y-m-d H:i:s'), 'e' => $end->format('Y-m-d H:i:s')];
-        if ($this->db->scalar('SELECT 1 FROM location_closures WHERE location_id = :l AND starts_at < :e AND ends_at > :s LIMIT 1', $p + ['l' => $locationId]) !== null) {
-            return null;
-        }
-        $ids = implode(',', array_map('intval', $ignore));
-        $bays = $this->db->select(
-            "SELECT id FROM workshop_bays wb
-              WHERE wb.location_id = :l AND wb.is_active = 1
-                AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.bay_id = wb.id AND j.status IN ('scheduled','en_route','in_progress')
-                                   AND j.scheduled_start < :e AND (j.scheduled_end IS NULL OR j.scheduled_end > :s)"
-                . ($ids !== '' ? " AND j.booking_id NOT IN ({$ids})" : '') . ')
-              ORDER BY wb.sort_order, wb.id',
-            $p + ['l' => $locationId],
-        );
-        foreach ($bays as $b) {
-            if (!isset($taken['b' . $b['id'] . '|' . $start->format('Y-m-d H:i')])) {
-                return (int) $b['id'];
-            }
-        }
-
-        return null;
-    }
-
-    private function workshopId(?int $id): ?int
-    {
-        if ($id !== null) {
-            return $id;
-        }
-        $v = $this->db->scalar('SELECT id FROM locations WHERE is_active = 1 ORDER BY sort_order, id LIMIT 1');
-
-        return $v !== null ? (int) $v : null;
+        return count(array_filter($plan, static fn (array $r): bool => in_array($r['state'], ['adapted', 'none'], true)));
     }
 
     /**
-     * Lignes de l'aperçu envoyées par le formulaire (dates changées ou
-     * retirées à la main), ou les dates du rythme si rien n'est posté.
+     * Lignes de l'aperçu envoyées par le formulaire, ou les dates du rythme.
      *
-     * @return list<array{date:string, series_date:?string, fixed:bool, tech:?int}>
+     * @return list<array{date:string, series_date:?string, fixed:bool, tech:?int, cars:?int}>
      */
     public static function rowsFrom(string $json, array $dates): array
     {
-        $posted = json_decode($json, true);
-        $rows = [];
-        if (is_array($posted) && $posted !== []) {
-            $today = Clock::toDisplay(Clock::nowUtc())->format('Y-m-d');
-            foreach (array_slice($posted, 0, self::MAX_DATES) as $r) {
-                $theory = self::isoDate($r['series_date'] ?? '');
-                $fixed = !empty($r['fixed']);
-                // Une date décalée par nos soins repart de la date du rythme.
-                $date = $fixed ? self::isoDate($r['date'] ?? '') : ($theory ?? self::isoDate($r['date'] ?? ''));
-                if ($date === null || $date < $today) {
-                    continue;
-                }
-                $rows[] = ['date' => $date, 'series_date' => $theory ?? $date, 'fixed' => $fixed, 'tech' => null];
-            }
-        }
-        if ($rows === []) {
-            $rows = array_map(static fn (string $d): array => ['date' => $d, 'series_date' => $d, 'fixed' => false, 'tech' => null], $dates);
-        }
-        usort($rows, static fn (array $a, array $b): int => strcmp($a['date'], $b['date']));
-
-        return $rows;
+        return VisitPlanner::rowsFrom($json, $dates, self::MAX_DATES);
     }
 
     // --- Commande type --------------------------------------------------------------
@@ -528,7 +389,7 @@ final class SeriesService
 
         return $this->db->transaction(function (Database $db) use ($bookingId, $rule, $rows, $userId): array {
             $tpl = $this->snapshot($bookingId);
-            $plan = $this->plan($rows, $rule['arrival_time'], $this->work($tpl), $rule['technician_id']);
+            $plan = $this->plan($rows, $rule['arrival_time'], $this->work($tpl), $rule['technician_id'], [], self::keepsDay($rule));
             if ($plan === []) {
                 throw new ValidationException(['series.count' => 'Aucune date à créer.'], 'Aucune date à créer.');
             }
@@ -537,7 +398,9 @@ final class SeriesService
                 'label' => mb_substr(self::label($tpl), 0, 255),
                 'template' => json_encode($tpl, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR),
                 'created_by' => $userId,
-            ] + (Utilities::enabled($db) ? ['utilities_at' => $db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => $bookingId])] : []) + self::ruleColumns($rule));
+            ] + (Utilities::enabled($db) ? ['utilities_at' => $db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => $bookingId])] : [])
+                // Notifications coupées pour le premier rendez-vous : pour toute la série.
+                + ClientMute::columns($db, !ClientMute::booking($db, $bookingId)) + self::ruleColumns($rule));
             foreach ($plan as $i => $row) {
                 $bid = $i === 0 ? $bookingId : $this->cloneBooking($id, $tpl);
                 $this->place($bid, $row, $tpl, $id, $userId);
@@ -546,7 +409,7 @@ final class SeriesService
             return [
                 'id' => $id, 'count' => count($plan),
                 'first_job' => (int) $db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b', ['b' => $bookingId]),
-                'adapted' => count(array_filter($plan, static fn (array $r): bool => $r['state'] !== 'free')),
+                'adapted' => self::countAdapted($plan),
             ];
         });
     }
@@ -568,6 +431,7 @@ final class SeriesService
         $t = self::totals($tpl);
         $terms = $db->scalar('SELECT id FROM terms_versions WHERE is_current = 1 LIMIT 1');
         $columns = SchemaStatus::hasColumn($db, 'bookings', 'bill_full') ? ['bill_full' => (int) $tpl['bill_full']] : [];
+        $columns += ClientMute::columns($db, !ClientMute::series($db, $seriesId));
         // Eau et électricité : la réponse vaut pour toute la série.
         if (Utilities::enabled($db) && $tpl['mode'] === 'onsite') {
             $at = $db->scalar('SELECT utilities_at FROM booking_series WHERE id = :s', ['s' => $seriesId]);
@@ -691,7 +555,7 @@ final class SeriesService
                 $tpl = json_decode((string) $series['template'], true);
                 $dates = self::dates($rule, count($following), $rule['anchor_date']);
                 $rows = array_map(static fn (string $d): array => ['date' => $d, 'series_date' => $d], $dates);
-                $plan = $this->plan($rows, $rule['arrival_time'], ['skills' => $this->work($tpl)['skills']] + $this->work($now), $rule['technician_id'], $following);
+                $plan = $this->plan($rows, $rule['arrival_time'], ['skills' => $this->work($tpl)['skills']] + $this->work($now), $rule['technician_id'], $following, self::keepsDay($rule));
                 foreach ($plan as $i => $row) {
                     $own = $this->snapshot($following[$i]);
                     if ($reprice !== null && $own['mode'] !== $now['mode']) {
@@ -702,7 +566,7 @@ final class SeriesService
                         $own = $this->relocate($following[$i], $own, $now);
                     }
                     $this->place($following[$i], $row, $own, (int) $series['id'], $userId);
-                    $adapted += $row['state'] !== 'free' ? 1 : 0;
+                    $adapted += self::countAdapted([$row]);
                 }
                 if ($reprice !== null && $tpl['mode'] !== $now['mode']) {
                     $tpl = $reprice->templateAt($tpl, (string) $tpl['mode'], (string) $now['mode']);
@@ -820,13 +684,13 @@ final class SeriesService
         $kept = [];
         $plan = $this->db->transaction(function (Database $db) use ($series, $seriesId, $rule, $rows, $userId, $upcoming, &$cancelled, &$kept): array {
             $tpl = json_decode((string) $series['template'], true);
-            $plan = $this->plan($rows, $rule['arrival_time'], $this->work($tpl), $rule['technician_id'], $upcoming);
+            $plan = $this->plan($rows, $rule['arrival_time'], $this->work($tpl), $rule['technician_id'], $upcoming, self::keepsDay($rule));
+            [$ids, $cancelled] = VisitPlanner::pair($this->days($upcoming), $plan);
             foreach ($plan as $i => $row) {
-                $bid = $upcoming[$i] ?? $this->cloneBooking($seriesId, $tpl);
-                $this->place($bid, $row, $i < count($upcoming) ? $this->snapshot($bid) : $tpl, $seriesId, $userId);
+                $bid = $ids[$i] ?? $this->cloneBooking($seriesId, $tpl);
+                $this->place($bid, $row, $ids[$i] !== null ? $this->snapshot($bid) : $tpl, $seriesId, $userId);
                 $kept[] = $bid;
             }
-            $cancelled = array_slice($upcoming, count($plan));
             $this->saveRule($seriesId, $rule, $tpl);
             $db->run("UPDATE booking_series SET status = 'active', closed_at = NULL WHERE id = :id", ['id' => $seriesId]);
 
@@ -838,7 +702,7 @@ final class SeriesService
         }
         $this->refreshReminders($kept);
 
-        return ['count' => count($plan), 'adapted' => count(array_filter($plan, static fn (array $r): bool => $r['state'] !== 'free'))];
+        return ['count' => count($plan), 'adapted' => self::countAdapted($plan)];
     }
 
     /**
@@ -858,7 +722,7 @@ final class SeriesService
         $plan = $this->db->transaction(function (Database $db) use ($series, $seriesId, $rows, $userId, &$added): array {
             $tpl = json_decode((string) $series['template'], true);
             $rule = $this->rule($series);
-            $plan = $this->plan($rows, $rule['arrival_time'], $this->work($tpl), $rule['technician_id']);
+            $plan = $this->plan($rows, $rule['arrival_time'], $this->work($tpl), $rule['technician_id'], [], self::keepsDay($rule));
             foreach ($plan as $row) {
                 $added[] = $bid = $this->cloneBooking($seriesId, $tpl);
                 $this->place($bid, $row, $tpl, $seriesId, $userId);
@@ -872,7 +736,7 @@ final class SeriesService
         });
         $this->refreshReminders($added);
 
-        return ['count' => count($plan), 'adapted' => count(array_filter($plan, static fn (array $r): bool => $r['state'] !== 'free'))];
+        return ['count' => count($plan), 'adapted' => self::countAdapted($plan)];
     }
 
     /** Les $count dates qui suivent la dernière prévue par le rythme. */
@@ -1032,6 +896,18 @@ final class SeriesService
         ];
     }
 
+    /** Notifications au client coupées pour cette série. */
+    public function muted(int $seriesId): bool
+    {
+        return ClientMute::series($this->db, $seriesId);
+    }
+
+    /** Coupe ou réactive les notifications au client, pour la série et ses rendez-vous à venir. */
+    public function setNotify(int $seriesId, bool $notify): void
+    {
+        $this->notifications->clientMuteChanged(ClientMute::setAll($this->db, 'booking_series', $seriesId, $notify), $notify, $seriesId);
+    }
+
     /** @return array<string, mixed>|null série de ce rendez-vous */
     public function seriesOf(int $bookingId): ?array
     {
@@ -1073,6 +949,23 @@ final class SeriesService
         $kept = array_values(array_intersect($upcoming, $current));
 
         return $kept !== [] ? $kept : $upcoming;
+    }
+
+    /**
+     * Jour actuel (heure belge) de ces rendez-vous, '' s'ils n'ont pas de date.
+     *
+     * @param list<int> $ids
+     * @return array<int, string>
+     */
+    public function days(array $ids): array
+    {
+        $out = [];
+        foreach ($ids as $id) {
+            $at = $this->db->scalar("SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b AND status <> 'cancelled'", ['b' => $id]);
+            $out[$id] = $at !== null ? Clock::format(new \DateTimeImmutable((string) $at, new \DateTimeZone('UTC')), 'Y-m-d') : '';
+        }
+
+        return $out;
     }
 
     /** @return list<int> rendez-vous à venir après celui-ci */
@@ -1249,13 +1142,5 @@ final class SeriesService
     public static function ucfirst(string $s): string
     {
         return mb_strtoupper(mb_substr($s, 0, 1)) . mb_substr($s, 1);
-    }
-
-    private static function isoDate(mixed $v): ?string
-    {
-        $v = (string) $v;
-        $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $v);
-
-        return $d !== false && $d->format('Y-m-d') === $v ? $v : null;
     }
 }

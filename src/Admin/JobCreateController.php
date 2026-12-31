@@ -15,6 +15,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationService;
 
 /**
@@ -127,6 +128,8 @@ final class JobCreateController
             'rows_json' => $request->string('rows_json'),
             'channels' => array_values(array_intersect(['email', 'sms'], array_map('strval', $request->array('channels')))),
         ];
+        // Avec le lien, le client doit recevoir ses messages : toujours activées.
+        $old['notify'] = $old['action'] === 'link' || $request->string('notify', '1') !== '0' || !ClientMute::enabled($this->db);
 
         $lines = json_decode($old['lines_json'], true);
         $lines = is_array($lines) ? array_values(array_filter($lines, 'is_array')) : [];
@@ -169,6 +172,7 @@ final class JobCreateController
                     $old['address'],
                     $lines,
                     $extraErrors,
+                    $old['notify'],
                 );
                 if ($asks) {
                     $utilities->confirm($result['booking_id'], 'office');
@@ -214,7 +218,7 @@ final class JobCreateController
             $this->session->flash('series_ok', ($n > 1 ? $n . ' rendez-vous créés.' : 'Rendez-vous créé.')
                 . SeriesController::adapted($created['adapted'])
                 . ($result['reused_customer'] ? ' Cet e-mail correspondait à un client existant : la série lui a été rattachée.' : '')
-                . ($request->bool('send_email') ? SeriesController::told($this->series, 'series_confirmed', $created['id']) : ''));
+                . ($request->bool('send_email') || !$old['notify'] ? SeriesController::told($this->series, 'series_confirmed', $created['id']) : ''));
 
             return Response::redirect('/admin/serie/' . $created['id']);
         }
@@ -231,7 +235,7 @@ final class JobCreateController
             return Response::redirect('/admin/job/' . $result['job_id']);
         }
 
-        $this->session->flash('job_ok', $message . ' Choisissez maintenant la date ci-dessous.');
+        $this->session->flash('job_ok', $message . ' Choisissez maintenant la date ci-dessous.' . ($old['notify'] ? '' : ' Le client n\'est pas prévenu (notifications coupées).'));
 
         return Response::redirect('/admin/job/' . $result['job_id'] . '?planifier=1');
     }
@@ -291,6 +295,7 @@ final class JobCreateController
     {
         return $this->view->render('admin/job/new', $data + [
             'series_enabled' => SeriesService::enabled($this->db),
+            'can_mute' => ClientMute::enabled($this->db),
             'technicians' => $this->dispatch->activeTechnicians(),
             'csrf' => $this->csrf->field(),
             'user_name' => $this->session->get('user_name'),

@@ -32,7 +32,7 @@
                 ?>
                 <li>
                     <a class="kn-plan-card<?= $draggable ? ' is-draggable' : '' ?>" href="/admin/job/<?= (int) $j['id'] ?>"
-                       <?php if ($draggable): ?>data-kn-drag data-job-id="<?= (int) $j['id'] ?>" data-duration="<?= max(30, (int) $j['active_duration_min']) ?>" data-label="<?= $e($j['customer']) ?>" data-scheduled="0"<?php endif; ?>>
+                       <?php if ($draggable): ?>data-kn-drag data-job-id="<?= (int) $j['id'] ?>" data-duration="<?= max(30, (int) $j['active_duration_min']) ?>" data-label="<?= $e($j['customer']) ?>"<?= !empty($j['muted']) ? ' data-muted="1"' : '' ?> data-scheduled="0"<?php endif; ?>>
                         <?php if ($draggable): ?><span class="kn-plan-grip" aria-hidden="true">⠿</span><?php endif; ?>
                         <span class="kn-plan-card-body">
                             <span class="kn-plan-card-who"><?= $e($j['customer']) ?></span>

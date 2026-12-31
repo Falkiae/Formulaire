@@ -542,6 +542,25 @@
   function refreshSeries() {
     document.dispatchEvent(new CustomEvent("kn:series-refresh"));
   }
+  // Avec le lien, le client doit recevoir ses messages : l'interrupteur reste sur « oui ».
+  var notifyBox = form.querySelector("[data-kn-notify]");
+  var notifyWish = null;
+  function syncNotify(a) {
+    if (!notifyBox) return;
+    var input = notifyBox.querySelector('input[type="checkbox"]');
+    var link = a === "link";
+    if (link && !input.disabled) {
+      notifyWish = input.checked;
+      input.checked = true;
+    } else if (!link && input.disabled && notifyWish !== null) {
+      input.checked = notifyWish;
+    }
+    input.disabled = link;
+    notifyBox.setAttribute("data-on", link ? "Toujours activées ici : le client doit recevoir son lien."
+      : "Confirmation, rappels, changement de date, technicien en route.");
+    notifyBox.setAttribute("data-off", (a === "repeat" ? "Ni confirmation, ni rappel, ni changement de date, pour aucun des rendez-vous." : "Ni confirmation, ni rappel, ni changement de date pour ce rendez-vous.") + " Vous prévenez le client vous-même.");
+    notifyBox.dispatchEvent(new CustomEvent("kn:notify-sync"));
+  }
   function syncSubmit() {
     var a = form.querySelector('input[name="action"]:checked');
     var repeat = !!a && a.value === "repeat";
@@ -549,6 +568,7 @@
       wasRepeat = repeat;
       if (repeat) refreshSeries();
     }
+    syncNotify(a ? a.value : "link");
     submitBtn.textContent = a && a.value === "plan" ? "Créer et choisir la date" : "Créer et envoyer le lien";
     syncUtilities();
   }

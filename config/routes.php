@@ -695,7 +695,7 @@ return static function (Router $router, Container $container): void {
             $c->get(Database::class),
             $c->get(DispatchService::class),
             $c->get(RescheduleAvailabilityService::class),
-            $c->get(\Keepnew\Subscription\SubscriptionService::class),
+            new \Keepnew\Booking\VisitPlanner($c->get(Database::class)),
             $c->get(BookingService::class),
         ),
         $c->get(\Keepnew\Rug\RugTourService::class),
@@ -1432,6 +1432,13 @@ return static function (Router $router, Container $container): void {
             $r->post('/abonnement/{id}/passages', [\Keepnew\Admin\SubscriptionController::class, 'addPassages'], [CsrfMiddleware::class]);
             $r->post('/abonnement/{id}/passage/{booking}/voitures', [\Keepnew\Admin\SubscriptionController::class, 'passageCars'], [CsrfMiddleware::class]);
             $r->post('/abonnement/{id}/arreter', [\Keepnew\Admin\SubscriptionController::class, 'stop'], [CsrfMiddleware::class]);
+            $r->get('/abonnement/{id}/modifier', [\Keepnew\Admin\SubscriptionController::class, 'editForm']);
+            $r->post('/abonnement/{id}/modifier', [\Keepnew\Admin\SubscriptionController::class, 'update'], [CsrfMiddleware::class]);
+            $r->post('/abonnement/{id}/apercu', [\Keepnew\Admin\SubscriptionController::class, 'previewEdit'], [CsrfMiddleware::class]);
+            // Notifications au client : actives ou coupées.
+            $r->post('/abonnement/{id}/notifications', [\Keepnew\Admin\SubscriptionController::class, 'notifications'], [CsrfMiddleware::class]);
+            $r->post('/serie/{id}/notifications', [\Keepnew\Admin\SeriesController::class, 'notifications'], [CsrfMiddleware::class]);
+            $r->post('/job/{id}/notifications', [JobController::class, 'notifications'], [CsrfMiddleware::class]);
             // Retouche d'une commande déjà passée (prix, prestations, remise).
             $r->post('/job/{id}/ligne', [JobController::class, 'addLine'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}', [JobController::class, 'updateLine'], [CsrfMiddleware::class]);

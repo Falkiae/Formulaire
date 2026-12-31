@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Brevo;
 
 use Keepnew\Core\Database;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationListener;
 use Keepnew\Support\Clock;
 use Keepnew\Support\Phone;
@@ -175,6 +176,13 @@ final class BrevoSync implements NotificationListener
         if ($b === null || str_starts_with((string) $b['reference'], 'KN-DEMO-')) {
             return;
         }
+        // Notifications coupées pour ce rendez-vous : aucun événement, il
+        // pourrait déclencher un e-mail. La fiche du contact suit quand même.
+        if (ClientMute::booking($this->db, $bookingId)) {
+            $this->enqueueContact((int) $b['customer_id']);
+
+            return;
+        }
         $items = $this->db->select(
             'SELECT bi.label_snapshot, bi.mode, s.category_id FROM booking_items bi
                LEFT JOIN services s ON s.id = bi.service_id WHERE bi.booking_id = :b ORDER BY bi.id',
@@ -326,6 +334,14 @@ final class BrevoSync implements NotificationListener
                 ['c' => (int) $row['customer_id'], 'k' => (int) $row['category_id'], 'd' => $row['last_done']],
             );
             if ((int) $done > 0) {
+                continue;
+            }
+            // Notifications coupées pour ce dernier rendez-vous : pas de relance.
+            if (ClientMute::enabled($this->db) && $this->db->scalar(
+                "SELECT 1 FROM jobs j JOIN bookings b ON b.id = j.booking_id JOIN booking_items bi ON bi.job_id = j.id JOIN services s ON s.id = bi.service_id
+                  WHERE b.customer_id = :c AND s.category_id = :k AND j.status = 'completed' AND DATE(j.scheduled_start) = :d AND b.notify_client = 0 LIMIT 1",
+                ['c' => (int) $row['customer_id'], 'k' => (int) $row['category_id'], 'd' => $row['last_done']],
+            ) !== null) {
                 continue;
             }
             $upcoming = $this->db->scalar(

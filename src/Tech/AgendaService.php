@@ -9,6 +9,7 @@ use Keepnew\Admin\RescheduleAvailabilityService;
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\Utilities;
 use Keepnew\Core\Database;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Notification\SendingPause;
 use Keepnew\Rug\RugService;
@@ -411,7 +412,7 @@ final class AgendaService
         $series = SchemaStatus::hasColumn($this->db, 'bookings', 'series_id') ? 'b.series_id' : 'NULL';
         $sub = SchemaStatus::hasColumn($this->db, 'bookings', 'subscription_id') ? 'b.subscription_id' : 'NULL';
         $j = $this->db->selectOne(
-            "SELECT j.*, b.reference, b.total_cents, b.notes AS booking_notes, {$series} AS series_id, {$sub} AS subscription_id,
+            "SELECT j.*, b.reference, b.total_cents, b.notes AS booking_notes, {$series} AS series_id, {$sub} AS subscription_id, " . ClientMute::select($this->db) . ",
                     EXISTS (SELECT 1 FROM payments p WHERE p.booking_id = b.id AND p.status = 'paid') AS is_paid,
                     c.first_name, c.last_name, c.company_name, c.phone,
                     a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes,

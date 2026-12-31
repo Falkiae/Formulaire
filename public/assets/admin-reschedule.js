@@ -180,7 +180,8 @@
       if (priceInput) priceInput.value = "1";
       if (note) {
         note.hidden = false;
-        note.textContent = "Passage à l'atelier de Visé : choisissez l'heure. Le client reçoit ensuite la nouvelle adresse.";
+        note.textContent = "Passage à l'atelier de Visé : choisissez l'heure. " + (panel.hasAttribute("data-muted")
+          ? "Ses notifications sont coupées : prévenez le client vous-même." : "Le client reçoit ensuite la nouvelle adresse.");
       }
       if (panel.scrollIntoView) panel.scrollIntoView({ behavior: "smooth", block: "start" });
     }

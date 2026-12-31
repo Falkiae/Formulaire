@@ -9,6 +9,7 @@ use Keepnew\Booking\Utilities;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\HttpException;
 use Keepnew\Geo\GeoProviderInterface;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
@@ -152,7 +153,7 @@ final class DispatchService
         return array_map([$this, 'formatJob'], $this->db->select(
             "SELECT j.id, j.mode, j.status, j.technician_id, j.scheduled_start, j.scheduled_end,
                     j.active_duration_min, j.travel_in_min, j.travel_out_min, j.bay_id,
-                    j.created_at, b.link_sent_at, b.total_cents AS booking_total_cents,
+                    j.created_at, b.link_sent_at, b.total_cents AS booking_total_cents, " . ClientMute::select($this->db) . ",
                     b.reference, c.first_name, c.last_name, c.phone,
                     a.postal_code, a.city, a.lat, a.lng, a.street, a.number,
                     GROUP_CONCAT(bi.label_snapshot SEPARATOR ' + ') AS services,
@@ -211,7 +212,7 @@ final class DispatchService
         $rows = $this->db->select(
             "SELECT j.id, j.mode, j.status, j.technician_id, j.scheduled_start, j.scheduled_end,
                     j.active_duration_min, j.travel_in_min, j.travel_out_min, j.bay_id,
-                    " . (\Keepnew\Support\SchemaStatus::hasColumn($this->db, 'bookings', 'series_id') ? 'b.series_id' : 'NULL AS series_id') . ",
+                    " . (\Keepnew\Support\SchemaStatus::hasColumn($this->db, 'bookings', 'series_id') ? 'b.series_id' : 'NULL AS series_id') . ", " . ClientMute::select($this->db) . ",
                     b.reference, c.first_name, c.last_name, c.phone,
                     a.street, a.number, a.postal_code, a.city, a.lat, a.lng,
                     (SELECT lo.name FROM locations lo WHERE lo.id = j.location_id) AS location_name,
@@ -865,6 +866,7 @@ final class DispatchService
             'technician_id' => $j['technician_id'] !== null ? (int) $j['technician_id'] : null,
             'customer' => trim(($j['first_name'] ?? '') . ' ' . ($j['last_name'] ?? '')),
             'recurring' => isset($j['series_id']),
+            'muted' => (int) ($j['notify_client'] ?? 1) === 0,
             'phone' => $j['phone'] ?? null,
             'services' => $j['services'] ?? '',
             'address' => trim(($j['street'] ?? '') . ' ' . ($j['number'] ?? '') . ', ' . ($j['postal_code'] ?? '') . ' ' . ($j['city'] ?? '')),

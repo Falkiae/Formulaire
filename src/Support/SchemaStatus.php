@@ -53,6 +53,7 @@ final class SchemaStatus
         '041_eau_electricite.sql' => ['bookings', 'utilities_at'],
         '042_trajets.sql' => ['travel_distances', null],
         '044_lancement.sql' => ['launch_recipients', null],
+        '045_abonnements_notifications.sql' => ['bookings', 'notify_client'],
     ];
 
     /** @var array<string, bool> */

@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Booking\SeriesService;
 use Keepnew\Booking\Utilities;
+use Keepnew\Booking\VisitPlanner;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\NotFoundException;
@@ -14,9 +16,11 @@ use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
 use Keepnew\Launch\Welcome;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Subscription\SubscriptionService;
 use Keepnew\Support\Clock;
+use Keepnew\Support\DateFmt;
 use Keepnew\Support\Money;
 
 /**
@@ -104,7 +108,7 @@ final class SubscriptionController
             $old += $this->fromRequest($request->int('demande'), $request->int('client'));
         }
 
-        return $this->renderForm($old, [], null, $renews);
+        return $this->renderForm($old, [], $renews);
     }
 
     /**
@@ -154,17 +158,55 @@ final class SubscriptionController
         return $out;
     }
 
-    /** POST /admin/abonnements/apercu : vérifie les dates et les techniciens. */
+    /** POST /admin/abonnements/apercu — dates du nouvel abonnement, calculées en direct. */
     public function preview(Request $request): Response
     {
         $in = $this->input($request);
-        try {
-            $v = $this->subs->validate($in);
-        } catch (ValidationException $e) {
-            return $this->renderForm($in, $e->errors(), null, null, 422);
+        $balance = (int) $in['total_cleanings'] - ($in['kind'] === 'reprise' ? max(0, (int) $in['used_before']) : 0);
+        if ($in['service_id'] <= 0 || $balance <= 0) {
+            return Response::json(['hint' => 'Choisissez la prestation incluse et le nombre de nettoyages : les dates s\'affichent ici.']);
         }
+        $today = Clock::toDisplay(Clock::nowUtc())->format('Y-m-d');
+        $first = VisitPlanner::isoDate($in['first_date']);
+        if ($first === null || $first < $today) {
+            return Response::json(['errors' => ['first_date' => $first === null ? 'Indiquez la date du premier passage.' : 'Le premier passage est dans le passé.']], 422);
+        }
+        try {
+            [, $unit] = $this->subs->unit($in['service_id'], $in['variant_id'] ?: null);
+        } catch (\Throwable) {
+            return Response::json(['errors' => ['service_id' => 'Cette prestation n\'est pas proposée à domicile.']], 422);
+        }
+        $v = [
+            'rhythm' => $in['rhythm'], 'first_date' => $first, 'passages' => max(0, (int) $in['passages']), 'cars_per_passage' => max(1, min(50, (int) $in['cars_per_passage'])),
+            'balance' => $balance, 'limit_date' => VisitPlanner::isoDate($in['limit_date']), 'arrival_from' => $in['arrival_from'] ?: '08:30',
+            'unit_duration' => $unit, 'technician_id' => (int) $in['technician_id'] ?: null,
+        ];
+        $plan = $this->subs->planNew($v, $request->string('rows_json'));
+        $planned = array_sum(array_column($plan, 'cars'));
+        $left = $balance - $planned;
 
-        return $this->renderForm($in, [], $this->planFor($v, $request), null);
+        return $this->previewJson($v, $plan, null, SubscriptionService::countLabel($plan) . ($plan !== [] ? ' à partir du ' . DateFmt::long($plan[0]['date'], false) : '')
+            . ' : ' . $planned . ' nettoyage' . ($planned > 1 ? 's planifiés' : ' planifié') . ($left > 0 ? ', ' . $left . ' à planifier plus tard' : '') . '.');
+    }
+
+    /**
+     * Réponse commune des deux aperçus (nouvel abonnement, modification).
+     *
+     * @param array<string, mixed> $v rhythm, first_date, arrival_from, technician_id
+     * @param list<array<string, mixed>> $plan
+     * @param list<string>|null $was
+     */
+    private function previewJson(array $v, array $plan, ?array $was, string $text, string $info = ''): Response
+    {
+        $rule = SubscriptionService::ruleOf($v['rhythm'], $v['first_date']);
+
+        return Response::json([
+            'rows' => SeriesController::previewRows($plan, $was, true),
+            'days' => SeriesController::monthDays($rule),
+            'warn' => (new VisitPlanner($this->db))->dayWarning($plan, $v['first_date'], $v['arrival_from'], $v['technician_id']),
+            'say' => ['title' => SeriesController::sentence($rule, $v['arrival_from']), 'text' => $text],
+            'info' => $info,
+        ]);
     }
 
     /** POST /admin/abonnements */
@@ -174,24 +216,190 @@ final class SubscriptionController
         try {
             $v = $this->subs->validate($in);
         } catch (ValidationException $e) {
-            return $this->renderForm($in, $e->errors(), null, null, 422);
+            return $this->renderForm($in, $e->errors(), null, 422);
         }
-        $plan = $this->postedPlan($request, $v) ?? $this->planFor($v, $request);
+        $plan = $this->subs->planNew($v, $request->string('rows_json'));
         $renewsId = (int) ($in['renews_id'] ?? 0) ?: null;
         $id = $this->subs->create($v, $plan, $this->session->userId(), $renewsId);
+        $muted = ClientMute::subscription($this->db, $id);
         // Repris de l'ancien outil avant l'e-mail de bienvenue (Réglages →
         // Lancement) : c'est lui qui annoncera l'abonnement, pas deux e-mails.
-        $later = $v['kind'] === 'reprise' && Welcome::pending($this->db);
-        if (!$later) {
+        $later = !$muted && $v['kind'] === 'reprise' && Welcome::pending($this->db);
+        if (!$muted && !$later) {
             $this->notifications->triggerSubscription(NotificationService::SUB_WELCOME, $id);
         }
 
         $passages = count($plan);
         $msg = 'Abonnement créé : ' . $passages . ' passage' . ($passages > 1 ? 's' : '') . ' au planning';
         $msg .= $v['kind'] === 'new' ? ', brouillon de facture à valider dans Finances' : '';
-        $this->session->flash('sub_ok', $msg . ($later ? '. Le client recevra l\'e-mail de bienvenue depuis Réglages → Lancement.' : ', e-mail de bienvenue envoyé au client.'));
+        $this->session->flash('sub_ok', $msg . match (true) {
+            $muted => '. Le client n\'est pas prévenu (notifications coupées).',
+            $later => '. Le client recevra l\'e-mail de bienvenue depuis Réglages → Lancement.',
+            default => ', e-mail de bienvenue envoyé au client.',
+        } . SeriesController::adapted(self::adapted($plan)));
 
         return Response::redirect('/admin/abonnement/' . $id);
+    }
+
+    /** @param list<array<string, mixed>> $plan */
+    private static function adapted(array $plan): int
+    {
+        return count(array_filter($plan, static fn (array $r): bool => in_array($r['state'], ['adapted', 'none'], true)));
+    }
+
+    // --- Modifier tous les passages d'un coup ----------------------------------------
+
+    /** GET /admin/abonnement/{id}/modifier */
+    public function editForm(Request $request): Response
+    {
+        $id = $this->idOrFail($request);
+        $s = $this->subs->summary($id);
+        $first = self::firstToMove($s);
+        if ($first === null || $s['sub']['status'] === 'cancelled') {
+            $this->session->flash('sub_err', 'Aucun passage à venir à modifier. Utilisez « + Planifier des passages ».');
+
+            return Response::redirect('/admin/abonnement/' . $id);
+        }
+        $sub = $s['sub'];
+
+        return $this->renderEdit($s, [
+            'rhythm' => (string) $sub['rhythm'],
+            'first_date' => $first,
+            'arrival_from' => substr((string) $sub['arrival_from'], 0, 5),
+            'arrival_to' => substr((string) $sub['arrival_to'], 0, 5),
+            'technician_id' => (int) $sub['technician_id'],
+            'cars_per_passage' => (int) $sub['cars_per_passage'],
+            'address_id' => (int) $sub['address_id'],
+        ], []);
+    }
+
+    /** POST /admin/abonnement/{id}/apercu */
+    public function previewEdit(Request $request): Response
+    {
+        $id = $this->idOrFail($request);
+        $sub = $this->subs->find($id) ?? throw new NotFoundException('Abonnement introuvable.');
+        try {
+            $v = $this->subs->validateReplan($sub, $this->input($request));
+        } catch (ValidationException $e) {
+            return Response::json(['errors' => $e->errors()], 422);
+        }
+        $r = $this->subs->planReplan($sub, $v, $request->string('rows_json'));
+        $planned = array_sum(array_column($r['rows'], 'cars'));
+        $removed = $r['total'] - $planned;
+        $balance = $this->subs->balance($id);
+        $info = [];
+        if ($r['keep'] !== []) {
+            $info[] = (count($r['keep']) > 1 ? 'Ne bougent pas : ' : 'Ne bouge pas : ')
+                . implode(', ', array_map(static fn (array $p): string => mb_strtolower((string) $p['short_date']), $r['keep'])) . '.';
+        }
+        $limit = (string) ($sub['limit_date'] ?? '');
+        $late = $limit !== '' ? count(array_filter($r['rows'], static fn (array $p): bool => $p['date'] > $limit)) : 0;
+        if ($late > 0) {
+            $info[] = ($late > 1 ? $late . ' dates dépassent' : 'Une date dépasse') . ' la date limite de l\'abonnement (' . (new \DateTimeImmutable($limit))->format('d/m/Y') . ').';
+        }
+
+        return $this->previewJson(
+            $v,
+            $r['rows'],
+            $r['was'],
+            SubscriptionService::countLabel($r['rows']) . ($r['rows'] !== [] ? ' à partir du ' . DateFmt::long($r['rows'][0]['date'], false) : '') . '. '
+                . ($removed > 0
+                    ? $removed . ' nettoyage' . ($removed > 1 ? 's redeviennent' : ' redevient') . ' à planifier.'
+                    : 'Le solde ne change pas : ' . $balance . ' nettoyage' . ($balance > 1 ? 's' : '') . '.'),
+            implode(' ', $info),
+        );
+    }
+
+    /** POST /admin/abonnement/{id}/modifier */
+    public function update(Request $request): Response
+    {
+        $id = $this->idOrFail($request);
+        $sub = $this->subs->find($id) ?? throw new NotFoundException('Abonnement introuvable.');
+        $in = $this->input($request);
+        $utilities = new Utilities($this->db);
+        try {
+            $v = $this->subs->validateReplan($sub, $in);
+            if ($utilities->subscriptionWaiting($sub)) {
+                if ($request->string('utilities') !== 'yes') {
+                    throw new ValidationException(['utilities' => Utilities::refusal()], Utilities::refusal());
+                }
+                $utilities->confirmAll('subscriptions', $id);
+            }
+        } catch (ValidationException $e) {
+            return $this->renderEdit($this->subs->summary($id), $in, $e->errors(), 422);
+        }
+        $r = $this->subs->replan($id, $v, $this->subs->planReplan($sub, $v, $request->string('rows_json'))['rows'], $this->session->userId());
+        foreach ($r['touched'] as $bookingId) {
+            $this->notifications->reconcileReminders($bookingId);
+        }
+        $msg = $r['count'] . ' passage' . ($r['count'] > 1 ? 's' : '') . ' modifié' . ($r['count'] > 1 ? 's' : '') . '.'
+            . ($r['cancelled'] > 0 ? ' ' . $r['cancelled'] . ' retiré' . ($r['cancelled'] > 1 ? 's' : '') . ' du planning.' : '')
+            . SeriesController::adapted($r['adapted']);
+        if (ClientMute::subscription($this->db, $id)) {
+            $msg .= ' Le client n\'est pas prévenu (notifications coupées).';
+        } elseif ($request->bool('send_email')) {
+            $msg .= $this->notifications->triggerSubscription(NotificationService::SUB_UPDATED, $id) > 0
+                ? ' Le client reçoit un seul e-mail.'
+                : ' Aucun e-mail n\'est parti (pas d\'adresse, ou message désactivé) : prévenez le client par téléphone.';
+        } else {
+            $msg .= ' Le client n\'a rien reçu.';
+        }
+        $this->session->flash('sub_ok', $msg);
+
+        return Response::redirect('/admin/abonnement/' . $id . '#passages');
+    }
+
+    /** Premier passage à venir qui peut bouger (à partir de demain), ou null. */
+    public static function firstToMove(array $summary): ?string
+    {
+        $today = Clock::toDisplay(Clock::nowUtc())->format('Y-m-d');
+        $undated = null;
+        foreach ($summary['passages'] as $p) {
+            if (!in_array($p['status'], ['unscheduled', 'scheduled'], true) || !$p['upcoming']) {
+                continue;
+            }
+            if ($p['start'] === null) {
+                $undated = (new \DateTimeImmutable($today))->modify('+1 day')->format('Y-m-d');
+                continue;
+            }
+            $day = Clock::format($p['start'], 'Y-m-d');
+            if ($day > $today) {
+                return $day;
+            }
+        }
+
+        return $undated;
+    }
+
+    /** @param array<string, mixed> $s summary() @param array<string, mixed> $old @param array<string, string> $errors */
+    private function renderEdit(array $s, array $old, array $errors, int $status = 200): Response
+    {
+        $sub = $s['sub'];
+
+        return $this->view->render('admin/subscription/edit', [
+            'csrf' => $this->csrf->field(),
+            's' => $s,
+            'old' => $old,
+            'errors' => $errors,
+            'now' => SubscriptionService::rhythmLabel((string) $sub['rhythm'], SubscriptionService::anchorOf($sub, $s['next']['start'] ?? null))
+                . ' à ' . SeriesService::hour((string) $sub['arrival_from']),
+            'addresses' => $this->addresses((int) $sub['customer_id']),
+            'asks_utilities' => (new Utilities($this->db))->subscriptionWaiting($sub),
+            'muted' => ClientMute::subscription($this->db, (int) $sub['id']),
+            'technicians' => $this->technicians(),
+            'user_name' => $this->session->get('user_name'),
+        ], $status);
+    }
+
+    /** POST /admin/abonnement/{id}/notifications : couper ou réactiver les messages au client. */
+    public function notifications(Request $request): Response
+    {
+        $id = $this->idOrFail($request);
+        $notify = $request->string('notify') === '1';
+        $this->notifications->clientMuteChanged(ClientMute::setAll($this->db, 'subscriptions', $id, $notify), $notify, null, $id);
+        $this->session->flash('sub_ok', $notify ? 'Notifications au client réactivées.' : 'Notifications au client coupées pour tout l\'abonnement.');
+
+        return Response::redirect('/admin/abonnement/' . $id . '#messages');
     }
 
     public function show(Request $request): Response
@@ -216,6 +424,9 @@ final class SubscriptionController
             's' => $s,
             'asks_utilities' => ($sub = $this->subs->find($id)) !== null && (new Utilities($this->db))->subscriptionWaiting($sub),
             'messages' => $messages,
+            'can_mute' => ClientMute::enabled($this->db),
+            'muted' => ClientMute::subscription($this->db, $id),
+            'can_change' => self::firstToMove($s) !== null,
             'technicians' => $this->technicians(),
             'can_edit' => $this->canEdit(),
             'flash' => $this->session->pullFlash('sub_ok'),
@@ -254,23 +465,31 @@ final class SubscriptionController
         $count = max(1, min(60, $request->int('nombre')));
         $cars = max(1, min(50, $request->int('voitures', (int) $sub['cars_per_passage'])));
         $first = $request->string('premiere');
-        if (\DateTimeImmutable::createFromFormat('!Y-m-d', $first) === false) {
+        if (VisitPlanner::isoDate($first) === null) {
             $this->session->flash('sub_err', 'Choisissez la date du premier passage.');
 
             return Response::redirect('/admin/abonnement/' . $id);
         }
-        $rhythm = array_key_exists($request->string('rythme'), SubscriptionService::RHYTHMS) ? $request->string('rythme') : (string) $sub['rhythm'];
+        $rhythm = SubscriptionService::isRhythm($request->string('rythme')) ? $request->string('rythme') : (string) $sub['rhythm'];
         $techId = $request->int('technicien') ?: ($sub['technician_id'] !== null ? (int) $sub['technician_id'] : null);
         [, $unit] = $this->subs->unit((int) $sub['service_id'], $sub['variant_id'] !== null ? (int) $sub['variant_id'] : null);
+        // Juste assez de passages pour le solde : le dernier prend ce qui reste.
+        $toPlan = (int) $this->subs->summary($id)['to_plan'];
+        $share = SubscriptionService::share($toPlan, $cars);
+        $share = count($share) === $count ? $share : [];
         $plan = $this->subs->plan(
-            SubscriptionService::dates($rhythm, $first, $count, $sub['limit_date'] !== null ? (string) $sub['limit_date'] : null),
+            VisitPlanner::rowsFrom('', SubscriptionService::dates($rhythm, $first, $count, $sub['limit_date'] !== null ? (string) $sub['limit_date'] : null), $count, $share),
             substr((string) $sub['arrival_from'], 0, 5),
-            $unit * $cars,
+            $unit,
             $techId,
+            $cars,
+            [],
+            SeriesService::keepsDay(SubscriptionService::ruleOf($rhythm, $first)),
         );
         $this->subs->addPassages($id, $plan, $cars);
         $notes = array_values(array_filter(array_map(
-            static fn (array $p): string => $p['note'] !== '' ? $p['date'] . ' : ' . $p['note'] : '',
+            static fn (array $p): string => $p['note'] !== '' ? DateFmt::long($p['date'], false) . ' : ' . $p['note']
+                : ($p['state'] === 'off' ? DateFmt::long($p['date'], false) . ' : hors des horaires habituels' : ''),
             $plan,
         )));
         $msg = count($plan) . ' passage' . (count($plan) > 1 ? 's' : '') . ' ajouté' . (count($plan) > 1 ? 's' : '') . ' au planning.';
@@ -312,7 +531,7 @@ final class SubscriptionController
     {
         $keys = ['kind', 'customer_id', 'address_id', 'service', 'total_cleanings', 'price', 'used_before',
             'start_date', 'limit_date', 'rhythm', 'cars_per_passage', 'arrival_from', 'arrival_to',
-            'technician_id', 'first_date', 'passages', 'note', 'renews_id', 'utilities'];
+            'technician_id', 'first_date', 'passages', 'note', 'renews_id', 'utilities', 'notify', 'rows_json'];
         $in = [];
         foreach ($keys as $k) {
             $in[$k] = $request->string($k);
@@ -323,65 +542,21 @@ final class SubscriptionController
         if ($in['first_date'] === '') {
             $in['first_date'] = $in['start_date'];
         }
+        // Fréquence choisie à l'écran (boutons, « Autre ») → code du rythme.
+        if ($request->string('freq') !== '') {
+            $rule = SeriesController::ruleInput($request);
+            $in['rhythm'] = SubscriptionService::rhythmCode((int) $rule['every_n'], (string) $rule['every_unit'], (string) $rule['month_mode']);
+        }
 
         return $in;
     }
 
     /**
-     * Prépare les passages. Si l'équipe a déplacé des dates dans l'aperçu, on
-     * repart de ses dates.
-     *
-     * @param array<string, mixed> $v
-     * @return list<array<string, mixed>>
-     */
-    private function planFor(array $v, Request $request): array
-    {
-        $posted = $request->array('plan_date');
-        $dates = $posted !== [] && $request->string('reverifier') === '1'
-            ? array_values(array_filter(array_map('strval', $posted), static fn (string $d): bool => \DateTimeImmutable::createFromFormat('!Y-m-d', $d) !== false))
-            : SubscriptionService::dates($v['rhythm'], $v['first_date'], (int) $v['passages'], $v['limit_date']);
-        sort($dates);
-
-        return $this->subs->plan($dates, $v['arrival_from'], $v['unit_duration'] * $v['cars_per_passage'], $v['technician_id']);
-    }
-
-    /**
-     * Lignes validées dans l'aperçu (date + technicien), telles quelles.
-     *
-     * @param array<string, mixed> $v
-     * @return list<array<string, mixed>>|null
-     */
-    private function postedPlan(Request $request, array $v): ?array
-    {
-        $dates = $request->array('plan_date');
-        $techs = $request->array('plan_tech');
-        if (!is_array($dates) || $dates === [] || $request->string('confirme') !== '1') {
-            return null;
-        }
-        $out = [];
-        foreach (array_values($dates) as $i => $d) {
-            if (\DateTimeImmutable::createFromFormat('!Y-m-d', (string) $d) === false) {
-                continue;
-            }
-            $tech = is_array($techs) ? (int) (array_values($techs)[$i] ?? 0) : 0;
-            $out[] = [
-                'date' => (string) $d,
-                'start_utc' => Clock::fromDisplay($d . ' ' . $v['arrival_from'])->format('Y-m-d H:i:s'),
-                'tech_id' => $tech > 0 ? $tech : null,
-            ];
-        }
-        usort($out, static fn (array $a, array $b): int => strcmp($a['start_utc'], $b['start_utc']));
-
-        return $out !== [] ? $out : null;
-    }
-
-    /**
      * @param array<string, mixed> $old
      * @param array<string, string> $errors
-     * @param list<array<string, mixed>>|null $plan
      * @param array<string, mixed>|null $renews
      */
-    private function renderForm(array $old, array $errors, ?array $plan, ?array $renews, int $status = 200): Response
+    private function renderForm(array $old, array $errors, ?array $renews, int $status = 200): Response
     {
         if ($renews === null && (int) ($old['renews_id'] ?? 0) > 0) {
             $renews = $this->subs->find((int) $old['renews_id']);
@@ -394,10 +569,7 @@ final class SubscriptionController
                     'id' => (int) $c['id'],
                     'name' => SubscriptionService::customerName($c),
                     'email' => (string) $c['email'],
-                    'addresses' => array_map(static fn (array $a): array => [
-                        'id' => (int) $a['id'],
-                        'label' => SubscriptionService::addressLine($a),
-                    ], $this->db->select('SELECT * FROM addresses WHERE customer_id = :c ORDER BY id DESC', ['c' => (int) $c['id']])),
+                    'addresses' => $this->addresses((int) $c['id']),
                 ];
             }
         }
@@ -407,13 +579,12 @@ final class SubscriptionController
             'old' => $old,
             'errors' => $errors,
             'welcome_later' => Welcome::pending($this->db),
-            'plan' => $plan,
             'renews' => $renews,
             'customer' => $customer,
             'services' => $this->services(),
             'utility_ids' => (new Utilities($this->db))->serviceIds(),
             'technicians' => $this->technicians(),
-            'rhythms' => SubscriptionService::RHYTHMS,
+            'can_mute' => ClientMute::enabled($this->db),
             'user_name' => $this->session->get('user_name'),
         ], $status);
     }
@@ -456,6 +627,15 @@ final class SubscriptionController
         }
 
         return $out;
+    }
+
+    /** @return list<array{id:int, label:string}> */
+    private function addresses(int $customerId): array
+    {
+        return array_map(static fn (array $a): array => [
+            'id' => (int) $a['id'],
+            'label' => SubscriptionService::addressLine($a),
+        ], $this->db->select('SELECT * FROM addresses WHERE customer_id = :c ORDER BY id DESC', ['c' => $customerId]));
     }
 
     /** @return list<array{id:int, name:string}> */

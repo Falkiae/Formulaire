@@ -212,6 +212,7 @@ $init = [
                                 $srErrors = $errors;
                                 $srTechs = $data['technicians'];
                                 include dirname(__DIR__) . '/series/_rhythm.php';
+                                include dirname(__DIR__) . '/series/_warn.php';
                                 ?>
                             </div>
                         </div>
@@ -223,6 +224,19 @@ $init = [
                 </div>
                 <p class="kn-util-info" data-new-util-done hidden></p>
             </section>
+
+            <?php if (!empty($data['can_mute'])): ?>
+            <section class="kn-card">
+                <h2><span class="kn-step-n">6</span>Prévenir le client</h2>
+                <?php
+                $nfOn = ($old['notify'] ?? true) !== false;
+                $nfTextOn = 'Confirmation, rappels, changement de date, technicien en route.';
+                $nfTextOff = 'Ni confirmation, ni rappel, ni changement de date pour ce rendez-vous. Vous prévenez le client vous-même.';
+                include dirname(__DIR__) . '/_notify_field.php';
+                ?>
+                <p class="kn-muted kn-ntf-foot">Seul le ticket TVA ou la facture part toujours par e-mail, après la prestation.</p>
+            </section>
+            <?php endif; ?>
 
             <div class="kn-actions">
                 <p class="kn-muted" data-new-hint style="margin:0 auto 0 0;align-self:center;"></p>
@@ -237,6 +251,7 @@ $init = [
                     $spSeries = 0;
                     $spRows = (string) ($old['rows_json'] ?? '');
                     $spEmail = 'Envoyer au client <b>un seul e-mail</b> avec toutes les dates';
+                    $spTechs = $data['technicians'];
                     include dirname(__DIR__) . '/series/_preview.php';
                     ?>
                 </aside>
@@ -244,6 +259,7 @@ $init = [
         </form>
     </main>
 
+    <script src="/assets/admin-notify.js"></script>
     <script src="/assets/admin-job-new.js"></script>
     <script src="/assets/admin-series.js"></script>
 </body>

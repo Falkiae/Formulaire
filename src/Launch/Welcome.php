@@ -6,6 +6,7 @@ namespace Keepnew\Launch;
 
 use Keepnew\Booking\SeriesService;
 use Keepnew\Core\Database;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
@@ -61,7 +62,7 @@ final class Welcome
                JOIN bookings b ON b.id = j.booking_id
                JOIN customers c ON c.id = b.customer_id
               WHERE j.status = 'scheduled' AND j.scheduled_start > :now AND b.status = 'confirmed'
-                AND b.subscription_id IS NULL AND b.reference NOT LIKE 'KN-DEMO-%'
+                AND b.subscription_id IS NULL AND b.reference NOT LIKE 'KN-DEMO-%'" . ClientMute::sql($db, 'b') . "
                 AND c.anonymized_at IS NULL AND c.email LIKE '%_@_%' AND c.email NOT LIKE '%@demo.invalid'
                 " . ($customerId !== null ? 'AND b.customer_id = :c' : '') . " {$told}
               ORDER BY j.scheduled_start, j.id",
@@ -90,7 +91,7 @@ final class Welcome
                       WHERE b.subscription_id = s.id AND b.status <> 'cancelled' AND j.status = 'scheduled' AND j.scheduled_start > :now2) AS next_start
                FROM subscriptions s
                JOIN customers c ON c.id = s.customer_id
-              WHERE s.status = 'active' AND c.anonymized_at IS NULL AND c.email LIKE '%_@_%' AND c.email NOT LIKE '%@demo.invalid'
+              WHERE s.status = 'active' AND c.anonymized_at IS NULL AND c.email LIKE '%_@_%' AND c.email NOT LIKE '%@demo.invalid'" . ClientMute::sql($db, 's') . "
                 " . ($customerId !== null ? 'AND s.customer_id = :c' : '')
                 . ($all ? '' : " AND NOT EXISTS (SELECT 1 FROM notifications_log l WHERE l.subscription_id = s.id AND l.channel = 'email'
                                        AND l.status = 'sent' AND l.event_key = 'subscription_welcome')") . '

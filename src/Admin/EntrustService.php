@@ -6,8 +6,9 @@ namespace Keepnew\Admin;
 
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\Utilities;
+use Keepnew\Booking\VisitPlanner;
 use Keepnew\Core\Database;
-use Keepnew\Subscription\SubscriptionService;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
@@ -24,7 +25,7 @@ final class EntrustService
         private readonly Database $db,
         private readonly DispatchService $dispatch,
         private readonly RescheduleAvailabilityService $slots,
-        private readonly SubscriptionService $hours,
+        private readonly VisitPlanner $hours,
         private readonly BookingService $bookings,
     ) {
     }
@@ -142,7 +143,7 @@ final class EntrustService
         $this->bookings->afterScheduleChange($o['booking_id'], $previous, $userId);
 
         return ['ok' => true, 'text' => 'Rendez-vous de ' . $o['customer'] . ' confié à ' . $to['first'] . ', ' . mb_strtolower($o['day']) . ' à ' . $time . '. '
-            . ($time === $o['time'] ? 'Même heure : le client n\'est pas prévenu.' : 'Le client recevra la nouvelle heure.')];
+            . ($time === $o['time'] ? 'Même heure : le client n\'est pas prévenu.' : (ClientMute::booking($this->db, (int) $o['booking_id']) ? 'Le client n\'est pas prévenu : dites-lui la nouvelle heure.' : 'Le client recevra la nouvelle heure.'))];
     }
 
     /**

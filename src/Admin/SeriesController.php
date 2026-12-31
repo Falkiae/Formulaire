@@ -7,6 +7,7 @@ namespace Keepnew\Admin;
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\SeriesService;
 use Keepnew\Booking\Utilities;
+use Keepnew\Booking\VisitPlanner;
 use Keepnew\Core\Csrf;
 use Keepnew\Core\Database;
 use Keepnew\Core\Exception\ValidationException;
@@ -14,6 +15,8 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Notification\ClientMute;
+use Keepnew\Subscription\SubscriptionService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 
@@ -57,6 +60,8 @@ final class SeriesController
             'visits' => $visits,
             'sum' => $this->series->summary($s, $visits),
             'upcoming' => count($this->series->upcomingIds((int) $s['id'])),
+            'muted' => $this->series->muted((int) $s['id']),
+            'can_mute' => ClientMute::enabled($this->db),
             'can_edit' => $this->canEdit(),
             'csrf' => $this->csrf->field(),
             'flash' => $this->session->pullFlash('series_ok'),
@@ -102,19 +107,68 @@ final class SeriesController
             $work,
             $rule['technician_id'],
             $ignore,
+            SeriesService::keepsDay($rule),
         );
+        $was = null;
+        if ($kind === 'edit') {
+            $days = $this->series->days($ignore);
+            $was = array_map(static fn (?int $id): string => $id !== null ? $days[$id] : '', VisitPlanner::pair($days, $plan)[0]);
+        }
+        $n = count($plan);
 
         return Response::json([
-            'rows' => array_map(static fn (array $r): array => [
-                'date' => $r['date'], 'series_date' => $r['series_date'], 'fixed' => $r['fixed'],
-                'label' => $r['label'], 'hour' => $r['hour'], 'tech' => $r['tech_name'], 'state' => $r['state'], 'note' => $r['note'],
-            ], $plan),
+            'rows' => self::previewRows($plan, $was, true),
             'endless' => $rule['end_mode'] === 'endless',
-            'days' => $rule['every_unit'] === 'month' ? [
-                'nth' => SeriesService::dayLabel(['month_mode' => 'nth'] + $rule) . ' du mois',
-                'day' => SeriesService::dayLabel(['month_mode' => 'day'] + $rule) . ' du mois',
-            ] : null,
+            'days' => self::monthDays($rule),
+            'warn' => (new VisitPlanner($this->db))->dayWarning($plan, $rule['anchor_date'], $rule['arrival_time'], $rule['technician_id']),
+            'say' => $kind === 'add' || $plan === [] ? null : [
+                'title' => self::sentence($rule, $rule['arrival_time']),
+                'text' => ($rule['end_mode'] === 'endless' ? 'Sans fin' : $n . ' rendez-vous') . ' à partir du ' . DateFmt::long($plan[0]['date'], false) . '.'
+                    . ($kind === 'edit' ? ' Le prix ne change pas.' : ''),
+            ],
         ]);
+    }
+
+    /**
+     * Lignes de l'aperçu, pour l'écran (aussi pour les abonnements).
+     *
+     * @param list<array<string, mixed>> $plan
+     * @param list<string>|null $was jour actuel de chaque rendez-vous
+     * @return list<array<string, mixed>>
+     */
+    public static function previewRows(array $plan, ?array $was = null, bool $short = false): array
+    {
+        $year = $plan !== [] ? substr((string) $plan[0]['date'], 0, 4) : '';
+        $label = static fn (string $ymd): string => SubscriptionService::shortDay(Clock::fromDisplay($ymd . ' 12:00:00'))
+            . (substr($ymd, 0, 4) !== $year ? ' ' . substr($ymd, 0, 4) : '');
+        $out = [];
+        foreach ($plan as $i => $r) {
+            $before = (string) ($was[$i] ?? '');
+            $out[] = [
+                'date' => $r['date'], 'series_date' => $r['series_date'], 'fixed' => $r['fixed'],
+                'tech' => $r['tech'], 'tech_id' => $r['tech_id'], 'cars' => $r['cars'],
+                'label' => $short ? $label((string) $r['date']) : $r['label'],
+                'was' => $before !== '' && $before !== $r['date'] ? $label($before) : '',
+                'hour' => $r['hour'], 'tech_name' => $r['tech_name'], 'state' => $r['state'], 'note' => $r['note'],
+            ];
+        }
+
+        return $out;
+    }
+
+    /** « Toutes les 2 semaines, le dimanche, à 8 h 30 » */
+    public static function sentence(array $rule, string $time): string
+    {
+        return SeriesService::ucfirst(SeriesService::every($rule)) . ', ' . SeriesService::dayLabel($rule) . ', à ' . SeriesService::hour($time);
+    }
+
+    /** @return array{nth:string, day:string}|null choix « le 2ᵉ mardi » ou « le 12 » d'un rythme mensuel */
+    public static function monthDays(array $rule): ?array
+    {
+        return $rule['every_unit'] === 'month' ? [
+            'nth' => SeriesService::dayLabel(['month_mode' => 'nth'] + $rule) . ' du mois',
+            'day' => SeriesService::dayLabel(['month_mode' => 'day'] + $rule) . ' du mois',
+        ] : null;
     }
 
     /** GET /admin/serie/{id}/modifier */
@@ -203,6 +257,16 @@ final class SeriesController
         );
     }
 
+    /** POST /admin/serie/{id}/notifications : couper ou réactiver les messages au client, pour toute la série. */
+    public function notifications(Request $request): Response
+    {
+        $s = $this->series->find((int) $request->attribute('id'));
+        $notify = $request->string('notify') === '1';
+        $this->series->setNotify((int) $s['id'], $notify);
+
+        return $this->back($s, $notify ? 'Notifications au client réactivées pour toute la série.' : 'Notifications au client coupées pour toute la série.', null);
+    }
+
     /** POST /admin/serie/{id}/terminer — « Ne pas prolonger » */
     public function close(Request $request): Response
     {
@@ -222,6 +286,7 @@ final class SeriesController
         [$n, $unit] = match ($request->string('freq')) {
             'w1' => [1, 'week'],
             'w2' => [2, 'week'],
+            'w3' => [3, 'week'],
             'm1' => [1, 'month'],
             default => [$request->int('every_n'), $request->string('every_unit')],
         };
@@ -267,6 +332,10 @@ final class SeriesController
     /** Prévient le client si demandé, et le dit à l'équipe. */
     public static function told(SeriesService $series, string $event, int $id): string
     {
+        if ($series->muted($id)) {
+            return ' Le client n\'est pas prévenu (notifications coupées).';
+        }
+
         return $series->notify($event, $id)
             ? ' Le client reçoit un seul e-mail.'
             : ' Aucun e-mail n\'est parti (pas d\'adresse, ou message désactivé) : prévenez le client par téléphone.';
@@ -307,6 +376,7 @@ final class SeriesController
             'asks_utilities' => (new Utilities($this->db))->seriesWaiting($s),
             'technicians' => $this->dispatch->activeTechnicians(),
             'csrf' => $this->csrf->field(),
+            'muted' => $this->series->muted((int) $s['id']),
             'user_name' => $this->session->get('user_name'),
         ], $status);
     }

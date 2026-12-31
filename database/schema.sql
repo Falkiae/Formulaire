@@ -728,6 +728,8 @@ CREATE TABLE bookings (
     source             TEXT            NULL,
     -- le client veut une facture complète, même sous le seuil du ticket
     bill_full          TINYINT(1)      NOT NULL DEFAULT 0,
+    -- 0 : le client ne reçoit aucun message pour ce rendez-vous (sauf ticket TVA et facture)
+    notify_client      TINYINT(1)      NOT NULL DEFAULT 1,
     -- véhicule à domicile : eau et électricité confirmées (vide = pas de réponse)
     utilities_at       DATETIME        NULL,
     utilities_by       VARCHAR(10)     NULL,       -- client, office, tech ; 'missing' = il en manque finalement
@@ -1442,11 +1444,14 @@ CREATE TABLE subscriptions (
     manage_token      CHAR(48)        NOT NULL,
     invoice_id        BIGINT UNSIGNED NULL,
     -- Rythme des passages : weekly, biweekly, monthly_nth (2ᵉ mercredi), monthly_day (le 12).
+    -- Autres rythmes : w3 (3 semaines), m2 (2 mois, même jour), m2_day (2 mois, même date).
     rhythm            VARCHAR(20)     NULL,
+    anchor_date       DATE            NULL,                  -- date dont part le rythme, si les passages ont été modifiés ensemble
     cars_per_passage  TINYINT UNSIGNED NOT NULL DEFAULT 1,
     arrival_from      TIME            NULL,                  -- heure locale
     arrival_to        TIME            NULL,
     technician_id     BIGINT UNSIGNED NULL,
+    notify_client     TINYINT(1)      NOT NULL DEFAULT 1,    -- 0 : aucun message au client
     utilities_at      DATETIME        NULL,                  -- eau et électricité confirmées pour tous les passages
     note              TEXT            NULL,
     low_notified_at   DATETIME        NULL,
@@ -1784,6 +1789,7 @@ CREATE TABLE booking_series (
     anchor_date    DATE            NOT NULL,              -- date dont part le rythme
     arrival_time   TIME            NOT NULL,              -- heure belge
     technician_id  BIGINT UNSIGNED NULL,                  -- technicien habituel
+    notify_client  TINYINT(1)      NOT NULL DEFAULT 1,    -- 0 : aucun message au client
     end_mode       ENUM('count','date','endless') NOT NULL DEFAULT 'count',
     end_date       DATE            NULL,
     dates_until    DATE            NULL,                  -- dernière date déjà créée (même supprimée depuis)

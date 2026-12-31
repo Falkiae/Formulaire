@@ -254,6 +254,26 @@ final class SeriesServiceTest extends TestCase
         self::assertSame(['2031-03-12'], $this->series->nextDates($this->series->find($r['id']), 1));
     }
 
+    /** Lundi devient dimanche pour toute la série : mêmes rendez-vous, le jour reste même si personne n'y travaille. */
+    public function testWholeSeriesMovesToASunday(): void
+    {
+        $this->connect();
+        $r = $this->create(['every_n' => 3, 'every_unit' => 'week', 'first_date' => '2031-01-13', 'count' => 3]);
+        self::assertSame(['2031-01-13', '2031-02-03', '2031-02-24'], $this->days($r['id'], 'Y-m-d'));
+        $ids = $this->series->upcomingIds($r['id']);
+
+        $sunday = $this->rule(['every_n' => 3, 'every_unit' => 'week', 'first_date' => '2031-01-19', 'count' => 3]);
+        $done = $this->series->replan($r['id'], $sunday, SeriesService::rowsFrom('', SeriesService::datesFor($sunday)), null);
+        self::assertSame(['2031-01-19 09:00', '2031-02-09 09:00', '2031-03-02 09:00'], $this->days($r['id']));
+        self::assertSame($ids, $this->series->upcomingIds($r['id']));
+        self::assertSame(0, $done['adapted']);
+        self::assertSame([$this->tech['karim']], array_values(array_unique(array_map('intval', array_column($this->db->select(
+            'SELECT j.technician_id FROM jobs j JOIN bookings b ON b.id = j.booking_id WHERE b.series_id = :s',
+            ['s' => $r['id']],
+        ), 'technician_id')))));
+        self::assertSame('toutes les 3 semaines, le dimanche à 9 h', SeriesService::rhythm($this->series->find($r['id'])));
+    }
+
     public function testCancelOneThenThisAndTheFollowingThenResume(): void
     {
         $this->connect();

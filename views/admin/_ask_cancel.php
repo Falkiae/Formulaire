@@ -42,7 +42,7 @@ $tag = $data['standalone'] ? 'section' : 'dialog';
                 </fieldset>
             <?php else: ?>
                 <input type="hidden" name="notify" value="0">
-                <p>Aucun message ne peut partir (pas d'adresse, ou message désactivé). Prévenez le client par téléphone<?= $data['phone'] !== '' ? ' : <a href="tel:' . $e(preg_replace('/[^\d+]/', '', $data['phone'])) . '">' . $e($data['phone']) . '</a>' : '' ?>.</p>
+                <p><?= !empty($data['muted']) ? 'Les notifications au client sont coupées pour ce rendez-vous : rien ne part.' : 'Aucun message ne peut partir (pas d\'adresse, ou message désactivé).' ?> Prévenez le client par téléphone<?= $data['phone'] !== '' ? ' : <a href="tel:' . $e(preg_replace('/[^\d+]/', '', $data['phone'])) . '">' . $e($data['phone']) . '</a>' : '' ?>.</p>
             <?php endif; ?>
         </div>
         <footer>

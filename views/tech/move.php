@@ -79,7 +79,7 @@ $bar = ['title' => $title, 'sub' => implode(' · ', array_filter([$s['customer']
                 </fieldset>
                 <?php if ($s['phone']): ?><a class="tk-btn" href="tel:<?= $e((string) preg_replace('/[^\d+]/', '', (string) $s['phone'])) ?>"><?= Ui::icon('phone') ?> Appeler le client</a><?php endif; ?>
                 <button class="tk-cta" type="submit"><?= Ui::icon('check', 20, 2.4) ?> Oui, déplacer</button>
-                <span class="tk-foot-hint">Le client reçoit la nouvelle date, le bureau la voit aussi.</span>
+                <span class="tk-foot-hint"><?= (int) ($data['job']['notify_client'] ?? 1) === 0 ? 'Client non prévenu : dites-lui la nouvelle date. Le bureau la voit aussi.' : 'Le client reçoit la nouvelle date, le bureau la voit aussi.' ?></span>
             </div>
         </dialog>
     </form>

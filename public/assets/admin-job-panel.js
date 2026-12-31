@@ -135,6 +135,15 @@
   });
 
   // Menu « ⋯ » : un clic ailleurs le referme.
+  // Notifications d'un rendez-vous récurrent : toute la série, ou celui-ci ?
+  document.addEventListener("click", function (e) {
+    var btn = e.target.closest && e.target.closest("[data-ntf-ask]");
+    if (!btn) return;
+    var ask = btn.closest("[data-ntf-form]").querySelector(".kn-ntf-ask");
+    ask.hidden = !ask.hidden;
+    if (!ask.hidden) ask.querySelector("button").focus();
+  });
+
   document.addEventListener("click", function (e) {
     document.querySelectorAll(".kn-jf-more[open]").forEach(function (d) {
       if (!d.contains(e.target)) d.removeAttribute("open");

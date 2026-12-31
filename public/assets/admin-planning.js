@@ -455,6 +455,7 @@
   // --- Confirmation et enregistrement ----------------------------------------
   var dialog = document.getElementById("kn-plan-dialog");
   var pending = null;
+  var MUTED = "Ses notifications sont coupées : prévenez le client vous-même.";
 
   function ask(card, col, minutes, route) {
     var scheduled = card.getAttribute("data-scheduled") === "1";
@@ -468,6 +469,7 @@
     pending = {
       jobId: card.getAttribute("data-job-id"), techId: techId, date: date, minutes: minutes, dur: dur,
       scheduled: scheduled, sameTime: sameTime, fromNobody: scheduled && card.getAttribute("data-tech-id") === "0",
+      muted: card.getAttribute("data-muted") === "1",
       label: card.getAttribute("data-label"), tech: col.getAttribute("data-tech-name"), force: false,
     };
     var v = verdictAt(route, col, minutes, dur);
@@ -485,7 +487,7 @@
       strong: true,
       note: p.sameTime
         ? "Même heure : le client n'est pas prévenu."
-        : (p.scheduled ? "Le client recevra un message avec le nouveau créneau." : "Le client recevra la confirmation de son rendez-vous."),
+        : p.muted ? MUTED : (p.scheduled ? "Le client recevra un message avec le nouveau créneau." : "Le client recevra la confirmation de son rendez-vous."),
       ok: p.sameTime ? (p.fromNobody ? "Assigner" : "Changer") : (p.scheduled ? "Déplacer" : "Placer"),
       onOk: save,
     });
@@ -495,7 +497,7 @@
   function explain(v, town) {
     var p = pending, s = v.suggest, wanted = v.start;
     var here = town || "ce rendez-vous";
-    var told = p.scheduled ? "Le client recevra un message avec la nouvelle heure." : "Le client recevra la confirmation de son rendez-vous.";
+    var told = p.muted ? MUTED : p.scheduled ? "Le client recevra un message avec la nouvelle heure." : "Le client recevra la confirmation de son rendez-vous.";
     var title, text, note = told, steps = [];
     if (v.kind === "busy") {
       title = "Déjà pris à cette heure-là";

@@ -261,6 +261,9 @@ final class SatisfactionService
         if ($s === null) {
             return $r('unrated', 'non, sauf si vous choisissez « Ravi »');
         }
+        if ($o !== null && $o['code'] === 'muted' && $s['face'] !== 'ko') {
+            return $r('muted', 'non, notifications coupées pour ce rendez-vous', 'Demander quand même');
+        }
         if ($o !== null && in_array($o['code'], ['off', 'no_contact'], true)) {
             return $r($o['code'], $o['code'] === 'off' ? 'non, ce message est coupé dans Messages aux clients' : 'non, pas d\'adresse e-mail pour ce client');
         }
@@ -316,6 +319,7 @@ final class SatisfactionService
                 'sent', 'recent' => 'Ce client a déjà été sollicité : « Ravi » n\'envoie pas d\'autre demande d\'avis.',
                 'no_contact' => 'Ce client n\'a pas d\'adresse e-mail : aucune demande d\'avis ne part.',
                 'off' => 'Les demandes d\'avis sont coupées au bureau : rien ne part au client.',
+                'muted' => 'Notifications coupées pour ce rendez-vous : aucune demande d\'avis ne part.',
                 default => '« Ravi » envoie une demande d\'avis Google au client.',
             },
             'sent_line' => match (($s['face'] ?? '') === 'top' ? $review['code'] : '') {
@@ -323,6 +327,7 @@ final class SatisfactionService
                 'sent', 'recent' => 'C\'est noté. Ce client a déjà été sollicité : pas de nouvelle demande d\'avis.',
                 'no_contact' => 'C\'est noté. Pas de demande d\'avis : ce client n\'a pas d\'adresse e-mail.',
                 'blocked' => 'C\'est noté. Le bureau a arrêté la demande d\'avis.',
+                'muted' => 'C\'est noté. Pas de demande d\'avis : les notifications sont coupées pour ce rendez-vous.',
                 default => 'C\'est noté. Pas de demande d\'avis pour ce client.',
             },
         ];

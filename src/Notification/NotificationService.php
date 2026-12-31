@@ -56,6 +56,8 @@ final class NotificationService
     public const SUB_USAGE = 'subscription_usage';
     public const SUB_LOW = 'subscription_low';
     public const SUB_ENDED = 'subscription_ended';
+    /** Rythme, jour ou heure des passages changés : un seul e-mail avec les nouvelles dates. */
+    public const SUB_UPDATED = 'subscription_updated';
     /** Une relance n'est envoyée que si son échéance date de moins de 30 jours. */
     private const FOLLOWUP_WINDOW_DAYS = 30;
 
@@ -138,6 +140,9 @@ final class NotificationService
         $column = self::ENTITY_COLUMNS[$kind] ?? null;
         $notifier = $this->entityNotifiers[$kind] ?? null;
         if ($column === null || $notifier === null || !SchemaStatus::hasColumn($this->db, 'notifications_log', $column)) {
+            return 0;
+        }
+        if (($kind === 'series' && ClientMute::series($this->db, $id)) || ($kind === 'rug' && ClientMute::rug($this->db, $id))) {
             return 0;
         }
         $templates = $this->activeTemplates($eventKey);
@@ -261,6 +266,11 @@ final class NotificationService
             return;
         }
         $this->notifyListeners(static fn (NotificationListener $l) => $l->onBookingEvent($eventKey, $bookingId));
+        // Notifications coupées pour ce rendez-vous : rien ne part au client,
+        // sauf ses documents (ticket TVA, facture).
+        if (!ClientMute::always($eventKey) && ClientMute::booking($this->db, $bookingId)) {
+            return;
+        }
         // Passage d'abonnement terminé : le client reçoit son décompte
         // (subscription_usage, envoyé par l'abonnement), pas le « c'est
         // terminé » ni la demande d'avis à chaque passage.
@@ -317,21 +327,25 @@ final class NotificationService
     /**
      * Message d'un abonnement (bienvenue, décompte, « plus que N », fin).
      * `$bookingId` : le passage concerné, pour le décompte.
+     *
+     * @return int messages préparés
      */
-    public function triggerSubscription(string $eventKey, int $subscriptionId, ?int $bookingId = null): void
+    public function triggerSubscription(string $eventKey, int $subscriptionId, ?int $bookingId = null): int
     {
-        if (!SchemaStatus::hasColumn($this->db, 'notifications_log', 'subscription_id')) {
-            return;
+        if (!SchemaStatus::hasColumn($this->db, 'notifications_log', 'subscription_id')
+            || ClientMute::subscription($this->db, $subscriptionId) || ClientMute::booking($this->db, $bookingId)) {
+            return 0;
         }
         $templates = $this->activeTemplates($eventKey);
         if ($templates === []) {
-            return;
+            return 0;
         }
         $context = $this->subscriptionOnlyContext($subscriptionId, $bookingId);
         if ($context === null) {
-            return;
+            return 0;
         }
         $now = Clock::nowUtc();
+        $n = 0;
         foreach ($templates as $tpl) {
             $recipient = $this->recipientFor((string) $tpl['channel'], $context['customer']);
             if ($recipient === '') {
@@ -348,10 +362,13 @@ final class NotificationService
                 'status' => 'queued',
                 'scheduled_at' => $scheduledAt->format('Y-m-d H:i:s'),
             ]);
+            $n++;
             if ($scheduledAt <= $now) {
                 $this->deliver($logId);
             }
         }
+
+        return $n;
     }
 
     private function subscriptionIdOf(int $bookingId): ?int
@@ -417,7 +434,8 @@ final class NotificationService
 
     /**
      * La demande d'avis peut-elle atteindre ce client ? null : oui ; « off » :
-     * message coupé ; « no_contact » : aucune adresse sur les canaux actifs.
+     * message coupé ; « muted » : notifications coupées pour ce rendez-vous ;
+     * « no_contact » : aucune adresse sur les canaux actifs.
      *
      * @param array<string, mixed>|null $context
      */
@@ -426,6 +444,9 @@ final class NotificationService
         $templates = $this->activeTemplates(self::REVIEW_REQUEST);
         if ($templates === []) {
             return 'off';
+        }
+        if (ClientMute::booking($this->db, $bookingId)) {
+            return 'muted';
         }
         $context ??= $this->context($bookingId);
         foreach ($templates as $tpl) {
@@ -628,6 +649,8 @@ final class NotificationService
         if ($context === null) {
             return [];
         }
+        // Lui envoyer son lien, c'est vouloir qu'il reçoive ses messages.
+        ClientMute::setBooking($this->db, $bookingId, true);
         $before = (int) $this->db->scalar('SELECT COALESCE(MAX(id), 0) FROM notifications_log');
         $this->notifyListeners(static fn (NotificationListener $l) => $l->onBookingEvent(self::BOOKING_LINK, $bookingId));
         foreach ($this->activeTemplates(self::BOOKING_LINK) as $tpl) {
@@ -792,7 +815,7 @@ final class NotificationService
                JOIN customers c ON c.id = b.customer_id
                JOIN jobs j ON j.booking_id = b.id AND j.status IN (' . self::UPCOMING_JOB_STATUSES . ')
                           AND j.scheduled_start > :now
-              WHERE b.status = \'confirmed\' AND b.reference NOT LIKE \'KN-DEMO-%\'' . $bookingFilter . '
+              WHERE b.status = \'confirmed\' AND b.reference NOT LIKE \'KN-DEMO-%\'' . ClientMute::sql($this->db, 'b') . $bookingFilter . '
               GROUP BY b.id, c.email, c.phone
              HAVING MIN(j.scheduled_start) <= :horizon',
             $params,
@@ -884,6 +907,35 @@ final class NotificationService
         }
 
         return $stats;
+    }
+
+    /**
+     * Notifications au client coupées ou réactivées pour ces rendez-vous :
+     * écarte ce qui attendait, ou reprogramme les rappels.
+     *
+     * @param list<int> $bookingIds
+     */
+    public function clientMuteChanged(array $bookingIds, bool $notify, ?int $seriesId = null, ?int $subscriptionId = null): void
+    {
+        $skip = "UPDATE notifications_log SET status = 'skipped', error = :e WHERE status = 'queued' AND event_key NOT IN ('"
+            . self::INVOICE_ISSUED . "', '" . self::CREDIT_NOTE_ISSUED . "') AND ";
+        foreach (['series_id' => $seriesId, 'subscription_id' => $subscriptionId] as $column => $id) {
+            if ($id !== null && !$notify && SchemaStatus::hasColumn($this->db, 'notifications_log', $column)) {
+                $this->db->run($skip . $column . ' = :id', ['e' => ClientMute::REASON, 'id' => $id]);
+            }
+        }
+        foreach ($bookingIds as $bookingId) {
+            if (!$notify) {
+                $this->db->run($skip . 'booking_id = :id', ['e' => ClientMute::REASON, 'id' => $bookingId]);
+                continue;
+            }
+            // Le rappel écarté laisse sa place à un nouveau.
+            $this->db->run(
+                "DELETE FROM notifications_log WHERE booking_id = :id AND event_key = :k AND status = 'skipped' AND error = :e",
+                ['id' => $bookingId, 'k' => self::REMINDER, 'e' => ClientMute::REASON],
+            );
+            $this->reconcileReminders($bookingId);
+        }
     }
 
     /**
@@ -984,6 +1036,8 @@ final class NotificationService
         }
         if ($tpl === null) {
             $reason = 'Modèle désactivé';
+        } elseif (!$this->reviewByHand && ClientMute::blocks($this->db, $log)) {
+            $reason = ClientMute::REASON;
         }
         if ($reason !== null) {
             $this->db->run(
@@ -1181,6 +1235,9 @@ final class NotificationService
         $booking = $this->db->selectOne('SELECT status FROM bookings WHERE id = :id', ['id' => (int) $log['booking_id']]);
         if ($booking === null || $booking['status'] !== 'confirmed') {
             return 'Rendez-vous annulé ou plus confirmé';
+        }
+        if (ClientMute::booking($this->db, (int) $log['booking_id'])) {
+            return ClientMute::REASON;
         }
         $start = $this->db->scalar(
             'SELECT MIN(scheduled_start) FROM jobs WHERE booking_id = :b AND status IN (' . self::UPCOMING_JOB_STATUSES . ')
@@ -1919,7 +1976,7 @@ final class NotificationService
                 ['c' => $customerId, 'k' => $categoryId],
             );
             $followupId = $this->recordFollowup($customerId, 'maintenance', $categoryId, $lastDay, $bookingId);
-            if ($followupId === null || (int) $upcoming > 0 || $bookingId === 0) {
+            if ($followupId === null || (int) $upcoming > 0 || $bookingId === 0 || ClientMute::booking($this->db, $bookingId)) {
                 continue;
             }
             $sent += $this->sendFollowup(self::MAINTENANCE, $templates, $bookingId, $followupId);
@@ -2002,7 +2059,7 @@ final class NotificationService
                 ['c' => $customerId],
             );
             $followupId = $this->recordFollowup($customerId, 'winback', 0, substr((string) $row['last_start'], 0, 10), $bookingId);
-            if ($followupId === null || (int) $upcoming > 0 || $bookingId === 0) {
+            if ($followupId === null || (int) $upcoming > 0 || $bookingId === 0 || ClientMute::booking($this->db, $bookingId)) {
                 continue;
             }
             $sent += $this->sendFollowup(self::WINBACK, $templates, $bookingId, $followupId);
@@ -2269,7 +2326,7 @@ final class NotificationService
             if ($id === 0) {
                 return null;
             }
-            $bookingId = $event === 'subscription_welcome' ? null : ((int) $this->db->scalar(
+            $bookingId = in_array($event, [self::SUB_WELCOME, self::SUB_UPDATED], true) ? null : ((int) $this->db->scalar(
                 'SELECT id FROM bookings WHERE subscription_id = :s ORDER BY (status = \'completed\') DESC, id DESC LIMIT 1',
                 ['s' => $id],
             ) ?: null);

@@ -19,6 +19,7 @@ use Keepnew\Core\View;
 use Keepnew\Invoice\FullInvoiceRule;
 use Keepnew\Invoice\InvoiceDispatcher;
 use Keepnew\Invoice\PaymentCorrection;
+use Keepnew\Notification\ClientMute;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Review\SatisfactionService;
 use Keepnew\Support\Clock;
@@ -1044,7 +1045,7 @@ final class TechController
     {
         $job = $this->db->selectOne(
             'SELECT j.*, b.reference, b.booking_mode, b.id AS booking_id, b.total_cents, b.payment_status,
-                    b.customer_id, b.notes AS booking_notes,
+                    b.customer_id, b.notes AS booking_notes, ' . ClientMute::select($this->db) . ',
                     c.first_name, c.last_name, c.company_name, c.phone, c.email,
                     a.street, a.number, a.postal_code, a.city, a.lat, a.lng, a.access_notes
              FROM jobs j

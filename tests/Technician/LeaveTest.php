@@ -11,10 +11,10 @@ use Keepnew\Availability\AvailabilityRepository;
 use Keepnew\Availability\AvailabilityService;
 use Keepnew\Availability\EngineConfig;
 use Keepnew\Availability\ZoneResolver;
-use Keepnew\Booking\BookingEditService;
 use Keepnew\Booking\BookingService;
 use Keepnew\Booking\CartService;
 use Keepnew\Booking\HoldService;
+use Keepnew\Booking\VisitPlanner;
 use Keepnew\Catalog\CartPricingService;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Catalog\LineResolver;
@@ -28,7 +28,6 @@ use Keepnew\Notification\NullSmsProvider;
 use Keepnew\Notification\TemplateRenderer;
 use Keepnew\Pricing\CartPricer;
 use Keepnew\Pricing\PriceCalculator;
-use Keepnew\Subscription\SubscriptionService;
 use Keepnew\Support\Clock;
 use Keepnew\Technician\Leave;
 use Keepnew\Tests\Support\Sandbox;
@@ -66,7 +65,7 @@ final class LeaveTest extends TestCase
         $zones = new ZoneResolver();
         $this->dispatch = new DispatchService($this->db, $geo, new EngineConfig());
         $slots = new RescheduleAvailabilityService($this->db, $repo, $catalog, $zones, $geo, new AvailabilityService($repo, $catalog, $resolver, $calc, $zones, $geo, $this->db));
-        $this->entrust = new EntrustService($this->db, $this->dispatch, $slots, new SubscriptionService($this->db, $catalog, new BookingEditService($this->db, $catalog)), $this->bookings);
+        $this->entrust = new EntrustService($this->db, $this->dispatch, $slots, new VisitPlanner($this->db), $this->bookings);
         $this->leave = new Leave($this->db);
         $this->day = (new \DateTimeImmutable('tuesday +4 weeks'))->format('Y-m-d');
     }

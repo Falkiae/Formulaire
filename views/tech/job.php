@@ -44,6 +44,8 @@ $rvTodo = $rv !== null ? array_values(array_filter($rv['rugs'], static fn (array
 $rvTaken = $rv !== null ? array_values(array_filter($rv['rugs'], static fn (array $r): bool => $r['status'] !== 'to_collect')) : [];
 $rvLeft = $rv !== null && $rv['order']['status'] === 'open' && empty($rv['order']['not_taken_reason']) ? count($rvTodo) : 0;
 
+// Notifications au client coupées par le bureau : le technicien le sait.
+$muted = (int) ($j['notify_client'] ?? 1) === 0;
 $chip = match ($s) {
     'in_progress' => '<span class="tk-chip is-timer" ' . ($data['started_at'] instanceof DateTimeImmutable ? 'data-since="' . $data['started_at']->getTimestamp() . '" data-now="' . Clock::nowUtc()->getTimestamp() . '"' : '') . '>' . Ui::icon('timer', 14) . ' <span>En cours</span></span>',
     'en_route' => '<span class="tk-chip">En route</span>',
@@ -105,6 +107,10 @@ $bar = [
                 <?php if ($data['en_route_sms'] !== null && $s === 'en_route'): ?><span class="tk-sent"><?= Ui::icon('check', 16, 2.6) ?> SMS « en route » envoyé au client à <?= $e($data['en_route_sms']) ?></span><?php endif; ?>
             </section>
             <?php endif; ?>
+        <?php endif; ?>
+
+        <?php if ($open && $muted): ?>
+            <section class="tk-card tk-muted-client"><b>Client non prévenu</b><span>Ni rappel, ni SMS « en route ». Appelez-le si l'heure change.</span></section>
         <?php endif; ?>
 
         <?php if ($open && ($data['utilities'] ?? null) !== null): ?>
@@ -237,7 +243,7 @@ $bar = [
                     <input type="hidden" name="status" value="<?= $go ? 'in_progress' : 'en_route' ?>">
                     <button class="tk-cta" type="submit"><?= $go ? ($onsite ? 'Je suis arrivé' : 'Commencer') : Ui::icon('nav') . ' Je pars' ?></button>
                 </form>
-                <span class="tk-foot-hint"><?= $go ? ($onsite ? 'Le chrono démarre à votre arrivée' : 'Pas de trajet : le chrono démarre maintenant') : '« Je pars » envoie le SMS « en route » au client' ?></span>
+                <span class="tk-foot-hint"><?= $go ? ($onsite ? 'Le chrono démarre à votre arrivée' : 'Pas de trajet : le chrono démarre maintenant') : ($muted ? 'Notifications coupées : pas de SMS « en route »' : '« Je pars » envoie le SMS « en route » au client') ?></span>
             <?php endif; ?>
             <?php endif; ?>
         </div>
@@ -249,7 +255,7 @@ $bar = [
                     <p>Il passe du <b><?= $e($dayName) ?></b> à <b>maintenant</b>. Le client ne reçoit aucun message de changement : mettez-vous d'accord avec lui avant.</p>
                     <?php if ($phone !== ''): ?><a class="tk-btn" href="<?= $e($tel) ?>"><?= Ui::icon('phone') ?> Appeler le client</a><?php endif; ?>
                     <button class="tk-cta" type="submit">Oui, je le fais aujourd'hui</button>
-                    <?php if ($onsite): ?><span class="tk-foot-hint">Ensuite, « Je pars » envoie le SMS « en route ».</span><?php endif; ?>
+                    <?php if ($onsite && !$muted): ?><span class="tk-foot-hint">Ensuite, « Je pars » envoie le SMS « en route ».</span><?php endif; ?>
                 </form>
             </dialog>
         <?php endif; ?>

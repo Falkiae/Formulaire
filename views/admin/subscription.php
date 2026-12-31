@@ -6,6 +6,7 @@
  * @var array<string,mixed> $data
  * @var callable $e
  */
+use Keepnew\Booking\SeriesService;
 use Keepnew\Subscription\SubscriptionService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
@@ -33,8 +34,8 @@ $fmtUtc = static function (?string $utc): string {
 };
 $eur = static fn (int $c): string => number_format($c / 100, 2, ',', ' ') . ' €';
 $cars = static fn (int $n): string => $n . ' voiture' . ($n > 1 ? 's' : '');
-$rhythm = SubscriptionService::RHYTHMS[$sub['rhythm']] ?? '';
-$window = substr((string) $sub['arrival_from'], 0, 5) . ' – ' . substr((string) $sub['arrival_to'], 0, 5);
+$rhythm = SubscriptionService::rhythmLabel((string) $sub['rhythm'], SubscriptionService::anchorOf($sub, $s['next']['start'] ?? null));
+$window = SeriesService::hour((string) $sub['arrival_from']) . ' – ' . SeriesService::hour((string) $sub['arrival_to']);
 [$stLabel, $stClass] = match (true) {
     $sub['status'] === 'cancelled' => ['Arrêté', 'kn-st-off'],
     $sub['status'] === 'finished' => ['Terminé', 'kn-st-done'],
@@ -46,6 +47,7 @@ $events = [
     'subscription_usage' => 'Décompte après passage',
     'subscription_low' => '« Bientôt la fin »',
     'subscription_ended' => 'Abonnement épuisé',
+    'subscription_updated' => 'Nouvelles dates de passage',
     'appointment_reminder' => 'Rappel avant passage',
     'booking_confirmed' => 'Passage confirmé',
     'booking_rescheduled' => 'Date changée',
@@ -84,6 +86,7 @@ $nextFirst = $lastStart !== null ? Clock::toDisplay($lastStart)->modify('+1 mont
                 <p class="kn-ab-tags">
                     <span class="kn-st <?= $stClass ?>"><?= $e($stLabel) ?></span>
                     <?php if ($sub['kind'] === 'reprise'): ?><span class="kn-cl-tag">Repris de l'ancien outil</span><?php endif; ?>
+                    <?php if (!empty($data['muted'])): ?><span class="kn-ntf-chip">Client non prévenu</span><?php endif; ?>
                     <?php if ($sub['renewal_requested_at'] !== null && $sub['renewed_to_id'] === null): ?><span class="kn-st kn-st-late">Le client veut renouveler</span><?php endif; ?>
                 </p>
                 <h1>Abonnement <?= (int) $sub['total_cleanings'] ?> nettoyages</h1>
@@ -129,7 +132,7 @@ $nextFirst = $lastStart !== null ? Clock::toDisplay($lastStart)->modify('+1 mont
                                 <label class="kn-field"><span>Voitures par passage</span><input type="number" name="voitures" min="1" max="50" value="<?= (int) $sub['cars_per_passage'] ?>"></label>
                                 <label class="kn-field"><span>Fréquence</span>
                                     <select name="rythme">
-                                        <?php foreach (SubscriptionService::RHYTHMS as $k => $l): ?>
+                                        <?php foreach (SubscriptionService::rhythmOptions((string) $sub['rhythm']) as $k => $l): ?>
                                             <option value="<?= $e($k) ?>"<?= $k === $sub['rhythm'] ? ' selected' : '' ?>><?= $e($l) ?></option>
                                         <?php endforeach; ?>
                                     </select>
@@ -177,8 +180,13 @@ $nextFirst = $lastStart !== null ? Clock::toDisplay($lastStart)->modify('+1 mont
 
                 <section class="kn-cf-card" id="passages">
                     <div class="kn-cf-card-head">
-                        <h2>Passages</h2>
-                        <span class="kn-muted"><?= $e($rhythm) ?> · arrivée <?= $e($window) ?> · <?= $e($cars((int) $sub['cars_per_passage'])) ?><?= $techName !== '' ? ' · ' . $e($techName) : '' ?></span>
+                        <div>
+                            <h2>Passages</h2>
+                            <p class="kn-ab-rhythm"><?= $e($rhythm) ?> · arrivée <?= $e($window) ?> · <?= $e($cars((int) $sub['cars_per_passage'])) ?><?= $techName !== '' ? ' · ' . $e($techName) : '' ?></p>
+                        </div>
+                        <?php if ($canEdit && $active && !empty($data['can_change'])): ?>
+                            <a class="kn-btn kn-btn-ghost kn-btn-sm kn-ab-change" href="/admin/abonnement/<?= (int) $sub['id'] ?>/modifier"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></svg>Modifier les passages</a>
+                        <?php endif; ?>
                     </div>
                     <?php if ($s['passages'] === []): ?>
                         <p class="kn-muted">Aucun passage pour l'instant.</p>
@@ -273,8 +281,16 @@ $nextFirst = $lastStart !== null ? Clock::toDisplay($lastStart)->modify('+1 mont
                     <p class="kn-muted kn-mt-sm">Les passages sont à 0 € ; les voitures au-delà du solde sont facturées au prix normal.</p>
                 </section>
 
-                <section class="kn-cf-card">
+                <section class="kn-cf-card" id="messages">
                     <h2>Messages au client</h2>
+                    <?php if ($canEdit && $active && !empty($data['can_mute'])) {
+                        $nsAction = '/admin/abonnement/' . (int) $sub['id'] . '/notifications';
+                        $nsMuted = !empty($data['muted']);
+                        $nsOn = 'Rappels, changements de date, décompte.';
+                        $nsOff = 'Coupées pour tout l\'abonnement : ni rappel, ni changement de date.';
+                        $csrf = $data['csrf'];
+                        include __DIR__ . '/_notify_switch.php';
+                    } ?>
                     <?php if ($data['messages'] === []): ?>
                         <p class="kn-muted">Aucun message pour l'instant.</p>
                     <?php else: ?>
