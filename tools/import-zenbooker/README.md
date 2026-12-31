@@ -43,3 +43,12 @@ Sortie : `import-clients-zenbooker.sql` et `controle-import.xlsx`.
 - Client facturé dans Accountable : marqué comme ancien client (`past_client`).
 - Aucune notification sur les téléphones pour le planning repris.
 - Le SQL se termine par un tableau de contrôle.
+- Rendez-vous répétitifs à venir (abonnements et colonne « Recurring ») : jamais
+  importés, ils sont encodés à la main (onglet « Répétitifs à venir exclus »).
+  Ceux qui sont déjà passés restent dans l'historique.
+- Deux formats de l'export des prestations sont lus : l'export brut et l'export
+  « lisible » (colonnes « Job ID », « Assigned to »…). Le second apporte les notes
+  et, pour les rendez-vous à venir, le véhicule et les suppléments choisis.
+- `suivi.sqlite` (facultatif, base de l'application de suivi) : seulement l'onglet
+  « Abonnements à encoder » du classeur. Ses prestations ne sont pas importées,
+  elles n'ont pas de client et feraient double emploi avec Zenbooker.

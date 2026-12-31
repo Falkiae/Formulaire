@@ -10,6 +10,7 @@ import json
 import os
 import re
 import secrets
+import sqlite3
 import sys
 import unicodedata
 from zoneinfo import ZoneInfo
@@ -287,6 +288,42 @@ def utc(d):
 # ---------------------------------------------------------------- lecture
 Z = list(csv.DictReader(open(os.path.join(SRC, 'zb.csv'), encoding='utf-8-sig')))
 J = list(csv.DictReader(open(os.path.join(SRC, 'jobs.csv'), encoding='utf-8-sig')))
+
+
+def details(raw):
+    """Réponses utiles du client (véhicule, suppléments…) : sans l'eau, sans les « aucun »."""
+    out = []
+    for part in (clean(x) for x in (raw or '').split(';')):
+        question, _, answer = part.rpartition(':')
+        if not question or re.search(r'electricit', fold(question)) or re.match(r'(aucun|non\b)', fold(answer)):
+            continue
+        out.append(f"{clean(question).replace('(optionnel)', '').strip(' ?:!')} : {clean(answer)}")
+    return '. '.join(out)
+
+
+def readable_export(r):
+    """Export « lisible » de Zenbooker (fin décembre 2026) → noms de colonnes de l'export brut."""
+    hours = float(r['Estimated hours'] or 0)
+    return {
+        '_id': r['Job ID'], 'job_random_id_text': r['Job number'].lstrip('#'),
+        'service_selected_text': r['Services'].replace(';', ' ;').replace('  ', ' '),
+        'start_time_for_full_cal_date': f"{r['Date']}, {r['Start time']}",
+        'customer_name_text': r['Customer'], 'customer_email_text': r['Email'], 'customer_phone_text': r['Phone'],
+        'job_address_geographic_address': r['Address'], 'appartment_unit_floor_number_text': r['Unit'],
+        'in_store_job_boolean': 'true' if r['Territory'].startswith('Atelier') else 'false',
+        'service_duration_inseconds_number': str(round(hours * 12) * 300),   # au pas de 5 min
+        'logged_work_duration_seconds_number': str(round(float(r['Hours worked'] or 0) * 3600)),
+        'price_number': r['Total'], 'live_status_text': r['Status'], 'cancel_boolean': '',
+        'invoice_fully_paid_boolean': 'true' if r['Invoice status'] == 'Paid' else 'false',
+        'assigned_crew_list_list_custom_crew': r['Assigned to'],
+        'recurring': clean(r['Recurring']), 'job_notes': clean(r['Job notes']), 'job_details': details(r['Service details']),
+    }
+
+
+if J and 'Job ID' in J[0]:
+    J = [readable_export(r) for r in J]
+for _i, _r in enumerate(Z):
+    _r['_id'] = _r.get('_id') or f'zb{_i}'   # l'export de fin décembre n'a plus d'identifiant
 wb = openpyxl.load_workbook(os.path.join(SRC, 'acc.xlsx'), read_only=True)
 A_rows = list(wb['Clients'].iter_rows(values_only=True))
 A_head, A = A_rows[0], [dict(zip(A_rows[0], r)) for r in A_rows[1:] if any(r)]
@@ -639,8 +676,9 @@ for r in J:
         counts['clients_crees_depuis_prestations'] += 1
     slug, variant, is_abo = map_service(text)
     future = start >= TODAY
+    is_abo = is_abo or bool(future and r.get('recurring'))
     if future and is_abo:
-        # Passage d'abonnement encore à venir : il sera encodé dans l'abonnement de la
+        # Passage d'abonnement ou rendez-vous répétitif encore à venir : encodé à la main dans la
         # plateforme. Le SQL ne l'importe que s'il est déjà passé au moment de l'import.
         future_abo.append([start.strftime('%d/%m/%Y %H:%M'), c.name or c.company or '', c.email, text, r['price_number']])
         counts['futurs_abonnements_exclus'] += 1
@@ -677,7 +715,8 @@ for r in J:
             report['À venir à deux'].append([start.strftime('%d/%m/%Y %H:%M'), c.name or c.company or '', text, team[0], ', '.join(team[1:])])
     job = {'jid': clean(r['job_random_id_text']), 'zb_id': r['_id'], 'start': start,
            'dur': dur, 'total': max(total, 0), 'text': text[:255], 'slug': slug, 'variant': variant, 'workshop': workshop,
-           'addr': addr, 'future': future, 'paid': paid, 'abo': is_abo, 'crew': team}
+           'addr': addr, 'future': future, 'paid': paid, 'abo': is_abo, 'crew': team,
+           'notes': r.get('job_notes', ''), 'details': r.get('job_details', '') if future else ''}
     c.jobs.append(job)
     jobs_out.append((c, job))
     if not (future and is_abo):
@@ -878,6 +917,7 @@ for c, j in jobs_out:
     mode = 'workshop' if j['workshop'] else 'onsite'
     a_sql = addr_id(c, dict(j['addr'], label=None)) if j['addr'] else 'NULL'
     notes = f"Importé de Zenbooker (prestation {j['jid']})" + (f". Aussi avec {', '.join(j['crew'][1:])}." if len(j['crew']) > 1 else '')
+    notes = '\n'.join(x for x in (j['details'], j['notes'][:1000], notes) if x)
     tech = (f"(SELECT t.id FROM technicians t WHERE t.first_name = {q(j['crew'][0])} AND t.is_active = 1 ORDER BY t.id LIMIT 1)"
             if j['crew'] else 'NULL')
     b_cols = ('reference', 'customer_id', 'address_id', 'booking_mode', 'status', 'payment_status', 'subtotal_cents',
@@ -928,20 +968,31 @@ with open(os.path.join(OUT, 'import-clients-zenbooker.sql'), 'w', encoding='utf-
     f.write('\n'.join(lines) + '\n')
 
 # ---------------------------------------------------------------- classeur de contrôle
+# Base de l'application de suivi (facultative) : ce qui reste sur chaque abonnement, à encoder à la main.
+suivi = os.path.join(SRC, 'suivi.sqlite')
+if os.path.isfile(suivi):
+    db = sqlite3.connect(f'file:{suivi}?mode=ro', uri=True)
+    for nom, total, prix, debit, last in db.execute(
+            'SELECT c.nom, a.nettoyages_total, a.prix_total, (SELECT COALESCE(SUM(p.nettoyages_debites), 0) FROM abonnement_passages p '
+            'WHERE p.abonnement_id = a.id), (SELECT MAX(p.date) FROM abonnement_passages p WHERE p.abonnement_id = a.id) '
+            'FROM abonnements a JOIN clients c ON c.id = a.client_id WHERE a.active = 1 ORDER BY c.nom'):
+        report['Abonnements à encoder'].append([nom, total, prix, debit, total - debit, last])
+    counts['abonnements_a_encoder'] = len(report['Abonnements à encoder'])
 report['Écartés'] = dropped
-report['Abonnements futurs exclus'] = sorted(future_abo)
+report['Répétitifs à venir exclus'] = sorted(future_abo)
 report['Prestations non reconnues'] = [[t, n] for t, n in unknown_services.most_common()]
 report['Équipiers à identifier'] = [
     [u, len(v), sum(1 for x in v if x[0] >= TODAY)] + [f"{x[0].strftime('%d/%m/%Y %H:%M')} {x[1]}" for x in sorted(v, key=lambda x: x[0], reverse=True)[:3]]
     for u, v in sorted(unknown_crew.items(), key=lambda t: -len(t[1]))]
 heads = {
     'Équipiers à identifier': ['Identifiant Zenbooker', 'Rendez-vous', 'dont à venir', 'Exemple', 'Exemple', 'Exemple'],
+    'Abonnements à encoder': ['Client', 'Nettoyages achetés', 'Prix total', 'Déjà faits', 'Restants', 'Dernier passage'],
     'À venir à deux': ['Date', 'Client', 'Prestation', 'Au planning de', 'Aussi avec'],
     'Écartés': ['Source', 'Nom', 'E-mail', 'Téléphone', 'Raison'],
     'Fusions': ['Règle', 'Fiche A', 'E-mail A', 'Fiche B', 'E-mail B', 'Téléphone'],
     'Doublons possibles': ['Pourquoi', 'Fiche A', 'E-mail A', 'Fiche B', 'E-mail B', 'Téléphone'],
     'Corrections': ['Source', 'Nom', 'Correction'],
-    'Abonnements futurs exclus': ['Date', 'Client', 'E-mail', 'Prestation Zenbooker', 'Prix'],
+    'Répétitifs à venir exclus': ['Date', 'Client', 'E-mail', 'Prestation Zenbooker', 'Prix'],
     'Prestations non reconnues': ['Intitulé Zenbooker (importé sans service du catalogue)', 'Nombre'],
     'Prestations écartées': ['Date', 'Intitulé', 'Client', 'Raison'],
 }
@@ -950,7 +1001,7 @@ ws = out.active
 ws.title = 'Résumé'
 for k, v in sorted(counts.items()):
     ws.append([k.replace('_', ' '), v])
-for name in ['Équipiers à identifier', 'À venir à deux', 'Écartés', 'Fusions', 'Doublons possibles', 'Corrections', 'Abonnements futurs exclus',
+for name in ['Abonnements à encoder', 'Équipiers à identifier', 'À venir à deux', 'Écartés', 'Fusions', 'Doublons possibles', 'Corrections', 'Répétitifs à venir exclus',
              'Prestations non reconnues', 'Prestations écartées']:
     s = out.create_sheet(name[:31])
     s.append(heads[name])
