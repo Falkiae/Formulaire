@@ -561,6 +561,17 @@ return static function (Router $router, Container $container): void {
         $c->get(NotificationService::class),
         $c->get(TrackingService::class),
         new \Keepnew\Security\AbuseGuard($c->get(Database::class)),
+        new \Keepnew\Funnel\FunnelRecorder($c->get(Database::class)),
+    ));
+    // Comptage anonyme du parcours de réservation (Finances → Parcours)
+    $container->singleton(\Keepnew\Http\Api\FunnelApiController::class, static fn (Container $c): \Keepnew\Http\Api\FunnelApiController => new \Keepnew\Http\Api\FunnelApiController(
+        new \Keepnew\Funnel\FunnelRecorder($c->get(Database::class)),
+        $c->get(Session::class),
+    ));
+    $container->singleton(\Keepnew\Admin\FunnelController::class, static fn (Container $c): \Keepnew\Admin\FunnelController => new \Keepnew\Admin\FunnelController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        new \Keepnew\Funnel\FunnelStats($c->get(Database::class)),
     ));
     $container->singleton(FormApiController::class, static fn (Container $c): FormApiController => new FormApiController(
         $c->get(FormRepository::class),
@@ -1197,6 +1208,8 @@ return static function (Router $router, Container $container): void {
             // Statistiques d'équipe (pointage, chrono, productivité)
             $r->get('/statistiques', [\Keepnew\Admin\TimeClockController::class, 'statistics']);
             $r->post('/statistiques/ajuster', [\Keepnew\Admin\TimeClockController::class, 'adjust'], [CsrfMiddleware::class]);
+            // Finances → Parcours : où s'arrêtent les visiteurs du formulaire
+            $r->get('/parcours', [\Keepnew\Admin\FunnelController::class, 'index']);
             // Trajets du mois et leurs tarifs (indemnités de mobilité)
             $r->get('/trajets', [\Keepnew\Admin\TravelController::class, 'index']);
             $r->get('/trajets/export', [\Keepnew\Admin\TravelController::class, 'export']);
@@ -1649,6 +1662,9 @@ return static function (Router $router, Container $container): void {
     // Suggestions de rues : une requête par pause de frappe.
     $addressLimit = new RateLimitMiddleware($db, 'api_addresses', 120, 60);
 
+    // Comptage anonyme : quelques envois par écran du formulaire.
+    $funnelLimit = new RateLimitMiddleware($db, 'api_parcours', 120, 60);
+
     // API du site keepnew.be (serveur à serveur, signée HMAC avec
     // site.api_secret) : tarifs et créneaux tapis, dépôt des demandes.
     $siteLimit = new RateLimitMiddleware($db, 'api_site', 120, 60);
@@ -1660,7 +1676,7 @@ return static function (Router $router, Container $container): void {
         $r->post('/demandes', [\Keepnew\Http\Api\SiteApiController::class, 'requestCreate']);
     });
 
-    $router->group('/api', [], static function (Router $r) use ($availabilityLimit, $bookingLimit, $zoneCheckLimit, $cartLimit, $addressLimit): void {
+    $router->group('/api', [], static function (Router $r) use ($availabilityLimit, $bookingLimit, $zoneCheckLimit, $cartLimit, $addressLimit, $funnelLimit): void {
         // Catalogue (lecture)
         $r->get('/catalog', [CatalogApiController::class, 'index']);
         $r->get('/services/{id}', [CatalogApiController::class, 'service']);
@@ -1692,6 +1708,10 @@ return static function (Router $router, Container $container): void {
 
         // Suggestions de rues (BeST Address) à l'étape Coordonnées
         $r->get('/addresses/streets', [\Keepnew\Http\Api\AddressApiController::class, 'streets'], [$addressLimit]);
+
+        // Jusqu'où vont les visiteurs, sans cookie ni donnée personnelle
+        $r->post('/parcours', [\Keepnew\Http\Api\FunnelApiController::class, 'form'], [$funnelLimit]);
+        $r->post('/visite', [\Keepnew\Http\Api\FunnelApiController::class, 'visit'], [$funnelLimit]);
 
         // Réservation (rate-limité)
         $r->post('/bookings', [BookingApiController::class, 'create'], [$bookingLimit]);

@@ -161,6 +161,14 @@ final class CronTasks
                 $log('Instagram : ÉCHEC ' . $e->getMessage());
             }
 
+            // Parcours de réservation : la clé d'une ouverture du formulaire ne
+            // survit pas au lendemain, il ne reste que des lignes anonymes.
+            try {
+                (new \Keepnew\Funnel\FunnelRecorder($container->get(Database::class)))->forgetKeys();
+            } catch (\Throwable $e) {
+                $log('Parcours : ÉCHEC ' . $e->getMessage());
+            }
+
             // 1 quater. Positions enregistrées avant la vérification de la
             //           commune, puis distances de la page Trajets, mesurées
             //           d'avance.

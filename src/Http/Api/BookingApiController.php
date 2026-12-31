@@ -11,6 +11,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Form\FormRepository;
 use Keepnew\Form\FormValidator;
+use Keepnew\Funnel\FunnelRecorder;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Security\AbuseGuard;
 use Keepnew\Tracking\TrackingService;
@@ -29,6 +30,7 @@ final class BookingApiController
         private readonly NotificationService $notifications,
         private readonly TrackingService $tracking,
         private readonly AbuseGuard $guard,
+        private readonly ?FunnelRecorder $funnel = null,
     ) {
     }
 
@@ -73,6 +75,7 @@ final class BookingApiController
                 $handover,
             );
             $this->guard->recordBooking($request->ip());
+            $this->funnel?->rugOrdered($request->string('visit'), (int) $rug['total_cents']);
 
             return Response::json([
                 'rug_order' => true,
@@ -125,6 +128,7 @@ final class BookingApiController
         // Une commande à deux lieux donne deux réservations : chacune a son
         // accord aux conditions, sa confirmation et ses rappels.
         $ids = array_column($result['bookings'], 'booking_id');
+        $this->funnel?->booked($request->string('visit'), $ids, (bool) ($result['is_quote'] ?? false));
         foreach ($ids as $id) {
             $this->bookings->recordConsentAndOrigin(
                 $id,

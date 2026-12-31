@@ -44,6 +44,7 @@
     }
   })();
   var linkMode = !!LINK_TOKEN;
+  var VISIT_STEPS = ["where", "what", "details", "slot", "contact", "recap"];
 
   // --- Durées de conservation ------------------------------------------------
   // Après 2 h sans activité, le client revient au début : son panier est
@@ -752,11 +753,11 @@
     try {
       var ref = document.referrer ? new URL(document.referrer) : null;
       var here = window.location;
-      if (ref && ref.origin === here.origin && ref.pathname !== here.pathname) return ref.href;
+      if (ref && ref.origin === here.origin && ref.pathname !== here.pathname) return siteLink(ref.href);
     } catch (e) {}
     var site = catalog && catalog.contact ? catalog.contact.site_url : null;
-    if (typeof site === "string" && /^https?:\/\//i.test(site)) return site;
-    return "/";
+    if (typeof site === "string" && /^https?:\/\//i.test(site)) return siteLink(site);
+    return siteLink("/");
   }
 
   function cartCount() {
@@ -909,6 +910,7 @@
     if (stale) stale.remove();
     state.step = step;
     trackStep(step);
+    noteStep(step);
     if (typing) {
       typing = false;
       root.classList.remove("kn-typing");
@@ -943,14 +945,14 @@
   }
   function pushHistory(step) {
     try {
-      var st = Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null, knIdx: historyIndex() + 1 });
+      var st = Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null, knIdx: historyIndex() + 1, knVisit: visit.key });
       history.pushState(st, "");
       lastIdx = st.knIdx;
     } catch (e) {}
   }
   function replaceHistory(step, idx) {
     try {
-      var st = Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null });
+      var st = Object.assign({}, history.state || {}, { knStep: step, knCat: state.categoryId || null, knVisit: visit.key });
       st.knIdx = typeof idx === "number" ? idx : historyIndex();
       history.replaceState(st, "");
       lastIdx = st.knIdx;
@@ -1191,6 +1193,7 @@
           if (mine !== checkSeq || !body.isConnected) return;
           zone = res.ok ? "ok" : "out";
           localities = res.localities;
+          noteVisit({ out: res.ok ? "" : postal });
           // Code complet et vérifié : le clavier se referme, le bouton et
           // les localités apparaissent.
           if (shadow.activeElement === input) input.blur();
@@ -1730,6 +1733,7 @@
         if (res.estimate_cents != null) foot.setAmount(rugPrice(res.estimate_cents));
         box.appendChild(sectionLabel(h.mode === "atelier" ? "Créneaux de dépôt à l'atelier" : "Prochaines tournées tapis près de chez vous"));
         var slots = res.slots || [];
+        noteSlots(slots.map(function (sl) { return sl.date; }));
         if (!slots.length) {
           box.appendChild(el('<p class="kn-muted">' + esc(res.reason || "Aucun créneau pour le moment.") + "</p>"));
           box.appendChild(helpLine());
@@ -1922,6 +1926,7 @@
           icon("plug") + "<strong>" + esc(t("utilities.socket_label")) + "</strong></span></div>"));
         box.appendChild(button("kn-btn kn-btn-primary kn-btn-block", t("utilities.yes_button"), ctx.yes));
         box.appendChild(button("kn-btn kn-btn-ghost kn-btn-block", t("utilities.no_button"), function () {
+          noteVisit({ util: true });
           return ctx.offer().then(refusal, function () { refusal(null); });
         }));
       });
@@ -1999,13 +2004,14 @@
     askUtilities({
       yes: function () {
         return send("yes").then(function () {
+          noteVisit({ util: false });
           closeCart();
           goto("slot");
         });
       },
       offer: function () { return Promise.resolve(offer ? { label: offer.label, now: offer.now_cents, then: offer.then_cents } : null); },
       workshop: function () {
-        return send("workshop").then(function () { openCart(offer.label + t("utilities.added_workshop_suffix"), true); });
+        return send("workshop").then(function () { noteVisit({ util: false }); openCart(offer.label + t("utilities.added_workshop_suffix"), true); });
       },
       skipLabel: t("utilities.remove_button"),
       skip: function () {
@@ -2052,6 +2058,7 @@
           var added = snap.items.filter(function (it) { return before.indexOf(it.id) < 0; })[0];
           state.cart = snap;
           if (added) gaCartEvent("add_to_cart", snap, { only: [added.id] });
+          noteVisit({ util: false });
           state.serviceId = null;
           state.variantId = null;
           state.extraIds = [];
@@ -2577,12 +2584,14 @@
           Object.keys(fe).forEach(function (k) { errors[k] = fe[k]; });
         }
         if (Object.keys(errors).length) {
+          noteVisit({ cerr: true });
           showFieldErrors(body, errors);
           flash(t("shared.fix_fields"));
           return;
         }
         clearAllErrors(body);
         if (!consent.querySelector("input").checked) {
+          noteVisit({ cerr: true });
           consent.classList.add("has-error");
           consent.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "center" });
           flash(t("contact.consent_error"));
@@ -3069,6 +3078,9 @@
             return;
           }
 
+          noteSlots(withSlots.reduce(function (all, mode) {
+            return all.concat(av[mode].slots.map(function (sl) { return sl.start_local.slice(0, 10).split("/").reverse().join("-"); }));
+          }, []));
           clear(body);
           body.appendChild(heading());
           body.appendChild(monthNav(win));
@@ -3465,8 +3477,10 @@
       consent_terms: !!state._consent,
       event_id: eventId,
       source: readSource() || {},
+      visit: visit.key,
       hp: honeypotValue(),
     };
+    sendVisit();
     if (rugOnlyCart()) {
       var rh = state.rugHandover || {};
       payload.slots = {};
@@ -3501,10 +3515,12 @@
         // L'écran de fin décrit le rendez-vous : on fige ce qu'il faut savoir
         // avant que le panier ne soit consommé.
         if (!res.rug_order) res.summary = doneSummary(!!opts.dateless);
+        endVisit();
         goto("done");
         reset(); // panier consommé
       })
       .catch(function (e) {
+        noteVisit({ serr: true });
         if (opts.onFail) opts.onFail();
         if (e.status === 404 && e.data && /panier/i.test(e.data.error || "")) {
           dropCart();
@@ -3538,6 +3554,96 @@
         flash(e.message || t("shared.generic_error"));
       });
   }
+  // --- Parcours de réservation (Finances → Parcours) --------------------------
+  // Jusqu'où va cette ouverture du formulaire, sans cookie, sans stockage et
+  // sans donnée personnelle. La clé qui relie les étapes est tirée au hasard et
+  // vit dans l'historique de cette page : elle tient à un rechargement, pas à
+  // une nouvelle visite. window.knOrigine vient du site : la source de la
+  // visite, ou `false` sur un site de test (rien n'est compté).
+  var visit = { key: null, facts: {} };
+  function noteVisit(facts) {
+    if (linkMode || window.knOrigine === false || !navigator.sendBeacon || state.step === "done") return;
+    if (!visit.key) {
+      var kept = history.state && history.state.knVisit;
+      visit = { key: /^[a-f0-9]{32}$/.test(kept || "") ? kept : randomKey(), facts: {} };
+    }
+    Object.assign(visit.facts, facts);
+    clearTimeout(visit.timer);
+    visit.timer = setTimeout(sendVisit, 500);
+  }
+  function noteStep(step) {
+    var far = VISIT_STEPS.indexOf(visit.facts.step);
+    noteVisit(VISIT_STEPS.indexOf(step) > far ? { step: step } : {});
+  }
+  // days : dates proposées, AAAA-MM-JJ.
+  function noteSlots(days) {
+    if (!days.length) {
+      noteVisit({ slots: "none" });
+      return;
+    }
+    var now = new Date();
+    var first = Date.parse(days.slice().sort()[0]);
+    noteVisit({ slots: "some", first: Math.max(0, Math.round((first - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5)) });
+  }
+  function sendVisit() {
+    if (!visit.key) return;
+    clearTimeout(visit.timer);
+    // Page préparée à l'avance par le navigateur, pas encore regardée.
+    if (document.prerendering) {
+      document.addEventListener("prerenderingchange", sendVisit, { once: true });
+      return;
+    }
+    var first = state.cart && state.cart.items ? state.cart.items[0] : null;
+    var cat = first ? topCategory(findService(first.service_id)) : null;
+    var ping = Object.assign({
+      k: visit.key,
+      d: Math.min(screen.width, screen.height) < 600 ? "phone" : "desktop",
+      s: window.knOrigine || visitSource(),
+      p: visitPage(),
+      cart: cartCount() > 0,
+    }, visit.facts);
+    if (cat) ping.cat = cat.id;
+    var raw = JSON.stringify(ping);
+    if (raw === visit.sent) return;
+    visit.sent = raw;
+    navigator.sendBeacon(API + "/parcours", raw);
+  }
+  // Réservation faite : une autre, dans la foulée, sera une nouvelle ouverture.
+  function endVisit() {
+    clearTimeout(visit.timer);
+    visit = { key: null, facts: {} };
+  }
+  function randomKey() {
+    return Array.prototype.map.call(crypto.getRandomValues(new Uint8Array(16)), function (b) {
+      return ("0" + b.toString(16)).slice(-2);
+    }).join("");
+  }
+  // Page du site d'où le formulaire a été ouvert ; vide s'il y est arrivé directement.
+  function visitPage() {
+    try {
+      var ref = new URL(document.referrer);
+      return ref.origin === location.origin && ref.pathname !== location.pathname ? ref.pathname.toLowerCase() : "";
+    } catch (e) {
+      return "";
+    }
+  }
+  // Source déduite de cette seule page, quand le site ne la transmet pas.
+  // Mêmes règles que le site (app/views/layouts/_visite.php).
+  function visitSource() {
+    var q = function (k) { return (urlParam(k) || "").toLowerCase(); };
+    var src = q("utm_source");
+    var host = "";
+    try { host = new URL(document.referrer).hostname; } catch (e) {}
+    if (q("gclid") || q("gbraid") || q("wbraid") || (/google/.test(src) && /cpc|ppc|paid/.test(q("utm_medium")))) return "google-ads";
+    if (q("kn_cart") || q("utm_medium") === "email" || /brevo|newsletter/.test(src) || /^mail\.|android\.gm$/.test(host)) return "mails";
+    if (q("fbclid") || /facebook|instagram|meta|^fb$|^ig$/.test(src) || /(^|\.)(facebook|instagram)\.com$/.test(host)) return "meta";
+    if (/google/.test(src) || (!src && /(^|\.)google\./.test(host))) return "google";
+    return src || (host && !/(^|\.)keepnew\.be$/.test(host) && host !== location.hostname) ? "autres" : "direct";
+  }
+  function siteLink(url) {
+    return window.knLien ? window.knLien(url) : url;
+  }
+
   // --- Tracking GA4 (dataLayer) ---------------------------------------------
   function dl(event, data) {
     try {
@@ -3562,8 +3668,8 @@
   function modeName(mode) {
     return mode === "workshop" ? "Atelier" : "Domicile";
   }
-  function topCategoryName(svc) {
-    if (!svc || !catalog) return "";
+  function topCategory(svc) {
+    if (!svc || !catalog) return null;
     var cat = findCategory(svc.category_id);
     var guard = 0;
     while (cat && cat.parent_id && guard++ < 5) {
@@ -3571,6 +3677,10 @@
       if (!up) break;
       cat = up;
     }
+    return cat || null;
+  }
+  function topCategoryName(svc) {
+    var cat = topCategory(svc);
     return cat ? cat.name : "";
   }
   // Prix unitaire TVAC d'une ligne : HTVA en base, sauf les tapis (déjà TVAC).
@@ -4678,6 +4788,9 @@
   // --- Démarrage -------------------------------------------------------------
   captureSource();
   mountShell();
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") sendVisit();
+  });
   // Lien « reprendre ma réservation » de la relance : ?kn_cart=<jeton>.
   // Il ouvre toujours le panier, y compris quand ce navigateur avait gardé
   // la session et l'aurait rouverte plus loin.

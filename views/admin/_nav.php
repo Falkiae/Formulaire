@@ -102,6 +102,7 @@ $_knSections = [
             ['label' => 'Recettes', 'href' => '/admin/recettes', 'match' => '/admin/recettes', 'roles' => ['admin', 'accountant']],
             ['label' => 'Cash',     'href' => '/admin/cash',     'match' => '/admin/cash',     'roles' => ['admin', 'accountant']],
             ['label' => 'Chiffres', 'href' => '/admin/rapports', 'match' => '/admin/rapports', 'roles' => ['admin', 'accountant']],
+            ['label' => 'Parcours', 'href' => '/admin/parcours', 'match' => '/admin/parcours', 'roles' => ['admin']],
         ]],
         // Trop de pages pour des onglets : la rubrique Réglages a son propre
         // menu, à gauche du contenu, rangé par thème (`group`).

@@ -188,7 +188,7 @@ $inPeriodLabel = match ($p['period']) {
         </div>
 
         <section class="kn-fi-card" aria-labelledby="h-online">
-            <div class="kn-fi-card-head"><h2 id="h-online">Réservation en ligne sur la période</h2></div>
+            <div class="kn-fi-card-head"><h2 id="h-online">Réservation en ligne sur la période</h2><?php if (($_SESSION['user_role'] ?? '') === 'admin'): ?><a href="/admin/parcours">Voir le parcours</a><?php endif; ?></div>
             <ul class="kn-rp-facts">
                 <li><b><?= $conv !== null ? $conv . ' %' : '—' ?></b><span><?= $r['carts'] > 0 ? 'des paniers commencés vont jusqu\'à la réservation (' . (int) $r['carts_ok'] . ' sur ' . (int) $r['carts'] . ')' : 'Aucun panier commencé sur la période' ?></span></li>
                 <li><b><?= $cancelPct !== null ? $cancelPct . ' %' : '—' ?></b><span><?= $r['bookings_made'] > 0 ? 'des commandes passées sur la période ont été annulées (' . (int) $r['bookings_cancelled'] . ' sur ' . (int) $r['bookings_made'] . ')' : 'Aucune commande passée sur la période' ?></span></li>

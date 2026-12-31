@@ -109,7 +109,7 @@ ses onglets — un admin voit les six, un dispatcher trois, un comptable trois.
 | **Clients** | Tous les clients · Doublons · Simulateur |
 | **Services** | Services · Options et extras |
 | **Équipe et zones** | Techniciens · Zones · Ateliers · Compétences |
-| **Finances** | Factures · Chiffres |
+| **Finances** | Factures · Chiffres · Parcours |
 | **Réglages** | Menu à gauche, par thème : Entreprise · Réservation · Facturation · Messages, puis Diagnostic technique |
 
 Sous Planning, changer d'onglet **conserve la période et les filtres affichés** :
@@ -368,6 +368,26 @@ part de clients revenus. Le graphique montre l'année mois par mois (survol :
 montant et nombre de prestations ; clic : ouvre le mois), avec un tableau
 dépliable. Puis le chiffre d'affaires par catégorie de service et par
 technicien, et la conversion de la réservation en ligne.
+
+## Parcours (`/admin/parcours`)
+
+Finances → **Parcours** (administrateurs) : combien de personnes visitent le
+site, ouvrent le formulaire, réservent, et à quelle étape les autres
+s'arrêtent. Par semaine, mois ou année.
+
+- Cliquer sur une étape ouvre le détail : hors zone, sans eau ni électricité,
+  aucun créneau libre, erreur affichée…
+- Une ouverture du formulaire = une ligne, à son étape la plus avancée. La même
+  personne qui revient plus tard compte deux fois.
+- Une demande de devis saute l'étape Rendez-vous.
+- **Rien n'est rétroactif** : les chiffres commencent le jour de la mise en
+  ligne ; les visites, le jour où le site est mis à jour lui aussi.
+- Ne sont pas comptés : les robots, l'équipe connectée au bureau ou à l'app dans
+  le même navigateur, les adresses d'essai du site.
+- « Accès direct ou inconnu » : adresse tapée, favori, ou provenance non
+  transmise par le navigateur.
+- Aucun cookie, aucun nom, e-mail, téléphone ni adresse IP dans ces chiffres. La
+  clé qui relie les étapes d'une ouverture est effacée par la tâche planifiée.
 
 ## Terminer une prestation, paiement et facture (fiche prestation)
 

@@ -2526,7 +2526,7 @@ a.kn-fi-kpi.is-todo:hover { border-color: #E8B07A; }
 .kn-rp-hb-v { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 .kn-rp-facts { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
 .kn-rp-facts li { display: flex; gap: 12px; align-items: baseline; }
-.kn-rp-facts b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.kn-rp-facts b { font-size: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .kn-rp-facts span { color: var(--kn-muted); font-size: 14px; }
 @media (max-width: 760px) {
     .kn-rp-period { width: 100%; justify-content: space-between; }
