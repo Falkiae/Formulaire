@@ -949,6 +949,12 @@ return static function (Router $router, Container $container): void {
         $c->get(Config::class),
         new ImageUpload(dirname(__DIR__) . '/public/uploads'),
     ));
+    $container->singleton(\Keepnew\Admin\SentMessagesController::class, static fn (Container $c): \Keepnew\Admin\SentMessagesController => new \Keepnew\Admin\SentMessagesController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Database::class),
+        new \Keepnew\Notification\SentMessages($c->get(Database::class)),
+    ));
     $container->singleton(DemoDataService::class, static fn (Container $c): DemoDataService => new DemoDataService(
         $c->get(Database::class),
     ));
@@ -1283,6 +1289,10 @@ return static function (Router $router, Container $container): void {
             $r->post('/notifications/{id}/actif', [NotificationController::class, 'toggle'], [CsrfMiddleware::class]);
             $r->post('/notifications/{id}/apercu', [NotificationController::class, 'livePreview'], [CsrfMiddleware::class]);
             $r->post('/notifications/{id}/test', [NotificationController::class, 'sendTest'], [CsrfMiddleware::class]);
+
+            // Messages envoyés : combien, lesquels, bien arrivés ?
+            $r->get('/messages-envoyes', [\Keepnew\Admin\SentMessagesController::class, 'index']);
+            $r->get('/messages-envoyes/detail', [\Keepnew\Admin\SentMessagesController::class, 'detail']);
 
             // Lancement : rappels et Brevo, bienvenue, relance des anciens clients
             $r->get('/lancement', [\Keepnew\Admin\LaunchController::class, 'index']);

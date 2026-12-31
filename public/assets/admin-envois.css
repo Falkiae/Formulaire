@@ -1,0 +1,110 @@
+/* Keepnew — Réglages → Messages envoyés. */
+.kn-ms { max-width: 900px; --ms-mail: #4A63E7; --ms-sms: #C75B72; }
+.kn-ms h1 { margin-bottom: 6px; }
+.kn-ms-sub { margin: 0 0 16px; }
+.kn-ms h2 { margin: 0; font-family: var(--kn-font-body); font-size: 18px; font-weight: 600; line-height: 1.3; }
+.kn-ms h2 i, .kn-ms-row.is-head i { flex: none; display: inline-block; width: 11px; height: 11px; border-radius: 3px; }
+.kn-ms i.is-mail { background: var(--ms-mail); }
+.kn-ms i.is-sms { background: var(--ms-sms); }
+
+.kn-ms-periods { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.kn-ms-periods a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 1px solid var(--kn-line-strong); border-radius: 22px; background: #fff; color: var(--kn-ink); font-size: 15px; font-weight: 500; text-decoration: none; white-space: nowrap; }
+.kn-ms-periods a:hover { border-color: var(--kn-navy); }
+.kn-ms-periods a.is-on { background: var(--kn-navy); border-color: var(--kn-navy); color: #fff; font-weight: 600; }
+
+.kn-ms-totals { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0 0 16px; }
+.kn-ms-totals section, .kn-ms-card { background: var(--kn-surface); border: 1px solid var(--kn-line); border-radius: 14px; }
+.kn-ms-totals section { padding: 18px 22px; }
+.kn-ms-totals h2 { display: flex; align-items: center; gap: 9px; font-size: 16px; }
+.kn-ms-totals b { display: block; margin: 4px 0; font-size: 42px; font-weight: 600; line-height: 1.1; }
+.kn-ms-totals p { margin: 0; color: #3B4560; line-height: 1.4; }
+
+.kn-ms-bad { margin: 0 0 16px; border: 1px solid #E7B9A6; border-radius: 14px; background: #FFF8F4; }
+.kn-ms-bad summary { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 22px; color: #8A2F22; font-weight: 600; cursor: pointer; list-style: none; }
+.kn-ms-bad summary::-webkit-details-marker { display: none; }
+.kn-ms-bad summary span { flex: 1; }
+.kn-ms-bad summary svg { flex: none; }
+.kn-ms-bad u { color: var(--kn-accent-ink); text-underline-offset: 3px; }
+.kn-ms-bad[open] .is-closed, .kn-ms-bad:not([open]) .is-open { display: none; }
+.kn-ms-prob { display: flex; align-items: center; gap: 14px; padding: 10px 22px; border-top: 1px solid #F1DDD2; }
+.kn-ms-prob[hidden] { display: none; }
+.kn-ms-prob > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.kn-ms-prob b { font-weight: 600; }
+.kn-ms-prob small { display: block; color: #3B4560; font-size: 14px; }
+.kn-ms-prob small.is-why { color: var(--kn-alert); }
+.kn-ms-prob a { flex: none; display: inline-flex; align-items: center; min-height: 44px; color: var(--kn-accent-ink); font-size: 15px; font-weight: 600; text-underline-offset: 3px; }
+
+.kn-ms-card { margin: 0 0 16px; overflow: hidden; }
+.kn-ms-card > h2 { padding: 16px 22px 10px; }
+.kn-ms-none { padding: 24px 22px; color: #3B4560; }
+.kn-ms-row { display: grid; grid-template-columns: 1fr 92px 76px 20px; align-items: center; gap: 10px; width: 100%; padding: 0 22px; }
+.kn-ms-row.is-head { padding-bottom: 9px; color: #3B4560; font-size: 14px; font-weight: 600; }
+.kn-ms-row.is-head span { display: flex; align-items: center; justify-content: flex-end; gap: 7px; white-space: nowrap; }
+button.kn-ms-row { min-height: 48px; margin: 0; border: 0; border-top: 1px solid #EFEAE0; border-radius: 0; background: #fff; color: var(--kn-ink); font: inherit; line-height: 1.3; text-align: left; cursor: pointer; }
+button.kn-ms-row[hidden] { display: none; }
+button.kn-ms-row:hover { background: #FBF9F3; }
+button.kn-ms-row:focus-visible, .kn-ms-more:focus-visible, .kn-ms-bad summary:focus-visible { outline: 2px solid var(--ms-mail, #4A63E7); outline-offset: -3px; border-radius: 12px; }
+.kn-ms-row em { font-style: normal; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; }
+.kn-ms-row em.is-zero { color: #6F778A; font-weight: 400; }
+.kn-ms-row svg { color: var(--kn-muted); }
+.kn-ms-more { display: block; width: 100%; min-height: 50px; margin: 0; border: 0; border-top: 1px solid #EFEAE0; background: none; color: var(--kn-accent-ink); font: inherit; font-weight: 600; cursor: pointer; }
+.kn-ms-more:disabled { opacity: .6; }
+
+.kn-ms-chart { padding: 18px 22px 14px; }
+.kn-ms-chart > h2 { padding: 0; }
+.kn-ms-chart > p { min-height: 24px; margin: 0; color: #3B4560; }
+.kn-ms-plot { position: relative; display: flex; align-items: flex-end; gap: 3px; height: 142px; margin-top: 12px; border-bottom: 1px solid var(--kn-line-strong); }
+.kn-ms-plot > :not(.kn-ms-line) { flex: 1; min-width: 0; height: 100%; }
+.kn-ms-plot button { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 2px; margin: 0; padding: 0; border: 0; border-radius: 4px 4px 0 0; background: none; cursor: pointer; position: relative; }
+.kn-ms-plot button:hover, .kn-ms-plot button.is-on { background: #F2EEE3; }
+.kn-ms-plot button:focus-visible { outline: 2px solid var(--kn-navy); outline-offset: 1px; }
+.kn-ms-plot i { display: block; width: 100%; max-width: 26px; }
+.kn-ms-plot i:first-child { border-radius: 4px 4px 0 0; }
+.kn-ms-line { position: absolute; left: 0; right: 0; border-top: 1px solid #EFEAE0; color: var(--kn-muted); font-size: 13px; pointer-events: none; }
+.kn-ms-line span { position: absolute; right: 0; bottom: 1px; line-height: 1.3; }
+.kn-ms-days { display: flex; gap: 3px; margin-top: 5px; color: var(--kn-muted); font-size: 13px; }
+.kn-ms-days span { flex: 1; min-width: 0; display: flex; justify-content: center; white-space: nowrap; }
+
+.kn-ms-drawer { width: min(560px, 100vw); max-width: none; height: 100dvh; max-height: none; margin: 0 0 0 auto; padding: 0; border: 0; background: #fff; color: var(--kn-ink); }
+.kn-ms-drawer[open] { display: flex; flex-direction: column; }
+.kn-ms-drawer::backdrop { background: rgba(27, 42, 74, .45); }
+.kn-ms-drawer header { flex: none; display: flex; align-items: flex-start; gap: 12px; padding: 22px 24px 16px; border-bottom: 1px solid var(--kn-line); }
+.kn-ms-drawer header > div { flex: 1; min-width: 0; }
+.kn-ms-drawer h2 { margin: 0; font-family: var(--kn-font-body); font-size: 21px; font-weight: 600; line-height: 1.3; }
+.kn-ms-drawer header p { margin: 2px 0 0; color: var(--kn-muted); }
+.kn-ms-x { flex: none; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 1px solid var(--kn-line); border-radius: 50%; background: #fff; color: var(--kn-navy); cursor: pointer; }
+.kn-ms-people { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-bottom: env(safe-area-inset-bottom); }
+.kn-ms-person { display: flex; align-items: center; gap: 14px; padding: 11px 24px; border-bottom: 1px solid #EFEAE0; }
+.kn-ms-person > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.kn-ms-person a { color: var(--kn-accent-ink); font-weight: 600; text-underline-offset: 3px; }
+.kn-ms-person b { font-weight: 600; }
+.kn-ms-person small { color: var(--kn-muted); font-size: 14px; }
+.kn-ms-person span small { display: block; }
+.kn-ms-person strong { width: 86px; font-size: 14.5px; font-weight: 600; text-align: right; white-space: nowrap; }
+.kn-ms-person .is-ok { color: #2F6640; }
+.kn-ms-person .is-ko { color: var(--kn-alert); }
+.kn-ms-person .is-neutre { color: #3B4560; }
+.kn-ms-people .kn-ms-more { border-top: 0; }
+.kn-ms-wait { margin: 0; padding: 28px 24px; }
+
+@media (max-width: 640px) {
+    .kn-ms-periods { gap: 6px; flex-wrap: nowrap; }
+    .kn-ms-periods a { flex: 1 1 auto; justify-content: center; padding: 0 8px; font-size: 14.5px; }
+    .kn-ms-totals { gap: 12px; }
+    .kn-ms-totals section { padding: 15px 16px; }
+    .kn-ms-totals b { font-size: 36px; }
+    .kn-ms-bad summary { padding: 6px 16px; }
+    .kn-ms-prob { gap: 8px; padding: 10px 16px; }
+    .kn-ms-card > h2 { padding: 15px 16px 9px; }
+    .kn-ms-row { grid-template-columns: 1fr 74px 50px 16px; gap: 6px; padding: 0 12px 0 16px; }
+    button.kn-ms-row { min-height: 54px; }
+    .kn-ms-chart { padding: 16px 16px 12px; }
+    .kn-ms-chart > h2 { padding: 0; }
+    .kn-ms-plot, .kn-ms-days { gap: 2px; }
+    .kn-ms-days span { line-height: 1.25; text-align: center; }
+    .kn-ms-days.is-week span { display: block; padding: 0 6px; white-space: normal; }
+    .kn-ms-days.is-year span { font-size: 0; }
+    .kn-ms-days.is-year span::after { content: attr(data-l); font-size: 13px; }
+    .kn-ms-drawer header { padding: 18px 16px 14px; }
+    .kn-ms-person { gap: 10px; padding: 11px 16px; }
+}

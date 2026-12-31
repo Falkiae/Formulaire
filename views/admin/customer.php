@@ -293,7 +293,7 @@ $addressFields = static function (array $a, callable $e): string {
                     <?php else: ?>
                         <ul class="kn-cf-msgs">
                             <?php foreach ($p['messages'] as $m): ?>
-                                <?php $failed = $m['status'] === 'failed' || in_array($m['delivery_status'], ['bounced', 'blocked', 'hard_bounce', 'invalid'], true); ?>
+                                <?php $failed = \Keepnew\Notification\SentMessages::lost((string) $m['status'], $m['delivery_status']); ?>
                                 <li<?= $failed ? ' class="is-failed"' : '' ?>>
                                     <span class="kn-chan kn-chan-<?= $e((string) $m['channel']) ?>"><?= $m['channel'] === 'sms' ? 'SMS' : 'E-mail' ?></span>
                                     <span class="kn-cf-msg-l"><?= $e($msgLabel($m)) ?><?= $failed ? ' · non remis' : '' ?></span>

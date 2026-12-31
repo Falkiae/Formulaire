@@ -117,6 +117,7 @@ $_knSections = [
             ['group' => 'Équipe',      'label' => 'Pointage',                'href' => '/admin/reglages/pointage',    'match' => '/admin/reglages/pointage',    'roles' => ['admin']],
             ['group' => 'Équipe',      'label' => 'Trajets',                 'href' => '/admin/reglages/trajets',     'match' => '/admin/reglages/trajets',     'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Messages aux clients',    'href' => '/admin/notifications',        'match' => '/admin/notifications',        'roles' => ['admin']],
+            ['group' => 'Messages',    'label' => 'Messages envoyés',        'href' => '/admin/messages-envoyes',     'match' => '/admin/messages-envoyes',     'roles' => ['admin']],
             // Le temps du passage à la nouvelle plateforme : l'entrée disparaît quand tout est envoyé.
             ...(empty($_SESSION['launch_done']) || $_knPath === '/admin/lancement'
                 ? [['group' => 'Messages', 'label' => 'Lancement',          'href' => '/admin/lancement',            'match' => '/admin/lancement',            'roles' => ['admin']]] : []),
