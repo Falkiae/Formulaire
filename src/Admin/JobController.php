@@ -248,7 +248,7 @@ final class JobController
             'bill' => $this->billing->forBooking($bookingId) + ['customer_email' => (string) ($job['email'] ?? '')],
             // Facture de la commande, et date de son envoi au client.
             'invoice' => $this->db->selectOne(
-                "SELECT i.id, i.number, i.invoice_type, i.status, i.total_cents, i.edited_at, i.bill_name, i.bill_vat, i.bill_address, i.bill_email,
+                "SELECT i.id, i.number, i.invoice_type, i.status, i.total_cents, i.edited_at, i.bill_name, i.bill_company, i.bill_vat, i.bill_address, i.bill_email,
                         i.to_accountable, i.client_via_accountable, i.accountable_sent_at, i.accountable_error,
                         (SELECT MAX(n.sent_at) FROM notifications_log n
                           WHERE n.booking_id = i.booking_id AND n.event_key = 'invoice_issued' AND n.status = 'sent' AND n.sent_at >= i.issued_at) AS emailed_at

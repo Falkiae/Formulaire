@@ -94,9 +94,14 @@ final class AccountableBridge
             return '';
         }
         $result = $this->push((int) $invoice['id']);
+        $next = '.';
+        if ((int) ($invoice['client_via_accountable'] ?? 0) === 1) {
+            $next = ' : validez-la et envoyez-la au client ' . (InvoiceService::needsPeppol($invoice) ? 'par Peppol ' : '') . 'depuis Accountable'
+                . (($invoice['status'] ?? '') === 'paid' ? ' (elle est déjà payée : notez-le aussi là-bas).' : '.');
+        }
 
         return $result['ok']
-            ? ' Transmise à Accountable' . ((int) ($invoice['client_via_accountable'] ?? 0) === 1 ? ' : validez-la et envoyez-la au client depuis Accountable.' : '.')
+            ? ' Transmise à Accountable' . $next
             : ' Envoi à Accountable en échec (' . $result['message'] . ') : nouvel essai automatique.';
     }
 

@@ -48,8 +48,14 @@ $isTicket = $kind['series'] === 'T';
 $pay = $data['payment'];
 $paid = $pay !== null && $pay['status'] === 'paid';
 $methodLabels = ['qr' => 'QR code', 'transfer' => 'virement', 'cash' => 'cash', 'invoice' => 'sur facture', 'bancontact' => 'Bancontact', 'card' => 'carte'];
-// Accountable enverra lui-même la facture complète pas encore payée.
-$viaAccountable = $data['accountable_on'] && !$isTicket && !$paid;
+// Accountable enverra lui-même la facture complète pas encore payée, et
+// toute facture qui doit passer par Peppol (entreprise belge, même payée).
+$vatText = $val('bill_vat', \Keepnew\Customer\BillingProfile::formatVat((string) ($inv['bill_vat'] ?? '')));
+$noVat = $company && trim($vatText) === '';
+$peppol = $company && \Keepnew\Invoice\InvoiceService::needsPeppol([
+    'bill_company' => 1, 'bill_vat' => \Keepnew\Customer\BillingProfile::normalizeVat($vatText) ?? '',
+]);
+$viaAccountable = $data['accountable_on'] && !$isTicket && (!$paid || $peppol);
 $clientEmail = (string) $data['client_email'];
 $threshold = $money((int) $data['threshold']);
 ?>
@@ -103,8 +109,12 @@ $threshold = $money((int) $data['threshold']);
                         </label>
                         <label class="kn-dr-f kn-dr-if-co">
                             <span>N° de TVA</span>
-                            <input type="text" name="bill_vat" value="<?= $e($val('bill_vat', \Keepnew\Customer\BillingProfile::formatVat((string) ($inv['bill_vat'] ?? '')))) ?>" placeholder="BE 0123.456.789" maxlength="30" autocomplete="off">
+                            <input type="text" name="bill_vat" value="<?= $e($vatText) ?>" placeholder="BE 0123.456.789" maxlength="30" autocomplete="off">
                         </label>
+                        <div class="kn-dr-novat kn-dr-if-co" id="kn-dr-novat"<?= $noVat ? '' : ' hidden' ?>>
+                            <p><b>Il manque le n° de TVA.</b> Sans lui, la facture ne peut pas partir par Peppol, et elle ne se modifie plus une fois émise.</p>
+                            <label class="kn-dr-check"><input type="checkbox" name="no_vat" value="1"> <span>Ce client n'a pas de n° de TVA <small>(association, copropriété…)</small></span></label>
+                        </div>
                         <label class="kn-dr-f kn-dr-if-co">
                             <span>À l'attention de <small>facultatif</small></span>
                             <input type="text" name="bill_contact" value="<?= $e($val('bill_contact', (string) ($inv['bill_contact'] ?? ''))) ?>" maxlength="190">
@@ -199,7 +209,8 @@ $threshold = $money((int) $data['threshold']);
                 <section class="kn-dr-box kn-dr-send">
                     <h2>Envoi</h2>
                     <input type="hidden" name="email_client" value="0" form="kn-dr-form">
-                    <p id="kn-dr-send-acc"<?= $viaAccountable ? '' : ' hidden' ?>>Part vers <b>Accountable</b>, qui l'envoie au client et suit le paiement.</p>
+                    <p id="kn-dr-send-acc"<?= $viaAccountable && !$peppol ? '' : ' hidden' ?>>Part vers <b>Accountable</b>, qui l'envoie au client et suit le paiement.</p>
+                    <p id="kn-dr-send-pep"<?= $viaAccountable && $peppol ? '' : ' hidden' ?>>Part vers <b>Accountable</b> : c'est de là que vous l'envoyez au client <b>par Peppol</b><?= $paid ? ', même si elle est déjà payée' : '' ?>.</p>
                     <label class="kn-dr-check" id="kn-dr-send-mail"<?= !$viaAccountable && $clientEmail !== '' ? '' : ' hidden' ?>><input type="checkbox" name="email_client" value="1" form="kn-dr-form" checked<?= $viaAccountable || $clientEmail === '' ? ' disabled' : '' ?>> <span>L'envoyer au client par e-mail<br><small id="kn-dr-send-to"><?= $e($clientEmail) ?></small></span></label>
                     <p id="kn-dr-send-none"<?= !$viaAccountable && $clientEmail === '' ? '' : ' hidden' ?>>Client sans e-mail : à remettre en main propre.</p>
                 </section>
@@ -256,6 +267,7 @@ $threshold = $money((int) $data['threshold']);
         var tpl = document.getElementById("kn-dr-tpl");
         var rateSel = document.getElementById("kn-dr-rate");
         var form = document.getElementById("kn-dr-form");
+        var noVat = document.getElementById("kn-dr-novat");
         var dirty = false;
         // Les cases d'envoi sont dans la colonne de droite, hors du <form> :
         // reliées par l'attribut form, elles comptent comme le reste.
@@ -315,10 +327,14 @@ $threshold = $money((int) $data['threshold']);
             document.getElementById("kn-dr-kind").textContent = ticket ? "Ticket" : "Facture complète";
             document.getElementById("kn-dr-next").textContent = ticket ? d.nextT : d.nextF;
             document.getElementById("kn-dr-kind-m").textContent = ticket ? "ticket" : "facture complète";
-            var viaAcc = d.accountable === "1" && !ticket && d.paid !== "1";
+            var vat = form.querySelector('[name="bill_vat"]').value.replace(/[\s.\-\/]/g, "").toUpperCase();
+            var peppol = company && /^(BE)?\d{9,10}$/.test(vat);
+            noVat.hidden = !company || vat !== "";
+            var viaAcc = d.accountable === "1" && !ticket && (d.paid !== "1" || peppol);
             var to = form.querySelector('[name="bill_email"]').value.trim() || d.customerEmail;
             var mail = document.getElementById("kn-dr-send-mail");
-            document.getElementById("kn-dr-send-acc").hidden = !viaAcc;
+            document.getElementById("kn-dr-send-acc").hidden = !viaAcc || peppol;
+            document.getElementById("kn-dr-send-pep").hidden = !viaAcc || !peppol;
             mail.hidden = viaAcc || to === "";
             mail.querySelector("input").disabled = mail.hidden;
             document.getElementById("kn-dr-send-to").textContent = to;
@@ -350,6 +366,13 @@ $threshold = $money((int) $data['threshold']);
             var action = e.submitter ? e.submitter.value : "";
             if (action === "apercu") { dirty = false; return; }
             if (action === "emettre") {
+                if (!noVat.hidden && !noVat.querySelector("input").checked) {
+                    e.preventDefault();
+                    noVat.classList.add("is-asked");
+                    noVat.scrollIntoView({ block: "center", behavior: "smooth" });
+                    form.querySelector('[name="bill_vat"]').focus({ preventScroll: true });
+                    return;
+                }
                 var send = document.querySelector('[name="email_client"][type="checkbox"]:not(:disabled)');
                 var msg = "Émettre la facture ? Elle reçoit son numéro et ne pourra plus être modifiée (seulement annulée par une note de crédit).";
                 if (send && send.checked) msg += "\n\nElle part ensuite au client par e-mail.";

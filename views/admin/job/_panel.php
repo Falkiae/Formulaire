@@ -649,7 +649,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                         }
                         ?>
                         <span class="kn-muted"><?= $inv['invoice_type'] === 'simplified' ? 'ticket' : 'facture complète' ?> · <?= $viaAcc
-                            ? $e($accLine) . ' · à envoyer au client depuis Accountable'
+                            ? $e($accLine) . ' · à envoyer au client ' . (\Keepnew\Invoice\InvoiceService::needsPeppol($inv) ? 'par Peppol ' : '') . 'depuis Accountable'
                             : ($inv['emailed_at'] !== null ? 'envoyée le ' . $e(DateFmt::eu((string) $inv['emailed_at'])) : 'pas encore envoyée') . ($accLine !== '' ? ' · ' . $e($accLine) : '') ?></span>
                         <?php if ($hasEmail && !$viaAcc): ?>
                             <form method="post" action="/admin/job/<?= $jobId ?>/facture" class="kn-jf-inline">

@@ -304,9 +304,11 @@ final class InvoiceService
                 : null;
             $isCompany = (int) $invoice['bill_company'] === 1;
             // Accountable (Réglages → Comptabilité) : la facture complète y
-            // part en PDF. Pas encore payée (« sur facture ») : c'est
-            // Accountable qui l'envoie au client, Keepnew ne lui envoie rien.
+            // part en PDF. C'est Accountable qui l'envoie au client, et
+            // Keepnew ne lui envoie rien, quand elle n'est pas encore payée
+            // (« sur facture ») ou quand elle doit passer par Peppol.
             $toAccountable = $kind['series'] === 'F' && self::accountableEnabled($db);
+            $viaAccountable = $toAccountable && ($paidId === null || self::needsPeppol($invoice));
 
             $db->run(
                 'UPDATE invoices SET number = :n, series = :s, invoice_type = :t, status = :st, issued_at = :at,
@@ -316,10 +318,12 @@ final class InvoiceService
                     // Facture d'une commande déjà payée : elle naît payée.
                     'st' => $paidId !== null ? 'paid' : 'issued',
                     'at' => Clock::nowUtc()->format('Y-m-d H:i:s'),
-                    // Peppol uniquement pour le B2B (obligatoire BE depuis 2026).
-                    'pp' => $isCompany ? 'pending' : 'not_applicable',
+                    // Peppol uniquement pour le B2B (obligatoire BE depuis 2026),
+                    // et seulement avec un n° de TVA : c'est lui qui désigne
+                    // le destinataire sur le réseau.
+                    'pp' => $isCompany && trim((string) $invoice['bill_vat']) !== '' ? 'pending' : 'not_applicable',
                     'ta' => $toAccountable ? 1 : 0,
-                    'cv' => $toAccountable && $paidId === null ? 1 : 0,
+                    'cv' => $viaAccountable ? 1 : 0,
                     'id' => $invoiceId,
                 ],
             );
@@ -329,6 +333,29 @@ final class InvoiceService
 
             return ($db->selectOne('SELECT * FROM invoices WHERE id = :id', ['id' => $invoiceId]) ?? []) + ['just_created' => true];
         });
+    }
+
+    /**
+     * La facture doit-elle partir par Peppol ? Oui entre assujettis belges :
+     * une entreprise avec un n° de TVA belge, déjà payée ou non.
+     *
+     * @param array<string, mixed> $invoice bill_company, bill_vat
+     */
+    public static function needsPeppol(array $invoice): bool
+    {
+        return (int) ($invoice['bill_company'] ?? 0) === 1
+            && str_starts_with(strtoupper(trim((string) ($invoice['bill_vat'] ?? ''))), 'BE');
+    }
+
+    /**
+     * Entreprise sans n° de TVA : à confirmer avant d'émettre, car la facture
+     * ne pourra pas partir par Peppol et ne se modifiera plus.
+     *
+     * @param array<string, mixed> $invoice bill_company, bill_vat
+     */
+    public static function lacksVat(array $invoice): bool
+    {
+        return (int) ($invoice['bill_company'] ?? 0) === 1 && trim((string) ($invoice['bill_vat'] ?? '')) === '';
     }
 
     /** Supprime un brouillon (une facture émise, jamais). */

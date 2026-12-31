@@ -235,6 +235,11 @@ final class InvoiceController
 
             return Response::redirect($back);
         }
+        if (InvoiceService::lacksVat($this->invoices->find($id) ?? []) && !$request->bool('no_vat')) {
+            $this->session->flash('inv_error', 'Facture pas encore émise : il manque le n° de TVA de l\'entreprise. Ajoutez-le, ou cochez « Ce client n\'a pas de n° de TVA ».');
+
+            return Response::redirect($back);
+        }
 
         try {
             $issued = $this->invoices->issue($id);

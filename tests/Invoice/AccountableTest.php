@@ -249,6 +249,37 @@ final class AccountableTest extends TestCase
         self::assertSame(1, (int) $credit['client_via_accountable']);
     }
 
+    /** Entre assujettis belges, Peppol est dû même quand la facture est déjà payée. */
+    public function testCompanyPaidOnSiteIsSentByAccountableThroughPeppol(): void
+    {
+        $db = $this->db();
+        $this->setting('accountable.enabled', '1');
+        $service = new InvoiceService($db);
+        $issue = fn (?string $vat, string $company): array => $service->createFromBooking(
+            $this->completedBooking(12100, ['type' => 'b2b', 'company_name' => $company . ' ' . $this->tag, 'vat_number' => $vat], 'cash'),
+        );
+
+        $belgian = $issue('BE0417497106', 'Belge');
+        self::assertSame('paid', $belgian['status']);
+        self::assertSame(1, (int) $belgian['client_via_accountable'], 'Elle part au client par Peppol, depuis Accountable.');
+        self::assertSame('pending', $belgian['peppol_status']);
+        $sent = [];
+        $bridge = new AccountableBridge($db, $this->mailer($sent), new InvoicePdf($db));
+        $said = $bridge->afterIssue($belgian);
+        self::assertStringContainsString('par Peppol depuis Accountable', $said);
+        self::assertStringContainsString('déjà payée', $said);
+
+        // Hors de Belgique, ou sans n° de TVA : pas de Peppol, Keepnew envoie le PDF.
+        self::assertSame(0, (int) $issue('LU26375245', 'Voisine')['client_via_accountable']);
+        $noVat = $issue(null, 'Association');
+        self::assertSame(0, (int) $noVat['client_via_accountable']);
+        self::assertSame('not_applicable', $noVat['peppol_status']);
+        self::assertTrue(InvoiceService::lacksVat($noVat));
+        self::assertFalse(InvoiceService::lacksVat($belgian));
+        self::assertFalse(InvoiceService::lacksVat(['bill_company' => 0, 'bill_vat' => null]), 'Un particulier n\'a pas de n° de TVA.');
+        $bridge->pushPending(); // rien ne reste en attente pour les autres tests
+    }
+
     public function testNothingGoesToAccountableWhenItIsOff(): void
     {
         $db = $this->db();

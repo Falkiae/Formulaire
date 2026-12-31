@@ -441,8 +441,15 @@ Activé dans **Réglages → Comptabilité** (désactivé par défaut) :
 - **sur facture** (pas encore payée) : Keepnew n'envoie rien au client. Vous
   validez puis envoyez depuis Accountable, qui suit aussi le paiement et les
   rappels ;
-- **déjà payée** (QR, virement, cash) : Keepnew envoie la facture au client
-  et en dépose une copie dans Accountable (à marquer payée là-bas) ;
+- **déjà payée** (QR, virement, cash) par un particulier : Keepnew envoie la
+  facture au client et en dépose une copie dans Accountable (à marquer payée
+  là-bas) ;
+- **entreprise avec un n° de TVA belge** : toujours depuis Accountable, **par
+  Peppol**, même déjà payée sur place (à marquer payée là-bas). Keepnew
+  n'envoie rien au client ;
+- **entreprise sans n° de TVA** : « Émettre la facture » s'arrête et demande
+  le numéro, ou de cocher « Ce client n'a pas de n° de TVA » (association,
+  copropriété…) ;
 - les **tickets T** ne partent jamais vers Accountable : leur total de chaque
   jour se recopie dans son journal des recettes, depuis *Finances → Recettes*
   (avant la date de départ : récap des tickets du mois) ;

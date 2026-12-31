@@ -5,6 +5,7 @@
  * @var callable $e
  */
 use Keepnew\Admin\FinanceService;
+use Keepnew\Invoice\InvoiceService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 
@@ -329,7 +330,7 @@ $to = min($total, $from + count($data['invoices']) - 1);
                         if ((int) $i['to_accountable'] === 1 && $i['accountable_error'] !== null && $i['accountable_sent_at'] === null) {
                             [$meta, $warn] = ['Accountable : envoi en échec', true];
                         } elseif ((int) $i['client_via_accountable'] === 1) {
-                            [$meta, $warn] = ['Envoyée au client par Accountable', false];
+                            [$meta, $warn] = [InvoiceService::needsPeppol($i) ? 'Au client par Peppol, depuis Accountable' : 'Envoyée au client par Accountable', false];
                         } elseif ($i['emailed_at'] !== null) {
                             [$meta, $warn] = ['Envoyée par e-mail le ' . DateFmt::eu($i['emailed_at']), false];
                         } elseif ((int) $i['alone'] === 1) {
