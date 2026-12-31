@@ -27,6 +27,16 @@ final class DevResetService
     }
 
     /**
+     * Plateforme en service : l'historique de l'ancien outil est repris et les
+     * envois aux clients sont actifs. Plus rien ne se supprime en bloc.
+     */
+    public function locked(): bool
+    {
+        return !\Keepnew\Notification\SendingPause::isPaused($this->db)
+            && $this->db->scalar("SELECT 1 FROM bookings WHERE reference LIKE 'ZH-%' OR reference LIKE 'ZB-%' LIMIT 1") !== null;
+    }
+
+    /**
      * @return array<string, int>
      */
     public function counts(): array
@@ -60,8 +70,12 @@ final class DevResetService
             $this->db->select('SELECT path AS p FROM rug_photos'),
             $this->db->select('SELECT file_path AS p FROM booking_photos'),
         );
+        $cash = \Keepnew\Cash\CashService::enabled($this->db);
+        if ($cash) {
+            $files = array_merge($files, $this->db->select("SELECT receipt_path AS p FROM cash_movements WHERE receipt_path IS NOT NULL AND receipt_path <> ''"));
+        }
 
-        $done = $this->db->transaction(function (Database $db) use ($withCustomers): array {
+        $done = $this->db->transaction(function (Database $db) use ($withCustomers, $cash): array {
             $count = static fn (string $t): int => (int) $db->scalar("SELECT COUNT(*) FROM {$t}");
             $out = [
                 'bookings' => $count('bookings'),
@@ -128,6 +142,9 @@ final class DevResetService
             // Factures, notes de crédit et paiements : toutes, y compris celles
             // d'abonnement (sans rendez-vous).
             $db->run('DELETE FROM payments');
+            if ($cash) {
+                $db->run('DELETE FROM cash_movements');
+            }
             $db->run('UPDATE invoices SET credits_invoice_id = NULL');
             $db->run('DELETE FROM invoice_lines');
             $db->run('DELETE FROM invoices');
@@ -137,6 +154,10 @@ final class DevResetService
             // Le reste suit en cascade : lignes, options, interventions,
             // affectations, réponses au formulaire, historique, photos.
             $db->run('DELETE FROM bookings');
+            // Séries récurrentes : sans ça, la tâche planifiée recréerait leurs dates.
+            if (\Keepnew\Booking\SeriesService::enabled($db)) {
+                $db->run('DELETE FROM booking_series');
+            }
 
             if ($withCustomers) {
                 $db->run('UPDATE carts SET customer_id = NULL, address_id = NULL');

@@ -287,6 +287,12 @@ final class SatisfactionTest extends InvoicingTestCase
         self::assertContains($job, $ids());
         self::assertTrue($this->satisfaction->canRate($b));
 
+        // Reprise de l'ancien outil (ZH-…) : déjà terminée là-bas, on ne demande rien.
+        $ref = $this->db->scalar('SELECT reference FROM bookings WHERE id = :b', ['b' => $b]);
+        $this->db->run("UPDATE bookings SET reference = 'ZH-essai' WHERE id = :b", ['b' => $b]);
+        self::assertNotContains($job, $ids());
+        $this->db->run('UPDATE bookings SET reference = :r WHERE id = :b', ['r' => $ref, 'b' => $b]);
+
         // Un second rendez-vous est encore à venir : on attend.
         $next = $this->visit($b, 'scheduled', -48, $tech);
         self::assertNull($this->satisfaction->techCard($b, $job, 'fiche'));

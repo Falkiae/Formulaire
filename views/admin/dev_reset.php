@@ -24,8 +24,7 @@ $c = $data['counts'];
         <p class="kn-eyebrow">Réglages · Diagnostic · Outil de développement</p>
         <h1>Remettre la base à zéro</h1>
         <p class="kn-muted" style="max-width:720px;">
-            Pour repartir d'une base propre pendant les essais. Cet outil sera retiré avant la mise en service :
-            une fois de vrais clients en base, il ne doit plus exister.
+            Pour repartir d'une base propre pendant les essais. Cet outil se bloque dès que la plateforme est en service.
         </p>
 
         <?php if (!empty($data['flash'])): ?>
@@ -54,13 +53,16 @@ $c = $data['counts'];
             </ul>
         </section>
 
+        <?php if (!empty($data['locked'])): ?>
+            <p class="kn-alert kn-alert-warning">La plateforme est en service : la remise à zéro est bloquée. <a href="/admin/diagnostic">Retour au diagnostic</a></p>
+        <?php else: ?>
         <form method="post" action="/admin/reinitialiser" class="kn-card kn-mt-sm"
               onsubmit="return confirm('Remettre la base à zéro ? Ce n\'est pas annulable.');">
             <?= $data['csrf'] ?>
             <h2>Ce qui sera supprimé</h2>
             <p>Toute l'activité : les commandes et leurs rendez-vous, les demandes de devis et les devis,
                 les demandes tapis (tapis, photos, lots, tournées), les abonnements et leur décompte, les pointages,
-                toutes les factures, tickets, notes de crédit et paiements, et tous les messages (programmés et historique),
+                toutes les factures, tickets, notes de crédit et paiements, la caisse et ses mouvements, les rendez-vous récurrents, et tous les messages (programmés et historique),
                 pour qu'aucun rappel ne parte pour quelque chose qui n'existe plus. Les photos envoyées sont effacées du serveur.
                 Les numéros (références, factures, devis) repartent de 1.</p>
             <p class="kn-muted">Restent intacts : le catalogue, les prix, le formulaire, l'équipe et ses horaires, les zones,
@@ -81,6 +83,7 @@ $c = $data['counts'];
                 <a class="kn-btn kn-btn-ghost" href="/admin/diagnostic">Retour au diagnostic</a>
             </div>
         </form>
+        <?php endif; ?>
     </main>
 </body>
 </html>

@@ -18,8 +18,18 @@ import openpyxl
 import phonenumbers
 
 SRC, OUT = sys.argv[1], sys.argv[2]
-TODAY = dt.datetime(2026, 12, 20, tzinfo=ZoneInfo('Europe/Brussels'))
 BXL, UTC = ZoneInfo('Europe/Brussels'), ZoneInfo('UTC')
+TODAY = dt.datetime.now(BXL)
+
+
+def pairs(name):
+    """« a=b;c=d » d'une variable d'environnement."""
+    return {k.strip(): v.strip() for k, v in (x.split('=', 1) for x in os.environ.get(name, '').split(';') if '=' in x)}
+
+
+CREW = pairs('KN_CREW')      # identifiant d'équipier Zenbooker -> prénom
+GIVE = pairs('KN_GIVE')      # prénom -> prénom qui reprend ses rendez-vous
+BEST = os.environ.get('KN_BEST', '')   # registre officiel des adresses (openaddress-bewal.csv)
 INTERNAL_EMAILS = {e.strip().lower() for e in os.environ.get('KN_INTERNAL_EMAILS', '').split(',') if e.strip()}
 INTERNAL_DOMAINS = {'keepnew.be'}
 
@@ -550,6 +560,24 @@ def map_service(text):
     return None, None, False
 
 
+def crew(raw):
+    """Prénoms des équipiers d'une prestation, sans doublon, et ce qui n'a pas été reconnu."""
+    names, unknown = [], []
+    for part in (clean(x) for x in re.split(r'[,;]', raw or '')):
+        if not part:
+            continue
+        if re.fullmatch(r'\d{10,}x\d+', part):
+            if part not in CREW:
+                unknown.append(part)
+                continue
+            part = CREW[part]
+        first = nice(part).split(' ')[0]
+        first = next((v for k, v in GIVE.items() if fold(k) == fold(first)), first)
+        if first not in names:
+            names.append(first)
+    return names, unknown
+
+
 def link_job(r):
     email, _ = norm_email(r['customer_email_text'])
     if is_fake_email(email):
@@ -567,12 +595,17 @@ def link_job(r):
 
 dropped_emails = {d[2] for d in dropped if d[2]}
 jobs_out, future_abo, unknown_services = [], [], collections.Counter()
+unknown_crew = collections.defaultdict(list)   # identifiant -> rendez-vous
 for r in J:
     text = clean(r['service_selected_text'])
     start = parse_zb_date(r['start_time_for_full_cal_date'])
     raw_email = clean(r['customer_email_text']).lower()
     if not start:
         counts['prestations_sans_date'] += 1
+        continue
+    if clean(r.get('cancel_boolean')).lower() == 'true' or 'cancel' in clean(r.get('live_status_text')).lower():
+        counts['prestations_annulees_ecartees'] += 1
+        report['Prestations écartées'].append([start.strftime('%d/%m/%Y'), text, nice(r['customer_name_text']), 'annulée dans Zenbooker'])
         continue
     if internal_job(text):
         counts['prestations_internes_ecartees'] += 1
@@ -634,9 +667,17 @@ for r in J:
     except ValueError:
         total = 0
     paid = clean(r['invoice_fully_paid_boolean']).lower() == 'true'
+    team, unknown = crew(r.get('assigned_crew_list_list_custom_crew'))
+    for u in unknown:
+        unknown_crew[u].append([start, c.name or c.company or '', text])
+    if future and not is_abo:
+        who = team[0] if team else 'sans technicien'
+        counts['a_venir_' + who] += 1
+        if len(team) > 1:
+            report['À venir à deux'].append([start.strftime('%d/%m/%Y %H:%M'), c.name or c.company or '', text, team[0], ', '.join(team[1:])])
     job = {'jid': clean(r['job_random_id_text']), 'zb_id': r['_id'], 'start': start,
            'dur': dur, 'total': max(total, 0), 'text': text[:255], 'slug': slug, 'variant': variant, 'workshop': workshop,
-           'addr': addr, 'future': future, 'paid': paid, 'abo': is_abo}
+           'addr': addr, 'future': future, 'paid': paid, 'abo': is_abo, 'crew': team}
     c.jobs.append(job)
     jobs_out.append((c, job))
     if not (future and is_abo):
@@ -651,6 +692,7 @@ for c, j in jobs_out:
         future_abo.append([j['start'].strftime('%d/%m/%Y %H:%M'), c.name or c.company or '', c.email, j['text'] + ' (0 €, récurrent)', '0'])
         counts['futurs_abonnements_exclus'] += 1
         counts['prestations_futures'] -= 1
+        counts['a_venir_' + (j['crew'][0] if j['crew'] else 'sans technicien')] -= 1
 
 # ---------------------------------------------------------------- B2B, désinscription
 for c in customers:
@@ -675,6 +717,8 @@ for c in customers:
     if key in seen_keys:
         other = seen_keys[key]
         other.jobs += c.jobs
+        other.in_accountable |= c.in_accountable
+        other.buyer |= c.buyer
         for a in c.addresses:
             other.add_addr(a)
         report['Fusions'].append(['même clé (fusion tardive)', c.name, c.email, other.name, other.email, c.phone_shown])
@@ -694,13 +738,56 @@ for k, cs in by_name.items():
                          ' / '.join(x.phone_shown for x in cs[:2] if x.phone_shown)])
 report['Doublons possibles'] = possible
 
+# ---------------------------------------------------------------- positions officielles
+SHORT = {'r': 'rue', 'av': 'avenue', 'ave': 'avenue', 'bd': 'boulevard', 'bld': 'boulevard', 'bvd': 'boulevard', 'blvd': 'boulevard',
+         'ch': 'chaussee', 'chee': 'chaussee', 'rte': 'route', 'pl': 'place', 'imp': 'impasse', 'all': 'allee',
+         'st': 'saint', 'ste': 'sainte', 'dr': 'docteur', 'gal': 'general'}
+
+
+def street_key(v):
+    """Même écriture que Keepnew\\Geo\\StreetPoints::normalize."""
+    return ' '.join(SHORT.get(x, x) for x in re.split(r'[^a-z0-9]+', fold(v)) if x)
+
+
+def house_key(v):
+    m = re.match(r'\s*(\d+)\s*([a-z]?)\b', fold(v or ''))
+    return m.group(1) + m.group(2) if m else ''
+
+
+def place_addresses():
+    """Position de la maison dans le registre officiel, sinon rien : la plateforme la cherchera au besoin."""
+    todo = [a for c in customers for a in c.addresses + ([c.billing_addr] if c.billing_addr else [])]
+    wanted = {(a['postal_code'], street_key(a['street'])) for a in todo if a['country'] == 'BE'}
+    codes, houses = {w[0] for w in wanted}, {}
+    if BEST:
+        with open(BEST, encoding='utf-8-sig') as f:
+            for r in csv.reader(f):
+                if r[11] in codes and (r[11], k := street_key(r[16] or r[15] or r[17])) in wanted:
+                    n, lat, lng = house_key(r[6]), float(r[2]), float(r[3])
+                    if not (49.4 < lat < 51.6 and 2.5 < lng < 6.5):
+                        continue   # quelques lignes du registre sont hors de Belgique
+                    for x in {n, re.sub(r'\D', '', n)}:
+                        old = houses.setdefault((r[11], k, x), (lat, lng))
+                        # Même rue et même numéro à deux endroits du code postal : on ne tranche pas.
+                        if old and max(abs(old[0] - lat), abs(old[1] - lng)) > 0.005:
+                            houses[(r[11], k, x)] = None
+    for a in todo:
+        n = house_key(a.get('number'))
+        k = (a['postal_code'], street_key(a['street']))
+        a['pos'] = houses.get(k + (n,)) or houses.get(k + (re.sub(r'\D', '', n),)) if n else None
+        counts['adresses_placees' if a['pos'] else 'adresses_sans_position'] += 1
+
+
+place_addresses()
+
+
 # ---------------------------------------------------------------- SQL
 def q(v):
     if v is None:
         return 'NULL'
     if isinstance(v, bool):
         return '1' if v else '0'
-    if isinstance(v, int):
+    if isinstance(v, (int, float)):
         return str(v)
     return "'" + str(v).replace('\\', '\\\\').replace("'", "''") + "'"
 
@@ -727,8 +814,8 @@ w = lines.append
 w('-- Keepnew Booking : reprise des clients Zenbooker + Accountable et de l\'historique des prestations')
 w(f'-- Généré le {TODAY.strftime("%d/%m/%Y")}. Rejouable : un client, une adresse ou une commande déjà présents ne sont pas recréés.')
 w('-- Prestations déjà passées au moment de l\'import : référence ZH-…, terminées, jamais refacturées.')
-w('-- Prestations à venir : référence ZB-…, confirmées, sans technicien. Passages d\'abonnement à venir : non importés.')
-w('-- À importer APRÈS les migrations 001 à 026 (le catalogue doit être en place).')
+w('-- Prestations à venir : référence ZB-…, confirmées, avec leur technicien. Passages d\'abonnement à venir : non importés.')
+w('-- À importer APRÈS les migrations 001 à 044 (le catalogue et les fiches des techniciens doivent être en place).')
 w('SET NAMES utf8mb4;')
 w('START TRANSACTION;')
 w('')
@@ -738,9 +825,10 @@ for c in customers:
     unsub = None if c.buyer else now_utc
     created = utc(c.created) if c.created else now_utc
     cols = ('type', 'first_name', 'last_name', 'company_name', 'vat_number', 'billing_email', 'email', 'phone',
-            'unsubscribed_at', 'created_at')
+            'unsubscribed_at', 'past_client', 'created_at')
+    # Déjà facturé dans Accountable : un vrai client, même sans prestation importée.
     vals = (c.type, first or None, last or None, (c.company or None) and c.company[:190], c.vat, c.billing_email,
-            c.email, c.phone_shown or None, unsub, created)
+            c.email, c.phone_shown or None, unsub, bool(c.in_accountable), created)
     exists = f"SELECT 1 FROM customers c WHERE {cust_cond(c)}"
     w(f"INSERT INTO customers ({', '.join(cols)}) SELECT {', '.join(q(v) for v in vals)} FROM DUAL WHERE NOT EXISTS ({exists});")
 counts['clients_importes'] = len(customers)
@@ -755,9 +843,10 @@ for c in customers:
     if c.billing_addr:
         todo.append(dict(c.billing_addr, label='Facturation'))
     for a in todo:
-        cols = ('customer_id', 'label', 'street', 'number', 'box', 'postal_code', 'city', 'country', 'access_notes')
+        lat, lng = a.get('pos') or (None, None)
+        cols = ('customer_id', 'label', 'street', 'number', 'box', 'postal_code', 'city', 'country', 'access_notes', 'lat', 'lng')
         vals = [q(a['label']), q(a['street']), q(a['number']), q(a.get('box')), q(a['postal_code']), q(a['city']),
-                q(a['country']), q(a.get('access_notes'))]
+                q(a['country']), q(a.get('access_notes')), q(lat), q(lng)]
         w(f"INSERT INTO addresses ({', '.join(cols)}) SELECT c.id, {', '.join(vals)} FROM customers c "
           f"WHERE {cust_cond(c)} AND NOT EXISTS (SELECT 1 FROM addresses a WHERE a.customer_id = c.id "
           f"AND a.street = {q(a['street'])} AND a.number <=> {q(a['number'])} AND a.postal_code = {q(a['postal_code'])} "
@@ -788,7 +877,9 @@ for c, j in jobs_out:
     only_past = f" AND {past}" if j['abo'] and j['future'] else ''
     mode = 'workshop' if j['workshop'] else 'onsite'
     a_sql = addr_id(c, dict(j['addr'], label=None)) if j['addr'] else 'NULL'
-    notes = f"Importé de Zenbooker (prestation {j['jid']})"
+    notes = f"Importé de Zenbooker (prestation {j['jid']})" + (f". Aussi avec {', '.join(j['crew'][1:])}." if len(j['crew']) > 1 else '')
+    tech = (f"(SELECT t.id FROM technicians t WHERE t.first_name = {q(j['crew'][0])} AND t.is_active = 1 ORDER BY t.id LIMIT 1)"
+            if j['crew'] else 'NULL')
     b_cols = ('reference', 'customer_id', 'address_id', 'booking_mode', 'status', 'payment_status', 'subtotal_cents',
               'vat_cents', 'total_cents', 'vat_rate_bp', 'total_duration_min', 'manage_token', 'notes', 'source', 'created_at')
     b_vals = [ref, 'c.id', a_sql, q('instant'), status, pay, q(sub), q(vat), q(total), '2100', q(j['dur']),
@@ -796,10 +887,10 @@ for c, j in jobs_out:
     w(f"INSERT INTO bookings ({', '.join(b_cols)}) SELECT {', '.join(b_vals)} FROM customers c WHERE {cust_cond(c)}{only_past} "
       f"AND NOT EXISTS (SELECT 1 FROM bookings x WHERE x.reference IN {refs}) ORDER BY c.id LIMIT 1;")
     arr_to = start + dt.timedelta(minutes=120)
-    j_cols = ('booking_id', 'mode', 'location_id', 'address_id', 'scheduled_start', 'scheduled_end', 'arrival_from',
+    j_cols = ('booking_id', 'mode', 'location_id', 'technician_id', 'address_id', 'scheduled_start', 'scheduled_end', 'arrival_from',
               'arrival_to', 'active_duration_min', 'occupancy_duration_min', 'status', 'sequence_no')
     loc = '(SELECT l.id FROM locations l ORDER BY l.id LIMIT 1)' if j['workshop'] else 'NULL'
-    j_vals = ['b.id', q(mode), loc, 'NULL' if j['workshop'] else 'b.address_id', q(utc(start)), q(utc(end)), q(utc(start)),
+    j_vals = ['b.id', q(mode), loc, tech, 'NULL' if j['workshop'] else 'b.address_id', q(utc(start)), q(utc(end)), q(utc(start)),
               q(utc(arr_to)), q(j['dur']), q(j['dur']), jstatus, '1']
     w(f"INSERT INTO jobs ({', '.join(j_cols)}) SELECT {', '.join(j_vals)} FROM bookings b WHERE b.reference IN {refs} "
       f"AND NOT EXISTS (SELECT 1 FROM jobs x WHERE x.booking_id = b.id);")
@@ -814,7 +905,23 @@ for c, j in jobs_out:
       f"JOIN jobs j ON j.booking_id = b.id WHERE b.reference IN {refs} "
       f"AND NOT EXISTS (SELECT 1 FROM booking_items x WHERE x.booking_id = b.id) LIMIT 1;")
 w('')
+w('-- 4. Eau et électricité : déjà demandées dans Zenbooker, donc « Oui » pour les véhicules à domicile à venir.')
+w("UPDATE bookings b JOIN booking_items i ON i.booking_id = b.id AND i.mode = 'onsite' JOIN services s ON s.id = i.service_id AND s.needs_utilities = 1 "
+  "SET b.utilities_at = UTC_TIMESTAMP(), b.utilities_by = 'office' WHERE b.reference LIKE 'ZB-%' AND b.utilities_at IS NULL AND b.utilities_by IS NULL;")
+w('')
+w('-- 5. Le planning repris est déjà connu : pas une notification par rendez-vous sur les téléphones.')
+w("INSERT IGNORE INTO push_job_state (job_id, technician_id, scheduled_start) SELECT j.id, j.technician_id, j.scheduled_start FROM jobs j "
+  "JOIN bookings b ON b.id = j.booking_id WHERE b.reference LIKE 'ZB-%' AND j.status = 'scheduled' AND j.technician_id IS NOT NULL "
+  "AND j.scheduled_start > UTC_TIMESTAMP();")
+w('')
 w('COMMIT;')
+w('')
+w('-- Contrôle : ce tableau s\'affiche à la fin de l\'import.')
+w("SELECT 'Clients' AS `Contrôle`, COUNT(*) AS `Nombre` FROM customers "
+  "UNION ALL SELECT 'Prestations passées', COUNT(*) FROM bookings WHERE reference LIKE 'ZH-%' "
+  "UNION ALL SELECT 'Rendez-vous à venir', COUNT(*) FROM bookings WHERE reference LIKE 'ZB-%' "
+  "UNION ALL SELECT CONCAT('  dont ', COALESCE(t.first_name, 'SANS TECHNICIEN')), COUNT(*) FROM jobs j JOIN bookings b ON b.id = j.booking_id "
+  "LEFT JOIN technicians t ON t.id = j.technician_id WHERE b.reference LIKE 'ZB-%' GROUP BY t.id, t.first_name;")
 
 os.makedirs(OUT, exist_ok=True)
 with open(os.path.join(OUT, 'import-clients-zenbooker.sql'), 'w', encoding='utf-8') as f:
@@ -824,7 +931,12 @@ with open(os.path.join(OUT, 'import-clients-zenbooker.sql'), 'w', encoding='utf-
 report['Écartés'] = dropped
 report['Abonnements futurs exclus'] = sorted(future_abo)
 report['Prestations non reconnues'] = [[t, n] for t, n in unknown_services.most_common()]
+report['Équipiers à identifier'] = [
+    [u, len(v), sum(1 for x in v if x[0] >= TODAY)] + [f"{x[0].strftime('%d/%m/%Y %H:%M')} {x[1]}" for x in sorted(v, key=lambda x: x[0], reverse=True)[:3]]
+    for u, v in sorted(unknown_crew.items(), key=lambda t: -len(t[1]))]
 heads = {
+    'Équipiers à identifier': ['Identifiant Zenbooker', 'Rendez-vous', 'dont à venir', 'Exemple', 'Exemple', 'Exemple'],
+    'À venir à deux': ['Date', 'Client', 'Prestation', 'Au planning de', 'Aussi avec'],
     'Écartés': ['Source', 'Nom', 'E-mail', 'Téléphone', 'Raison'],
     'Fusions': ['Règle', 'Fiche A', 'E-mail A', 'Fiche B', 'E-mail B', 'Téléphone'],
     'Doublons possibles': ['Pourquoi', 'Fiche A', 'E-mail A', 'Fiche B', 'E-mail B', 'Téléphone'],
@@ -838,7 +950,7 @@ ws = out.active
 ws.title = 'Résumé'
 for k, v in sorted(counts.items()):
     ws.append([k.replace('_', ' '), v])
-for name in ['Écartés', 'Fusions', 'Doublons possibles', 'Corrections', 'Abonnements futurs exclus',
+for name in ['Équipiers à identifier', 'À venir à deux', 'Écartés', 'Fusions', 'Doublons possibles', 'Corrections', 'Abonnements futurs exclus',
              'Prestations non reconnues', 'Prestations écartées']:
     s = out.create_sheet(name[:31])
     s.append(heads[name])

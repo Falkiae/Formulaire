@@ -355,6 +355,7 @@ final class SatisfactionService
                LEFT JOIN booking_satisfaction s ON s.booking_id = b.id
               WHERE j.technician_id = :t AND j.status = 'completed' AND j.scheduled_start >= :since AND s.booking_id IS NULL
                 AND b.status <> 'cancelled' AND b.subscription_id IS NULL AND b.reference NOT LIKE 'KN-DEMO-%'
+                AND b.reference NOT LIKE '" . \Keepnew\Invoice\InvoiceService::HISTORY_PREFIX . "%'
                 AND NOT EXISTS (SELECT 1 FROM jobs o WHERE o.booking_id = b.id AND (o.status IN ('unscheduled','scheduled','en_route','in_progress') OR (o.status = 'completed' AND o.id > j.id)))
                 AND NOT EXISTS (SELECT 1 FROM notifications_log n WHERE n.booking_id = b.id AND n.event_key = 'review_request' AND n.status = 'sent')
               ORDER BY j.scheduled_start DESC",

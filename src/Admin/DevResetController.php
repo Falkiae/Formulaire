@@ -36,11 +36,17 @@ final class DevResetController
             'flash' => $this->session->pullFlash('reset_ok'),
             'error' => $this->session->pullFlash('reset_error'),
             'user_name' => $this->session->get('user_name'),
+            'locked' => $this->reset->locked(),
         ]);
     }
 
     public function wipe(Request $request): Response
     {
+        if ($this->reset->locked()) {
+            $this->session->flash('reset_error', 'Rien n\'a été supprimé : la plateforme est en service.');
+
+            return Response::redirect('/admin/reinitialiser');
+        }
         if (trim($request->string('confirmation')) !== DevResetService::CONFIRMATION) {
             $this->session->flash('reset_error', 'Rien n\'a été supprimé : tapez « ' . DevResetService::CONFIRMATION . ' » pour confirmer.');
 
