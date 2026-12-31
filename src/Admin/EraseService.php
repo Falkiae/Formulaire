@@ -567,6 +567,10 @@ final class EraseService
         foreach (['customer_followups', 'brevo_rebook_signals', 'coupon_redemptions', 'brevo_sync_queue', 'short_links', 'consents', 'customer_notes'] as $t) {
             $this->db->run("DELETE FROM {$t} WHERE customer_id = :c", ['c' => $id]);
         }
+        if (SchemaStatus::hasColumn($this->db, 'launch_recipients', 'status')) {
+            $this->db->run('DELETE FROM notifications_log WHERE customer_id = :c', ['c' => $id]);
+            $this->db->run('DELETE FROM launch_recipients WHERE customer_id = :c', ['c' => $id]);
+        }
         if (SchemaStatus::hasColumn($this->db, 'customer_distinct', 'customer_a_id')) {
             $this->db->run('DELETE FROM customer_distinct WHERE customer_a_id = :a OR customer_b_id = :b', ['a' => $id, 'b' => $id]);
         }

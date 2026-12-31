@@ -380,6 +380,10 @@ return static function (Router $router, Container $container): void {
         $service->registerEntityNotifier('series', new \Keepnew\Notification\LazyEntityNotifier(
             static fn (): \Keepnew\Notification\EntityNotifier => $c->get(\Keepnew\Booking\SeriesNotifier::class),
         ));
+        // Bienvenue sur la nouvelle plateforme (Réglages → Lancement).
+        $service->registerEntityNotifier('launch', new \Keepnew\Notification\LazyEntityNotifier(
+            static fn (): \Keepnew\Notification\EntityNotifier => $c->get(\Keepnew\Launch\WelcomeNotifier::class),
+        ));
 
         return $service;
     });
@@ -967,6 +971,31 @@ return static function (Router $router, Container $container): void {
         $c->get(\Keepnew\Subscription\SubscriptionService::class),
         $c->get(NotificationService::class),
     ));
+    // Lancement : bienvenue, relance des anciens clients.
+    $container->singleton(\Keepnew\Launch\WelcomeNotifier::class, static fn (Container $c): \Keepnew\Launch\WelcomeNotifier => new \Keepnew\Launch\WelcomeNotifier(
+        $c->get(Database::class),
+        $c->get(NotificationService::class),
+        $c->get(\Keepnew\Subscription\SubscriptionService::class),
+        (string) $c->get(Config::class)->get('app.url', ''),
+    ));
+    $container->singleton(\Keepnew\Launch\Welcome::class, static fn (Container $c): \Keepnew\Launch\Welcome => new \Keepnew\Launch\Welcome(
+        $c->get(Database::class),
+        $c->get(NotificationService::class),
+    ));
+    $container->singleton(\Keepnew\Launch\FormerClients::class, static fn (Container $c): \Keepnew\Launch\FormerClients => new \Keepnew\Launch\FormerClients(
+        $c->get(Database::class),
+        $c->get(NotificationService::class),
+    ));
+    $container->singleton(\Keepnew\Admin\LaunchController::class, static fn (Container $c): \Keepnew\Admin\LaunchController => new \Keepnew\Admin\LaunchController(
+        $c->get(View::class),
+        $c->get(Session::class),
+        $c->get(Csrf::class),
+        $c->get(Database::class),
+        $c->get(\Keepnew\Launch\Welcome::class),
+        $c->get(\Keepnew\Launch\FormerClients::class),
+        $c->get(\Keepnew\Brevo\BrevoSync::class),
+        $c->get(NotificationService::class),
+    ));
     $container->singleton(\Keepnew\Booking\SeriesNotifier::class, static fn (Container $c): \Keepnew\Booking\SeriesNotifier => new \Keepnew\Booking\SeriesNotifier(
         $c->get(\Keepnew\Booking\SeriesService::class),
         $c->get(Database::class),
@@ -1253,6 +1282,15 @@ return static function (Router $router, Container $container): void {
             $r->post('/notifications/{id}/actif', [NotificationController::class, 'toggle'], [CsrfMiddleware::class]);
             $r->post('/notifications/{id}/apercu', [NotificationController::class, 'livePreview'], [CsrfMiddleware::class]);
             $r->post('/notifications/{id}/test', [NotificationController::class, 'sendTest'], [CsrfMiddleware::class]);
+
+            // Lancement : rappels et Brevo, bienvenue, relance des anciens clients
+            $r->get('/lancement', [\Keepnew\Admin\LaunchController::class, 'index']);
+            $r->post('/lancement/activer', [\Keepnew\Admin\LaunchController::class, 'activate'], [CsrfMiddleware::class]);
+            $r->post('/lancement/bienvenue', [\Keepnew\Admin\LaunchController::class, 'send'], [CsrfMiddleware::class]);
+            $r->post('/lancement/bienvenue/choix', [\Keepnew\Admin\LaunchController::class, 'choose'], [CsrfMiddleware::class]);
+            $r->post('/lancement/bienvenue/test', [\Keepnew\Admin\LaunchController::class, 'test'], [CsrfMiddleware::class]);
+            $r->post('/lancement/relance', [\Keepnew\Admin\LaunchController::class, 'schedule'], [CsrfMiddleware::class]);
+            $r->post('/lancement/relance/arreter', [\Keepnew\Admin\LaunchController::class, 'stop'], [CsrfMiddleware::class]);
 
             // Diagnostic (support) : état du serveur, routes, comptes tech.
             $r->get('/diagnostic', [DiagnosticController::class, 'index']);

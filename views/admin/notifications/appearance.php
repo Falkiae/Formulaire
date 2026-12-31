@@ -50,11 +50,12 @@ $swatch = static function (string $name, array $colors, string $current) use ($e
                 <div class="kn-set-card">
                     <h2>En-tête</h2>
                     <div class="kn-set-row">
-                        <div class="kn-set-lab"><b>Logo</b><span class="kn-muted">PNG transparent, 600 px de large au plus</span></div>
+                        <div class="kn-set-lab"><b>Logo</b><span class="kn-muted">Pour une autre image : PNG transparent, 600 px de large au plus</span></div>
                         <div class="kn-set-ctl">
-                            <div class="kn-me-seg" role="radiogroup" aria-label="Logo">
-                                <label><input type="radio" name="logo_mode" value="text" <?= $v['email.logo_mode'] !== 'image' ? 'checked' : '' ?>><span>Nom en lettres</span></label>
-                                <label><input type="radio" name="logo_mode" value="image" <?= $v['email.logo_mode'] === 'image' ? 'checked' : '' ?>><span>Image</span></label>
+                            <div class="kn-me-seg kn-ma-logo" role="radiogroup" aria-label="Logo">
+                                <label><input type="radio" name="logo_mode" value="keepnew" <?= !in_array($v['email.logo_mode'], ['image', 'text'], true) ? 'checked' : '' ?>><span>Logo Keepnew</span></label>
+                                <label><input type="radio" name="logo_mode" value="image" <?= $v['email.logo_mode'] === 'image' ? 'checked' : '' ?>><span>Autre image</span></label>
+                                <label><input type="radio" name="logo_mode" value="text" <?= $v['email.logo_mode'] === 'text' ? 'checked' : '' ?>><span>Nom en lettres</span></label>
                             </div>
                             <div class="kn-ma-logo" data-logo-box <?= $v['email.logo_mode'] === 'image' ? '' : 'hidden' ?>>
                                 <?php if ($data['logo_url'] !== ''): ?>

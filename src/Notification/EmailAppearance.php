@@ -18,7 +18,7 @@ use Keepnew\Core\Database;
 final class EmailAppearance
 {
     public const DEFAULTS = [
-        'email.logo_mode' => 'text',           // text | image
+        'email.logo_mode' => 'keepnew',        // keepnew (logo de la plateforme) | image (le vôtre) | text
         'email.logo_path' => '',               // uploads/email/… (public/uploads)
         'email.header_color' => EmailLayout::NAVY,
         'email.button_color' => EmailLayout::ROYAL,
@@ -29,6 +29,10 @@ final class EmailAppearance
         'email.sender_name' => '',             // vide : MAIL_FROM_NAME (.env)
         'email.reply_to' => '',                // vide : BREVO_REPLY_TO (.env)
     ];
+
+    /** Logo Keepnew blanc, pour un bandeau foncé (PNG : le WebP n'est pas lu partout). */
+    public const LOGO = '/assets/logo-email.png';
+    public const LOGO_WIDTH = 170;
 
     /** Couleurs proposées (maquette) : bandeau, boutons. */
     public const HEADER_SWATCHES = ['#24355C', '#1B2A4A', '#2F40A3', '#3B4560'];
@@ -108,8 +112,12 @@ final class EmailAppearance
     public static function theme(array $a, string $appUrl): array
     {
         $logo = '';
+        $width = 0;
         if ($a['email.logo_mode'] === 'image' && $a['email.logo_path'] !== '') {
             $logo = rtrim($appUrl, '/') . '/uploads/' . ltrim($a['email.logo_path'], '/');
+        } elseif ($a['email.logo_mode'] === 'keepnew') {
+            $logo = rtrim($appUrl, '/') . self::LOGO;
+            $width = self::LOGO_WIDTH;
         }
         $links = [];
         foreach (['email.link_site' => 'Site', 'email.link_facebook' => 'Facebook', 'email.link_instagram' => 'Instagram'] as $k => $label) {
@@ -123,6 +131,7 @@ final class EmailAppearance
             'header' => self::color($a['email.header_color'] ?? '', EmailLayout::NAVY),
             'button' => self::color($a['email.button_color'] ?? '', EmailLayout::ROYAL),
             'logo' => $logo,
+            'logo_width' => $width,
             'signature' => trim($a['email.signature'] ?? ''),
             'links' => $links,
         ];

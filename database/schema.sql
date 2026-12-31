@@ -473,6 +473,7 @@ CREATE TABLE customers (
     email          VARCHAR(190)    NOT NULL,
     email_status   VARCHAR(30)     NULL,   -- retour Brevo : hard_bounce, invalid, blocked, spam
     unsubscribed_at DATETIME       NULL,   -- désinscription des communications commerciales
+    past_client    TINYINT(1)      NOT NULL DEFAULT 0, -- déjà client avant la plateforme (Accountable), sans prestation ici
     phone          VARCHAR(40)     NULL,
     -- segment marketing calculé (LTV, fréquence) ou saisi.
     segment        VARCHAR(60)     NULL,
@@ -1229,6 +1230,7 @@ CREATE TABLE notifications_log (
     series_id      BIGINT UNSIGNED NULL,       -- message d'une série de rendez-vous
     request_id     BIGINT UNSIGNED NULL,       -- message d'une demande / d'un devis
     rug_order_id   BIGINT UNSIGNED NULL,       -- message d'une demande tapis
+    customer_id    BIGINT UNSIGNED NULL,       -- message adressé au client (bienvenue), sans réservation
     event_key      VARCHAR(80)     NOT NULL,
     template_id    BIGINT UNSIGNED NULL,       -- modèle qui a produit l'envoi
     channel        ENUM('email','sms') NOT NULL,
@@ -1248,10 +1250,26 @@ CREATE TABLE notifications_log (
     KEY idx_notiflog_series (series_id),
     KEY idx_notiflog_request (request_id),
     KEY idx_notiflog_rug (rug_order_id),
+    KEY idx_notiflog_customer (customer_id),
     KEY idx_notiflog_booking_event (booking_id, event_key),
     KEY idx_notiflog_status (status, scheduled_at),
     KEY idx_notiflog_provider (provider_ref),
     CONSTRAINT fk_notiflog_booking FOREIGN KEY (booking_id) REFERENCES bookings(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- E-mail de bienvenue sur la nouvelle plateforme (Réglages → Lancement) : une
+-- ligne par client, personne ne le reçoit deux fois.
+CREATE TABLE launch_recipients (
+    customer_id    BIGINT UNSIGNED NOT NULL,
+    -- skipped : décoché dans la liste ; queued : part dans les prochaines minutes.
+    status         ENUM('skipped','queued','sending','sent','failed') NOT NULL,
+    event_key      VARCHAR(80)     NULL,                 -- version envoyée
+    detail         VARCHAR(190)    NULL,                 -- « 3 rendez-vous, premier le lundi 18 janvier »
+    error          VARCHAR(255)    NULL,
+    sent_at        DATETIME        NULL,                 -- UTC
+    created_at     DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (customer_id),
+    KEY idx_launch_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- File d'envoi vers Brevo (contacts, événements) : une réservation ne dépend
@@ -1400,6 +1418,7 @@ CREATE TABLE customer_followups (
     category_id     BIGINT UNSIGNED NOT NULL DEFAULT 0, -- 0 pour winback
     last_service_on DATE            NOT NULL,
     booking_id      BIGINT UNSIGNED NULL,               -- dernière commande
+    catchup         TINYINT(1)      NOT NULL DEFAULT 0, -- relance envoyée depuis la page Lancement
     created_at      DATETIME        NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY uq_followups (customer_id, kind, category_id, last_service_on)

@@ -127,12 +127,6 @@ final class NotificationController
 
             return Response::redirect('/admin/notifications#envois');
         }
-        if ($request->string('etat') === 'stop_rattrapage') {
-            SendingPause::setCatchup($this->db, 0);
-            $this->session->flash('notif_ok', 'Rattrapage de la relance « entretien » arrêté. Les relances normales continuent.');
-
-            return Response::redirect('/admin/notifications#envois');
-        }
         if ($request->string('etat') === 'pause') {
             SendingPause::pause($this->db);
             $message = 'Envois aux clients en pause : rappels, relances et Brevo ne partent plus. Les e-mails liés à une action (réservation, devis, test) partent toujours.';
@@ -142,16 +136,10 @@ final class NotificationController
 
             return Response::redirect('/admin/notifications#mode-test');
         } else {
-            $wasPaused = SendingPause::isPaused($this->db);
             $skipped = SendingPause::resume($this->db);
-            $perDay = $request->bool('rattrapage') ? max(SendingPause::CATCHUP_MIN, min(SendingPause::CATCHUP_MAX, $request->int('par_jour') ?: SendingPause::CATCHUP_DEFAULT)) : 0;
-            if ($wasPaused) {
-                SendingPause::setCatchup($this->db, $perDay);
-            }
             $message = 'Envois aux clients réactivés. Les rappels et relances partent pour les échéances à venir'
                 . ($skipped > 0 ? ' ; ' . $skipped . ' message' . ($skipped > 1 ? 's' : '') . ' en attente écarté' . ($skipped > 1 ? 's' : '') . ' (non rattrapé' . ($skipped > 1 ? 's' : '') . ')' : '')
-                . '.'
-                . ($wasPaused && $perDay > 0 ? ' Les anciens clients en retard d\'entretien seront relancés au rythme de ' . $perDay . ' par jour.' : '');
+                . '.';
         }
         $this->session->flash('notif_ok', $message);
 
@@ -553,7 +541,7 @@ final class NotificationController
     {
         $current = EmailAppearance::load($this->db);
         $values = [
-            'email.logo_mode' => $request->string('logo_mode') === 'image' ? 'image' : 'text',
+            'email.logo_mode' => in_array($request->string('logo_mode'), ['image', 'text'], true) ? $request->string('logo_mode') : 'keepnew',
             'email.logo_path' => $current['email.logo_path'],
             'email.header_color' => EmailAppearance::color($request->string('header_color'), $current['email.header_color']),
             'email.button_color' => EmailAppearance::color($request->string('button_color'), $current['email.button_color']),
@@ -582,7 +570,7 @@ final class NotificationController
                 $values['email.logo_path'] = '';
             }
             if ($values['email.logo_mode'] === 'image' && $values['email.logo_path'] === '') {
-                $values['email.logo_mode'] = 'text';
+                $values['email.logo_mode'] = 'keepnew';
             }
             if (EmailAppearance::contrastWithWhite($values['email.button_color']) < 4.5) {
                 $error = 'Avec cette couleur de bouton, le texte blanc devient difficile à lire : choisissez une couleur plus foncée.';
@@ -694,6 +682,13 @@ final class NotificationController
         if ($scope === 'series' && $event !== 'series_stopped') {
             $blocks[] = ['title' => 'Liste des dates', 'text' => 'Toutes les dates à venir, l\'heure et le prix par rendez-vous'];
         }
+        if ($scope === 'launch') {
+            $blocks[] = match ($event) {
+                'launch_subscription' => ['title' => 'Prochains passages', 'text' => 'Les trois prochaines dates, et le nombre de passages suivants'],
+                'launch_bookings' => ['title' => 'Liste des rendez-vous', 'text' => 'Date, heure et prestation, avec un lien « Gérer » pour chacun'],
+                default => ['title' => 'Récapitulatif du rendez-vous', 'text' => 'Date, heure, adresse, prestation et total'],
+            };
+        }
         if ($scope === 'request') {
             $blocks[] = ['title' => 'Récapitulatif de la demande', 'text' => 'Ce que le client a demandé, devis s\'il y en a un'];
         }
@@ -705,7 +700,9 @@ final class NotificationController
             str_starts_with($event, 'quote_') => 'Voir le devis',
             $scope === 'subscription' => 'Gérer mon abonnement',
             $scope === 'rug' => 'Suivre mes tapis',
-            $scope === 'request', $event === 'series_stopped' => '',
+            $scope === 'request', $event === 'series_stopped', $event === 'launch_bookings' => '',
+            $event === 'launch_subscription' => 'Voir mon abonnement',
+            $event === 'launch_booking' => 'Gérer ma réservation',
             $scope === 'series' => 'Gérer mes rendez-vous',
             in_array($event, ['invoice_issued', 'credit_note_issued', 'booking_cancelled', 'job_completed'], true) => '',
             default => 'Gérer mon rendez-vous',
@@ -833,7 +830,7 @@ final class NotificationController
      *
      * @return array{last:?string, minutes:?int, late:int}
      */
-    /** @return array{paused:bool, since:?string, queued:int, catchup:array{per_day:int, remaining:int, sent:int}} */
+    /** @return array{paused:bool, since:?string, queued:int} */
     private function pauseState(): array
     {
         $paused = SendingPause::isPaused($this->db);
@@ -851,21 +848,7 @@ final class NotificationController
             ['t' => Clock::nowUtc()->format('Y-m-d H:i:s')],
         ) ?? 0) : 0;
 
-        // Rattrapage de la relance « entretien » : combien d'anciens clients
-        // sont concernés (avant la reprise) ou restent à relancer (après).
-        $perDay = SendingPause::catchupPerDay($this->db);
-        $catchup = ['per_day' => $perDay, 'remaining' => 0, 'sent' => 0];
-        if ($paused) {
-            $catchup['remaining'] = count($this->notifications->maintenanceCatchupCandidates(Clock::nowUtc()->format('Y-m-d H:i:s')));
-        } elseif ($perDay > 0 && ($since = SendingPause::activeSince($this->db)) !== null) {
-            $catchup['remaining'] = count($this->notifications->maintenanceCatchupCandidates($since));
-            $catchup['sent'] = (int) ($this->db->scalar(
-                "SELECT COUNT(DISTINCT followup_id) FROM notifications_log WHERE event_key = :e AND followup_id IS NOT NULL AND scheduled_at >= :s",
-                ['e' => NotificationService::MAINTENANCE, 's' => $since],
-            ) ?? 0);
-        }
-
-        return ['paused' => $paused, 'since' => $display, 'queued' => $queued, 'catchup' => $catchup];
+        return ['paused' => $paused, 'since' => $display, 'queued' => $queued];
     }
 
     private function cronState(): array

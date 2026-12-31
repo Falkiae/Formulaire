@@ -117,6 +117,9 @@ $_knSections = [
             ['group' => 'Équipe',      'label' => 'Pointage',                'href' => '/admin/reglages/pointage',    'match' => '/admin/reglages/pointage',    'roles' => ['admin']],
             ['group' => 'Équipe',      'label' => 'Trajets',                 'href' => '/admin/reglages/trajets',     'match' => '/admin/reglages/trajets',     'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Messages aux clients',    'href' => '/admin/notifications',        'match' => '/admin/notifications',        'roles' => ['admin']],
+            // Le temps du passage à la nouvelle plateforme : l'entrée disparaît quand tout est envoyé.
+            ...(empty($_SESSION['launch_done']) || $_knPath === '/admin/lancement'
+                ? [['group' => 'Messages', 'label' => 'Lancement',          'href' => '/admin/lancement',            'match' => '/admin/lancement',            'roles' => ['admin']]] : []),
             ['group' => 'Messages',    'label' => 'Apparence des e-mails',   'href' => '/admin/notifications/apparence', 'match' => '/admin/notifications/apparence', 'roles' => ['admin']],
             ['group' => 'Messages',    'label' => 'Brevo',                   'href' => '/admin/brevo',                'match' => '/admin/brevo',                'roles' => ['admin']],
             ['group' => '',            'label' => 'Diagnostic technique',    'href' => '/admin/diagnostic',           'match' => '/admin/diagnostic',           'roles' => ['admin']],
@@ -194,7 +197,7 @@ $bellHref = '/mes-notifications/cloche?depuis=bureau';
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
         <span class="kn-visually-hidden">Ouvrir le menu</span>
     </button>
-    <a href="<?= $e($_knHome) ?>" class="kn-topbar-logo">Keepnew</a>
+    <a href="<?= $e($_knHome) ?>" class="kn-topbar-logo"><img src="/assets/logo-blanc.png" alt="Keepnew, accueil" width="124" height="30"></a>
     <?php if ($_knBell) { include dirname(__DIR__) . '/push/_bell.php'; } ?>
     <?php if ($_knCanCreate): ?>
         <a href="/admin/prestations/nouvelle" class="kn-topbar-btn" title="Nouvelle prestation">
@@ -210,7 +213,7 @@ $bellHref = '/mes-notifications/cloche?depuis=bureau';
 
 <nav class="kn-side" id="kn-side" aria-label="Navigation principale">
     <div class="kn-side-head">
-        <a href="<?= $e($_knHome) ?>" class="kn-side-logo">Keepnew</a>
+        <a href="<?= $e($_knHome) ?>" class="kn-side-logo"><img src="/assets/logo-blanc.png" alt="Keepnew, accueil" width="140" height="33"></a>
         <?php if ($_knBell) { include dirname(__DIR__) . '/push/_bell.php'; } ?>
         <button type="button" class="kn-side-close" id="kn-side-close" aria-label="Fermer le menu">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>

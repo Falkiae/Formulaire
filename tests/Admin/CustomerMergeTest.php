@@ -187,8 +187,15 @@ final class CustomerMergeTest extends TestCase
             $this->db->insert('customer_followups', ['customer_id' => $c, 'kind' => 'winback', 'last_service_on' => '2025-01-01']);
         }
         $this->db->insert('customer_followups', ['customer_id' => $dup, 'kind' => 'maintenance', 'last_service_on' => '2025-02-01']);
+        // Bienvenue déjà reçue sur la fiche en double, cliente avant la plateforme.
+        $this->db->insert('launch_recipients', ['customer_id' => $keep, 'status' => 'skipped']);
+        $this->db->insert('launch_recipients', ['customer_id' => $dup, 'status' => 'sent']);
+        $this->db->insert('notifications_log', ['customer_id' => $dup, 'event_key' => 'launch_booking', 'channel' => 'email', 'recipient' => 'x@exemple.be', 'status' => 'sent']);
+        $this->db->run('UPDATE customers SET past_client = 1 WHERE id = :c', ['c' => $dup]);
 
         self::assertSame(1, $this->dir->merge($keep, [$dup], null));
+        self::assertSame('sent', $this->db->scalar('SELECT status FROM launch_recipients WHERE customer_id = :c', ['c' => $keep]));
+        self::assertSame(1, (int) $this->db->scalar('SELECT past_client FROM customers WHERE id = :c', ['c' => $keep]));
 
         $tables = array_column($this->db->select(
             "SELECT TABLE_NAME AS t FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'customer_id'",
@@ -197,7 +204,7 @@ final class CustomerMergeTest extends TestCase
         foreach ($tables as $t) {
             self::assertSame(0, (int) $this->db->scalar("SELECT COUNT(*) FROM {$t} WHERE customer_id = :c", ['c' => $dup]), "{$t} : lignes restées sur la fiche supprimée");
         }
-        foreach (['requests' => 1, 'subscriptions' => 1, 'rug_orders' => 1, 'booking_series' => 1, 'short_links' => 1, 'customer_followups' => 2] as $t => $n) {
+        foreach (['requests' => 1, 'subscriptions' => 1, 'rug_orders' => 1, 'booking_series' => 1, 'short_links' => 1, 'customer_followups' => 2, 'notifications_log' => 1] as $t => $n) {
             self::assertSame($n, (int) $this->db->scalar("SELECT COUNT(*) FROM {$t} WHERE customer_id = :c", ['c' => $keep]), $t);
         }
         self::assertSame('2026-03-02 10:00:00', $this->db->scalar('SELECT updated_at FROM requests WHERE customer_id = :c', ['c' => $keep]), 'date d\'acceptation gardée');

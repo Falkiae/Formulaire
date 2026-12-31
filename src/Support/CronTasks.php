@@ -69,13 +69,21 @@ final class CronTasks
                 // client sans rendez-vous depuis longtemps. Une seule fois chacune.
                 $care = $notifications->remindMaintenance();
                 $back = $notifications->remindWinback();
-                // Rattrapage étalé des anciens clients (choisi à la reprise des envois).
-                $catch = $notifications->catchUpMaintenance();
-                $log("Relances entretien : {$care} (+ {$catch} en rattrapage) · relances longue durée : {$back}");
+                // Anciens clients relancés au lancement (Réglages → Lancement), étalés.
+                $catch = $container->get(\Keepnew\Launch\FormerClients::class)->run();
+                $log("Relances entretien : {$care} · longue durée : {$back} · anciens clients (lancement) : {$catch}");
                 // Devis : relances à J+3 et J+10, « sans réponse » à J+17.
                 if (\Keepnew\Request\RequestService::enabled($container->get(Database::class))) {
                     $q = $container->get(\Keepnew\Request\QuoteService::class)->remindDue($notifications);
                     $log("Devis : {$q['reminded']} relance(s), {$q['last']} dernière(s) relance(s), {$q['no_answer']} sans réponse");
+                }
+            }
+            // E-mail de bienvenue (Réglages → Lancement) : ce qui n'est pas parti
+            // pendant le clic. Envoi demandé à la main : la pause ne l'arrête pas.
+            if (!\Keepnew\Notification\TestMode::isActive($container->get(Database::class))) {
+                $hello = $container->get(\Keepnew\Launch\Welcome::class)->process();
+                if ($hello > 0) {
+                    $log("E-mails de bienvenue : {$hello}");
                 }
             }
             // Rendez-vous récurrents « sans fin » : les 6 prochains mois restent

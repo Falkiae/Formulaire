@@ -41,6 +41,8 @@ final class HomeController
     {
         // Le compte a pu être relié à une fiche technicien depuis la connexion.
         $this->session->set('user_is_tech', $this->technicians->existsForUser((int) $this->session->userId()));
+        // Lancement terminé : son entrée quitte le menu.
+        $this->session->set('launch_done', $this->home->launchDone());
 
         return Response::json([
             'prestations' => $this->home->toScheduleCount(),

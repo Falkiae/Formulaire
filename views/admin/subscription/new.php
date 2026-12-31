@@ -237,7 +237,7 @@ $balance = $total - ($kind === 'reprise' ? (int) $val('used_before', '0') : 0);
                         <ul class="kn-ab-will">
                             <li>✓ <?= count($plan) ?> passage<?= count($plan) > 1 ? 's' : '' ?> ajouté<?= count($plan) > 1 ? 's' : '' ?> au planning</li>
                             <?php if ($kind === 'new'): ?><li>✓ Brouillon de facture INV, à valider dans Finances</li><?php endif; ?>
-                            <li>✓ E-mail de bienvenue au client avec ses dates et le lien de son espace</li>
+                            <li>✓ <?= $kind === 'reprise' && !empty($data['welcome_later']) ? 'E-mail de bienvenue plus tard, depuis Réglages → Lancement' : 'E-mail de bienvenue au client avec ses dates et le lien de son espace' ?></li>
                         </ul>
                         <div class="kn-ab-step-foot">
                             <button type="submit" class="kn-btn kn-btn-ghost" name="reverifier" value="1" formaction="/admin/abonnements/apercu#apercu">Revérifier</button>

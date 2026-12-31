@@ -17,7 +17,7 @@
 <body>
     <div class="kn-login-wrap">
         <div class="kn-login-box">
-            <h1>Keepnew</h1>
+            <h1><img src="/assets/logo-marine.png" alt="Keepnew" width="190" height="45"></h1>
             <p class="kn-muted" style="margin-bottom:var(--kn-space-5);">Espace d'administration</p>
 
             <?php if (!empty($data['expired'])): ?>

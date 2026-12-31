@@ -168,6 +168,7 @@ final class BrevoSyncTest extends TestCase
         self::assertSame($b['start']->format('Y-m-d'), $contact['attributes']['PROCHAIN_RDV']);
         self::assertSame('confirmée', $contact['attributes']['STATUT_DERNIERE_COMMANDE']);
         self::assertSame('4020', $contact['attributes']['CODE_POSTAL']);
+        self::assertArrayNotHasKey('emailBlacklisted', $contact, 'une désinscription faite chez Brevo n\'est jamais annulée');
         self::assertArrayNotHasKey('DERNIER_CANAPE', $contact['attributes'], 'date inconnue : non envoyée');
 
         [, $path2, $event] = $this->calls[1];
@@ -175,6 +176,37 @@ final class BrevoSyncTest extends TestCase
         self::assertSame('reservation_confirmee', $event['event_name']);
         self::assertSame(['email_id' => $b['email']], $event['identifiers']);
         self::assertSame([], $this->queued($b['email']));
+    }
+
+    /** Une personne jamais venue n'entre pas dans Brevo, sauf si elle était cliente avant la plateforme. */
+    public function testOnlyRealClientsEnterBrevo(): void
+    {
+        $email = 'brevo-' . uniqid() . '@keepnew.be';
+        $id = $this->db->insert('customers', ['first_name' => 'Jamais', 'last_name' => 'Venue', 'email' => $email, 'unsubscribed_at' => '2026-12-20 10:00:00']);
+        $before = $this->sync->launchState();
+        $this->sync->enqueueContact($id);
+        self::assertSame([], $this->queued($email));
+
+        $this->db->run('UPDATE customers SET past_client = 1 WHERE id = :c', ['c' => $id]);
+        $this->sync->enqueueContact($id);
+        self::assertCount(1, $this->queued($email));
+        $after = $this->sync->launchState();
+        self::assertSame($before['clients'] + 1, $after['clients']);
+        self::assertSame($before['never'] - 1, $after['never']);
+        self::assertSame($before['waiting'] + 1, $after['waiting']);
+
+        // Désinscrite ici : plus de campagnes chez Brevo.
+        $this->sync->process(50);
+        $sent = array_values(array_filter($this->calls, static fn (array $c): bool => ($c[2]['email'] ?? '') === $email));
+        self::assertTrue($sent[0][2]['emailBlacklisted']);
+
+        // Plus cliente au moment de l'envoi (fiche corrigée entre-temps) : rien ne part.
+        $this->db->run('UPDATE customers SET unsubscribed_at = NULL WHERE id = :c', ['c' => $id]);
+        $this->sync->enqueueContact($id);
+        $this->db->run('UPDATE customers SET past_client = 0 WHERE id = :c', ['c' => $id]);
+        $this->calls = [];
+        $this->sync->process(50);
+        self::assertSame([], array_filter($this->calls, static fn (array $c): bool => ($c[2]['email'] ?? '') === $email));
     }
 
     public function testTemporaryFailureIsRetriedAndRejectionIsNot(): void

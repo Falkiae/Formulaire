@@ -24,6 +24,7 @@ final class MessageCatalog
         'Factures' => ['summary' => 'Facture, note de crédit', 'events' => ['invoice_issued', 'credit_note_issued']],
         'Rendez-vous récurrents' => ['summary' => 'Toutes les dates, dates modifiées, série arrêtée', 'events' => ['series_confirmed', 'series_updated', 'series_stopped']],
         'Abonnements' => ['summary' => 'Bienvenue, décompte, bientôt la fin, terminé', 'events' => ['subscription_welcome', 'subscription_usage', 'subscription_low', 'subscription_ended']],
+        'Lancement' => ['summary' => 'Bienvenue sur la nouvelle plateforme', 'events' => ['launch_booking', 'launch_bookings', 'launch_subscription']],
         'Demandes et devis' => ['summary' => 'Reçue, réponse, devis, relances, accepté', 'events' => ['request_received', 'request_reply', 'quote_sent', 'quote_reminder', 'quote_reminder_last', 'quote_accepted']],
         'Tapis' => ['summary' => 'Reçue, passage, collectés, prêts, retour', 'events' => ['rug_received', 'rug_pickup_time', 'rug_collected', 'rug_ready', 'rug_return_reminder', 'rug_return_time']],
     ];
@@ -47,6 +48,7 @@ final class MessageCatalog
         'request_received' => 'immediate', 'request_reply' => 'immediate', 'quote_sent' => 'immediate',
         'quote_reminder' => 'immediate', 'quote_reminder_last' => 'immediate', 'quote_accepted' => 'immediate',
         'rug_received' => 'immediate', 'rug_pickup_time' => 'immediate', 'rug_collected' => 'immediate',
+        'launch_booking' => 'immediate', 'launch_bookings' => 'immediate', 'launch_subscription' => 'immediate',
         'series_confirmed' => 'immediate', 'series_updated' => 'immediate', 'series_stopped' => 'immediate',
         'rug_ready' => 'immediate', 'rug_return_reminder' => 'immediate', 'rug_return_time' => 'immediate',
     ];
@@ -81,6 +83,9 @@ final class MessageCatalog
         'quote_reminder' => '3 jours après le devis, s\'il n\'est pas accepté',
         'quote_reminder_last' => '10 jours après le devis, dernière relance',
         'quote_accepted' => 'Quand le client accepte le devis',
+        'launch_booking' => 'Depuis Réglages → Lancement, une seule fois',
+        'launch_bookings' => 'Depuis Réglages → Lancement, une seule fois',
+        'launch_subscription' => 'Depuis Réglages → Lancement, une seule fois',
         'series_confirmed' => 'Quand vous créez des rendez-vous récurrents',
         'series_updated' => 'Quand vous changez plusieurs dates d\'une série',
         'series_stopped' => 'Quand vous arrêtez une série',
@@ -186,6 +191,10 @@ final class MessageCatalog
         'series.price' => ['Prix par rendez-vous', 'Série'],
         'series.url' => ['Gérer mes rendez-vous', 'Série'],
 
+        'launch.count' => ['Nombre de rendez-vous', 'Lancement'],
+        'launch.when' => ['Premier rendez-vous', 'Lancement'],
+        'launch.url' => ['Page du client', 'Lancement'],
+
         'rug.count' => ['Nombre de tapis', 'Tapis'],
         'rug.numbers' => ['N° des tapis', 'Tapis'],
         'rug.total' => ['Montant', 'Tapis'],
@@ -205,6 +214,7 @@ final class MessageCatalog
         'request' => ['Client', 'Demande', 'Devis', 'Entreprise'],
         'rug' => ['Client', 'Tapis', 'Entreprise'],
         'series' => ['Client', 'Série', 'Entreprise'],
+        'launch' => ['Client', 'Lancement', 'Entreprise'],
     ];
 
     /** Longueur maximale prise en compte pour le compteur des SMS. */
@@ -214,7 +224,7 @@ final class MessageCatalog
         'rug.sms_amount' => 12, 'rugs.sms' => 30,
     ];
 
-    /** booking | cart | subscription | request | rug | series */
+    /** booking | cart | subscription | request | rug | series | launch */
     public static function scope(string $event): string
     {
         return match (true) {
@@ -223,6 +233,7 @@ final class MessageCatalog
             str_starts_with($event, 'request_'), str_starts_with($event, 'quote_') => 'request',
             str_starts_with($event, 'rug_') => 'rug',
             str_starts_with($event, 'series_') => 'series',
+            str_starts_with($event, 'launch_') => 'launch',
             default => 'booking',
         };
     }

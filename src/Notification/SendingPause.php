@@ -26,6 +26,10 @@ final class SendingPause
     public const PAUSED_AT_KEY = 'messages.paused_at';
     public const SKIP_REASON = 'Envois en pause : non rattrapé à la reprise';
     public const CATCHUP_KEY = 'messages.catchup_per_day';
+    /** Premier jour de la relance étalée (AAAA-MM-JJ, heure de Bruxelles). */
+    public const CATCHUP_FROM_KEY = 'messages.catchup_from';
+    /** Tous les anciens clients sont passés (UTC). */
+    public const CATCHUP_DONE_KEY = 'messages.catchup_done_at';
     public const CATCHUP_DEFAULT = 40;
     public const CATCHUP_MIN = 5;
     public const CATCHUP_MAX = 300;
@@ -122,18 +126,44 @@ final class SendingPause
     }
 
     /**
-     * Rattrapage étalé de la relance « entretien » (choisi à la reprise) :
-     * nombre de clients relancés par jour, 0 = pas de rattrapage.
+     * Relance étalée des anciens clients (Réglages → Lancement) : nombre de
+     * clients relancés par jour, 0 = pas programmée.
      */
     public static function catchupPerDay(Database $db): int
     {
         return max(0, min(self::CATCHUP_MAX, (int) self::read($db, self::CATCHUP_KEY)));
     }
 
-    public static function setCatchup(Database $db, int $perDay): void
+    /** Premier jour (AAAA-MM-JJ, heure de Bruxelles), ou null. */
+    public static function catchupFrom(Database $db): ?string
+    {
+        $v = trim((string) self::read($db, self::CATCHUP_FROM_KEY));
+
+        return preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) === 1 ? $v : null;
+    }
+
+    public static function catchupDoneAt(Database $db): ?string
+    {
+        $v = trim((string) self::read($db, self::CATCHUP_DONE_KEY));
+
+        return $v !== '' ? $v : null;
+    }
+
+    public static function setCatchup(Database $db, int $perDay, ?string $from = null): void
     {
         $perDay = $perDay <= 0 ? 0 : max(self::CATCHUP_MIN, min(self::CATCHUP_MAX, $perDay));
-        self::write($db, self::CATCHUP_KEY, (string) $perDay, 'int', 'Rattrapage de la relance entretien (clients par jour, 0 = aucun)');
+        self::write($db, self::CATCHUP_KEY, (string) $perDay, 'int', 'Relance des anciens clients (clients par jour, 0 = aucune)');
+        if ($perDay > 0) {
+            self::write($db, self::CATCHUP_FROM_KEY, (string) $from, 'string', 'Relance des anciens clients : premier jour');
+            self::write($db, self::CATCHUP_DONE_KEY, '', 'string', 'Relance des anciens clients : terminée');
+        }
+    }
+
+    /** Tout le monde est passé : la relance s'arrête d'elle-même. */
+    public static function finishCatchup(Database $db): void
+    {
+        self::setCatchup($db, 0);
+        self::write($db, self::CATCHUP_DONE_KEY, Clock::nowUtc()->format('Y-m-d H:i:s'), 'string', 'Relance des anciens clients : terminée');
     }
 
     /** Vide le cache (tests, ou après une écriture hors de cette classe). */

@@ -80,6 +80,14 @@ final class DevResetService
                 $db->run("DELETE FROM {$t}");
             }
 
+            // Page Lancement : tout est de nouveau à faire.
+            if (\Keepnew\Launch\Welcome::enabled($db)) {
+                $db->run('DELETE FROM launch_recipients');
+                $db->run("DELETE FROM settings WHERE `key` IN ('" . \Keepnew\Launch\Welcome::SENT_KEY . "', '" . \Keepnew\Notification\SendingPause::CATCHUP_KEY
+                    . "', '" . \Keepnew\Notification\SendingPause::CATCHUP_FROM_KEY . "', '" . \Keepnew\Notification\SendingPause::CATCHUP_DONE_KEY . "')");
+                \Keepnew\Notification\SendingPause::forget();
+            }
+
             // Notifications sur le téléphone : sans ça, chaque rendez-vous effacé
             // serait annoncé comme annulé.
             if (\Keepnew\Push\PushDevices::enabled($db)) {

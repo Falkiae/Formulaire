@@ -40,6 +40,25 @@ moteur de disponibilité **et** jusqu'où le calendrier du tunnel laisse le
 client avancer. Les deux sont alignés — un client ne peut plus tourner les
 pages du calendrier sur des mois que le moteur ne desservira jamais.
 
+## Lancement (Réglages → Lancement)
+
+Page à usage unique, pour le passage de l'ancien outil à la plateforme. Elle
+quitte le menu quand les trois étapes sont terminées. Rien ne part tant que le
+mode test est actif.
+
+1. **Rappels et Brevo** : « Activer » lève la pause des envois et met en file
+   les clients pour Brevo. Seuls les vrais clients avec une adresse e-mail y
+   partent ; un client désinscrit y arrive marqué comme désinscrit.
+2. **E-mail de bienvenue** : un seul e-mail par client ayant un rendez-vous ou
+   un abonnement à venir, avec son lien. Trois versions (un rendez-vous,
+   plusieurs, abonnement), modifiables dans Messages aux clients → Lancement.
+   « Voir la liste » permet de décocher un client.
+3. **Relance des anciens clients** : du lundi au samedi, entre 9 h et 19 h, au
+   rythme choisi. Un client qui a repris rendez-vous entre-temps n'est plus
+   relancé. « Arrêter » garde le compte de ceux déjà relancés.
+
+La relance avance avec la tâche planifiée (`cron/cron.php`).
+
 ## Trajets du mois
 
 Équipe et zones → **Trajets** (administrateurs seulement) prépare les indemnités

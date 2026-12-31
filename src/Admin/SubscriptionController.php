@@ -13,6 +13,7 @@ use Keepnew\Core\Request;
 use Keepnew\Core\Response;
 use Keepnew\Core\Session;
 use Keepnew\Core\View;
+use Keepnew\Launch\Welcome;
 use Keepnew\Notification\NotificationService;
 use Keepnew\Subscription\SubscriptionService;
 use Keepnew\Support\Clock;
@@ -178,12 +179,17 @@ final class SubscriptionController
         $plan = $this->postedPlan($request, $v) ?? $this->planFor($v, $request);
         $renewsId = (int) ($in['renews_id'] ?? 0) ?: null;
         $id = $this->subs->create($v, $plan, $this->session->userId(), $renewsId);
-        $this->notifications->triggerSubscription(NotificationService::SUB_WELCOME, $id);
+        // Repris de l'ancien outil avant l'e-mail de bienvenue (Réglages →
+        // Lancement) : c'est lui qui annoncera l'abonnement, pas deux e-mails.
+        $later = $v['kind'] === 'reprise' && Welcome::pending($this->db);
+        if (!$later) {
+            $this->notifications->triggerSubscription(NotificationService::SUB_WELCOME, $id);
+        }
 
         $passages = count($plan);
         $msg = 'Abonnement créé : ' . $passages . ' passage' . ($passages > 1 ? 's' : '') . ' au planning';
         $msg .= $v['kind'] === 'new' ? ', brouillon de facture à valider dans Finances' : '';
-        $this->session->flash('sub_ok', $msg . ', e-mail de bienvenue envoyé au client.');
+        $this->session->flash('sub_ok', $msg . ($later ? '. Le client recevra l\'e-mail de bienvenue depuis Réglages → Lancement.' : ', e-mail de bienvenue envoyé au client.'));
 
         return Response::redirect('/admin/abonnement/' . $id);
     }
@@ -400,6 +406,7 @@ final class SubscriptionController
             'csrf' => $this->csrf->field(),
             'old' => $old,
             'errors' => $errors,
+            'welcome_later' => Welcome::pending($this->db),
             'plan' => $plan,
             'renews' => $renews,
             'customer' => $customer,

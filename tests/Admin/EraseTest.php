@@ -146,6 +146,9 @@ final class EraseTest extends InvoicingTestCase
                 $this->db->insert('travel_fixes', ['technician_id' => $tech, 'work_date' => '2031-03-04', 'from_key' => $from, 'to_key' => $to, 'km' => 12.5, 'updated_at' => '2031-03-05 08:00:00']);
             }
         }
+        // E-mail de bienvenue (Réglages → Lancement), rattaché au client.
+        $this->db->insert('launch_recipients', ['customer_id' => $x['c'], 'status' => 'sent', 'detail' => $tag]);
+        $this->db->insert('notifications_log', ['customer_id' => $x['c'], 'event_key' => 'launch_booking', 'channel' => 'email', 'recipient' => 'autre@exemple.be', 'error' => $tag, 'status' => 'sent']);
         self::assertNotSame([], $this->traces($tag));
 
         $card = $this->erase->customerCard($x['c']);

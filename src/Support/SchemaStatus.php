@@ -52,6 +52,7 @@ final class SchemaStatus
         '040_fiches_separees.sql' => ['customer_distinct', null],
         '041_eau_electricite.sql' => ['bookings', 'utilities_at'],
         '042_trajets.sql' => ['travel_distances', null],
+        '044_lancement.sql' => ['launch_recipients', null],
     ];
 
     /** @var array<string, bool> */

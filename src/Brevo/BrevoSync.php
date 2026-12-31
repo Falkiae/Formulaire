@@ -8,6 +8,7 @@ use Keepnew\Core\Database;
 use Keepnew\Notification\NotificationListener;
 use Keepnew\Support\Clock;
 use Keepnew\Support\Phone;
+use Keepnew\Support\SchemaStatus;
 
 /**
  * Synchronisation sortante vers Brevo.
@@ -69,10 +70,55 @@ final class BrevoSync implements NotificationListener
         $this->db->insert('brevo_sync_queue', ['kind' => 'delete', 'customer_id' => null, 'email' => $email, 'next_attempt_at' => $now, 'created_at' => $now]);
     }
 
+    /**
+     * Qui entre dans Brevo : les vrais clients qui ont une adresse e-mail. Il
+     * faut au moins une réservation, un abonnement, une commande de tapis ou une
+     * facture ici, ou avoir été client avant la plateforme (`past_client`). Un
+     * contact qui n'est jamais venu n'y entre pas (RGPD). `c` = customers.
+     */
+    private function eligible(): string
+    {
+        return "c.anonymized_at IS NULL AND c.email LIKE '%_@_%' AND c.email NOT LIKE '%@demo.invalid'
+            AND (EXISTS (SELECT 1 FROM bookings eb WHERE eb.customer_id = c.id AND eb.reference NOT LIKE 'KN-DEMO-%')
+              OR EXISTS (SELECT 1 FROM subscriptions es WHERE es.customer_id = c.id)
+              OR EXISTS (SELECT 1 FROM rug_orders er WHERE er.customer_id = c.id)
+              OR EXISTS (SELECT 1 FROM invoices ei WHERE ei.customer_id = c.id)"
+            . (SchemaStatus::hasColumn($this->db, 'customers', 'past_client') ? ' OR c.past_client = 1' : '') . ')';
+    }
+
+    /**
+     * Pour la page Lancement : combien de clients dans Brevo, combien restent à
+     * transmettre, et qui reste dehors.
+     *
+     * @return array{enabled:bool, clients:int, waiting:int, refused:int, never:int, no_email:int}
+     */
+    public function launchState(): array
+    {
+        $on = $this->enabled();
+        $count = fn (string $where): int => (int) $this->db->scalar("SELECT COUNT(*) FROM customers c WHERE {$where}");
+        $clients = $count($this->eligible());
+        // Dernière ligne de la file pour chaque client : c'est elle qui compte.
+        $queue = $on ? $this->db->select(
+            "SELECT q.status, COUNT(*) AS n FROM brevo_sync_queue q
+               JOIN (SELECT MAX(id) AS id FROM brevo_sync_queue WHERE kind = 'contact' GROUP BY customer_id) last ON last.id = q.id
+              WHERE q.status IN ('queued', 'failed') GROUP BY q.status",
+        ) : [];
+        $queue = array_column($queue, 'n', 'status');
+
+        return [
+            'enabled' => $on,
+            'clients' => $clients,
+            'waiting' => (int) ($queue['queued'] ?? 0),
+            'refused' => (int) ($queue['failed'] ?? 0),
+            'never' => $count("c.anonymized_at IS NULL AND c.email LIKE '%_@_%' AND c.email NOT LIKE '%@demo.invalid'") - $clients,
+            'no_email' => $count("c.anonymized_at IS NULL AND c.email NOT LIKE '%_@_%'"),
+        ];
+    }
+
     public function enqueueContact(int $customerId): void
     {
-        $email = $this->db->scalar('SELECT email FROM customers WHERE id = :id', ['id' => $customerId]);
-        if ($email === null || self::isDemoEmail((string) $email)) {
+        $email = $this->db->scalar('SELECT c.email FROM customers c WHERE c.id = :id AND ' . $this->eligible(), ['id' => $customerId]);
+        if ($email === null) {
             return;
         }
         $already = $this->db->scalar(
@@ -178,7 +224,7 @@ final class BrevoSync implements NotificationListener
             return;
         }
         $customerId = $this->db->scalar(
-            'SELECT id FROM customers WHERE email = :e AND anonymized_at IS NULL ORDER BY id DESC LIMIT 1',
+            'SELECT c.id FROM customers c WHERE c.email = :e AND ' . $this->eligible() . ' ORDER BY c.id DESC LIMIT 1',
             ['e' => $email],
         );
         if ($customerId === null) {
@@ -228,9 +274,7 @@ final class BrevoSync implements NotificationListener
     public function backfill(): int
     {
         $ids = $this->db->select(
-            "SELECT c.id FROM customers c
-              WHERE c.anonymized_at IS NULL AND c.email NOT LIKE '%@demo.invalid'
-                AND EXISTS (SELECT 1 FROM bookings b WHERE b.customer_id = c.id AND b.reference NOT LIKE 'KN-DEMO-%')",
+            'SELECT c.id FROM customers c WHERE ' . $this->eligible(),
         );
         foreach ($ids as $row) {
             $this->enqueueContact((int) $row['id']);
@@ -378,10 +422,17 @@ final class BrevoSync implements NotificationListener
     private function pushContact(int $customerId, array $names, int $listId): void
     {
         $profile = $this->profiles->forCustomer($customerId, $names);
-        if ($profile === null) {
-            return; // anonymisé, démonstration ou supprimé : rien à envoyer
+        $ok = $this->db->selectOne('SELECT c.unsubscribed_at FROM customers c WHERE c.id = :id AND ' . $this->eligible(), ['id' => $customerId]);
+        if ($profile === null || $ok === null) {
+            return; // jamais client, anonymisé, démonstration ou supprimé : rien à envoyer
         }
         $body = ['email' => $profile['email'], 'attributes' => $profile['attributes'], 'updateEnabled' => true];
+        // Désinscrit ici (« Ne plus recevoir ces e-mails ») : plus aucune campagne
+        // chez Brevo non plus. Jamais l'inverse : une désinscription faite chez
+        // Brevo n'est pas annulée. Les e-mails de rendez-vous partent toujours.
+        if ($ok['unsubscribed_at'] !== null) {
+            $body['emailBlacklisted'] = true;
+        }
         if ($listId > 0) {
             $body['listIds'] = [$listId];
         }

@@ -41,6 +41,12 @@ final class HomeService
         return \Keepnew\Notification\SendingPause::isPaused($this->db);
     }
 
+    /** Les trois étapes de Réglages → Lancement sont faites. */
+    public function launchDone(): bool
+    {
+        return LaunchController::finished($this->db);
+    }
+
     /** Mode test : adresse qui reçoit tous les e-mails, ou null s'il est coupé. */
     public function testMode(): ?string
     {

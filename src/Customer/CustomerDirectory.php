@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Keepnew\Customer;
 
 use Keepnew\Core\Database;
+use Keepnew\Launch\Welcome;
 use Keepnew\Support\Clock;
 use Keepnew\Support\SchemaStatus;
 
@@ -221,14 +222,16 @@ final class CustomerDirectory
             }
         }
 
+        // E-mail de bienvenue : rattaché au client, pas à un rendez-vous.
+        $own = SchemaStatus::hasColumn($this->db, 'notifications_log', 'customer_id');
         $messages = $this->db->select(
             "SELECT l.event_key, l.channel, l.status, l.delivery_status, COALESCE(l.sent_at, l.created_at) AS at, e.label
                FROM notifications_log l
-               JOIN bookings b ON b.id = l.booking_id
+               LEFT JOIN bookings b ON b.id = l.booking_id
                LEFT JOIN notification_events e ON e.event_key = l.event_key
-              WHERE b.customer_id = :c AND l.status IN ('sent','failed')
+              WHERE (b.customer_id = :c" . ($own ? ' OR l.customer_id = :c2' : '') . ") AND l.status IN ('sent','failed')
               ORDER BY at DESC LIMIT 8",
-            ['c' => $customerId],
+            ['c' => $customerId] + ($own ? ['c2' => $customerId] : []),
         );
 
         $source = $this->db->scalar(
@@ -485,6 +488,14 @@ final class CustomerDirectory
                 // Même relance déjà notée sur les deux fiches : une seule suffit.
                 $db->run('UPDATE IGNORE customer_followups SET customer_id = :k WHERE customer_id = :o', ['k' => $keepId, 'o' => $otherId]);
                 $db->run('DELETE FROM customer_followups WHERE customer_id = :o', ['o' => $otherId]);
+                // E-mail de bienvenue : reçu par l'une des deux fiches, il compte pour la fiche gardée.
+                if (Welcome::enabled($db)) {
+                    $db->run('UPDATE notifications_log SET customer_id = :k WHERE customer_id = :o', ['k' => $keepId, 'o' => $otherId]);
+                    $db->run("DELETE FROM launch_recipients WHERE customer_id = :k AND status IN ('skipped', 'failed')", ['k' => $keepId]);
+                    $db->run('UPDATE IGNORE launch_recipients SET customer_id = :k WHERE customer_id = :o', ['k' => $keepId, 'o' => $otherId]);
+                    $db->run('DELETE FROM launch_recipients WHERE customer_id = :o', ['o' => $otherId]);
+                    $db->run('UPDATE customers SET past_client = 1 WHERE id = :k AND :p = 1', ['k' => $keepId, 'p' => (int) $other['past_client']]);
+                }
 
                 // « Laisser séparées » suit : la fiche gardée reste séparée des mêmes.
                 if ($this->canKeepApart()) {

@@ -46,7 +46,9 @@ final class EmailLayout
         $buttonBg = $p['theme']['button'] ?? self::ROYAL;
         $logo = (string) ($p['theme']['logo'] ?? '');
         $brandCell = $logo !== ''
-            ? '<img src="' . self::attr($logo) . '" alt="' . self::attr(strip_tags($brand)) . '" height="34" style="display:block;height:34px;width:auto;max-width:300px;border:0;">'
+            ? '<img src="' . self::attr($logo) . '" alt="' . self::attr(strip_tags($brand)) . '" ' . (($p['theme']['logo_width'] ?? 0) > 0
+                ? 'width="' . (int) $p['theme']['logo_width'] . '" style="display:block;width:' . (int) $p['theme']['logo_width'] . 'px;max-width:100%;height:auto;border:0;">'
+                : 'height="34" style="display:block;height:34px;width:auto;max-width:300px;border:0;">')
             : $brand;
         $pre = $p['preheader'] ?? '';
         $out = '<!doctype html><html lang="fr"><head><meta charset="utf-8">'
@@ -67,7 +69,7 @@ final class EmailLayout
             . '<tr><td style="background:' . $headerBg . ';padding:22px 36px;">'
             . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>'
             . '<td style="font-family:' . self::SERIF . ';font-size:20px;font-weight:700;letter-spacing:.22em;color:#ffffff;">' . $brandCell . '</td>'
-            . '<td align="right" style="font-size:16px;color:' . self::ROSE . ';">&#10022;</td>'
+            . ($logo === '' ? '<td align="right" style="font-size:16px;color:' . self::ROSE . ';">&#10022;</td>' : '')
             . '</tr></table></td></tr>'
             // Contenu
             . '<tr><td style="padding:34px 36px 30px;font-family:' . self::SANS . ';color:' . self::NAVY . ';font-size:16px;line-height:1.55;">';
@@ -270,6 +272,32 @@ final class EmailLayout
         }
 
         return $html;
+    }
+
+    /**
+     * Liste de lignes avec un lien chacune : « Lundi 18 janvier, à 8 h 30 /
+     * Voiture, intérieur et extérieur / Gérer ». Textes échappés ici.
+     *
+     * @param list<array{title:string, text:string, label:string, url:string}> $rows
+     */
+    public static function linkList(string $title, array $rows): string
+    {
+        if ($rows === []) {
+            return '';
+        }
+        $html = '<p style="margin:26px 0 8px;font-family:' . self::SANS . ';font-size:16px;font-weight:600;color:' . self::NAVY . ';">' . self::esc($title) . '</p>'
+            . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ' . self::LINE . ';border-radius:8px;">';
+        $last = count($rows) - 1;
+        foreach ($rows as $i => $r) {
+            $border = $i < $last ? 'border-bottom:1px solid ' . self::LINE . ';' : '';
+            $html .= '<tr>'
+                . '<td style="padding:12px 0 12px 16px;' . $border . 'font-family:' . self::SANS . ';font-size:15px;line-height:1.4;color:' . self::NAVY . ';"><b style="font-weight:600;">' . self::esc($r['title']) . '</b>'
+                . ($r['text'] !== '' ? '<br><span style="color:' . self::MUTED . ';font-size:14px;">' . self::esc($r['text']) . '</span>' : '') . '</td>'
+                . '<td align="right" style="padding:12px 16px 12px 8px;' . $border . 'font-family:' . self::SANS . ';font-size:15px;font-weight:600;"><a href="' . self::attr($r['url']) . '" style="color:' . self::ROYAL . ';">' . self::esc($r['label']) . '</a></td>'
+                . '</tr>';
+        }
+
+        return $html . '</table>';
     }
 
     private static function esc(string $s): string
