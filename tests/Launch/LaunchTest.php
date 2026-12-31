@@ -229,6 +229,28 @@ final class LaunchTest extends TestCase
         self::assertCount(4, $this->sent);
     }
 
+    public function testAnEmailCaughtByTestModeDoesNotCount(): void
+    {
+        $log = fn (array $row): int => $this->db->insert('notifications_log', $row + ['channel' => 'email', 'recipient' => 'x@exemple.be', 'status' => 'sent']);
+        // Encodés pendant le mode test : l'e-mail est parti à l'adresse de test, pas chez eux.
+        $visit = $this->client('Test');
+        $log(['booking_id' => $this->visit($visit, '+9 days 09:00'), 'event_key' => 'booking_confirmed', 'provider_ref' => 'test:<abc@brevo>']);
+        $sub = $this->client('Abonnée');
+        $s = $this->subscription($sub);
+        $this->visit($sub, '+15 days 10:00', 'scheduled', $s);
+        $log(['subscription_id' => $s, 'event_key' => 'subscription_welcome', 'provider_ref' => 'test:<def@brevo>']);
+        // Vraiment prévenue, avant ou après un essai.
+        $told = $this->client('Prévenue');
+        $b = $this->visit($told, '+9 days 09:00');
+        $log(['booking_id' => $b, 'event_key' => 'booking_confirmed', 'provider_ref' => 'test:<ghi@brevo>']);
+        $log(['booking_id' => $b, 'event_key' => 'booking_confirmed', 'provider_ref' => '<jkl@brevo>']);
+
+        self::assertEqualsCanonicalizing([$visit, $sub], array_keys($this->list()));
+        self::assertSame(2, $this->welcome->send());
+        self::assertSame(0, $this->welcome->send());
+        self::assertCount(2, $this->sent);
+    }
+
     public function testAnUntickedClientReceivesNothing(): void
     {
         $a = $this->client('Oui');

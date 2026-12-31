@@ -28,6 +28,9 @@ final class Welcome
     public const SUBSCRIPTION = 'launch_subscription';
     public const SENT_KEY = 'launch.welcome_sent_at';
 
+    /** Parti chez le client. En mode test (« test:… »), c'est l'adresse de test qui l'a reçu : le client attend toujours son lien. */
+    private const RECEIVED = "l.status = 'sent' AND (l.provider_ref IS NULL OR l.provider_ref NOT LIKE 'test:%')";
+
     /** Un envoi réservé mais jamais terminé (serveur coupé) : vérifié après ce délai. */
     private const STUCK_MINUTES = 15;
 
@@ -51,11 +54,11 @@ final class Welcome
     private static function visits(Database $db, ?int $customerId = null, bool $all = false): array
     {
         $told = $all ? '' : "AND NOT EXISTS (SELECT 1 FROM notifications_log l
-                                WHERE l.booking_id = b.id AND l.channel = 'email' AND l.status = 'sent'
+                                WHERE l.booking_id = b.id AND l.channel = 'email' AND " . self::RECEIVED . "
                                   AND l.event_key IN ('booking_confirmed', 'booking_link', 'booking_link_reminder'))"
             . (SchemaStatus::hasColumn($db, 'bookings', 'series_id')
                 ? " AND NOT EXISTS (SELECT 1 FROM notifications_log l WHERE l.series_id = b.series_id AND l.channel = 'email'
-                                       AND l.status = 'sent' AND l.event_key = 'series_confirmed')" : '');
+                                       AND " . self::RECEIVED . " AND l.event_key = 'series_confirmed')" : '');
         $rows = $db->select(
             "SELECT b.customer_id, b.id AS booking_id, b.manage_token, j.id AS job_id, j.scheduled_start, j.mode
                FROM jobs j
@@ -94,7 +97,7 @@ final class Welcome
               WHERE s.status = 'active' AND c.anonymized_at IS NULL AND c.email LIKE '%_@_%' AND c.email NOT LIKE '%@demo.invalid'" . ClientMute::sql($db, 's') . "
                 " . ($customerId !== null ? 'AND s.customer_id = :c' : '')
                 . ($all ? '' : " AND NOT EXISTS (SELECT 1 FROM notifications_log l WHERE l.subscription_id = s.id AND l.channel = 'email'
-                                       AND l.status = 'sent' AND l.event_key = 'subscription_welcome')") . '
+                                       AND " . self::RECEIVED . " AND l.event_key = 'subscription_welcome')") . '
               ORDER BY next_start IS NULL, next_start, s.id',
             ['now' => $n = Clock::nowUtc()->format('Y-m-d H:i:s'), 'now2' => $n] + ($customerId !== null ? ['c' => $customerId] : []),
         );
