@@ -156,8 +156,11 @@ final class TechController
                 AgendaService::changes($this->db, (int) $tech['id'], (int) $this->session->userId()),
                 static fn (array $c): bool => $c['at'] > (string) $request->cookie('kn_vu', ''),
             )),
-            // Créneaux où il accueille les tapis à l'atelier.
-            'presence' => $this->rugTours !== null && $rugs ? AgendaService::presence($this->rugTours->atelierAgenda($date, $date), [$me]) : [],
+            // Créneaux où il accueille les tapis à l'atelier, et temps bloqué par le bureau.
+            'presence' => [
+                ...($this->rugTours !== null && $rugs ? AgendaService::presence($this->rugTours->atelierAgenda($date, $date), [$me]) : []),
+                ...$this->agenda->blocked($date, $date, [$me]),
+            ],
         ]);
     }
 

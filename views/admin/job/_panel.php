@@ -430,7 +430,7 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
     $vatBp = (int) ($bk['vat_rate_bp'] ?? 2100);
     $tvac = static fn (int $htCents): int => \Keepnew\Support\Money::addVat($htCents, $vatBp);
     ?>
-    <section class="kn-card kn-jf-card<?= $block === null ? ' kn-jf-editable' : '' ?>">
+    <section class="kn-card kn-jf-card<?= $block === null ? ' kn-jf-editable' : '' ?>" data-job="<?= $jobId ?>">
         <div class="kn-jf-card-head">
             <h3>Prestations</h3>
             <?php if ($block === null): ?>
@@ -442,103 +442,96 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
             <p class="kn-alert"><?= $e($block) ?></p>
         <?php endif; ?>
 
+        <?php if ($block === null): ?>
+            <div class="kn-lns kn-jf-ed">
+                <?php foreach ($data['items'] as $it): ?>
+                    <?php
+                    $itId = (int) $it['id'];
+                    $own = $it['service_id'] === null;
+                    $itMin = (int) $it['minutes'];
+                    $itAct = '/admin/job/' . $jobId . '/ligne/' . $itId;
+                    ?>
+                    <div class="kn-ln">
+                        <div class="kn-ln-main"><b><?= $e($it['label_snapshot']) ?></b><small><?php if ($itMin > 0): ?><span><?= $e(\Keepnew\Rug\RugWords::minutes($itMin)) ?></span><?php endif; ?><?php if ($it['extras'] !== []): ?><span><?= $e(implode(', ', array_column($it['extras'], 'label_snapshot'))) ?></span><?php endif; ?><?php if ($own): ?><span class="kn-ln-own">Sur mesure</span><?php endif; ?></small></div>
+                        <span>× <?= (int) $it['quantity'] ?></span>
+                        <span class="kn-ln-price"><?= $e($eur($tvac((int) $it['line_total_cents']))) ?> €</span>
+                        <span class="kn-ln-act">
+                            <button type="button" data-line-edit aria-expanded="false">Modifier</button>
+                            <form method="post" action="<?= $itAct ?>/supprimer" onsubmit="return confirm('Retirer cette prestation de la commande ?');"><?= $data['csrf'] ?><button type="submit" class="is-danger">Retirer</button></form>
+                        </span>
+                        <div class="kn-ln-edit">
+                            <form method="post" action="<?= $itAct ?>">
+                                <?= $data['csrf'] ?>
+                                <?php if ($own): ?>
+                                    <div class="kn-field"><label for="kn-li-n<?= $itId ?>">Nom de la prestation</label><input id="kn-li-n<?= $itId ?>" type="text" name="label" maxlength="160" required value="<?= $e($it['label_snapshot']) ?>"></div>
+                                <?php elseif (count($it['sizes']) > 1 || ($it['sizes'] !== [] && $it['variant_id'] === null)): ?>
+                                    <div class="kn-field"><label for="kn-li-s<?= $itId ?>">Taille / formule</label>
+                                        <select id="kn-li-s<?= $itId ?>" name="variant_id" data-line-size>
+                                            <?php if ($it['variant_id'] === null): ?><option value="" selected>Choisir la taille…</option><?php endif; ?>
+                                            <?php foreach ($it['sizes'] as $sz): ?>
+                                                <option value="<?= (int) $sz['id'] ?>" data-price="<?= $e($eur($tvac((int) $sz['price']))) ?>"<?= (int) $sz['id'] === (int) $it['variant_id'] ? ' selected' : '' ?>><?= $e($sz['label']) ?> — <?= $e($eur($tvac((int) $sz['price']))) ?> €</option>
+                                            <?php endforeach; ?>
+                                        </select></div>
+                                <?php endif; ?>
+                                <div class="kn-ln-fields">
+                                    <div class="kn-field"><label for="kn-li-p<?= $itId ?>">Prix TVA comprise</label><span class="kn-add-unit"><input id="kn-li-p<?= $itId ?>" type="text" name="price" inputmode="decimal" value="<?= $e($eur($tvac((int) $it['unit_price_cents']))) ?>"><em>€</em></span></div>
+                                    <?php if ($own): ?>
+                                        <div class="kn-field is-dur"><label for="kn-li-d<?= $itId ?>">Durée</label><span class="kn-add-dur"><span class="kn-add-unit"><input id="kn-li-d<?= $itId ?>" type="number" name="hours" min="0" max="12" aria-label="Durée, heures" value="<?= intdiv((int) $it['unit_duration_min'], 60) ?>"><em>h</em></span><span class="kn-add-unit"><input type="number" name="minutes" min="0" max="59" aria-label="Durée, minutes" value="<?= (int) $it['unit_duration_min'] % 60 ?>"><em>min</em></span></span></div>
+                                    <?php endif; ?>
+                                    <div class="kn-field"><label for="kn-li-q<?= $itId ?>">Quantité</label><input id="kn-li-q<?= $itId ?>" type="number" name="quantity" min="1" max="99" value="<?= (int) $it['quantity'] ?>"></div>
+                                    <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Enregistrer</button>
+                                </div>
+                            </form>
+                            <?php if ($it['extras'] !== [] || (!$own && $it['attachable_extras'] !== [])): ?>
+                                <div class="kn-ln-extras">
+                                    <span class="kn-add-lab">Options</span>
+                                    <?php foreach ($it['extras'] as $ex): ?>
+                                        <form method="post" action="<?= $itAct ?>/extra/<?= (int) $ex['id'] ?>/supprimer" class="kn-ln-extra"><?= $data['csrf'] ?><span><?= $e($ex['label_snapshot']) ?> · <?= $e($eur($tvac((int) $ex['unit_price_cents']))) ?> €<?= (int) $ex['unit_duration_min'] > 0 ? ' · ' . (int) $ex['unit_duration_min'] . ' min' : '' ?></span><button type="submit" class="kn-btn-inline-x" aria-label="Retirer l'option <?= $e($ex['label_snapshot']) ?>">✕</button></form>
+                                    <?php endforeach; ?>
+                                    <?php if (!$own && $it['attachable_extras'] !== []): ?>
+                                        <form method="post" action="<?= $itAct ?>/extra" class="kn-ln-addextra">
+                                            <?= $data['csrf'] ?>
+                                            <select name="extra_id" aria-label="Option à ajouter">
+                                                <?php foreach ($it['attachable_extras'] as $ax): ?>
+                                                    <option value="<?= (int) $ax['extra_id'] ?>"><?= $e($ax['label']) ?> — <?= $e($eur($tvac((int) $ax['eff_price_cents']))) ?> €</option>
+                                                <?php endforeach; ?>
+                                            </select>
+                                            <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">+ Option</button>
+                                        </form>
+                                    <?php endif; ?>
+                                </div>
+                            <?php endif; ?>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+
         <div class="kn-table-wrap">
             <table class="kn-table">
-                <thead>
-                    <tr><th>Prestation</th><th style="width:78px;">Qté</th><th style="width:120px;">P.U. TVAC</th><th class="kn-num">Total</th><?php if ($block === null): ?><th class="kn-jf-ed"></th><?php endif; ?></tr>
+                <thead class="kn-jf-ro">
+                    <tr><th>Prestation</th><th style="width:78px;">Qté</th><th style="width:120px;">P.U. TVAC</th><th class="kn-num">Total</th></tr>
                 </thead>
-                <tbody>
+                <tbody class="kn-jf-ro">
                 <?php foreach ($data['items'] as $it): ?>
                     <tr>
-                        <?php if ($block !== null): ?>
-                            <td><?= $e($it['label_snapshot']) ?></td>
-                            <td><?= (int) $it['quantity'] ?></td>
-                            <td><?= $e($eur($tvac((int) $it['unit_price_cents']))) ?></td>
-                        <?php else: ?>
-                            <td>
-                                <?= $e($it['label_snapshot']) ?>
-                                <?php if ($it['service_id'] === null): ?>
-                                    <span class="kn-badge">sur mesure</span>
-                                <?php endif; ?>
-                                <?php if (count($it['sizes']) > 1 || ($it['sizes'] !== [] && $it['variant_id'] === null)): ?>
-                                    <form method="post" action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>/taille" class="kn-jf-ed kn-jf-size">
-                                        <?= $data['csrf'] ?>
-                                        <select name="variant_id" aria-label="Taille de « <?= $e($it['label_snapshot']) ?> »">
-                                            <?php if ($it['variant_id'] === null): ?><option value="" selected disabled>Choisir la taille…</option><?php endif; ?>
-                                            <?php foreach ($it['sizes'] as $sz): ?>
-                                                <option value="<?= (int) $sz['id'] ?>"<?= (int) $sz['id'] === (int) $it['variant_id'] ? ' selected' : '' ?>><?= $e($sz['label']) ?> — <?= $e($eur($tvac((int) $sz['price']))) ?> €</option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Changer la taille</button>
-                                    </form>
-                                <?php endif; ?>
-                            </td>
-                            <td>
-                                <span class="kn-jf-ro"><?= (int) $it['quantity'] ?></span>
-                                <input class="kn-jf-ed" form="kn-line-<?= (int) $it['id'] ?>" type="number" name="quantity" min="1" aria-label="Quantité"
-                                       value="<?= (int) $it['quantity'] ?>" style="width:64px;">
-                            </td>
-                            <td>
-                                <span class="kn-jf-ro"><?= $e($eur($tvac((int) $it['unit_price_cents']))) ?> €</span>
-                                <input class="kn-jf-ed" form="kn-line-<?= (int) $it['id'] ?>" type="text" name="price" inputmode="decimal"
-                                       value="<?= $e($euroInput($tvac((int) $it['unit_price_cents']))) ?>" style="width:104px;" aria-label="Prix en euros TVAC">
-                            </td>
-                        <?php endif; ?>
+                        <td><?= $e($it['label_snapshot']) ?><?php if ($it['service_id'] === null): ?> <span class="kn-ln-own">Sur mesure</span><?php endif; ?></td>
+                        <td><?= (int) $it['quantity'] ?></td>
+                        <td><?= $e($eur($tvac((int) $it['unit_price_cents']))) ?> €</td>
                         <td class="kn-num"><?= $e($eur($tvac((int) $it['line_total_cents']))) ?> €</td>
-                        <?php if ($block === null): ?>
-                        <td class="kn-jf-ed">
-                                <form method="post" id="kn-line-<?= (int) $it['id'] ?>"
-                                      action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>" style="display:inline;">
-                                    <?= $data['csrf'] ?>
-                                    <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Enregistrer</button>
-                                </form>
-                                <form method="post" action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>/supprimer"
-                                      style="display:inline;" onsubmit="return confirm('Retirer cette prestation de la commande ?');">
-                                    <?= $data['csrf'] ?>
-                                    <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Retirer</button>
-                                </form>
-                        </td>
-                        <?php endif; ?>
                     </tr>
-
-                    <?php if ($it['extras'] !== [] || ($block === null && $it['attachable_extras'] !== [])): ?>
-                        <tr<?= $it['extras'] === [] ? ' class="kn-jf-ed"' : '' ?>>
-                            <td colspan="5" style="padding-top:0;">
+                    <?php if ($it['extras'] !== []): ?>
+                        <tr>
+                            <td colspan="4" style="padding-top:0;">
                                 <?php foreach ($it['extras'] as $ex): ?>
-                                    <span class="kn-badge" style="margin-right:6px;">
-                                        + <?= $e($ex['label_snapshot']) ?> · <?= $e($eur($tvac((int) $ex['unit_price_cents']))) ?> €
-                                        <?php if ((int) $ex['unit_duration_min'] > 0): ?>· <?= (int) $ex['unit_duration_min'] ?> min<?php endif; ?>
-                                        <?php if ($block === null): ?>
-                                            <form method="post" class="kn-jf-ed" style="display:inline;"
-                                                  action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>/extra/<?= (int) $ex['id'] ?>/supprimer">
-                                                <?= $data['csrf'] ?>
-                                                <button type="submit" class="kn-btn-inline-x" aria-label="Retirer l'extra <?= $e($ex['label_snapshot']) ?>">✕</button>
-                                            </form>
-                                        <?php endif; ?>
-                                    </span>
+                                    <span class="kn-badge" style="margin-right:6px;">+ <?= $e($ex['label_snapshot']) ?> · <?= $e($eur($tvac((int) $ex['unit_price_cents']))) ?> €<?= (int) $ex['unit_duration_min'] > 0 ? ' · ' . (int) $ex['unit_duration_min'] . ' min' : '' ?></span>
                                 <?php endforeach; ?>
-                                <?php if ($it['extras'] === []): ?><span class="kn-muted kn-jf-ed" style="font-size:.8rem;">Aucun extra.</span><?php endif; ?>
-
-                                <?php if ($block === null && $it['attachable_extras'] !== []): ?>
-                                    <form method="post" action="/admin/job/<?= $jobId ?>/ligne/<?= (int) $it['id'] ?>/extra" class="kn-jf-ed"
-                                          style="display:inline-flex;gap:6px;align-items:center;margin-top:6px;">
-                                        <?= $data['csrf'] ?>
-                                        <select name="extra_id" aria-label="Extra à ajouter">
-                                            <?php foreach ($it['attachable_extras'] as $ax): ?>
-                                                <option value="<?= (int) $ax['extra_id'] ?>">
-                                                    <?= $e($ax['label']) ?> — <?= $e($eur($tvac((int) $ax['eff_price_cents']))) ?> €
-                                                </option>
-                                            <?php endforeach; ?>
-                                        </select>
-                                        <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">+ Extra</button>
-                                    </form>
-                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endif; ?>
                 <?php endforeach; ?>
                 <?php if ($data['items'] === []): ?>
-                    <tr><td colspan="5" class="kn-muted">Aucune prestation.</td></tr>
+                    <tr><td colspan="4" class="kn-muted">Aucune prestation.</td></tr>
                 <?php endif; ?>
                 </tbody>
                 <?php if ($bk !== null): ?>
@@ -555,15 +548,15 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                     $discountTvac = max(0, $subtotalTvac + $travelTvac - $totalTvac);
                     ?>
                     <tfoot>
-                        <tr><td colspan="3">Sous-total TVAC</td><td class="kn-num"><?= $e($eur($subtotalTvac)) ?> €</td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
+                        <tr><td colspan="3">Sous-total TVAC</td><td class="kn-num"><?= $e($eur($subtotalTvac)) ?> €</td></tr>
                         <?php if ($discountTvac > 0): ?>
-                            <tr><td colspan="3">Remise</td><td class="kn-num">− <?= $e($eur($discountTvac)) ?> €</td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
+                            <tr><td colspan="3">Remise</td><td class="kn-num">− <?= $e($eur($discountTvac)) ?> €</td></tr>
                         <?php endif; ?>
                         <?php if ($travelTvac > 0): ?>
-                            <tr><td colspan="3">Déplacement</td><td class="kn-num"><?= $e($eur($travelTvac)) ?> €</td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
+                            <tr><td colspan="3">Déplacement</td><td class="kn-num"><?= $e($eur($travelTvac)) ?> €</td></tr>
                         <?php endif; ?>
-                        <tr><td colspan="3"><strong>Total à payer</strong></td><td class="kn-num"><strong><?= $e($eur($totalTvac)) ?> €</strong></td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
-                        <tr><td colspan="3" class="kn-muted">dont TVA <?= $e(number_format(((int) $bk['vat_rate_bp']) / 100, 0)) ?> %</td><td class="kn-num kn-muted"><?= $e($eur((int) $bk['vat_cents'])) ?> €</td><?= $block === null ? '<td class="kn-jf-ed"></td>' : '' ?></tr>
+                        <tr><td colspan="3"><strong>Total à payer</strong></td><td class="kn-num"><strong><?= $e($eur($totalTvac)) ?> €</strong></td></tr>
+                        <tr><td colspan="3" class="kn-muted">dont TVA <?= $e(number_format(((int) $bk['vat_rate_bp']) / 100, 0)) ?> %</td><td class="kn-num kn-muted"><?= $e($eur((int) $bk['vat_cents'])) ?> €</td></tr>
                     </tfoot>
                 <?php endif; ?>
             </table>
@@ -708,50 +701,9 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
 
         <?php if ($block === null): ?>
             <div class="kn-jf-ed">
-            <details style="margin-top:12px;">
-                <summary style="cursor:pointer;font-weight:600;">Ajouter une prestation</summary>
-
-                <form method="post" action="/admin/job/<?= $jobId ?>/ligne" class="kn-row" style="margin-top:8px;">
-                    <?= $data['csrf'] ?>
-                    <input type="hidden" name="kind" value="catalog">
-                    <div class="kn-field" style="flex:1 1 220px;">
-                        <label for="kn-add-service">Depuis le catalogue</label>
-                        <select id="kn-add-service" name="service_id" required>
-                            <?php foreach ($data['catalog_services'] as $s): ?>
-                                <option value="<?= (int) $s['id'] ?>"<?= in_array((int) $s['id'], $data['utilities_ask_ids'] ?? [], true) ? ' data-util' : '' ?>><?= $e($s['name']) ?> — <?= $e($eur($tvac((int) ($s['price_cents'] ?? 0)))) ?> €</option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-                    <div class="kn-field" style="flex:0 0 80px;">
-                        <label for="kn-add-qty">Qté</label>
-                        <input id="kn-add-qty" type="number" name="quantity" min="1" aria-label="Quantité" value="1">
-                    </div>
-                    <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Ajouter</button>
-                    <?php if (($data['utilities_ask_ids'] ?? []) !== []): ?><label class="kn-check kn-util-add"><input type="checkbox" name="utilities" value="yes"> <span>Le client fournit l'eau et l'électricité sur place</span></label><?php endif; ?>
-                </form>
-
-                <form method="post" action="/admin/job/<?= $jobId ?>/ligne" class="kn-row" style="margin-top:8px;">
-                    <?= $data['csrf'] ?>
-                    <input type="hidden" name="kind" value="custom">
-                    <div class="kn-field" style="flex:1 1 200px;">
-                        <label for="kn-custom-label">Sur mesure — libellé</label>
-                        <input id="kn-custom-label" type="text" name="label" placeholder="Ex. Traitement anti-odeur" required>
-                    </div>
-                    <div class="kn-field" style="flex:0 0 110px;">
-                        <label for="kn-custom-price">Prix TVAC (€)</label>
-                        <input id="kn-custom-price" type="text" name="price" inputmode="decimal" value="0.00">
-                    </div>
-                    <div class="kn-field" style="flex:0 0 80px;">
-                        <label for="kn-custom-qty">Qté</label>
-                        <input id="kn-custom-qty" type="number" name="quantity" min="1" aria-label="Quantité" value="1">
-                    </div>
-                    <div class="kn-field" style="flex:0 0 110px;">
-                        <label for="kn-custom-duration">Durée (min)</label>
-                        <input id="kn-custom-duration" type="number" name="duration_min" min="0" value="0">
-                    </div>
-                    <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Ajouter</button>
-                </form>
-            </details>
+            <h4 class="kn-add-title">Ajouter une prestation</h4>
+            <?php $adMode = (string) $j['mode']; $adAsk = !empty($data['utilities_ask']); include __DIR__ . '/_adder.php'; ?>
+            <form method="post" action="/admin/job/<?= $jobId ?>/ligne" data-kn-adder-form hidden><?= $data['csrf'] ?><span data-fields></span></form>
 
             <form method="post" action="/admin/job/<?= $jobId ?>/remise" class="kn-row" style="margin-top:12px;">
                 <?= $data['csrf'] ?>

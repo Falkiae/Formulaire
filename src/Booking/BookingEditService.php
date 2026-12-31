@@ -87,26 +87,35 @@ final class BookingEditService
 
     /**
      * Corrige le prix unitaire et/ou la quantité d'une ligne. Les extras de la
-     * ligne sont conservés et restent comptés dans son total.
+     * ligne sont conservés et restent comptés dans son total. Une prestation
+     * sur mesure change aussi de nom et de durée (null : inchangés).
      */
-    public function updateLine(int $bookingId, int $itemId, int $unitPriceCents, int $quantity): void
+    public function updateLine(int $bookingId, int $itemId, int $unitPriceCents, int $quantity, ?string $label = null, ?int $durationMin = null): void
     {
         $this->assertEditable($bookingId);
         $item = $this->line($bookingId, $itemId);
 
         $quantity = max(1, $quantity);
         $unitPriceCents = max(0, $unitPriceCents);
-        $before = (int) $item['quantity'];
+        $own = $item['service_id'] === null;
+        $label = $own && $label !== null ? trim($label) : (string) $item['label_snapshot'];
+        if ($label === '') {
+            throw new HttpException(422, 'Donnez un nom à la prestation sur mesure.');
+        }
+        $before = $this->lineMinutes($itemId);
 
         $this->db->run(
-            'UPDATE booking_items SET unit_price_cents = :p, quantity = :q WHERE id = :id',
-            ['p' => $unitPriceCents, 'q' => $quantity, 'id' => $itemId],
+            'UPDATE booking_items SET unit_price_cents = :p, quantity = :q, label_snapshot = :l, unit_duration_min = :d WHERE id = :id',
+            [
+                'p' => $unitPriceCents, 'q' => $quantity, 'l' => $label,
+                'd' => $own && $durationMin !== null ? max(0, $durationMin) : (int) $item['unit_duration_min'], 'id' => $itemId,
+            ],
         );
 
         $this->refreshLineTotal($itemId);
         // La durée d'une ligne est multipliée par sa quantité : un changement de
         // quantité déplace donc la durée de l'intervention.
-        $this->shiftDuration($bookingId, (int) $item['job_id'], $this->unitDurationOf($itemId) * ($quantity - $before));
+        $this->shiftDuration($bookingId, (int) $item['job_id'], $this->lineMinutes($itemId) - $before);
         $this->recomputeTotals($bookingId);
     }
 
@@ -124,11 +133,8 @@ final class BookingEditService
 
         // Véhicule ajouté à un rendez-vous à domicile déjà fixé : l'eau et
         // l'électricité d'abord.
-        if ($mode === 'onsite' && in_array($job['status'], ['scheduled', 'en_route'], true)
-            && $this->utilities->serviceNeeds($serviceId)
-            && $this->db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => $bookingId]) === null
-            && !$this->utilities->bookingNeeds($bookingId)) {
-            throw new HttpException(422, Utilities::refusal());
+        if ($mode === 'onsite' && $this->utilities->serviceNeeds($serviceId)) {
+            $this->assertUtilities($bookingId, $job);
         }
 
         $id = $this->insertLine($bookingId, $jobId, $mode, $serviceId, $variantId, $label, $unitPrice, $unitDuration, max(1, $quantity));
@@ -142,8 +148,10 @@ final class BookingEditService
      * Change la taille (variante) d'une ligne du catalogue : canapé 3 places
      * au lieu de 2, matelas 2 personnes au lieu de 1… Prix et durée repartent
      * du catalogue pour la nouvelle taille ; les extras de la ligne restent.
+     *
+     * @return bool la taille a changé
      */
-    public function changeVariant(int $bookingId, int $itemId, int $variantId): void
+    public function changeVariant(int $bookingId, int $itemId, int $variantId): bool
     {
         $this->assertEditable($bookingId);
         $item = $this->line($bookingId, $itemId);
@@ -151,7 +159,7 @@ final class BookingEditService
             throw new HttpException(422, 'Une prestation sur mesure n\'a pas de taille.');
         }
         if ((int) ($item['variant_id'] ?? 0) === $variantId) {
-            return;
+            return false;
         }
         $variant = $this->catalog->findVariant($variantId);
         if ($variant === null || (int) $variant['service_id'] !== (int) $item['service_id']) {
@@ -168,6 +176,8 @@ final class BookingEditService
         $this->refreshLineTotal($itemId);
         $this->shiftDuration($bookingId, (int) $item['job_id'], ($duration - $oldOwn) * (int) $item['quantity']);
         $this->recomputeTotals($bookingId);
+
+        return true;
     }
 
     /**
@@ -218,6 +228,7 @@ final class BookingEditService
 
     /**
      * Ajoute une ligne libre (hors catalogue) : libellé, prix et durée saisis.
+     * $utilities : c'est un véhicule, il faut l'eau et l'électricité à domicile.
      */
     public function addCustomLine(
         int $bookingId,
@@ -226,19 +237,24 @@ final class BookingEditService
         int $unitPriceCents,
         int $quantity,
         int $durationMin,
+        bool $utilities = false,
     ): int {
         $this->assertEditable($bookingId);
         $job = $this->job($bookingId, $jobId);
 
         $label = trim($label);
         if ($label === '') {
-            throw new HttpException(422, 'Donnez un libellé à la prestation sur mesure.');
+            throw new HttpException(422, 'Donnez un nom à la prestation sur mesure.');
+        }
+        $utilities = $utilities && $job['mode'] === 'onsite';
+        if ($utilities) {
+            $this->assertUtilities($bookingId, $job);
         }
 
         $quantity = max(1, $quantity);
         $durationMin = max(0, $durationMin);
 
-        $id = $this->insertLine($bookingId, $jobId, (string) $job['mode'], null, null, $label, max(0, $unitPriceCents), $durationMin, $quantity);
+        $id = $this->insertLine($bookingId, $jobId, (string) $job['mode'], null, null, $label, max(0, $unitPriceCents), $durationMin, $quantity, $utilities);
         $this->shiftDuration($bookingId, $jobId, $durationMin * $quantity);
         $this->recomputeTotals($bookingId);
 
@@ -260,7 +276,7 @@ final class BookingEditService
             throw new HttpException(422, 'Une commande garde au moins une prestation : annulez-la plutôt que de la vider.');
         }
 
-        $lost = $this->unitDurationOf($itemId) * (int) $item['quantity'];
+        $lost = $this->lineMinutes($itemId);
 
         $this->db->run('DELETE FROM booking_items WHERE id = :id', ['id' => $itemId]);
         $this->shiftDuration($bookingId, (int) $item['job_id'], -$lost);
@@ -685,6 +701,21 @@ final class BookingEditService
         return [(int) $extra['default_price_cents'], (int) $extra['default_duration_min'], (string) $extra['label']];
     }
 
+    /**
+     * Véhicule ajouté à un rendez-vous à domicile qui a déjà sa date : il faut
+     * la réponse « Oui ».
+     *
+     * @param array<string, mixed> $job
+     */
+    private function assertUtilities(int $bookingId, array $job): void
+    {
+        if (Utilities::enabled($this->db) && in_array($job['status'], ['scheduled', 'en_route'], true)
+            && $this->db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => $bookingId]) === null
+            && !$this->utilities->bookingNeeds($bookingId)) {
+            throw new HttpException(422, Utilities::refusal());
+        }
+    }
+
     private function insertLine(
         int $bookingId,
         int $jobId,
@@ -695,6 +726,7 @@ final class BookingEditService
         int $unitPriceCents,
         int $unitDurationMin,
         int $quantity,
+        bool $utilities = false,
     ): int {
         return $this->db->insert('booking_items', [
             'booking_id' => $bookingId,
@@ -708,16 +740,14 @@ final class BookingEditService
             'line_total_cents' => $unitPriceCents * $quantity,
             'label_snapshot' => $label,
             'config_snapshot' => json_encode(
-                ['mode' => $mode, 'source' => $serviceId === null ? 'sur_mesure' : 'catalogue'],
+                ['mode' => $mode, 'source' => $serviceId === null ? 'sur_mesure' : 'catalogue'] + ($utilities ? ['utilities' => 1] : []),
                 JSON_UNESCAPED_UNICODE,
             ),
         ]);
     }
 
-    /**
-     * Durée d'UNE unité de la ligne : sa propre durée plus celle de ses extras.
-     */
-    private function unitDurationOf(int $itemId): int
+    /** Durée d'une ligne : la sienne et celle de ses extras, fois sa quantité. */
+    public function lineMinutes(int $itemId): int
     {
         $item = $this->db->selectOne('SELECT * FROM booking_items WHERE id = :id', ['id' => $itemId]);
         $own = $item !== null ? $this->ownUnitDuration($item) : 0;
@@ -726,7 +756,7 @@ final class BookingEditService
             ['i' => $itemId],
         );
 
-        return $own + $extras;
+        return ($own + $extras) * max(1, (int) ($item['quantity'] ?? 1));
     }
 
     /**

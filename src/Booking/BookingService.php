@@ -574,7 +574,8 @@ final class BookingService
      *
      * @param array<string, mixed> $newCustomer first_name, last_name, email, phone, company_name, vat_number
      * @param array<string, mixed> $newAddress  street, number, postal_code, city, access_notes
-     * @param list<array<string, mixed>> $lines service_id, variant_id?, extra_ids?, quantity?
+     * @param list<array<string, mixed>> $lines du catalogue : service_id, variant_id?, extra_ids?, quantity? ;
+     *                                          sur mesure : customLine()
      * @param array<string, string> $extraErrors
      * @return array{booking_id:int, job_id:int, reference:string, manage_token:string, customer_id:int, reused_customer:bool}
      */
@@ -637,8 +638,21 @@ final class BookingService
             }
         }
 
-        $clean = [];
+        $clean = $custom = [];
         foreach ($lines as $line) {
+            $own = self::customLine($line, $mode);
+            if ($own !== null) {
+                $problem = match (true) {
+                    $own['label'] === '' => 'Donnez un nom à la prestation sur mesure.',
+                    $own['minutes'] < 1 => 'Indiquez la durée de « ' . $own['label'] . ' ».',
+                    default => null,
+                };
+                if ($problem !== null) {
+                    $errors['lines'] = $problem;
+                }
+                $custom[] = $own;
+                continue;
+            }
             $serviceId = (int) ($line['service_id'] ?? 0);
             if ($serviceId <= 0) {
                 continue;
@@ -652,7 +666,7 @@ final class BookingService
                 'address_key' => $mode,
             ];
         }
-        if ($clean === []) {
+        if ($clean === [] && $custom === []) {
             $errors['lines'] = 'Ajoutez au moins une prestation.';
         }
         if ($errors !== []) {
@@ -661,7 +675,8 @@ final class BookingService
 
         try {
             $quote = $this->pricing->price($clean);
-            $jobDurations = $this->jobDurations($clean);
+            // Les lignes sur mesure ajoutent leur durée ensuite.
+            $jobDurations = $this->jobDurations($clean) + [$mode => ['active' => 0, 'occupancy' => 0, 'skills' => []]];
         } catch (\InvalidArgumentException $e) {
             throw new ValidationException(['lines' => $e->getMessage()], $e->getMessage());
         }
@@ -679,7 +694,7 @@ final class BookingService
             }
         }
 
-        return $this->db->transaction(function (Database $db) use ($customer, $newCustomer, $mode, $address, $newAddress, $clean, $quote, $jobDurations, $notify): array {
+        return $this->db->transaction(function (Database $db) use ($customer, $newCustomer, $mode, $address, $newAddress, $clean, $custom, $quote, $jobDurations, $notify): array {
             $reused = false;
             if ($customer !== null) {
                 $cid = (int) $customer['id'];
@@ -710,13 +725,18 @@ final class BookingService
                 ClientMute::setBooking($db, $bookingId, false);
             }
             $this->insertItemsAndJobs($db, $bookingId, $addrId, $clean, [], $jobDurations);
+            $jobId = (int) $db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b', ['b' => $bookingId]);
+            $edits = new BookingEditService($db, $this->catalog);
+            foreach ($custom as $own) {
+                $edits->addCustomLine($bookingId, $jobId, $own['label'], Money::removeVat($own['price_tvac'], $quote->vatRateBp), $own['quantity'], $own['minutes'], $own['utilities']);
+            }
             $db->insert('booking_status_history', [
                 'booking_id' => $bookingId, 'new_status' => 'pending', 'note' => 'Prestation créée dans l\'admin (date à fixer)',
             ]);
 
             return [
                 'booking_id' => $bookingId,
-                'job_id' => (int) $db->scalar('SELECT MIN(id) FROM jobs WHERE booking_id = :b', ['b' => $bookingId]),
+                'job_id' => $jobId,
                 'reference' => $this->reference($db, $bookingId),
                 'manage_token' => (string) $db->scalar('SELECT manage_token FROM bookings WHERE id = :id', ['id' => $bookingId]),
                 'customer_id' => $cid,
@@ -1288,6 +1308,28 @@ final class BookingService
     }
 
     /**
+     * Prestation sur mesure saisie au bureau : un nom, un prix TVA comprise et
+     * une durée, pour cette commande seulement. Null pour une ligne du catalogue.
+     *
+     * @param array<string, mixed> $line custom, label, price_tvac_cents, duration_min, quantity?, utilities?
+     * @return array{label:string, price_tvac:int, minutes:int, quantity:int, utilities:bool}|null
+     */
+    public static function customLine(array $line, string $mode): ?array
+    {
+        if (empty($line['custom'])) {
+            return null;
+        }
+
+        return [
+            'label' => mb_substr(trim((string) ($line['label'] ?? '')), 0, 160),
+            'price_tvac' => max(0, (int) ($line['price_tvac_cents'] ?? 0)),
+            'minutes' => max(0, min(24 * 60, (int) ($line['duration_min'] ?? 0))),
+            'quantity' => max(1, min(99, (int) ($line['quantity'] ?? 1))),
+            'utilities' => $mode === 'onsite' && !empty($line['utilities']),
+        ];
+    }
+
+    /**
      * Durée et compétences d'une commande pas encore créée (aperçu des dates
      * d'un rendez-vous récurrent).
      *
@@ -1296,8 +1338,12 @@ final class BookingService
     public function workOf(array $lines, string $mode): array
     {
         $clean = [];
+        $own = 0;
         foreach ($lines as $l) {
-            if ((int) ($l['service_id'] ?? 0) > 0) {
+            $custom = self::customLine($l, $mode);
+            if ($custom !== null) {
+                $own += $custom['minutes'] * $custom['quantity'];
+            } elseif ((int) ($l['service_id'] ?? 0) > 0) {
                 $clean[] = [
                     'service_id' => (int) $l['service_id'], 'mode' => $mode,
                     'variant_id' => !empty($l['variant_id']) ? (int) $l['variant_id'] : null,
@@ -1305,7 +1351,9 @@ final class BookingService
                 ];
             }
         }
-        $d = $this->jobDurations($clean)[$mode] ?? ['active' => 60, 'occupancy' => 60, 'skills' => []];
+        $d = $this->jobDurations($clean)[$mode] ?? ['active' => $own > 0 ? 0 : 60, 'occupancy' => $own > 0 ? 0 : 60, 'skills' => []];
+        $d['active'] += $own;
+        $d['occupancy'] += $own;
 
         return ['mode' => $mode, 'location_id' => null, 'skills' => array_map('intval', $d['skills'])] + $d;
     }

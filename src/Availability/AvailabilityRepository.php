@@ -7,6 +7,7 @@ namespace Keepnew\Availability;
 use Keepnew\Core\Database;
 use Keepnew\Geo\GeoPoint;
 use Keepnew\Support\Clock;
+use Keepnew\Technician\TimeBlocks;
 use Keepnew\Technician\WorkMode;
 
 /**
@@ -38,6 +39,8 @@ final class AvailabilityRepository
         $dates = $this->localDates($from, $to);
         $technicians = $this->db->select('SELECT * FROM technicians WHERE is_active = 1');
         $contexts = [];
+        // Temps bloqué (réunion, matériel…) : retiré comme un congé.
+        $blocked = $dates === [] ? [] : (new TimeBlocks($this->db))->byTechnician(min($dates), max($dates));
 
         foreach ($technicians as $tech) {
             $techId = (int) $tech['id'];
@@ -91,6 +94,12 @@ final class AvailabilityRepository
                         );
                         if ($offInterval->overlaps($window)) {
                             $offs[] = $offInterval;
+                        }
+                    }
+                    foreach ($blocked[$techId][$date] ?? [] as $block) {
+                        $blockInterval = new Interval(...TimeBlocks::span($block));
+                        if ($blockInterval->overlaps($window)) {
+                            $offs[] = $blockInterval;
                         }
                     }
                     foreach (ScheduleBuilder::subtractAll($window, $offs) as $piece) {

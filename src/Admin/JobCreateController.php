@@ -150,7 +150,10 @@ final class JobCreateController
         // lien, c'est le client qui répond, avant de voir le calendrier.
         $utilities = new Utilities($this->db);
         $asks = $old['action'] !== 'link' && $utilities->linesNeed(array_map(
-            static fn (array $l): array => ['service_id' => (int) ($l['service_id'] ?? 0), 'mode' => $old['mode']],
+            static fn (array $l): array => [
+                'service_id' => (int) ($l['service_id'] ?? 0), 'mode' => $old['mode'],
+                'utilities' => BookingService::customLine($l, $old['mode'])['utilities'] ?? false,
+            ],
             $lines,
         ));
         if ($asks && $old['utilities'] !== 'yes') {

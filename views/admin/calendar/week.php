@@ -27,36 +27,6 @@ $dur = static function (int $min): string {
 
     return $h > 0 ? ($m > 0 ? $h . ' h ' . str_pad((string) $m, 2, '0', STR_PAD_LEFT) : $h . ' h') : $m . ' min';
 };
-/**
- * Couloirs : deux blocs qui se chevauchent dans un jour (un rendez-vous
- * pendant une tournée tapis, par exemple) s'affichent côte à côte.
- *
- * @param list<array<string,mixed>> $list
- * @return array{0:array<int,int>, 1:int}
- */
-$lanes = static function (array $list) use ($hm): array {
-    $laneEnd = [];
-    $lane = [];
-    foreach ($list as $i => $j) {
-        $s = $hm($j['start_local']);
-        $en = max($hm($j['end_local'] ?? $j['start_local']), $s + 30);
-        $placed = false;
-        foreach ($laneEnd as $k => $end) {
-            if ($end <= $s) {
-                $lane[$i] = $k;
-                $laneEnd[$k] = $en;
-                $placed = true;
-                break;
-            }
-        }
-        if (!$placed) {
-            $lane[$i] = count($laneEnd);
-            $laneEnd[] = $en;
-        }
-    }
-
-    return [$lane, max(1, count($laneEnd))];
-};
 $hour = static fn (int $min): string => intdiv($min, 60) . ':' . str_pad((string) ($min % 60), 2, '0', STR_PAD_LEFT);
 $place = static function (array $j): string {
     if (!empty($j['is_tour'])) {
@@ -91,10 +61,10 @@ $tint = TechColor::of($single ? $techId : null);
 $canDrag = $single && $data['can_edit'];
 
 $weekJobs = array_merge(...array_map(static fn (array $d): array => $d['jobs'], $data['days']));
-// Rendez-vous et tournées tapis d'un jour, dans l'ordre de l'heure.
+// Rendez-vous, tournées tapis et temps bloqué d'un jour, dans l'ordre de l'heure.
 foreach ($data['days'] as &$day) {
     $day['tours'] ??= [];
-    $day['items'] = array_merge($day['jobs'], $day['tours']);
+    $day['items'] = array_merge($day['jobs'], $day['tours'], $day['blocks']);
     usort($day['items'], static fn (array $a, array $b): int => strcmp((string) $a['start_local'], (string) $b['start_local']));
 }
 unset($day);
@@ -106,6 +76,19 @@ $dayCount = static function (array $d): string {
     $n = count(array_filter($d['tours'], static fn (array $t): bool => $t['agenda_kind'] === 'tour'));
 
     return count($d['jobs']) . ' RDV' . ($n > 0 ? ' · ' . $n . ' tournée' . ($n > 1 ? 's' : '') : '');
+};
+/** Pour qui le temps est bloqué : « Équipe », sinon les prénoms (ou les initiales). */
+$blockWho = static function (array $b, bool $short = false) use ($techById): string {
+    if (count($techById) > 1 && count($b['techs']) === count($techById)) {
+        return $short ? 'Équipe' : 'Toute l\'équipe';
+    }
+    if ($short && count($b['techs']) > 3) {
+        return count($b['techs']) . ' pers.';
+    }
+
+    return $short
+        ? implode(' ', array_map(static fn (int $id): string => isset($techById[$id]) ? TechColor::initials($techById[$id]['first_name'], $techById[$id]['last_name']) : '', $b['techs']))
+        : \Keepnew\Technician\TimeBlocks::names(array_map(static fn (int $id): string => (string) ($techById[$id]['first_name'] ?? ''), $b['techs']));
 };
 // Bandeaux de congé (vue de toute l'équipe) : jours d'absence qui se suivent.
 $bands = [];
@@ -128,13 +111,13 @@ $weekMin = array_sum(array_map(static fn (array $j): int => (int) $j['active_dur
 
 // Un jour sans horaire ni rendez-vous est « fermé » : colonne étroite. Un jour
 // de congé, lui, reste affiché comme tel.
-$isClosed = static fn (array $d): bool => $d['capacity_min'] === 0 && $d['jobs'] === [] && $d['tours'] === [] && $d['off'] === [];
+$isClosed = static fn (array $d): bool => $d['capacity_min'] === 0 && $d['jobs'] === [] && $d['tours'] === [] && $d['off'] === [] && $d['blocks'] === [];
 $dayState = static fn (array $d): string => $isClosed($d) ? 'Fermé' : ($single && $d['off'] !== [] && $d['jobs'] === [] ? 'En congé' : $dayCount($d));
 
 // Plage horaire de la grille (vue d'un technicien).
 $startMin = 8 * 60;
 $endMin = 18 * 60;
-foreach (array_merge($weekJobs, ...array_map(static fn (array $d): array => $d['tours'], $data['days'])) as $j) {
+foreach (array_merge($weekJobs, ...array_map(static fn (array $d): array => array_merge($d['tours'], $d['blocks']), $data['days'])) as $j) {
     if ($j['start_local'] !== null) {
         $startMin = min($startMin, intdiv($hm($j['start_local']), 60) * 60);
         $endMin = max($endMin, (int) ceil(max($hm($j['end_local'] ?? $j['start_local']), $hm($j['start_local']) + 30) / 60) * 60);
@@ -257,11 +240,16 @@ $trayDraggable = $canDrag;
                                          <?php if ($canDrag && !$isClosed($d) && $d['date'] >= $data['today']): ?>data-kn-drop data-tech-id="<?= $techId ?>" data-tech-name="<?= $e(TechColor::shortName($tech['first_name'], $tech['last_name'])) ?>" data-date="<?= $e($d['date']) ?>"<?php endif; ?><?= $offAttrs($off, $d['date'], (string) $tech['first_name']) ?>
                                          aria-label="<?= $e($d['label'] . ($off !== null && $off['full'] ? ', en congé' : '')) ?>">
                                         <?php $offColumn($off, $d['date'], $data['can_edit'] ? $techId : 0, $d['items'], $startMin, $endMin, $pxPerHour); ?>
-                                        <?php [$lane, $laneCount] = $lanes($d['items']); $w = 100 / $laneCount; ?>
+                                        <?php [$lane, $laneCount] = $lanes($d['items']); ?>
                                         <?php foreach ($d['items'] as $i => $j): ?>
                                             <?php
                                             $s = $hm($j['start_local']);
                                             $en = max($hm($j['end_local'] ?? $j['start_local']), $s + 30);
+                                            if (!empty($j['is_block'])) {
+                                                $h = max(24, $top($en) - $top($s) - 4);
+                                                $blockCell($j, 'top: ' . ($top($s) + 2) . 'px; height: ' . $h . 'px; left: calc(' . $lane[$i] * $w . '% + 4px); width: calc(' . $w . '% - 8px)', $h);
+                                                continue;
+                                            }
                                             [$chipLabel, $chipKind] = $chip($j);
                                             $h = $top($en) - $top($s);
                                             $workshop = $j['mode'] === 'workshop';
@@ -317,6 +305,14 @@ $trayDraggable = $canDrag;
                                 <div class="kn-plan-weekday<?= $d['is_today'] ? ' is-today' : '' ?><?= $isClosed($d) ? ' is-closed' : '' ?>">
                                     <div class="kn-plan-weekday-list">
                                         <?php foreach ($d['items'] as $j): ?>
+                                            <?php if (!empty($j['is_block'])): ?>
+                                                <?php $tag = $data['can_edit'] ? 'button' : 'div'; ?>
+                                                <<?= $tag ?><?= $data['can_edit'] ? ' type="button"' . $blockAttrs($j) : '' ?> class="kn-plan-mini is-block" title="<?= $e($j['start_local'] . ' – ' . $j['end_local'] . ' · ' . $j['title'] . ' · ' . $blockWho($j)) ?>">
+                                                    <span class="kn-plan-mini-top"><b><?= $e($j['start_local']) ?></b><span><?= $e($blockWho($j, true)) ?></span></span>
+                                                    <span class="kn-plan-mini-block"><?= $lockIcon(13) ?><?= $e($j['title']) ?></span>
+                                                </<?= $tag ?>>
+                                                <?php continue; ?>
+                                            <?php endif; ?>
                                             <?php $c = TechColor::of($j['technician_id'] !== null ? (int) $j['technician_id'] : null); $t = $techById[(int) ($j['technician_id'] ?? 0)] ?? null; ?>
                                             <a class="kn-plan-mini<?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $j['mode'] === 'workshop' ? ' is-workshop' : '' ?><?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= !empty($j['is_tour']) && $j['technician_id'] === null ? ' is-alert' : '' ?><?= $j['entrust'] ? ' is-entrust' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--bg: <?= $e($c['bg']) ?>; --fg: <?= $e($c['fg']) ?>"
                                                title="<?= $e(($j['start_local'] ?? '') . ' · ' . $j['customer'] . ' · ' . $j['services']) ?>">
@@ -343,6 +339,7 @@ $trayDraggable = $canDrag;
                                 <p class="kn-plan-offline"><?= $offIcon(20) ?><span>En congé<?= $single ? $e(($data['leave'][$techId][$d['date']]['until'] > $d['date'] ? ' ' : ', ') . Leave::label($data['leave'][$techId][$d['date']], $d['date'])) : ' : ' . $e(implode(', ', array_map(static fn (int $id): string => (string) ($techById[$id]['first_name'] ?? ''), $d['off']))) ?></span></p>
                             <?php endif; ?>
                             <?php foreach ($d['items'] as $j): ?>
+                                <?php if (!empty($j['is_block'])) { $blockRow($j, $single ? '' : $blockWho($j)); continue; } ?>
                                 <?php $c = TechColor::of($j['technician_id'] !== null ? (int) $j['technician_id'] : null); [$chipLabel, $chipKind] = $chip($j); $t = $techById[(int) ($j['technician_id'] ?? 0)] ?? null; ?>
                                 <a class="kn-plan-list-job<?= !empty($j['is_tour']) ? ' is-tour' : '' ?><?= ($j['agenda_kind'] ?? '') === 'atelier' ? ' is-rug-atelier' : '' ?><?= in_array($j['status'], ['completed', 'no_show'], true) ? ' is-done' : '' ?><?= $j['entrust'] ? ' is-entrust' : '' ?>" href="<?= $e($j['href'] ?? '/admin/job/' . (int) $j['id']) ?>" style="--fg: <?= $e($c['fg']) ?>">
                                     <span class="kn-plan-list-time"><?= $e($j['start_local'] ?? '') ?><small><?= $e($j['end_local'] ?? '') ?></small></span>
@@ -373,6 +370,7 @@ $trayDraggable = $canDrag;
 
     <script>window.KN_PLAN = <?= json_encode(['date' => $data['current'], 'start' => $startMin, 'end' => $endMin, 'hour' => $pxPerHour], JSON_UNESCAPED_UNICODE) ?>;</script>
     <script src="/assets/vendor/leaflet/leaflet.js"></script>
+    <script src="/assets/admin-adder.js"></script>
     <script src="/assets/admin-job-panel.js"></script>
     <script src="/assets/payment-fix.js" defer></script>
     <script src="/assets/admin-reschedule.js"></script>

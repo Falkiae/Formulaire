@@ -7,6 +7,7 @@ namespace Keepnew\Booking;
 use Keepnew\Core\Database;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
+use Keepnew\Technician\TimeBlocks;
 
 /**
  * Place une suite de dates au planning, pour les rendez-vous récurrents comme
@@ -23,8 +24,11 @@ final class VisitPlanner
     /** Un rendez-vous complet cherche une place les jours suivants. */
     private const MAX_SHIFT_DAYS = 6;
 
+    private readonly TimeBlocks $blocks;
+
     public function __construct(private readonly Database $db)
     {
+        $this->blocks = new TimeBlocks($db);
     }
 
     /**
@@ -186,6 +190,9 @@ final class VisitPlanner
         $span = ['t' => $techId, 's' => $startUtc->format('Y-m-d H:i:s'), 'e' => $endUtc->format('Y-m-d H:i:s')];
         if ($this->db->scalar('SELECT 1 FROM technician_time_off WHERE technician_id = :t AND starts_at < :e AND ends_at > :s LIMIT 1', $span) !== null) {
             return 'en congé';
+        }
+        if ($this->blocks->blocking($techId, $span['s'], $span['e']) !== null) {
+            return 'occupé (créneau bloqué)';
         }
         if ($hours && !$this->works($techId, $startUtc, $endUtc, $mode)) {
             return 'ne travaille pas à cette heure';

@@ -145,12 +145,18 @@ final class Leave
     }
 
     /**
-     * « Arnaud est en congé jusqu'au vendredi 15 janvier »
+     * « Arnaud est en congé jusqu'au vendredi 15 janvier », ou « Arnaud a un
+     * créneau bloqué à ce moment-là : Réunion, de 8:00 à 9:00 ».
      *
-     * @param array{name:string, until:string, date:string} $off voir blocking()
+     * @param array{name:string, until:string, date:string, block?:array{title:string, from:string, to:string}} $off voir blocking() et TimeBlocks::blocking()
      */
     public static function sentence(array $off): string
     {
+        if (isset($off['block'])) {
+            return $off['name'] . ' a un créneau bloqué à ce moment-là : ' . $off['block']['title']
+                . ', de ' . ltrim($off['block']['from'], '0') . ' à ' . ltrim($off['block']['to'], '0');
+        }
+
         return $off['name'] . ' est en congé ' . ($off['until'] > $off['date'] ? 'jusqu\'au ' . DateFmt::long($off['until'], false) : 'ce jour-là');
     }
 

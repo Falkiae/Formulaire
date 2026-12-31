@@ -234,7 +234,7 @@ final class RescheduleAvailabilityService
     private function buildDraft(int $jobId, string $mode, ?GeoPoint $point, int $fallbackActive, int $fallbackOccupancy): JobDraft
     {
         $rows = $this->db->select(
-            "SELECT bi.id, bi.service_id, bi.mode, bi.variant_id, bi.quantity,
+            "SELECT bi.id, bi.service_id, bi.mode, bi.variant_id, bi.quantity, bi.unit_duration_min,
                     GROUP_CONCAT(bie.extra_id) AS extra_ids
              FROM booking_items bi
              LEFT JOIN booking_item_extras bie ON bie.booking_item_id = bi.id
@@ -242,6 +242,18 @@ final class RescheduleAvailabilityService
              GROUP BY bi.id",
             ['j' => $jobId],
         );
+
+        // Prestations sur mesure : leur durée s'ajoute, aucune compétence requise.
+        $own = 0;
+        foreach ($rows as $k => $r) {
+            if ($r['service_id'] === null) {
+                $own += (int) $r['unit_duration_min'] * max(1, (int) $r['quantity']);
+                unset($rows[$k]);
+            }
+        }
+        if ($rows === [] && $own > 0) {
+            return new JobDraft($mode, $own, $own, [], $point);
+        }
 
         // Le mode de chaque ligne est forcé au mode CIBLÉ (pas le mode
         // d'origine stocké sur booking_items) : en cas de bascule de mode
@@ -254,13 +266,13 @@ final class RescheduleAvailabilityService
             'variant_id' => $r['variant_id'] !== null ? (int) $r['variant_id'] : null,
             'extra_ids' => $r['extra_ids'] !== null ? array_map('intval', explode(',', (string) $r['extra_ids'])) : [],
             'quantity' => (int) $r['quantity'],
-        ], $rows);
+        ], array_values($rows));
 
         try {
             $jobs = $this->availability->splitIntoJobs($lines, $point);
             $draft = $jobs[$mode] ?? null;
             if ($draft !== null) {
-                return $draft;
+                return $own === 0 ? $draft : new JobDraft($mode, $draft->activeDurationMin + $own, $draft->occupancyDurationMin + $own, $draft->requiredSkillIds, $point);
             }
         } catch (\InvalidArgumentException) {
             // Catalogue changé depuis la réservation (mode/variante/extra retiré) : repli ci-dessous.

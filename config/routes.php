@@ -699,6 +699,7 @@ return static function (Router $router, Container $container): void {
             $c->get(BookingService::class),
         ),
         $c->get(\Keepnew\Rug\RugTourService::class),
+        new \Keepnew\Technician\TimeBlocks($c->get(Database::class)),
     ));
     $container->singleton(CalendarController::class, static fn (Container $c): CalendarController => new CalendarController(
         $c->get(View::class),
@@ -1343,6 +1344,10 @@ return static function (Router $router, Container $container): void {
             // Congés vus du planning : en noter un, confier un rendez-vous
             $r->get('/dispatch/conge', [\Keepnew\Admin\LeaveController::class, 'planned']);
             $r->post('/dispatch/conge', [\Keepnew\Admin\LeaveController::class, 'store'], [CsrfMiddleware::class]);
+            $r->get('/dispatch/bloque', [\Keepnew\Admin\LeaveController::class, 'blockPlanned']);
+            $r->post('/dispatch/bloque', [\Keepnew\Admin\LeaveController::class, 'block'], [CsrfMiddleware::class]);
+            $r->post('/dispatch/bloque/{id}', [\Keepnew\Admin\LeaveController::class, 'blockUpdate'], [CsrfMiddleware::class]);
+            $r->post('/dispatch/bloque/{id}/supprimer', [\Keepnew\Admin\LeaveController::class, 'blockDelete'], [CsrfMiddleware::class]);
             $r->get('/dispatch/confier/{id}', [\Keepnew\Admin\LeaveController::class, 'options']);
             $r->post('/dispatch/confier/{id}', [\Keepnew\Admin\LeaveController::class, 'entrust'], [CsrfMiddleware::class]);
             // Jobs — mutations
@@ -1442,7 +1447,6 @@ return static function (Router $router, Container $container): void {
             // Retouche d'une commande déjà passée (prix, prestations, remise).
             $r->post('/job/{id}/ligne', [JobController::class, 'addLine'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}', [JobController::class, 'updateLine'], [CsrfMiddleware::class]);
-            $r->post('/job/{id}/ligne/{itemId}/taille', [JobController::class, 'changeSize'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}/supprimer', [JobController::class, 'removeLine'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}/extra', [JobController::class, 'addExtra'], [CsrfMiddleware::class]);
             $r->post('/job/{id}/ligne/{itemId}/extra/{extraRowId}/supprimer', [JobController::class, 'removeExtra'], [CsrfMiddleware::class]);

@@ -1,7 +1,6 @@
 /*
- * Nouvelle prestation (admin) : choix du client, du lieu et des prestations,
- * avec le prix calculé en direct par le même moteur que le formulaire public
- * (/api/catalog, /api/services/{id}, /api/quote).
+ * Nouvelle prestation (admin) : choix du client, du lieu et des prestations
+ * (encart commun admin-adder.js), avec le prix calculé en direct.
  */
 (function () {
   "use strict";
@@ -26,15 +25,7 @@
   var addressChoices = $("kn-address-choices");
   var addressIdInput = $("kn-address-id");
   var newAddress = $("kn-new-address");
-  var serviceSelect = $("kn-service");
-  var variantField = $("kn-variant-field");
-  var variantSelect = $("kn-variant");
-  var extrasBox = $("kn-extras");
-  var qtyInput = $("kn-qty");
-  var addBtn = $("kn-add-line");
-  var linePrice = $("kn-line-price");
-  var linesTable = $("kn-lines");
-  var linesEmpty = $("kn-lines-empty");
+  var linesBox = $("kn-lines");
   var totalEl = $("kn-total");
   var totalDetail = $("kn-total-detail");
   var submitBtn = $("kn-submit");
@@ -43,7 +34,8 @@
   var lines = Array.isArray(init.lines) ? init.lines : [];
   var catalog = null;
   var vatBp = 2100;
-  var currentService = null;
+  var editing = -1;
+  var euro = KnAdder.euro;
   var wasRepeat = $("kn-new-page").classList.contains("is-repeat");
   var priceEl = form.querySelector("[data-sp-price]");
 
@@ -54,9 +46,6 @@
   }
   function tvac(ht) {
     return Math.round((ht * (10000 + vatBp)) / 10000);
-  }
-  function euro(cents) {
-    return (cents / 100).toLocaleString("fr-BE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
   }
   function mode() {
     var r = form.querySelector('input[name="mode"]:checked');
@@ -70,15 +59,23 @@
       });
     });
   }
+  // Prix et durée de la commande : les lignes du catalogue par le moteur de
+  // prix (remise groupée comprise), les lignes sur mesure telles que saisies.
   function quote(ls, at) {
-    return getJSON("/api/quote", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    var own = ls.filter(function (l) { return l.custom; });
+    var cat = ls.filter(function (l) { return !l.custom; });
+    return (cat.length ? KnAdder.quote(cat, at || mode()) : Promise.resolve({ lines: [], total_tvac_cents: 0, cumul_discount_cents: 0, total_active_duration_min: 0 })).then(function (q) {
+      var i = 0;
+      return {
         lines: ls.map(function (l) {
-          return { service_id: l.service_id, mode: at || mode(), variant_id: l.variant_id || null, extra_ids: l.extra_ids || [], quantity: l.quantity || 1 };
+          if (l.custom) return { price: l.price_tvac_cents * l.quantity, minutes: l.duration_min * l.quantity };
+          var line = q.lines[i++];
+          return { price: line.line_price_cents ? tvac(line.line_price_cents) : null, minutes: line.line_duration_min };
         }),
-      }),
+        total: own.reduce(function (sum, l) { return sum + l.price_tvac_cents * l.quantity; }, q.total_tvac_cents),
+        minutes: own.reduce(function (sum, l) { return sum + l.duration_min * l.quantity; }, q.total_active_duration_min),
+        discount: tvac(q.cumul_discount_cents),
+      };
     });
   }
 
@@ -203,16 +200,17 @@
 
   function syncMode() {
     onsiteBlock.hidden = mode() !== "onsite";
-    fillServices();
-    // Une prestation qui n'existe pas dans ce lieu est retirée.
+    editing = -1;
+    adder.reset();
+    adder.modeChanged();
+    // Une prestation qui n'existe pas dans ce lieu est retirée ; une
+    // prestation sur mesure se fait partout.
     var before = lines.length;
     lines = lines.filter(function (l) {
-      var svc = findService(l.service_id);
+      var svc = l.custom ? null : findService(l.service_id);
       return !svc || svc.modes.indexOf(mode()) >= 0;
     });
-    if (catalog && lines.length < before) {
-      linePrice.textContent = "Prestation(s) retirée(s) : non proposée(s) dans ce lieu.";
-    }
+    if (catalog && lines.length < before) adder.say("Prestation(s) retirée(s) : non proposée(s) dans ce lieu.");
     renderLines();
   }
   form.querySelectorAll('input[name="mode"]').forEach(function (r) {
@@ -251,140 +249,20 @@
     for (var i = 0; i < catalog.services.length; i++) if (catalog.services[i].id === id) return catalog.services[i];
     return null;
   }
-  function categoryNames() {
-    var names = {};
-    (function walk(list) {
-      (list || []).forEach(function (c) {
-        names[c.id] = c.name;
-        walk(c.children);
-      });
-    })(catalog.categories);
-    return names;
-  }
-  function fillServices() {
-    if (!catalog) return;
-    var names = categoryNames();
-    var groups = {};
-    var order = [];
-    catalog.services.forEach(function (s) {
-      if (s.modes.indexOf(mode()) < 0) return;
-      var g = names[s.category_id] || "Autres";
-      if (!groups[g]) {
-        groups[g] = [];
-        order.push(g);
-      }
-      groups[g].push(s);
-    });
-    var html = '<option value="">Choisir une prestation…</option>';
-    order.forEach(function (g) {
-      html += '<optgroup label="' + esc(g) + '">';
-      groups[g].forEach(function (s) {
-        html += '<option value="' + s.id + '">' + esc(s.name) + (s.booking_mode === "request" ? " (sur devis)" : "") + "</option>";
-      });
-      html += "</optgroup>";
-    });
-    serviceSelect.innerHTML = html;
-    resetAdder();
-  }
-  function resetAdder() {
-    currentService = null;
-    serviceSelect.value = "";
-    variantField.hidden = true;
-    extrasBox.hidden = true;
-    extrasBox.innerHTML = "";
-    qtyInput.value = "1";
-    addBtn.disabled = true;
-    linePrice.textContent = "";
-  }
-
-  serviceSelect.addEventListener("change", function () {
-    var id = parseInt(serviceSelect.value, 10);
-    variantField.hidden = true;
-    extrasBox.hidden = true;
-    extrasBox.innerHTML = "";
-    addBtn.disabled = true;
-    linePrice.textContent = "";
-    if (!id) return;
-    getJSON("/api/services/" + id).then(function (svc) {
-      if (parseInt(serviceSelect.value, 10) !== id) return;
-      currentService = svc;
-      var variants = (svc.variants || []).filter(function (v) {
-        return !v.prices || v.prices[mode()] !== undefined;
-      });
-      if (variants.length) {
-        variantSelect.innerHTML = variants.map(function (v) {
-          var p = v.prices && v.prices[mode()] !== undefined ? " — " + euro(tvac(v.prices[mode()])) : "";
-          return '<option value="' + v.id + '"' + (v.is_default ? " selected" : "") + ">" + esc(v.label) + p + "</option>";
-        }).join("");
-        variantField.hidden = false;
-      }
-      if (svc.extras && svc.extras.length) {
-        extrasBox.innerHTML = "<label style=\"font-weight:600;\">Options</label>" + svc.extras.map(function (x) {
-          return '<label><input type="checkbox" value="' + x.id + '" data-group="' + esc(x.exclusive_group || "") + '"> ' +
-            esc(x.label) + (x.price_cents ? " (+ " + euro(tvac(x.price_cents)) + ")" : "") + "</label>";
-        }).join("");
-        extrasBox.hidden = false;
-      }
-      addBtn.disabled = false;
-      previewLine();
-    }).catch(function () {
-      linePrice.textContent = "Impossible de charger cette prestation.";
-    });
-  });
-  extrasBox.addEventListener("change", function (e) {
-    var box = e.target;
-    var group = box.getAttribute("data-group");
-    // Options exclusives : une seule par groupe.
-    if (box.checked && group) {
-      extrasBox.querySelectorAll('input[data-group="' + group + '"]').forEach(function (o) {
-        if (o !== box) o.checked = false;
-      });
-    }
-    previewLine();
-  });
-  variantSelect.addEventListener("change", previewLine);
-  qtyInput.addEventListener("input", previewLine);
-
-  function draftLine() {
-    if (!currentService) return null;
-    var extras = [];
-    var extraLabels = [];
-    extrasBox.querySelectorAll("input:checked").forEach(function (o) {
-      extras.push(parseInt(o.value, 10));
-      extraLabels.push(o.parentNode.textContent.replace(/\s*\(\+.*\)\s*$/, "").trim());
-    });
-    var variantId = variantField.hidden ? null : parseInt(variantSelect.value, 10) || null;
-    var variantLabel = variantField.hidden ? "" : (variantSelect.options[variantSelect.selectedIndex] || {}).text || "";
-    return {
-      service_id: currentService.id,
-      variant_id: variantId,
-      extra_ids: extras,
-      quantity: Math.max(1, Math.min(99, parseInt(qtyInput.value, 10) || 1)),
-      _label: currentService.name + (variantLabel ? " — " + variantLabel.replace(/ — [\d\s.,]+ €$/, "") : ""),
-      _extras: extraLabels,
-    };
-  }
-  var previewSeq = 0;
-  function previewLine() {
-    var l = draftLine();
-    if (!l) return;
-    var mySeq = ++previewSeq;
-    quote([l]).then(function (q) {
-      if (mySeq !== previewSeq) return;
-      linePrice.textContent = "= " + euro(tvac(q.lines[0].line_price_cents)) + " TVAC";
-    }).catch(function (err) {
-      if (mySeq !== previewSeq) return;
-      linePrice.textContent = (err && err.error) || "";
-    });
-  }
-
-  addBtn.addEventListener("click", function () {
-    var l = draftLine();
-    if (!l) return;
-    lines.push(l);
-    resetAdder();
-    renderLines();
-    serviceSelect.focus();
+  var adder = KnAdder(form.querySelector("[data-kn-adder]"), {
+    mode: mode,
+    onAdd: function (l) {
+      if (editing >= 0) lines[editing] = l;
+      else lines.push(l);
+      editing = -1;
+      adder.reset();
+      renderLines();
+    },
+    onCatalog: function (d) {
+      catalog = d;
+      vatBp = d.vat_rate_bp || 2100;
+      syncUtilities();
+    },
   });
 
   var totalSeq = 0;
@@ -393,21 +271,27 @@
     if (priceEl) priceEl.textContent = "—";
     refreshSeries();
     if (util) syncUtilities();
-    var body = linesTable.tBodies[0];
-    body.innerHTML = "";
-    linesTable.hidden = !lines.length;
-    linesEmpty.hidden = !!lines.length;
+    linesBox.innerHTML = "";
+    linesBox.hidden = !lines.length;
     lines.forEach(function (l, i) {
-      var tr = document.createElement("tr");
-      tr.innerHTML = "<td><strong>" + esc(l._label || "Prestation") + "</strong>" +
-        (l._extras && l._extras.length ? "<small>" + esc(l._extras.join(", ")) + "</small>" : "") +
-        "</td><td>× " + (l.quantity || 1) + '</td><td class="kn-num" data-price></td>' +
-        '<td class="kn-num"><button type="button" class="kn-btn kn-btn-ghost kn-btn-sm">Retirer</button></td>';
-      tr.querySelector("button").addEventListener("click", function () {
+      var row = document.createElement("div");
+      row.className = "kn-ln";
+      row.innerHTML = '<div class="kn-ln-main"><b>' + esc(l._label || "Prestation") + "</b><small><span data-minutes></span>" +
+        (l._extras && l._extras.length ? "<span>" + esc(l._extras.join(", ")) + "</span>" : "") +
+        (l.custom ? '<span class="kn-ln-own">Sur mesure</span>' : "") +
+        "</small></div><span>× " + (l.quantity || 1) + '</span><span class="kn-ln-price" data-price></span>' +
+        '<span class="kn-ln-act"><button type="button" data-edit>Modifier</button><button type="button" class="is-danger" data-del>Retirer</button></span>';
+      row.querySelector("[data-edit]").addEventListener("click", function () {
+        editing = i;
+        adder.edit(l);
+      });
+      row.querySelector("[data-del]").addEventListener("click", function () {
         lines.splice(i, 1);
+        editing = -1;
+        adder.reset();
         renderLines();
       });
-      body.appendChild(tr);
+      linesBox.appendChild(row);
     });
     if (!lines.length) {
       totalEl.textContent = "—";
@@ -418,18 +302,17 @@
     quote(lines).then(function (q) {
       if (mySeq !== totalSeq) return;
       q.lines.forEach(function (ql, i) {
-        var cell = body.rows[i] && body.rows[i].querySelector("[data-price]");
-        if (cell) cell.textContent = ql.line_price_cents ? euro(tvac(ql.line_price_cents)) : "Sur devis";
+        var row = linesBox.children[i];
+        if (!row) return;
+        row.querySelector("[data-price]").textContent = ql.price === null ? "Sur devis" : euro(ql.price);
+        row.querySelector("[data-minutes]").textContent = ql.minutes ? KnAdder.minutes(ql.minutes) : "";
       });
-      totalEl.textContent = q.total_tvac_formatted;
-      if (priceEl) priceEl.textContent = q.total_tvac_formatted;
+      totalEl.textContent = euro(q.total);
+      if (priceEl) priceEl.textContent = euro(q.total);
       var parts = [];
-      if (q.cumul_discount_cents > 0) parts.push("remise groupée − " + euro(tvac(q.cumul_discount_cents)));
-      if (q.total_active_duration_min) {
-        var h = Math.floor(q.total_active_duration_min / 60), m = q.total_active_duration_min % 60;
-        parts.push("durée " + (h ? h + " h" + (m ? " " + String(m).padStart(2, "0") : "") : m + " min"));
-      }
-      totalDetail.textContent = parts.length ? "(" + parts.join(" · ") + ")" : "";
+      if (q.discount > 0) parts.push("remise groupée − " + euro(q.discount));
+      if (q.minutes) parts.push("durée " + KnAdder.minutes(q.minutes));
+      totalDetail.textContent = parts.join(" · ");
     }).catch(function (err) {
       if (mySeq !== totalSeq) return;
       totalEl.textContent = "—";
@@ -456,6 +339,7 @@
   }
   function needsUtilities() {
     return mode() === "onsite" && lines.some(function (l) {
+      if (l.custom) return !!l.utilities;
       var svc = findService(l.service_id);
       return !!svc && !!svc.needs_utilities;
     });
@@ -489,7 +373,7 @@
       return;
     }
     var stuck = lines.filter(function (l) {
-      var svc = findService(l.service_id);
+      var svc = l.custom ? null : findService(l.service_id);
       return svc && svc.modes.indexOf("workshop") < 0;
     });
     var fill = function (text, button) {
@@ -510,8 +394,8 @@
       return;
     }
     Promise.all([quote(lines), quote(lines, "workshop")]).then(function (q) {
-      fill(q[0].total_tvac_formatted === q[1].total_tvac_formatted ? "À l'atelier de Visé, le prix reste le même."
-        : "À l'atelier de Visé, ce nettoyage coûte " + q[1].total_tvac_formatted + " au lieu de " + q[0].total_tvac_formatted + ".", true);
+      fill(q[0].total === q[1].total ? "À l'atelier de Visé, le prix reste le même."
+        : "À l'atelier de Visé, ce nettoyage coûte " + euro(q[1].total) + " au lieu de " + euro(q[0].total) + ".", true);
     }).catch(function () { fill("Le nettoyage peut se faire à l'atelier de Visé.", true); });
   }
   function setMode(value) {
@@ -531,7 +415,7 @@
     utilDone.appendChild(b);
     quote(lines).then(function (q) {
       var at = utilDone.querySelector("[data-new-util-price]");
-      if (at) at.textContent = ", " + q.total_tvac_formatted;
+      if (at) at.textContent = ", " + euro(q.total);
     }).catch(function () {});
   }
   util.addEventListener("change", syncUtilities);
@@ -586,8 +470,8 @@
     linesInput.value = JSON.stringify(lines);
     if (!lines.length) {
       e.preventDefault();
-      linePrice.textContent = "Ajoutez au moins une prestation.";
-      serviceSelect.focus();
+      adder.say("Ajoutez au moins une prestation.");
+      adder.focus();
       return;
     }
     if (utilBlocks()) {
@@ -615,12 +499,4 @@
   onsiteBlock.hidden = mode() !== "onsite";
   syncSubmit();
   renderLines();
-  getJSON("/api/catalog").then(function (d) {
-    catalog = d;
-    vatBp = d.vat_rate_bp || 2100;
-    fillServices();
-    syncUtilities();
-  }).catch(function () {
-    serviceSelect.innerHTML = '<option value="">Catalogue indisponible — rechargez la page</option>';
-  });
 })();

@@ -76,6 +76,7 @@ final class Ui
         'atl' => ['Atelier', 'tool'],
         'abo' => ['Abonnement', 'car'],
         'tap' => ['Tapis', 'rug'],
+        'bloc' => ['Bloqué', 'lock'],
     ];
 
     public const METHODS = ['qr' => 'QR code', 'transfer' => 'virement', 'cash' => 'cash', 'invoice' => 'sur facture',

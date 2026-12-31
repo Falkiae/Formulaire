@@ -126,7 +126,7 @@ final class RouteCheckTest extends TestCase
             $blocks = [];
             for ($t = 480 + 5 * mt_rand(0, 30); $t < 1000 && count($blocks) < 5; $t += 5 * mt_rand(0, 40)) {
                 $end = $t + 5 * mt_rand(6, 48);
-                $blocks[] = ['kind' => 'job', 'start' => $t, 'end' => $end, 'town' => 'A', 'place' => 'A', 'in' => 5 * mt_rand(0, 12), 'out' => 5 * mt_rand(0, 12)];
+                $blocks[] = ['kind' => mt_rand(0, 4) === 0 ? 'blocked' : 'job', 'start' => $t, 'end' => $end, 'town' => 'A', 'place' => 'A', 'in' => 5 * mt_rand(0, 12), 'out' => 5 * mt_rand(0, 12)];
                 $t = $end;
             }
             $day = ['blocks' => $blocks, 'windows' => mt_rand(0, 9) === 0 ? [] : [[480, 720], [780, 1080]], 'from' => mt_rand(0, 3) === 0 ? mt_rand(400, 1000) : 0];

@@ -9,6 +9,7 @@ use Keepnew\Geo\GeoPoint;
 use Keepnew\Geo\GeoProviderInterface;
 use Keepnew\Support\Clock;
 use Keepnew\Support\SchemaStatus;
+use Keepnew\Technician\TimeBlocks;
 use Keepnew\Technician\WorkHours;
 
 /**
@@ -104,7 +105,7 @@ final class RouteCheck
      *  - ok      : oui ;
      *  - tight   : trop juste pour la route, une heure voisine suffit ;
      *  - noroom  : pas assez de place entre les deux rendez-vous voisins ;
-     *  - busy    : déjà pris (rendez-vous ou tournée).
+     *  - busy    : déjà pris (rendez-vous, tournée ou temps bloqué).
      * `overlap` : deux rendez-vous se chevaucheraient, jamais permis.
      *
      * @param array{blocks:list<array<string, mixed>>, windows:list<array{0:int, 1:int}>, from:int} $day
@@ -147,7 +148,10 @@ final class RouteCheck
         $end = $start + $duration;
         $prev = $next = $hit = null;
         foreach ($blocks as $b) {
-            if ($b['start'] <= $start && $b['end'] > $start) {
+            if ($b['kind'] === 'blocked') {
+                // Du temps bloqué n'est nulle part : pas de route, mais rien par-dessus.
+                $hit = $b['start'] < $end && $b['end'] > $start ? ($hit ?? $b) : $hit;
+            } elseif ($b['start'] <= $start && $b['end'] > $start) {
                 $hit ??= $b;
             } elseif ($b['end'] <= $start) {
                 $prev = $prev === null || $b['end'] >= $prev['end'] ? $b : $prev;
@@ -197,7 +201,7 @@ final class RouteCheck
 
     /**
      * Ce qui occupe les journées : rendez-vous à venir ou en cours, tournées
-     * tapis. Mêmes règles que les créneaux proposés en ligne ; une tournée
+     * tapis, temps bloqué. Mêmes règles que les créneaux proposés en ligne ; une tournée
      * terminée, ou fermée sans aucun client, laisse la place.
      *
      * @param list<int> $techIds
@@ -237,6 +241,14 @@ final class RouteCheck
                 'start' => $from, 'end' => $from + max(1, $length),
                 'town' => $p['town'], 'place' => $p['place'],
             ], $p['point']];
+        }
+
+        foreach ((new TimeBlocks($this->db))->occurrences($fromDate, $toDate, $techIds) as $o) {
+            foreach (array_intersect($o['techs'], $techIds) as $id) {
+                $out[] = [$id, $o['date'], [
+                    'kind' => 'blocked', 'start' => $o['from'], 'end' => $o['to'], 'town' => '', 'place' => '', 'title' => $o['title'],
+                ], null];
+            }
         }
 
         if (!SchemaStatus::hasColumn($this->db, 'rug_tours', 'id')) {

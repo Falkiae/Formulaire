@@ -54,6 +54,7 @@ final class SchemaStatus
         '042_trajets.sql' => ['travel_distances', null],
         '044_lancement.sql' => ['launch_recipients', null],
         '045_abonnements_notifications.sql' => ['bookings', 'notify_client'],
+        '046_temps_bloque.sql' => ['time_blocks', null],
     ];
 
     /** @var array<string, bool> */

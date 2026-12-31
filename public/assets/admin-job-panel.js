@@ -33,6 +33,7 @@
   function enhance(root) {
     if (window.KeepnewReschedule) window.KeepnewReschedule.init(root);
     if (window.KeepnewJobMap) window.KeepnewJobMap.init(root);
+    if (window.KnAdder) window.KnAdder.resume(root);
   }
 
   function openPanel(html, url) {
@@ -186,6 +187,7 @@
     // cet événement ne remonte jusqu'ici — ne pas soumettre quand même.
     if (e.defaultPrevented) return;
     e.preventDefault();
+    if (window.KnAdder) window.KnAdder.keep(form);
     var fd = new FormData(form);
     // Le bouton touché compte (plusieurs choix dans un même formulaire).
     if (e.submitter && e.submitter.name) fd.set(e.submitter.name, e.submitter.value);

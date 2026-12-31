@@ -215,6 +215,7 @@ final class JobController
                     'extras' => $this->edits->extrasOf((int) $it['id']),
                     'attachable_extras' => $this->edits->attachableExtras($it),
                     'sizes' => $this->sizesOf($it),
+                    'minutes' => $this->edits->lineMinutes((int) $it['id']),
                 ],
                 $this->db->select(
                     'SELECT id, service_id, variant_id, mode, label_snapshot, quantity, unit_price_cents, unit_duration_min, line_total_cents
@@ -229,20 +230,9 @@ final class JobController
                    FROM bookings b WHERE b.id = :b',
                 ['b' => $bookingId],
             ),
-            // Prestations proposables : seulement celles servies dans le mode du
-            // rendez-vous — ajouter un service atelier à une intervention à
-            // domicile n'aurait pas de tarif applicable.
-            'catalog_services' => $this->db->select(
-                "SELECT s.id, s.name, m.price_cents
-                   FROM services s
-                   JOIN service_delivery_modes m ON m.service_id = s.id AND m.mode = :mode
-                  WHERE s.is_active = 1
-                  ORDER BY s.name",
-                ['mode' => (string) $job['mode']],
-            ),
             'edit_block' => $this->editBlockReason($bookingId),
             'utilities' => $this->utilitiesData($job),
-            'utilities_ask_ids' => $this->utilitiesAskIds((int) $job['id']),
+            'utilities_ask' => $this->asksUtilities((int) $job['id']),
             'answers' => $this->db->select('SELECT field_key, value_text FROM booking_answers WHERE booking_id = :b', ['b' => $bookingId]),
             'photos' => $this->db->select('SELECT kind, file_path FROM booking_photos WHERE job_id = :j', ['j' => $id]),
             'history' => $this->db->select('SELECT old_status, new_status, note, created_at FROM booking_status_history WHERE booking_id = :b ORDER BY id DESC', ['b' => $bookingId]),
@@ -736,33 +726,40 @@ final class JobController
         $bookingId = $this->bookingIdOf($id);
 
         try {
-            if ($request->string('kind') === 'custom') {
-                $this->edits->addCustomLine(
-                    $bookingId,
-                    $id,
-                    $request->string('label'),
-                    $this->tvacToHtCents($bookingId, $request->string('price')),
-                    $request->int('quantity', 1),
-                    $request->int('duration_min'),
-                );
-                $message = 'Prestation sur mesure ajoutée.';
-            } else {
-                $variantId = $request->int('variant_id');
-                $yes = $request->string('utilities') === 'yes' && in_array($request->int('service_id'), $this->utilitiesAskIds($id), true);
-                $this->db->transaction(function () use ($request, $bookingId, $id, $variantId, $yes): void {
-                    if ($yes) {
-                        $this->utilities()->confirm($bookingId, 'office');
-                    }
-                    $this->edits->addCatalogLine(
+            $custom = $request->string('kind') === 'custom';
+            $vehicle = $custom ? $request->string('vehicle') === '1' : $this->utilities()->serviceNeeds($request->int('service_id'));
+            // « Oui » à l'eau et l'électricité donné en ajoutant le véhicule.
+            $yes = $vehicle && $request->string('utilities') === 'yes' && $this->asksUtilities($id);
+            $this->db->transaction(function () use ($request, $bookingId, $id, $custom, $vehicle, $yes): void {
+                if ($yes) {
+                    $this->utilities()->confirm($bookingId, 'office');
+                }
+                if ($custom) {
+                    $this->edits->addCustomLine(
                         $bookingId,
                         $id,
-                        $request->int('service_id'),
-                        $variantId > 0 ? $variantId : null,
+                        mb_substr($request->string('label'), 0, 160),
+                        $this->tvacToHtCents($bookingId, $request->string('price')),
                         $request->int('quantity', 1),
+                        $request->int('duration_min'),
+                        $vehicle,
                     );
-                });
-                $message = 'Prestation ajoutée.';
-            }
+
+                    return;
+                }
+                $variantId = $request->int('variant_id');
+                $itemId = $this->edits->addCatalogLine(
+                    $bookingId,
+                    $id,
+                    $request->int('service_id'),
+                    $variantId > 0 ? $variantId : null,
+                    $request->int('quantity', 1),
+                );
+                foreach (array_unique(array_map('intval', $request->array('extra_ids'))) as $extraId) {
+                    $this->edits->addExtra($bookingId, $itemId, $extraId);
+                }
+            });
+            $message = $custom ? 'Prestation sur mesure ajoutée.' : 'Prestation ajoutée.';
             $this->session->flash('job_ok', $message . $this->overlapWarning($id));
         } catch (HttpException | NotFoundException $e) {
             $this->session->flash('job_ok', $e->getMessage());
@@ -772,7 +769,8 @@ final class JobController
     }
 
     /**
-     * POST /admin/job/{id}/ligne/{itemId} — corrige prix et quantité.
+     * POST /admin/job/{id}/ligne/{itemId} — corrige une prestation : prix et
+     * quantité, taille du catalogue, ou nom et durée d'une prestation sur mesure.
      */
     public function updateLine(Request $request): Response
     {
@@ -780,31 +778,24 @@ final class JobController
 
         try {
             $bookingId = $this->bookingIdOf($id);
-            $this->edits->updateLine(
-                $bookingId,
-                (int) $request->attribute('itemId'),
-                $this->tvacToHtCents($bookingId, $request->string('price')),
-                $request->int('quantity', 1),
-            );
-            $this->session->flash('job_ok', 'Ligne mise à jour.' . $this->overlapWarning($id));
-        } catch (HttpException | NotFoundException $e) {
-            $this->session->flash('job_ok', $e->getMessage());
-        }
-
-        return $this->finish($request, $id);
-    }
-
-    /**
-     * POST /admin/job/{id}/ligne/{itemId}/taille — autre taille du catalogue
-     * (canapé 4 à 5 places au lieu de 1 à 3…) : prix et durée suivent.
-     */
-    public function changeSize(Request $request): Response
-    {
-        $id = (int) $request->attribute('id');
-
-        try {
-            $this->edits->changeVariant($this->bookingIdOf($id), (int) $request->attribute('itemId'), $request->int('variant_id'));
-            $this->session->flash('job_ok', 'Taille changée.' . $this->overlapWarning($id));
+            $itemId = (int) $request->attribute('itemId');
+            $price = $this->tvacToHtCents($bookingId, $request->string('price'));
+            $this->db->transaction(function () use ($request, $bookingId, $itemId, $price): void {
+                $before = $this->db->scalar('SELECT unit_price_cents FROM booking_items WHERE id = :id AND booking_id = :b', ['id' => $itemId, 'b' => $bookingId]);
+                if ($request->int('variant_id') > 0 && $this->edits->changeVariant($bookingId, $itemId, $request->int('variant_id')) && $price === (int) $before) {
+                    // Nouvelle taille, prix pas retouché : celui du catalogue.
+                    $price = (int) $this->db->scalar('SELECT unit_price_cents FROM booking_items WHERE id = :id', ['id' => $itemId]);
+                }
+                $this->edits->updateLine(
+                    $bookingId,
+                    $itemId,
+                    $price,
+                    $request->int('quantity', 1),
+                    $request->has('label') ? mb_substr($request->string('label'), 0, 160) : null,
+                    $request->has('hours') ? max(0, min(24, $request->int('hours'))) * 60 + max(0, min(59, $request->int('minutes'))) : null,
+                );
+            });
+            $this->session->flash('job_ok', 'Prestation mise à jour.' . $this->overlapWarning($id));
         } catch (HttpException | NotFoundException $e) {
             $this->session->flash('job_ok', $e->getMessage());
         }
@@ -1430,23 +1421,18 @@ final class JobController
         return $this->finish($request, $id);
     }
 
-    /**
-     * Services dont l'ajout à ce rendez-vous déjà daté demande d'abord l'eau et
-     * l'électricité.
-     *
-     * @return list<int>
-     */
-    private function utilitiesAskIds(int $jobId): array
+    /** Un véhicule ajouté à ce rendez-vous déjà daté demande-t-il d'abord « Oui » à l'eau et l'électricité ? */
+    private function asksUtilities(int $jobId): bool
     {
         $j = $this->db->selectOne('SELECT booking_id, mode, status FROM jobs WHERE id = :id', ['id' => $jobId]);
         if ($j === null || $j['mode'] !== 'onsite' || !in_array($j['status'], ['scheduled', 'en_route'], true)
             || $this->utilities()->bookingNeeds((int) $j['booking_id'])
             || !Utilities::enabled($this->db)
             || $this->db->scalar('SELECT utilities_at FROM bookings WHERE id = :b', ['b' => (int) $j['booking_id']]) !== null) {
-            return [];
+            return false;
         }
 
-        return $this->utilities()->serviceIds();
+        return true;
     }
 
     private function utilities(): Utilities

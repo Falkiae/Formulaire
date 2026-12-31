@@ -2,7 +2,7 @@
 /**
  * Un arrêt dans une liste : heures à gauche, carte à droite.
  *
- * @var array<string,mixed> $s     arrêt de AgendaService::stops() ou ::presence()
+ * @var array<string,mixed> $s     arrêt de AgendaService::stops(), ::presence() ou ->blocked()
  * @var string|null $stopHref      null = la ligne ne s'ouvre pas
  * @var bool $stopSheet            s'ouvre dans la fenêtre du bas
  * @var bool $stopMine             ses propres arrêts : notes et tapis à emporter en plus
@@ -19,9 +19,10 @@ $stTag = $stopHref === null ? 'div' : 'a';
     <span class="tk-stop-h"><b><?= $e($s['start_local'] ?? '—') ?></b><?php if ($s['end_local'] !== null): ?><small><?= $e($s['end_local']) ?></small><?php endif; ?></span>
     <span class="tk-stop-card">
         <span>
-            <em><?= $e($stKind) ?></em>
+            <em><?= $s['type'] === 'bloc' ? Ui::icon('lock', 14, 2.2) . ' ' : '' ?><?= $e($stKind) ?></em>
             <b><?= $e($s['customer']) ?></b>
-            <span><?= $e(trim($s['services'] . ($s['place'] !== '' && $s['type'] !== 'atl' ? ' · ' . $s['place'] : ''), ' ·')) ?></span>
+            <?php $stWhat = trim($s['services'] . ($s['place'] !== '' && $s['type'] !== 'atl' ? ' · ' . $s['place'] : ''), ' ·'); ?>
+            <?php if ($stWhat !== ''): ?><span><?= $e($stWhat) ?></span><?php endif; ?>
             <?php if ($stopMine && !$stDone && empty($s['presence'])): ?>
                 <?php if (!empty($s['locked'])): ?><span class="tk-note">Tournée à valider par le bureau</span><?php endif; ?>
                 <?php if ($s['rugs'] > 0): ?><span><?= (int) $s['rugs'] ?> tapis à emporter</span><?php endif; ?>

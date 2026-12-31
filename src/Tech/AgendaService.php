@@ -16,6 +16,7 @@ use Keepnew\Rug\RugService;
 use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\SchemaStatus;
+use Keepnew\Technician\TimeBlocks;
 use Keepnew\Technician\WorkHours;
 
 /**
@@ -236,6 +237,35 @@ final class AgendaService
                     'services' => $n === 0 ? 'Aucun client attendu pour l\'instant' : $n . ' client' . ($n > 1 ? 's' : '') . ' : ' . implode(', ', $s['expected']),
                     'place' => '', 'address' => '', 'phone' => null, 'due' => 0, 'rugs' => 0, 'notes' => '',
                     'start_local' => $s['from'], 'end_local' => $s['to'],
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /**
+     * Temps bloqué par le bureau (réunion, matériel…), en lignes de l'agenda.
+     * On le voit, on ne l'ouvre pas, et il n'est pas compté comme un arrêt.
+     *
+     * @param list<int> $techIds
+     * @return list<array<string, mixed>>
+     */
+    public function blocked(string $from, string $to, array $techIds): array
+    {
+        $blocks = (new TimeBlocks($this->db))->occurrences($from, $to, $techIds);
+        $names = $blocks === [] ? [] : array_column($this->team(), 'first', 'id');
+        $out = [];
+        foreach ($blocks as $b) {
+            foreach (array_intersect($b['techs'], $techIds) as $id) {
+                $with = array_values(array_filter(array_map(static fn (int $t): string => $t === $id ? '' : ($names[$t] ?? ''), $b['techs'])));
+                $out[] = [
+                    'id' => 0, 'tech' => $id, 'date' => $b['date'], 'type' => 'bloc', 'href' => null, 'status' => 'scheduled',
+                    'presence' => true, 'locked' => true, 'moved' => false,
+                    'customer' => $b['title'],
+                    'services' => $with === [] ? '' : 'avec ' . (count($with) > 3 && count($with) + 1 === count($names) ? 'toute l\'équipe' : TimeBlocks::names($with)),
+                    'place' => '', 'address' => '', 'phone' => null, 'due' => 0, 'rugs' => 0, 'notes' => '',
+                    'start_local' => TimeBlocks::hm($b['from']), 'end_local' => TimeBlocks::hm($b['to']),
                 ];
             }
         }
@@ -558,7 +588,7 @@ final class AgendaService
         $ids = array_column($team, 'id');
         $schedules = $this->schedules($date, $date, $ids);
         $byTech = [];
-        foreach ($this->stops($date, $date, $ids) as $s) {
+        foreach ([...$this->stops($date, $date, $ids), ...$this->blocked($date, $date, $ids)] as $s) {
             $byTech[$s['tech']][] = $s;
         }
         $missing = $this->withoutSkill((int) $job['id'], $ids);
@@ -575,14 +605,20 @@ final class AgendaService
                 $b = $s['end_local'] !== null ? self::min($s['end_local']) : 1440;
                 if ($a < $to && $b > $from) {
                     $clash ??= $s;
-                } elseif ($b <= $from) {
+                } elseif ($b <= $from && $s['type'] !== 'bloc') {
                     $before = $s;
                 }
             }
             $inHours = array_filter($sched['windows'], static fn (array $w): bool => $w[0] <= $from && $w[1] >= $to) !== [];
+            $what = static fn (array $s): string => match (true) {
+                $s['type'] === 'bloc' => $s['customer'],
+                $s['type'] === 'tap' => 'tournée tapis',
+                $s['place'] === 'Atelier' => 'atelier',
+                default => $s['place'],
+            };
             $place = static fn (array $s): string => $s['type'] === 'tap' ? 'la tournée tapis' : ($s['place'] === 'Atelier' ? 'l\'atelier' : $s['place']);
             [$level, $note] = match (true) {
-                $clash !== null => ['busy', 'Occupé de ' . $clash['start_local'] . ' à ' . ($clash['end_local'] ?? '?') . ', ' . ($clash['type'] === 'tap' ? 'tournée tapis' : ($clash['place'] === 'Atelier' ? 'atelier' : $clash['place']))],
+                $clash !== null => ['busy', 'Occupé de ' . $clash['start_local'] . ' à ' . ($clash['end_local'] ?? '?') . ', ' . $what($clash)],
                 $sched['off'] => ['busy', 'Absent'],
                 in_array($t['id'], $missing, true) => ['check', 'Libre, sans la compétence dans sa fiche'],
                 !$inHours => ['check', 'Libre, hors de ses horaires'],

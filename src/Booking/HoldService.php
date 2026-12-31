@@ -6,6 +6,7 @@ namespace Keepnew\Booking;
 
 use Keepnew\Core\Database;
 use Keepnew\Support\Clock;
+use Keepnew\Technician\TimeBlocks;
 
 /**
  * Réservation temporaire de créneau (hold) pendant le tunnel — anti double-
@@ -40,7 +41,7 @@ final class HoldService
     }
 
     /**
-     * Vérifie qu'un technicien est libre sur [start, end] (jobs + holds), sous
+     * Vérifie qu'un technicien est libre sur [start, end] (jobs, holds et temps bloqué), sous
      * verrou. À appeler DANS une transaction déjà ouverte.
      *
      * @param int $excludeJobId  Job à exclure du contrôle (replanification :
@@ -75,7 +76,9 @@ final class HoldService
             ['t' => $technicianId, 'now' => $now, 'start' => $startUtc, 'end' => $endUtc],
         );
 
-        return $jobConflict === 0 && $holdConflict === 0;
+        // Un créneau bloqué depuis que la page est ouverte n'est plus libre.
+        return $jobConflict === 0 && $holdConflict === 0
+            && (new TimeBlocks($db))->blocking($technicianId, $startUtc, $endUtc) === null;
     }
 
     /**

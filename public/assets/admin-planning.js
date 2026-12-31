@@ -167,6 +167,14 @@
       e.stopImmediatePropagation();
     }
   }, true);
+  // Un clic sur une heure vide : bloquer du temps (voir admin-leave.js).
+  document.addEventListener("click", function (e) {
+    var col = e.target;
+    if (suppressClick || !col.matches || !col.matches("[data-kn-drop]:not(.is-off)")) return;
+    var min = cfg.start + ((e.clientY - col.getBoundingClientRect().top) / cfg.hour) * 60;
+    min = Math.max(cfg.start, Math.min(Math.floor(min / 30) * 30, cfg.end - 30));
+    document.dispatchEvent(new CustomEvent("kn-plan-empty", { detail: { tech: col.getAttribute("data-tech-id"), date: col.getAttribute("data-date") || cfg.date, minutes: min } }));
+  });
   // Pas de glisser natif du lien (image fantôme du navigateur).
   document.addEventListener("dragstart", function (e) {
     if (e.target.closest && e.target.closest("[data-kn-drag]")) e.preventDefault();
@@ -343,7 +351,9 @@
   function fit(blocks, start, dur) {
     var stop = start + dur, prev = null, next = null, hit = null;
     blocks.forEach(function (b) {
-      if (b.start <= start && b.end > start) { hit = hit || b; }
+      // Du temps bloqué n'est nulle part : pas de route, mais rien par-dessus.
+      if (b.kind === "blocked") { if (b.start < stop && b.end > start) hit = hit || b; }
+      else if (b.start <= start && b.end > start) { hit = hit || b; }
       else if (b.end <= start) { if (!prev || b.end >= prev.end) prev = b; }
       else { next = next || b; }
     });
@@ -406,8 +416,8 @@
     box.style.paddingTop = box.style.paddingBottom = "";
     box.textContent = "";
     if (bad) {
-      why = v.kind === "busy" ? "Déjà pris à cette heure-là" : (v.kind === "noroom" ? "Pas assez de place ici" : (v.overlap ? "Déborde sur le suivant" : "Trop juste pour la route"));
-      brief = v.kind === "busy" ? "Déjà pris" : (v.kind === "noroom" ? "Pas de place" : (v.overlap ? "Déborde" : "Trop juste"));
+      why = v.kind === "busy" ? (v.hit.kind === "blocked" ? "Créneau bloqué" : "Déjà pris à cette heure-là") : (v.kind === "noroom" ? "Pas assez de place ici" : (v.overlap ? "Déborde sur le suivant" : "Trop juste pour la route"));
+      brief = v.kind === "busy" ? (v.hit.kind === "blocked" ? "Bloqué" : "Déjà pris") : (v.kind === "noroom" ? "Pas de place" : (v.overlap ? "Déborde" : "Trop juste"));
       if (v.kind === "tight") when = v.late_in > 0 ? "Au plus tôt : " : "Au plus tard : ";
       else if (v.suggest !== null) when = "Place libre à ";
     } else if (v && (v.before || v.after)) {
@@ -499,7 +509,10 @@
     var here = town || "ce rendez-vous";
     var told = p.muted ? MUTED : p.scheduled ? "Le client recevra un message avec la nouvelle heure." : "Le client recevra la confirmation de son rendez-vous.";
     var title, text, note = told, steps = [];
-    if (v.kind === "busy") {
+    if (v.kind === "busy" && v.hit.kind === "blocked") {
+      title = "Créneau bloqué";
+      text = p.tech + " n'est pas disponible de " + hhmm(v.hit.start) + " à " + hhmm(v.hit.end) + " : " + v.hit.title + ".";
+    } else if (v.kind === "busy") {
       title = "Déjà pris à cette heure-là";
       text = p.tech + (v.hit.kind === "tour" ? " est en tournée tapis de " : " a déjà un rendez-vous de ") + hhmm(v.hit.start) + " à " + hhmm(v.hit.end) +
         (v.hit.kind !== "tour" && v.hit.place ? ", " + at(v.hit.place) : "") + ".";
@@ -636,7 +649,7 @@
           return;
         }
         var msg = res && res.off
-          ? res.message + ". Choisissez quelqu'un d'autre ou un autre jour."
+          ? res.message + ". Choisissez quelqu'un d'autre ou " + (res.off.block ? "une autre heure." : "un autre jour.")
           : res && res.conflict
           ? p.tech + " a déjà un rendez-vous à ce moment-là. Choisissez une autre heure."
           : "L'enregistrement a échoué. Rechargez la page et réessayez.";

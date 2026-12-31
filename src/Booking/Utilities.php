@@ -32,6 +32,13 @@ final class Utilities
         'prep' => 'Un robinet et une prise électrique près du véhicule.',
     ];
 
+    /**
+     * Une ligne qui demande l'eau et l'électricité : service du catalogue
+     * coché, ou prestation sur mesure notée « C'est un véhicule »
+     * (config_snapshot). Alias attendus : bi = booking_items, s = services (LEFT JOIN).
+     */
+    private const LINE = "(s.needs_utilities = 1 OR (bi.service_id IS NULL AND JSON_UNQUOTE(JSON_EXTRACT(bi.config_snapshot, '$.utilities')) = '1'))";
+
     /** @var list<int>|null */
     private ?array $serviceIds = null;
 
@@ -98,11 +105,11 @@ final class Utilities
         return in_array($serviceId, $this->serviceIds(), true);
     }
 
-    /** @param list<array<string, mixed>> $lines lignes de panier ou de saisie (service_id, mode) */
+    /** @param list<array<string, mixed>> $lines lignes de panier ou de saisie (service_id, mode ; `utilities` : véhicule sur mesure) */
     public function linesNeed(array $lines): bool
     {
         foreach ($lines as $l) {
-            if (($l['mode'] ?? 'onsite') === 'onsite' && $this->serviceNeeds((int) ($l['service_id'] ?? 0))) {
+            if (($l['mode'] ?? 'onsite') === 'onsite' && ((!empty($l['utilities']) && $this->on()) || $this->serviceNeeds((int) ($l['service_id'] ?? 0)))) {
                 return true;
             }
         }
@@ -121,8 +128,8 @@ final class Utilities
         }
 
         return $this->db->scalar(
-            'SELECT 1 FROM booking_items bi JOIN services s ON s.id = bi.service_id
-              WHERE bi.booking_id = :b AND s.needs_utilities = 1' . ($at === null ? " AND bi.mode = 'onsite'" : '') . ' LIMIT 1',
+            'SELECT 1 FROM booking_items bi LEFT JOIN services s ON s.id = bi.service_id
+              WHERE bi.booking_id = :b AND ' . self::LINE . ($at === null ? " AND bi.mode = 'onsite'" : '') . ' LIMIT 1',
             ['b' => $bookingId],
         ) !== null;
     }
@@ -154,9 +161,18 @@ final class Utilities
         $tpl = json_decode((string) $series['template'], true);
 
         return is_array($tpl) && $this->linesNeed(array_map(
-            static fn (array $i): array => ['service_id' => (int) $i['service_id'], 'mode' => (string) $tpl['mode']],
+            static fn (array $i): array => [
+                'service_id' => (int) $i['service_id'], 'mode' => (string) $tpl['mode'],
+                'utilities' => $i['service_id'] === null && self::flagged($i['config_snapshot'] ?? null),
+            ],
             (array) ($tpl['items'] ?? []),
         ));
+    }
+
+    /** Prestation sur mesure notée « C'est un véhicule » (config_snapshot) ? */
+    public static function flagged(?string $config): bool
+    {
+        return !empty((json_decode((string) $config, true) ?: [])['utilities']);
     }
 
     /** @param array<string, mixed> $sub ligne de subscriptions (toujours à domicile) */
@@ -246,8 +262,8 @@ final class Utilities
         $this->db->run(
             "UPDATE bookings b SET b.utilities_at = :n, b.utilities_by = :w
               WHERE b.{$column} = :id AND b.utilities_at IS NULL AND b.utilities_by IS NULL AND b.status IN ('pending','confirmed')
-                AND EXISTS (SELECT 1 FROM booking_items bi JOIN services s ON s.id = bi.service_id
-                             WHERE bi.booking_id = b.id AND bi.mode = 'onsite' AND s.needs_utilities = 1)",
+                AND EXISTS (SELECT 1 FROM booking_items bi LEFT JOIN services s ON s.id = bi.service_id
+                             WHERE bi.booking_id = b.id AND bi.mode = 'onsite' AND " . self::LINE . ")",
             ['n' => $now, 'w' => $by, 'id' => $id],
         );
     }
@@ -304,10 +320,10 @@ final class Utilities
                FROM bookings b
                JOIN jobs j ON j.booking_id = b.id AND j.status = 'scheduled' AND j.mode = 'onsite' AND j.scheduled_start >= :now
                JOIN booking_items bi ON bi.booking_id = b.id AND bi.mode = 'onsite'
-               JOIN services s ON s.id = bi.service_id AND s.needs_utilities = 1
+               LEFT JOIN services s ON s.id = bi.service_id
                JOIN customers c ON c.id = b.customer_id
                LEFT JOIN addresses a ON a.id = j.address_id
-              WHERE b.utilities_at IS NULL AND b.status = 'confirmed'
+              WHERE b.utilities_at IS NULL AND b.status = 'confirmed' AND " . self::LINE . "
               GROUP BY b.id, b.series_id, b.subscription_id, c.first_name, c.last_name, c.company_name, c.phone
               ORDER BY start, b.id",
             ['now' => Clock::nowUtc()->format('Y-m-d H:i:s')],

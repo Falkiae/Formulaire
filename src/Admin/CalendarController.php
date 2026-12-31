@@ -118,6 +118,7 @@ final class CalendarController
             'filter_qs' => ScheduleFilters::queryString($filters),
             'technicians' => $this->dispatch->activeTechnicians(),
             'can_edit' => $this->canEdit(),
+            'blocks_on' => $this->dispatch->blocksEnabled(),
             'csrf_token' => $this->csrf->token(),
             'today' => $today,
             'territories' => ScheduleFilters::territories($this->zones, $this->technicians),
@@ -160,6 +161,12 @@ final class CalendarController
             $tours[$t['date']][] = $t;
         }
 
+        // Temps bloqué : une carte par créneau, même pour plusieurs personnes.
+        $blocks = [];
+        foreach ($this->dispatch->blockList($monday->format('Y-m-d'), $sunday->format('Y-m-d'), $techId) as $b) {
+            $blocks[$b['date']][] = $b;
+        }
+
         $days = [];
         $cursor = $monday;
         for ($i = 0; $i < 7; $i++) {
@@ -174,6 +181,7 @@ final class CalendarController
                 'booked_min' => array_sum(array_map(static fn (array $j): int => (int) $j['active_duration_min'], $dayJobs)) + self::tourMinutes($tours[$d] ?? []),
                 'capacity_min' => $capacity[$d] ?? 0,
                 'off' => self::offOn($leave, $d, $techId),
+                'blocks' => $blocks[$d] ?? [],
             ];
             $cursor = $cursor->modify('+1 day');
         }
@@ -187,6 +195,7 @@ final class CalendarController
             'per_tech' => $perTech,
             // Congés de la semaine : [technicien][date], voir Leave::days().
             'leave' => $leave,
+            'blocks_on' => $this->dispatch->blocksEnabled(),
             'total_week' => count($all),
             'unassigned' => $techId > 0 && $this->canEdit() ? $this->dispatch->unscheduledJobs() : [],
             'can_edit' => $this->canEdit(),

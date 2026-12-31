@@ -14,6 +14,7 @@ use Keepnew\Support\Clock;
 use Keepnew\Support\DateFmt;
 use Keepnew\Support\TechColor;
 use Keepnew\Technician\Leave;
+use Keepnew\Technician\TimeBlocks;
 
 /**
  * Logique du dispatch : agenda du jour par technicien et réassignation d'un job
@@ -27,6 +28,7 @@ final class DispatchService
 {
     private readonly RouteCheck $route;
     private readonly Leave $leave;
+    private readonly TimeBlocks $blocks;
 
     public function __construct(
         private readonly Database $db,
@@ -36,6 +38,7 @@ final class DispatchService
     ) {
         $this->route = new RouteCheck($db, $geo);
         $this->leave = new Leave($db);
+        $this->blocks = new TimeBlocks($db);
         $this->utilities = new Utilities($db);
     }
 
@@ -93,6 +96,48 @@ final class DispatchService
     public function leave(string $fromDate, string $toDate): array
     {
         return $this->leave->days($fromDate, $toDate);
+    }
+
+    /**
+     * Temps bloqué par personne et par jour, prêt pour le planning (heures
+     * comme un rendez-vous, `is_block`), voir TimeBlocks::occurrences().
+     *
+     * @return array<int, array<string, list<array<string, mixed>>>>
+     */
+    public function blocks(string $fromDate, string $toDate, int $technicianId = 0): array
+    {
+        return array_map(
+            static fn (array $dates): array => array_map(
+                static fn (array $list): array => array_map(self::blockItem(...), $list),
+                $dates,
+            ),
+            $this->blocks->byTechnician($fromDate, $toDate, $technicianId > 0 ? [$technicianId] : null),
+        );
+    }
+
+    /**
+     * Les mêmes en une seule liste : un créneau partagé n'y est qu'une fois.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function blockList(string $fromDate, string $toDate, int $technicianId = 0): array
+    {
+        return array_map(self::blockItem(...), $this->blocks->occurrences($fromDate, $toDate, $technicianId > 0 ? [$technicianId] : null));
+    }
+
+    /** Faux tant que la migration 046 n'est pas importée : seul « Noter un congé » reste. */
+    public function blocksEnabled(): bool
+    {
+        return TimeBlocks::enabled($this->db);
+    }
+
+    /**
+     * @param array<string, mixed> $o
+     * @return array<string, mixed>
+     */
+    private static function blockItem(array $o): array
+    {
+        return $o + ['is_block' => true, 'start_local' => TimeBlocks::hm($o['from']), 'end_local' => TimeBlocks::hm($o['to'])];
     }
 
     /**
@@ -235,7 +280,8 @@ final class DispatchService
 
     /**
      * Minutes de travail disponibles par jour (heure belge), d'après les
-     * horaires des techniciens actifs, moins leurs congés. Sert à la jauge
+     * horaires des techniciens actifs, moins leurs congés et leur temps
+     * bloqué. Sert à la jauge
      * de remplissage du calendrier.
      *
      * @return array<string,int> date (Y-m-d) => minutes
@@ -272,6 +318,27 @@ final class DispatchService
                 (new \DateTimeImmutable((string) $o['starts_at'], $utc))->getTimestamp(),
                 (new \DateTimeImmutable((string) $o['ends_at'], $utc))->getTimestamp(),
             ];
+        }
+        // Le temps bloqué ne se remplit pas non plus.
+        foreach ($this->blocks->occurrences($fromDate, $toDate, $technicianId > 0 ? [$technicianId] : null) as $o) {
+            [$a, $b] = TimeBlocks::span($o);
+            foreach ($o['techs'] as $id) {
+                $offRanges[$id][] = [$a->getTimestamp(), $b->getTimestamp()];
+            }
+        }
+        // Une réunion pendant un congé ne se retire qu'une fois.
+        foreach ($offRanges as $id => $ranges) {
+            sort($ranges);
+            $merged = [];
+            foreach ($ranges as $r) {
+                $last = count($merged) - 1;
+                if ($last >= 0 && $r[0] <= $merged[$last][1]) {
+                    $merged[$last][1] = max($merged[$last][1], $r[1]);
+                } else {
+                    $merged[] = $r;
+                }
+            }
+            $offRanges[$id] = $merged;
         }
 
         $out = [];
@@ -521,7 +588,7 @@ final class DispatchService
         }
 
         return $this->db->transaction(function (Database $db) use ($jobId, $technicianId, $start, $startStr, $endStr, $active, $at, $userId, $force): array {
-            $off = $this->leave->blocking($technicianId, $startStr, $endStr);
+            $off = $this->leave->blocking($technicianId, $startStr, $endStr) ?? $this->blocks->blocking($technicianId, $startStr, $endStr);
             $overlap = $this->overlaps($db, $technicianId, $jobId, $startStr, $endStr);
             $route = $this->route($at, $technicianId, $start, $active, $jobId);
             $fits = $route['kind'] === 'ok';
@@ -693,7 +760,7 @@ final class DispatchService
                 $addrId = $addressId;
             }
 
-            $off = $this->leave->blocking($technicianId, $startStr, $endStr);
+            $off = $this->leave->blocking($technicianId, $startStr, $endStr) ?? $this->blocks->blocking($technicianId, $startStr, $endStr);
             if ($off !== null) {
                 return ['off' => $off] + $fail('off');
             }
@@ -788,12 +855,12 @@ final class DispatchService
     private function recomputeDurations(Database $db, int $jobId, string $mode): ?array
     {
         $rows = $db->select(
-            'SELECT bi.quantity, bi.variant_id,
+            'SELECT bi.quantity, bi.variant_id, bi.service_id, bi.unit_duration_min,
                     sdm.id AS mode_id, sdm.active_duration_min AS mode_active, sdm.occupancy_duration_min AS mode_occ,
                     s.base_duration_min,
                     sv.duration_delta_min AS variant_delta, sv.duration_override_min AS variant_override
                FROM booking_items bi
-               JOIN services s ON s.id = bi.service_id
+               LEFT JOIN services s ON s.id = bi.service_id
                LEFT JOIN service_delivery_modes sdm ON sdm.service_id = bi.service_id AND sdm.mode = :mode
                LEFT JOIN service_variants sv ON sv.id = bi.variant_id
               WHERE bi.job_id = :job',
@@ -807,6 +874,13 @@ final class DispatchService
         $totalActive = 0;
         $totalOccupancy = 0;
         foreach ($rows as $row) {
+            // Prestation sur mesure : possible partout, sa durée ne change pas.
+            if ($row['service_id'] === null) {
+                $own = (int) $row['unit_duration_min'] * max(1, (int) $row['quantity']);
+                $totalActive += $own;
+                $totalOccupancy += $own;
+                continue;
+            }
             // Le service doit être proposé dans le mode cible.
             if ($row['mode_id'] === null) {
                 return null;

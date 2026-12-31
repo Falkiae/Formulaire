@@ -61,13 +61,7 @@ $init = [
         .kn-new .kn-choice:has(> input[type=radio]:checked) { border-color: var(--kn-navy); background: var(--kn-cream, #F7F4EC); }
         .kn-new .kn-choice input { margin-top: 3px; }
         .kn-new .kn-choice small { display: block; color: var(--kn-muted); }
-        .kn-new .kn-lines { width: 100%; border-collapse: collapse; margin-bottom: var(--kn-space-3); }
-        .kn-new .kn-lines td { padding: 8px 6px; border-bottom: 1px solid var(--kn-line); vertical-align: top; }
-        .kn-new .kn-lines td.kn-num { text-align: right; white-space: nowrap; }
-        .kn-new .kn-lines small { display: block; color: var(--kn-muted); }
-        .kn-new .kn-adder { padding: 12px 14px; border: 1px dashed var(--kn-line-strong); border-radius: 8px; }
-        .kn-new .kn-extras label { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
-        .kn-new .kn-total { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 1.1rem; }
+        .kn-new .kn-total { margin-top: 16px; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 1.1rem; }
         .kn-new .kn-total strong { font-size: 1.35rem; }
         .kn-new .kn-actions { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 12px; padding: 12px 0; background: var(--kn-bg, #fff); }
     </style>
@@ -156,27 +150,14 @@ $init = [
 
             <section class="kn-card">
                 <h2><span class="kn-step-n">3</span>Prestations</h2>
-                <table class="kn-lines" id="kn-lines" hidden><tbody></tbody></table>
-                <p class="kn-muted" id="kn-lines-empty" style="margin:0 0 12px;">Aucune prestation pour l'instant.</p>
-
-                <div class="kn-adder" id="kn-adder">
-                    <div class="kn-field"><label for="kn-service">Ajouter une prestation</label>
-                        <select id="kn-service"><option value="">Chargement du catalogue…</option></select></div>
-                    <div class="kn-field" id="kn-variant-field" hidden><label for="kn-variant">Taille / formule</label><select id="kn-variant"></select></div>
-                    <div class="kn-extras kn-field" id="kn-extras" hidden></div>
-                    <div class="kn-row" style="align-items:flex-end;gap:12px;">
-                        <div class="kn-field" style="margin:0;width:110px;"><label for="kn-qty">Quantité</label><input type="number" id="kn-qty" min="1" max="99" value="1"></div>
-                        <button type="button" class="kn-btn kn-btn-ghost" id="kn-add-line" disabled>+ Ajouter</button>
-                        <span class="kn-muted" id="kn-line-price"></span>
-                    </div>
-                </div>
-
-                <div class="kn-total" style="margin-top:16px;">
+                <div class="kn-lns" id="kn-lines" hidden></div>
+                <?php $adMode = null; include __DIR__ . '/_adder.php'; ?>
+                <div class="kn-total">
                     <span>Total TVA comprise <small class="kn-muted" id="kn-total-detail"></small></span>
                     <strong id="kn-total">—</strong>
                 </div>
                 <?php if ($m = $err('lines')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?>
-                <p class="kn-muted" style="font-size:.85rem;margin:8px 0 0;">Besoin d'un prix sur mesure ou d'une remise ? Ajustez-les sur la fiche du rendez-vous, juste après la création.</p>
+                <p class="kn-muted kn-add-foot-note">Une remise ? Elle s'ajoute sur la fiche, juste après la création.</p>
             </section>
 
             <section class="kn-card">
@@ -260,6 +241,7 @@ $init = [
     </main>
 
     <script src="/assets/admin-notify.js"></script>
+    <script src="/assets/admin-adder.js"></script>
     <script src="/assets/admin-job-new.js"></script>
     <script src="/assets/admin-series.js"></script>
 </body>

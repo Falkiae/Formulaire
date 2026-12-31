@@ -68,6 +68,7 @@ include __DIR__ . '/_head.php';
             $lo = 480;
             $hi = 1080;
             $total = $present = 0;
+            $bars = false; // au moins une frise : l'échelle des heures s'affiche
             foreach ($team as $t) {
                 $sched = $data['schedules'][$t['id']][$date];
                 $own = array_filter($perTech[$t['id']] ?? [], AgendaService::counts(...));
@@ -77,7 +78,9 @@ include __DIR__ . '/_head.php';
                     $lo = min($lo, $a);
                     $hi = max($hi, $b);
                 }
-                foreach ($own as $s) {
+                $busy = array_filter($perTech[$t['id']] ?? [], static fn (array $s): bool => $s['type'] === 'bloc');
+                $bars = $bars || $own !== [] || $busy !== [];
+                foreach ([...$own, ...$busy] as $s) {
                     $lo = min($lo, AgendaService::min($s['start_local']));
                     $hi = max($hi, AgendaService::min($s['end_local'] ?? $s['start_local']));
                 }
@@ -88,7 +91,7 @@ include __DIR__ . '/_head.php';
             $notices();
             ?>
             <div class="tk-dayhead"><h2><?= $e($heading($date)) ?></h2><span><?= $e(($total > 0 ? $stopsLabel($total) : 'Aucun arrêt') . ', ' . ($present === 0 ? 'personne' : $present . ' présent' . ($present > 1 ? 's' : ''))) ?></span></div>
-            <?php if ($total > 0): ?><div class="tk-hoursline" aria-hidden="true"><?php for ($h = $lo; $h <= $hi; $h += 120): ?><span><?= intdiv($h, 60) ?> h</span><?php endfor; ?></div><?php endif; ?>
+            <?php if ($bars): ?><div class="tk-hoursline" aria-hidden="true"><?php for ($h = $lo; $h <= $hi; $h += 120): ?><span><?= intdiv($h, 60) ?> h</span><?php endfor; ?></div><?php endif; ?>
             <?php foreach ($team as $t): ?>
                 <?php
                 $stops = $perTech[$t['id']] ?? [];
@@ -96,12 +99,15 @@ include __DIR__ . '/_head.php';
                 $sched = $data['schedules'][$t['id']][$date];
                 $state = AgendaService::state($stops, $sched, $date, $today, $now);
                 $gaps = $date < $today || $sched['windows'] === [] ? null : AgendaService::gaps($sched['windows'], $stops, $date === $today ? $now : 0);
+                $busy = array_values(array_filter($stops, static fn (array $s): bool => $s['type'] === 'bloc'));
+                $n = $own === [] ? 'Aucun arrêt' : $stopsLabel(count($own));
                 $line = match (true) {
-                    $own === [] => $sched['windows'] === [] ? $state : 'Journée libre',
-                    $gaps === null => $stopsLabel(count($own)),
-                    $gaps === [] => $stopsLabel(count($own)) . ', journée complète',
-                    $gaps[0][2] => $stopsLabel(count($own)) . ', libre dès ' . AgendaService::hm($gaps[0][0]),
-                    default => $stopsLabel(count($own)) . ', libre de ' . AgendaService::hm($gaps[0][0]) . ' à ' . AgendaService::hm($gaps[0][1]),
+                    $own === [] && $sched['windows'] === [] => $state,
+                    $own === [] && $busy === [] => 'Journée libre',
+                    $gaps === null => $n,
+                    $gaps === [] => $n . ($own === [] ? ', plus de temps libre' : ', journée complète'),
+                    $gaps[0][2] => $n . ', libre dès ' . AgendaService::hm($gaps[0][0]),
+                    default => $n . ', libre de ' . AgendaService::hm($gaps[0][0]) . ' à ' . AgendaService::hm($gaps[0][1]),
                 };
                 $c = TechColor::of($t['id']);
                 ?>
@@ -111,9 +117,10 @@ include __DIR__ . '/_head.php';
                         <span class="tk-mate-l"><b><?= $e($t['first']) ?><?= $t['id'] === $me ? ' (moi)' : '' ?></b><span><?= $e($line) ?></span><?php if ($own !== [] && ($date === $today || $sched['off'])): ?><span class="is-state"><?= $e($state) ?></span><?php endif; ?></span>
                         <?= Ui::icon('chev', 18) ?>
                     </span>
-                    <?php if ($own !== []): ?>
+                    <?php if ($own !== [] || $busy !== []): ?>
                         <span class="tk-daybar" aria-hidden="true">
                             <?php foreach ($sched['windows'] as [$a, $b]): ?><i class="is-open" style="left:<?= $pct($a) ?>;right:calc(100% - <?= $pct($b) ?>)"></i><?php endforeach; ?>
+                            <?php foreach ($busy as $s): ?><i class="is-block" style="left:<?= $pct(AgendaService::min($s['start_local'])) ?>;right:calc(100% - <?= $pct(AgendaService::min($s['end_local'])) ?>)"></i><?php endforeach; ?>
                             <?php foreach ($own as $s): ?><i class="is-job" style="left:<?= $pct(AgendaService::min($s['start_local'])) ?>;right:calc(100% - <?= $pct($s['end_local'] !== null ? AgendaService::min($s['end_local']) : $hi) ?>);background:<?= $c['fg'] ?>"></i><?php endforeach; ?>
                             <?php if ($date === $today && $now > $lo && $now < $hi): ?><i class="is-now" style="left:<?= $pct($now) ?>"></i><?php endif; ?>
                         </span>
@@ -128,7 +135,7 @@ include __DIR__ . '/_head.php';
                 $sched = $data['schedules'][$who][$day];
                 $count = $data['week'][$day]['n'];
                 $rows = array_map(static fn (array $s): array => ['at' => AgendaService::min((string) $s['start_local']), 'stop' => $s], $stops);
-                if ($day >= $today && $count > 0) {
+                if ($day >= $today && ($count > 0 || in_array('bloc', array_column($stops, 'type'), true))) {
                     foreach (AgendaService::gaps($sched['windows'], $stops, $day === $today ? $now : 0) as $g) {
                         $rows[] = ['at' => $g[0], 'to' => $g[1]];
                     }

@@ -103,6 +103,7 @@ final class AgendaController
         if ($whole && RugService::enabled($this->db)) {
             $stops = [...$stops, ...AgendaService::presence($this->tours->atelierAgenda($monday, $sunday), $shown)];
         }
+        $stops = [...$stops, ...$this->agenda->blocked($monday, $sunday, $shown)];
         $byDay = [];
         foreach ($stops as $s) {
             $byDay[$s['date']][] = $s;

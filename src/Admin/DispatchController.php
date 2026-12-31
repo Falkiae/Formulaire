@@ -87,6 +87,9 @@ final class DispatchController
             'tours' => Leave::mark($this->dispatch->rugTours($date, $date, $filters), $leave, $today),
             // Congés du jour : [technicien][date], voir Leave::days().
             'leave' => $leave,
+            // Temps bloqué du jour : [technicien][date], voir DispatchService::blocks().
+            'blocks' => $this->dispatch->blocks($date, $date, (int) $filters['technician_id']),
+            'blocks_on' => $this->dispatch->blocksEnabled(),
             'unassigned' => $unassigned,
             'filters' => $filters,
             'filter_qs' => ScheduleFilters::queryString($filters),

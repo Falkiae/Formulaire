@@ -690,3 +690,9 @@ form.tk-inline { margin: 0; min-width: 0; }
 .tk-util-icos { display: inline-flex; gap: 4px; flex: none; }
 .tk-util-ok { display: inline-flex; color: #2F6640; flex: none; }
 .tk-util.is-ask { background: #FFF7E0; border-color: #F0DFA8; }
+
+/* Temps bloqué par le bureau : visible, sans rien à ouvrir */
+.tk-stop.is-bloc { --c: #5C6479; }
+.tk-stop.is-bloc .tk-stop-card { background: #EFEBE1; border-color: #D9D3C3; border-left-color: var(--c); }
+.tk-stop.is-bloc em svg { vertical-align: -2px; }
+.tk-daybar i.is-block { background: #5C6479; opacity: .45; }
