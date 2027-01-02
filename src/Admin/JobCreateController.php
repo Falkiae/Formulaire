@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Keepnew\Admin;
 
+use Keepnew\Booking\BookingEditService;
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\DiscountInput;
 use Keepnew\Booking\SeriesService;
 use Keepnew\Booking\Utilities;
 use Keepnew\Core\Csrf;
@@ -34,6 +36,7 @@ final class JobCreateController
         private readonly NotificationService $notifications,
         private readonly SeriesService $series,
         private readonly DispatchService $dispatch,
+        private readonly BookingEditService $edits,
     ) {
     }
 
@@ -116,6 +119,9 @@ final class JobCreateController
                 'access_notes' => $request->string('address_access_notes'),
             ],
             'lines_json' => $request->string('lines_json'),
+            // Remise en prix client, en plus de la remise groupée éventuelle.
+            'discount_value' => trim($request->string('discount_value')),
+            'discount_unit' => $request->string('discount_unit') === 'percent' ? 'percent' : 'amount',
             'note' => trim($request->string('note')),
             'action' => match (true) {
                 $request->string('action') === 'link' => 'link',
@@ -162,6 +168,10 @@ final class JobCreateController
                 : 'Demandez au client s\'il peut fournir l\'eau et l\'électricité.';
         }
 
+        if (($problem = DiscountInput::problem($old['discount_value'], $old['discount_unit'])) !== null) {
+            $extraErrors['discount'] = $problem;
+        }
+
         $created = null;
         try {
             // Rendez-vous récurrents : la première commande et toutes ses
@@ -177,6 +187,12 @@ final class JobCreateController
                     $extraErrors,
                     $old['notify'],
                 );
+                // Avant les copies et avant tout message : chaque date et chaque
+                // e-mail portent le bon prix.
+                $discount = DiscountInput::tvac($old['discount_value'], $old['discount_unit'], $result['total_cents']);
+                if ($discount > 0) {
+                    $this->edits->setDiscountTvac($result['booking_id'], $discount, true);
+                }
                 if ($asks) {
                     $utilities->confirm($result['booking_id'], 'office');
                 }

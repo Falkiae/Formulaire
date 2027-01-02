@@ -193,6 +193,15 @@
     var bp = (catalog && catalog.vat_rate_bp) || 2100;
     return euro(Math.round((centsHt * (10000 + bp)) / 10000));
   }
+  // Remise HT → TVAC : un montant rond reste rond (comme Money::discountTvac).
+  function tvacOff(centsHt) {
+    var bp = (catalog && catalog.vat_rate_bp) || 2100;
+    var t = Math.round((centsHt * (10000 + bp)) / 10000);
+    for (var d = 1; d >= -1; d -= 2) {
+      if ((t + d) % 5 === 0 && Math.round(((t + d) * 10000) / (10000 + bp)) === centsHt) return euro(t + d);
+    }
+    return euro(t);
+  }
   // Construit l'URL publique d'une image du catalogue (servie sous /uploads).
   function imgUrl(p) {
     return p ? apiBase.replace(/\/$/, "") + "/uploads/" + p : null;
@@ -2260,7 +2269,7 @@
     var R = state.cart.rugs;
     var shownDiscount = p ? (R ? (R.alone ? 0 : p.due_now_cumul_cents || 0) : p.cumul_discount_cents) : 0;
     if (shownDiscount > 0) {
-      box.appendChild(el('<p class="kn-cart-row kn-ok"><span>' + esc(t("cart.discount_label")) + "</span><span>−" + tvac(shownDiscount) + "</span></p>"));
+      box.appendChild(el('<p class="kn-cart-row kn-ok"><span>' + esc(t("cart.discount_label")) + "</span><span>−" + tvacOff(shownDiscount) + "</span></p>"));
     }
     var tot = el('<p class="kn-cart-total"><span></span><strong></strong></p>');
     tot.firstChild.textContent = R && R.alone ? "Total TVAC, payé au retour" : isQuoteCart() ? t("recap.quote_total_label") : t("cart.total_label");
@@ -3406,7 +3415,7 @@
       var atelierRug = R && R.alone && state.rugHandover && state.rugHandover.mode === "atelier" && R.atelier_discount_cents > 0;
       if (atelierRug) ticket.appendChild(el('<div class="kn-line kn-ok"><span>Dépôt et retrait à l\'atelier</span><span>−' + esc(euroRound(R.atelier_discount_cents)) + "</span></div>"));
       var disc = R ? (R.alone ? 0 : p.due_now_cumul_cents || 0) : p.cumul_discount_cents;
-      if (disc > 0) ticket.appendChild(el('<div class="kn-line kn-ok"><span>' + esc(t("recap.discount_label")) + "</span><span>−" + tvac(disc) + "</span></div>"));
+      if (disc > 0) ticket.appendChild(el('<div class="kn-line kn-ok"><span>' + esc(t("recap.discount_label")) + "</span><span>−" + tvacOff(disc) + "</span></div>"));
       var totLabel = R && R.alone ? "Total TVAC, payé au retour" : quote ? t("recap.quote_total_label") : t("recap.total_label");
       ticket.appendChild(el('<div class="kn-line kn-total"><span>' + esc(totLabel) + "</span><span>" + esc(cartTotalLabel()) + "</span></div>"));
       if (R && !R.alone) ticket.appendChild(el('<p class="kn-line-sub">dont ' + esc(euroRound(rugDueCents(R))) + " payés au retour des tapis</p>"));

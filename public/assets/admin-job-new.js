@@ -47,6 +47,14 @@
   function tvac(ht) {
     return Math.round((ht * (10000 + vatBp)) / 10000);
   }
+  // Remise HTVA → TVAC : un montant rond reste rond (comme Money::discountTvac).
+  function offTvac(ht) {
+    var t = tvac(ht);
+    for (var d = 1; d >= -1; d -= 2) {
+      if ((t + d) % 5 === 0 && Math.round(((t + d) * 10000) / (10000 + vatBp)) === ht) return t + d;
+    }
+    return t;
+  }
   function mode() {
     var r = form.querySelector('input[name="mode"]:checked');
     return r ? r.value : "onsite";
@@ -74,7 +82,7 @@
         }),
         total: own.reduce(function (sum, l) { return sum + l.price_tvac_cents * l.quantity; }, q.total_tvac_cents),
         minutes: own.reduce(function (sum, l) { return sum + l.duration_min * l.quantity; }, q.total_active_duration_min),
-        discount: tvac(q.cumul_discount_cents),
+        discount: offTvac(q.cumul_discount_cents),
       };
     });
   }
@@ -265,6 +273,68 @@
     },
   });
 
+  // --- Remise ------------------------------------------------------------------
+  // En € ou en %, sur le total affiché ; même calcul que le serveur.
+  var disc = form.querySelector("[data-new-disc]");
+  var discOpen = disc.querySelector("[data-disc-open]"), discRow = disc.querySelector("[data-disc-row]");
+  var discInput = $("kn-disc-value"), discOff = disc.querySelector("[data-disc-off]"), discError = disc.querySelector("[data-disc-error]");
+
+  // Centimes, ou centièmes de pour cent ; null si ce n'est pas un nombre.
+  function discNumber() {
+    var s = discInput.value.replace(/[\s\u00a0\u202f€%]/g, "").replace(",", ".");
+    if (s === "") return 0;
+    return /^\d{1,6}(\.\d{1,2})?$/.test(s) ? Math.round(parseFloat(s) * 100) : null;
+  }
+  // { off, total } une fois la remise déduite ; `problem` si elle est impossible.
+  function net(q) {
+    var n = discNumber(), pct = disc.querySelector('input[value="percent"]').checked;
+    if (n === null) return { off: 0, total: q.total, problem: "Indiquez la remise en chiffres, par exemple 10 ou 12,50." };
+    if (pct && n > 10000) return { off: 0, total: q.total, problem: "Une remise ne peut pas dépasser 100 %." };
+    if (!pct && n > q.total) return { off: 0, total: q.total, problem: "La remise dépasse le total des prestations." };
+    var off = pct ? Math.floor((q.total * n + 5000) / 10000) : n;
+    if (off <= 0) return { off: 0, total: q.total };
+    if (off >= q.total) return { off: q.total, total: 0 };
+    var all = offTvac(Math.round(((q.discount + off) * 10000) / (10000 + vatBp))); // remise groupée comprise
+    return { off: all - q.discount, total: Math.max(0, q.total + q.discount - all) };
+  }
+  function syncDiscount(show) {
+    discOpen.hidden = show;
+    discRow.hidden = !show;
+  }
+  discOpen.addEventListener("click", function () {
+    syncDiscount(true);
+    discInput.focus();
+  });
+  disc.querySelector("[data-disc-clear]").addEventListener("click", function () {
+    discInput.value = "";
+    syncDiscount(false);
+    renderTotal();
+    discOpen.focus();
+  });
+  disc.addEventListener("input", renderTotal);
+  disc.addEventListener("change", renderTotal);
+  discInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") e.preventDefault(); // ne crée pas la prestation
+  });
+
+  var lastQuote = null;
+  function renderTotal() {
+    var q = lastQuote;
+    var r = q ? net(q) : { off: 0, total: 0 };
+    discError.hidden = !r.problem;
+    discError.textContent = r.problem || "";
+    discInput.setAttribute("aria-invalid", r.problem ? "true" : "false");
+    discOff.textContent = r.off > 0 ? "− " + euro(r.off) : "";
+    if (!q) return;
+    totalEl.textContent = euro(r.total);
+    if (priceEl) priceEl.textContent = euro(r.total);
+    var parts = [];
+    if (q.discount > 0) parts.push("remise groupée − " + euro(q.discount));
+    if (r.off > 0) parts.push("remise − " + euro(r.off));
+    if (q.minutes) parts.push("durée " + KnAdder.minutes(q.minutes));
+    totalDetail.textContent = parts.join(" · ");
+  }
+
   var totalSeq = 0;
   function renderLines() {
     linesInput.value = JSON.stringify(lines);
@@ -294,6 +364,8 @@
       linesBox.appendChild(row);
     });
     if (!lines.length) {
+      lastQuote = null;
+      renderTotal();
       totalEl.textContent = "—";
       totalDetail.textContent = "";
       return;
@@ -307,12 +379,8 @@
         row.querySelector("[data-price]").textContent = ql.price === null ? "Sur devis" : euro(ql.price);
         row.querySelector("[data-minutes]").textContent = ql.minutes ? KnAdder.minutes(ql.minutes) : "";
       });
-      totalEl.textContent = euro(q.total);
-      if (priceEl) priceEl.textContent = euro(q.total);
-      var parts = [];
-      if (q.discount > 0) parts.push("remise groupée − " + euro(q.discount));
-      if (q.minutes) parts.push("durée " + KnAdder.minutes(q.minutes));
-      totalDetail.textContent = parts.join(" · ");
+      lastQuote = q;
+      renderTotal();
     }).catch(function (err) {
       if (mySeq !== totalSeq) return;
       totalEl.textContent = "—";
@@ -394,8 +462,9 @@
       return;
     }
     Promise.all([quote(lines), quote(lines, "workshop")]).then(function (q) {
-      fill(q[0].total === q[1].total ? "À l'atelier de Visé, le prix reste le même."
-        : "À l'atelier de Visé, ce nettoyage coûte " + euro(q[1].total) + " au lieu de " + euro(q[0].total) + ".", true);
+      var here = net(q[0]).total, there = net(q[1]).total;
+      fill(here === there ? "À l'atelier de Visé, le prix reste le même."
+        : "À l'atelier de Visé, ce nettoyage coûte " + euro(there) + " au lieu de " + euro(here) + ".", true);
     }).catch(function () { fill("Le nettoyage peut se faire à l'atelier de Visé.", true); });
   }
   function setMode(value) {
@@ -415,7 +484,7 @@
     utilDone.appendChild(b);
     quote(lines).then(function (q) {
       var at = utilDone.querySelector("[data-new-util-price]");
-      if (at) at.textContent = ", " + euro(q.total);
+      if (at) at.textContent = ", " + euro(net(q).total);
     }).catch(function () {});
   }
   util.addEventListener("change", syncUtilities);
@@ -472,6 +541,11 @@
       e.preventDefault();
       adder.say("Ajoutez au moins une prestation.");
       adder.focus();
+      return;
+    }
+    if (!discError.hidden && discInput.getAttribute("aria-invalid") === "true") {
+      e.preventDefault();
+      discInput.focus();
       return;
     }
     if (utilBlocks()) {

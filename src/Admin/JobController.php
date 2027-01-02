@@ -6,6 +6,7 @@ namespace Keepnew\Admin;
 
 use Keepnew\Booking\BookingEditService;
 use Keepnew\Booking\BookingService;
+use Keepnew\Booking\DiscountInput;
 use Keepnew\Booking\Utilities;
 use Keepnew\Catalog\CatalogRepository;
 use Keepnew\Core\Csrf;
@@ -895,23 +896,18 @@ final class JobController
 
         try {
             $bookingId = $this->bookingIdOf($id);
+            $tvac = DiscountInput::tvac($request->string('value'), $request->string('unit'), $this->edits->subtotalTvac($bookingId));
             // La remise saisie remplace tout, code promo compris : on retire
             // d'abord le code pour que l'utilisation soit rendue.
             $coupon = $this->bookingCoupons?->current($bookingId);
             if ($coupon !== null) {
                 $this->bookingCoupons->remove($bookingId, $this->session->userId());
             }
-            if ($request->string('unit') === 'percent') {
-                $percent = (float) str_replace(',', '.', $request->string('value'));
-                $this->edits->setDiscountPercent($bookingId, (int) round($percent * 100));
-            } else {
-                // Une remise saisie en euros est une remise sur le prix client :
-                // elle se convertit comme un prix.
-                $this->edits->setDiscount($bookingId, $this->tvacToHtCents($bookingId, $request->string('value')));
-            }
-            $this->session->flash('job_ok', $coupon !== null ? 'Remise appliquée. Le code ' . $coupon['code'] . ' est retiré.' : 'Remise appliquée.');
+            $this->edits->setDiscountTvac($bookingId, $tvac);
+            $this->session->flash('job_ok', ($tvac > 0 ? 'Remise de ' . Money::format($tvac) . ' appliquée.' : 'Remise retirée.')
+                . ($coupon !== null ? ' Le code ' . $coupon['code'] . ' est retiré.' : ''));
         } catch (HttpException | NotFoundException $e) {
-            $this->session->flash('job_ok', $e->getMessage());
+            $this->session->flash('job_error', $e->getMessage());
         }
 
         return $this->finish($request, $id);

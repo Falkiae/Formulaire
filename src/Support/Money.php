@@ -43,6 +43,32 @@ final class Money
     }
 
     /**
+     * TVAC d'une remise stockée HTVA.
+     *
+     * Le TVAC avance par pas de 1,21 centime : 10 € de remise, ramenés hors TVA
+     * puis remis TVA comprise, donnaient 9,99 €. Deux montants TVAC peuvent
+     * donc correspondre au même HTVA ; quand l'un des deux est un multiple de
+     * 5 centimes, c'est lui qui a été accordé (personne n'offre 9,99 €).
+     */
+    public static function discountTvac(int $discountHt, int $rateBp): int
+    {
+        $tvac = self::addVat($discountHt, $rateBp);
+        foreach ([1, -1] as $d) {
+            if (($tvac + $d) % 5 === 0 && self::removeVat($tvac + $d, $rateBp) === $discountHt) {
+                return $tvac + $d;
+            }
+        }
+
+        return $tvac;
+    }
+
+    /** TVAC d'une ligne : prix ou, si le montant est négatif, remise. */
+    public static function lineTvac(int $ht, int $rateBp): int
+    {
+        return $ht < 0 ? -self::discountTvac(-$ht, $rateBp) : self::addVat($ht, $rateBp);
+    }
+
+    /**
      * Totaux d'une commande dont les prix sont affichés TVA comprise.
      *
      * Le catalogue est stocké HTVA, mais le client voit des prix TVAC (90 €,
@@ -64,12 +90,26 @@ final class Money
     {
         $target = 0;
         foreach ($linesHt as $ht) {
-            $target += self::addVat((int) $ht, $rateBp);
+            $target += self::lineTvac((int) $ht, $rateBp);
         }
         $target = max(0, $target);
         $net = self::netForTvac($target, $rateBp);
 
         return ['net' => $net, 'vat' => $target - $net, 'total' => $target, 'rounding' => $net - max(0, array_sum($linesHt))];
+    }
+
+    /**
+     * Totaux d'une commande : lignes, remise et déplacement HTVA. Une remise
+     * égale aux prestations les offre vraiment (aucun centime d'arrondi).
+     *
+     * @param list<int> $linesHt
+     * @return array{net:int, vat:int, total:int, rounding:int}
+     */
+    public static function orderTotals(array $linesHt, int $discountHt, int $travelHt, int $rateBp): array
+    {
+        return $discountHt > 0 && $discountHt >= array_sum($linesHt)
+            ? self::totalsFromTvacLines([$travelHt], $rateBp)
+            : self::totalsFromTvacLines([...$linesHt, -$discountHt, $travelHt], $rateBp);
     }
 
     /**

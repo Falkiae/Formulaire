@@ -390,7 +390,7 @@ final class BookingService
                         $best = $c;
                     }
                 }
-                (new CouponService($db))->redeem((int) $coupon['id'], $best['booking_id'], $best['rug_order_id'], $customerId, (string) ($customer['email'] ?? ''), Money::addVat($quote->couponDiscountCents, $quote->vatRateBp));
+                (new CouponService($db))->redeem((int) $coupon['id'], $best['booking_id'], $best['rug_order_id'], $customerId, (string) ($customer['email'] ?? ''), Money::discountTvac($quote->couponDiscountCents, $quote->vatRateBp));
             }
 
             // 4. Conversion du panier + libération des holds.
@@ -447,7 +447,7 @@ final class BookingService
             $rugCoupon = null;
             if ($coupon !== null && $quote->deferredCouponCents > 0) {
                 $rugCoupon = ['id' => (int) $coupon['id'], 'type' => (string) $coupon['discount_type'],
-                    'value' => (string) $coupon['discount_type'] === 'percent' ? (int) $coupon['discount_value'] : Money::addVat($quote->deferredCouponCents, $quote->vatRateBp)];
+                    'value' => (string) $coupon['discount_type'] === 'percent' ? (int) $coupon['discount_value'] : Money::discountTvac($quote->deferredCouponCents, $quote->vatRateBp)];
             }
             $rugOrderId = $this->rugs()->create([
                 'customer_id' => $customerId,
@@ -577,7 +577,7 @@ final class BookingService
      * @param list<array<string, mixed>> $lines du catalogue : service_id, variant_id?, extra_ids?, quantity? ;
      *                                          sur mesure : customLine()
      * @param array<string, string> $extraErrors
-     * @return array{booking_id:int, job_id:int, reference:string, manage_token:string, customer_id:int, reused_customer:bool}
+     * @return array{booking_id:int, job_id:int, reference:string, manage_token:string, customer_id:int, reused_customer:bool, total_cents:int}
      */
     public function createByAdmin(?int $customerId, array $newCustomer, string $mode, ?int $addressId, array $newAddress, array $lines, array $extraErrors = [], bool $notify = true): array
     {
@@ -741,6 +741,7 @@ final class BookingService
                 'manage_token' => (string) $db->scalar('SELECT manage_token FROM bookings WHERE id = :id', ['id' => $bookingId]),
                 'customer_id' => $cid,
                 'reused_customer' => $reused,
+                'total_cents' => (int) $db->scalar('SELECT total_cents FROM bookings WHERE id = :id', ['id' => $bookingId]),
             ];
         });
     }

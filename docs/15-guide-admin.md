@@ -510,9 +510,20 @@ fichier Peppol (UBL) de la note de crédit est au format *CreditNote*.
 Depuis la fiche d'un rendez-vous (Planning → cliquer un rendez-vous), le bloc
 **Prestations** permet de corriger un prix ou une quantité, d'ajouter une
 prestation du catalogue ou **sur mesure** (libellé et prix libres), d'en retirer
-une, d'**ajouter ou retirer un extra** sur chaque prestation, et d'appliquer une
-**remise** en euros ou en pourcentage. Sous-total et total se recalculent à
-chaque modification.
+une, d'**ajouter ou retirer un extra** sur chaque prestation. Sous-total et total
+se recalculent à chaque modification.
+
+**Donner une remise** : bouton **+ Remise**, en euros ou en pourcentage, TVA
+comprise. Il se trouve à deux endroits :
+
+- dans **Nouvelle prestation**, sous la liste des prestations : le client reçoit
+  le bon prix dès le premier message, et un rendez-vous qui se répète porte la
+  remise à chaque date. Elle s'ajoute à la remise groupée éventuelle ;
+- sur la **fiche**, sous le total : elle remplace la remise déjà en place. Un
+  code promo appliqué est alors retiré.
+
+Une remise de 10 € retire exactement 10,00 € du total, jusque sur la facture.
+Elle n'est plus modifiable une fois la facture émise.
 
 **Tous les montants sont TVA comprise**, comme dans le catalogue : vous saisissez
 le prix client, la TVA est calculée pour vous.

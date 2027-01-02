@@ -406,6 +406,32 @@ final class BookingEditService
         $this->recomputeTotals($bookingId);
     }
 
+    /** Montant des prestations avant remise, TVA comprise (somme des prix affichés). */
+    public function subtotalTvac(int $bookingId): int
+    {
+        $rate = (int) ($this->db->scalar('SELECT vat_rate_bp FROM bookings WHERE id = :id', ['id' => $bookingId]) ?? 2100);
+
+        return array_sum(array_map(
+            static fn (array $i): int => Money::addVat((int) $i['line_total_cents'], $rate),
+            $this->db->select('SELECT line_total_cents FROM booking_items WHERE booking_id = :b', ['b' => $bookingId]),
+        ));
+    }
+
+    /**
+     * Fixe la remise en prix client (TVAC). Elle remplace la précédente, sauf
+     * avec `$onTop` : elle s'ajoute alors à la remise groupée déjà comptée
+     * (création au bureau, où le total affiché la comprend).
+     */
+    public function setDiscountTvac(int $bookingId, int $tvacCents, bool $onTop = false): void
+    {
+        $b = $this->assertEditable($bookingId);
+        $rate = (int) $b['vat_rate_bp'];
+        $base = $onTop ? (int) $b['total_cents'] : $this->subtotalTvac($bookingId);
+        $this->setDiscount($bookingId, $tvacCents > 0 && $tvacCents >= $base
+            ? PHP_INT_MAX // offert : plafonné au sous-total
+            : Money::removeVat(($onTop ? Money::discountTvac((int) $b['discount_cents'], $rate) : 0) + $tvacCents, $rate));
+    }
+
     /**
      * Convertit un pourcentage (points de base) en remise sur le sous-total.
      */
@@ -635,7 +661,7 @@ final class BookingEditService
         return [
             'lines' => $changed,
             'discount' => $discount,
-            'total' => Money::totalsFromTvacLines([...$totals, -$discount, (int) $booking['travel_surcharge_cents']], (int) $booking['vat_rate_bp'])['total'],
+            'total' => Money::orderTotals($totals, $discount, (int) $booking['travel_surcharge_cents'], (int) $booking['vat_rate_bp'])['total'],
         ];
     }
 
@@ -865,7 +891,7 @@ final class BookingEditService
         // absurde : on la ramène au plafond.
         $discount = min((int) $booking['discount_cents'], $subtotal);
         // Total = somme des prix TVAC affichés (voir Money::totalsFromTvacLines).
-        $totals = Money::totalsFromTvacLines([...$lines, -$discount, (int) $booking['travel_surcharge_cents']], (int) $booking['vat_rate_bp']);
+        $totals = Money::orderTotals($lines, $discount, (int) $booking['travel_surcharge_cents'], (int) $booking['vat_rate_bp']);
 
         $this->db->run(
             'UPDATE bookings SET subtotal_cents = :s, discount_cents = :d, vat_cents = :v, total_cents = :t WHERE id = :id',

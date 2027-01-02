@@ -293,6 +293,8 @@ final class AccountableTest extends TestCase
     {
         $db = $this->db();
         $this->setting('accountable.enabled', '0');
+        // Le journal des recettes prend le relais du récap à sa date de début.
+        $this->setting(\Keepnew\Receipts\ReceiptJournal::START_KEY, '2099-01-01');
         $service = new InvoiceService($db);
         $month = (new \DateTimeImmutable('now', new \DateTimeZone('Europe/Brussels')))->format('Y-m');
         $before = (new TicketRecap($db))->data($month);

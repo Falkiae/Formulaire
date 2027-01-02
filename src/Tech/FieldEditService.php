@@ -100,8 +100,21 @@ final class FieldEditService
             ];
         }
 
+        $vat = (int) ($booking['vat_rate_bp'] ?? 2100);
+        $shown = array_sum(array_map(static fn (array $i): int => Money::addVat($i['line_total'], $vat), $items))
+            + Money::addVat((int) ($booking['travel_surcharge_cents'] ?? 0), $vat);
+
+        // Remise TVAC telle que comptée dans le total : rien ne bouge d'un
+        // centime tant que le technicien n'a rien changé.
+        $discount = Money::discountTvac((int) ($booking['discount_cents'] ?? 0), $vat);
+        $counted = $shown - (int) ($booking['total_cents'] ?? 0);
+        if ($discount > 0 && abs($counted - $discount) <= 3) {
+            $discount = $counted;
+        }
+
         return [
             'items' => $items,
+            'discount_tvac' => $discount,
             'catalog' => $this->catalogFor($mode),
             'vat_bp' => (int) ($booking['vat_rate_bp'] ?? 2100),
             'discount' => (int) ($booking['discount_cents'] ?? 0),

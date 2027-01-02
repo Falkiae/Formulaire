@@ -384,20 +384,27 @@ final class InvoicePdf
 
         $rate = (int) $inv['vat_rate_bp'];
         $sumTtc = 0;
+        // Ticket émis avant que les remises rondes ne le restent (9,99 € pour
+        // 10 €) : ses lignes continuent de tomber sur son total.
+        $plain = array_sum(array_map(
+            static fn (array $l): int => $l['description'] === InvoiceService::ROUNDING_LABEL ? 0 : \Keepnew\Support\Money::addVat((int) $l['line_total_cents'], $rate),
+            $d['lines'],
+        ));
+        $tvac = $plain === (int) $inv['total_cents'] ? \Keepnew\Support\Money::addVat(...) : \Keepnew\Support\Money::lineTvac(...);
         foreach ($d['lines'] as $l) {
             // L'arrondi HTVA ne se lit pas sur un ticket TVAC : les prix TVAC
             // des lignes tombent déjà sur le total.
             if ($l['description'] === InvoiceService::ROUNDING_LABEL) {
                 continue;
             }
-            $ttc = \Keepnew\Support\Money::addVat((int) $l['line_total_cents'], $rate);
+            $ttc = $tvac((int) $l['line_total_cents'], $rate);
             $sumTtc += $ttc;
             foreach ($pdf->wrap((string) $l['description'], $right - $m, 'mono', $size) as $w) {
                 $pdf->text($m, $y, $w, 'mono', $size, self::INK);
                 $y += $lh;
             }
             $qty = $this->qty($l['quantity']);
-            $unitTtc = \Keepnew\Support\Money::addVat((int) $l['unit_price_cents'], $rate);
+            $unitTtc = $tvac((int) $l['unit_price_cents'], $rate);
             $pair('  ' . $qty . ' x ' . $this->num($unitTtc), $this->eur($ttc));
             $y += 2;
         }

@@ -30,7 +30,7 @@ if ($form !== null) {
     $lines = array_map(static fn (array $l): array => [
         'description' => (string) $l['description'],
         'quantity' => $qtyText($l['quantity']),
-        'price' => $money(Money::addVat((int) $l['unit_price_cents'], $invRate)),
+        'price' => $money(Money::lineTvac((int) $l['unit_price_cents'], $invRate)),
     ], array_values(array_filter(
         $data['lines'],
         // L'arrondi TVA est recalculé à l'enregistrement : pas une ligne à saisir.
@@ -286,6 +286,15 @@ $threshold = $money((int) $data['threshold']);
         // Même calcul que le serveur : HT unitaire arrondi ; le total TVAC est
         // la somme des lignes TVAC, base et TVA en découlent (Money::totalsFromTvacLines).
         function vatOf(c, rate) { var a = Math.abs(c); return (c < 0 ? -1 : 1) * Math.floor((a * rate + 5000) / 10000); }
+        function lineTvac(c, rate) {
+            var t = c + vatOf(c, rate);
+            if (c >= 0) return t;
+            for (var d = -1; d <= 1; d += 2) {
+                var a = -t - d; // remise ronde : 10 € reste 10 € (Money::discountTvac)
+                if (a % 5 === 0 && Math.floor((a * 10000 + Math.floor((10000 + rate) / 2)) / (10000 + rate)) === -c) return -a;
+            }
+            return t;
+        }
         function netForTvac(t, rate) {
             if (t <= 0) return 0;
             var s = Math.floor((t * 10000 + Math.floor((10000 + rate) / 2)) / (10000 + rate));
@@ -304,7 +313,7 @@ $threshold = $money((int) $data['threshold']);
                 if (p === null) { out.textContent = "—"; return; }
                 var unitHt = Math.round(Math.round(p * 100) * 10000 / (10000 + rate));
                 var lineHt = Math.round(q * unitHt);
-                var lineTtc = lineHt + vatOf(lineHt, rate);
+                var lineTtc = lineTvac(lineHt, rate);
                 ht += lineHt;
                 ttc += lineTtc;
                 out.textContent = eur(lineTtc);

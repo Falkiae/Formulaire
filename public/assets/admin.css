@@ -4646,3 +4646,24 @@ button.kn-plan-block:hover, button.kn-plan-mini.is-block:hover { box-shadow: 0 2
     .kn-bt-days { gap: 4px; }
     .kn-bt-days button { font-size: 14px; }
 }
+
+/* --- Remise : « + Remise » à la création d'une prestation et sous le total de la fiche --- */
+.kn-disc { margin: 14px 0 0; }
+.kn-disc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin: 0; }
+.kn-disc-row[hidden] { display: none; }
+.kn-disc-row > label { margin: 0; font-weight: 600; }
+.kn-disc-in { display: inline-flex; align-items: stretch; gap: 8px; }
+.kn-disc-in > input[type="text"] { width: 96px; min-height: 42px; margin: 0; padding: 0 12px; border: 1px solid var(--kn-line); border-radius: 8px; background: var(--kn-surface); font: inherit; font-variant-numeric: tabular-nums; }
+.kn-disc-in > input[aria-invalid="true"] { border-color: #B3261E; }
+.kn-disc-unit { display: inline-grid; grid-auto-flow: column; gap: 3px; padding: 3px; border-radius: 9px; background: #E9E4D7; }
+.kn-disc-unit label { position: relative; display: block; margin: 0; cursor: pointer; }
+.kn-disc-unit input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.kn-disc-unit span { display: grid; place-items: center; min-width: 42px; height: 36px; border-radius: 6px; color: var(--kn-muted); font-weight: 600; }
+.kn-disc-unit input:checked + span { background: var(--kn-surface); color: var(--kn-ink); box-shadow: 0 1px 3px rgba(27, 42, 74, .18); }
+.kn-disc-unit input:focus-visible + span { outline: 3px solid var(--kn-accent); outline-offset: 1px; }
+.kn-disc-off { font-variant-numeric: tabular-nums; }
+.kn-disc-job { margin: 12px 0 4px; }
+.kn-disc-job > summary { list-style: none; width: max-content; }
+.kn-disc-job > summary::-webkit-details-marker { display: none; }
+.kn-disc-job[open] > summary { display: none; }
+.kn-disc-note { margin: 8px 0 0; font-size: var(--kn-fs-small); }

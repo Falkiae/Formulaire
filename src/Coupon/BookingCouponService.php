@@ -77,7 +77,7 @@ final class BookingCouponService
             $lines[] = ['label' => (string) ($i['label_snapshot'] ?? 'Prestation'), 'cents' => Money::addVat((int) $i['line_total_cents'], $vat), 'kind' => 'line'];
         }
         if ($cumul > 0) {
-            $lines[] = ['label' => 'Remise prestations suivantes', 'cents' => -Money::addVat($cumul, $vat), 'kind' => 'discount'];
+            $lines[] = ['label' => 'Remise prestations suivantes', 'cents' => -Money::discountTvac($cumul, $vat), 'kind' => 'discount'];
         }
         if ($rug !== null) {
             $lines[] = ['label' => 'Tapis, payés au retour', 'cents' => $rugBase, 'kind' => 'rug'];
@@ -133,7 +133,7 @@ final class BookingCouponService
             $bookingHt = min($eligibleHt, Money::removeVat($bookingShare, $vat));
             $rugCoupon = $value - $bookingShare;
         }
-        $couponTvac = Money::addVat($bookingHt, $vat) + $rugCoupon;
+        $couponTvac = Money::discountTvac($bookingHt, $vat) + $rugCoupon;
         $newBooking = Money::totalsFromTvacLines([$subtotal, -($cumul + $bookingHt)], $vat)['total']
             + ((int) $booking['total_cents'] - Money::totalsFromTvacLines([$subtotal, -(int) $booking['discount_cents']], $vat)['total']);
 

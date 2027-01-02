@@ -580,7 +580,7 @@ final class CartService
                 if ($c !== null) {
                     $couponParams = (string) $c['discount_type'] === 'percent'
                         ? ['type' => 'percent', 'value' => (int) $c['discount_value']]
-                        : ['type' => 'fixed', 'value' => Money::addVat($quote->deferredCouponCents, $quote->vatRateBp)];
+                        : ['type' => 'fixed', 'value' => Money::discountTvac($quote->deferredCouponCents, $quote->vatRateBp)];
                 }
             }
             $home = $rugPricing->order($rugSizesAll, 'home', $multiBp, $alone, $couponParams, $alone);

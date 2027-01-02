@@ -183,7 +183,7 @@ include __DIR__ . '/_head.php';
     <script>
     (function () {
         "use strict";
-        var BP = <?= $bp ?>, DISCOUNT = <?= (int) $sc['discount'] ?>, TRAVEL = <?= (int) $sc['travel'] ?>, PLANNED = <?= (int) $sc['total'] ?>;
+        var BP = <?= $bp ?>, DISCOUNT = <?= (int) $sc['discount_tvac'] ?>, TRAVEL = <?= (int) $sc['travel'] ?>, PLANNED = <?= (int) $sc['total'] ?>;
         var form = document.getElementById("tk-edit");
         var save = document.getElementById("tk-ed-save");
         var newBox = document.getElementById("tk-ed-new");
@@ -239,7 +239,7 @@ include __DIR__ . '/_head.php';
                 total += tvac(ht);
                 card.querySelector("[data-line]").textContent = card.classList.contains("is-removed") ? "retirée" : fmt(tvac(ht));
             });
-            total = Math.max(0, total - tvac(Math.min(DISCOUNT, sub)) + tvac(TRAVEL));
+            total = Math.max(0, total - Math.min(DISCOUNT, total) + tvac(TRAVEL));
             var delta = total - PLANNED;
             document.getElementById("tk-ed-total").textContent = fmt(total);
             var d = document.getElementById("tk-ed-delta");

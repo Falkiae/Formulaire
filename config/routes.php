@@ -1037,6 +1037,7 @@ return static function (Router $router, Container $container): void {
         $c->get(NotificationService::class),
         $c->get(\Keepnew\Booking\SeriesService::class),
         $c->get(DispatchService::class),
+        $c->get(\Keepnew\Booking\BookingEditService::class),
     ));
     $container->singleton(\Keepnew\Http\Api\BookingLinkApiController::class, static fn (Container $c): \Keepnew\Http\Api\BookingLinkApiController => new \Keepnew\Http\Api\BookingLinkApiController(
         $c->get(BookingService::class),

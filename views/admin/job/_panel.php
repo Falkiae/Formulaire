@@ -419,9 +419,6 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
     $bk = $data['booking'] ?? null;
     $block = $data['edit_block'] ?? null;   // null = commande retouchable
     $jobId = (int) $j['id'];
-    // Saisie en euros : les montants restent en centimes en base, la conversion
-    // se fait côté serveur (JobController::cents).
-    $euroInput = static fn (int $cents): string => number_format($cents / 100, 2, '.', '');
 
     // TOUT s'affiche et se saisit en TVAC : c'est le prix client, celui auquel
     // l'admin réfléchit. Le stockage reste en HT (facturation UBL), la
@@ -561,6 +558,36 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
                 <?php endif; ?>
             </table>
         </div>
+        <?php if ($bk !== null && $block === null && $subtotalTvac > 0): ?>
+            <details class="kn-disc kn-disc-job">
+                <summary class="kn-btn kn-btn-ghost kn-btn-sm"><?= $discountTvac > 0 ? 'Modifier la remise' : '+ Remise' ?></summary>
+                <form method="post" action="/admin/job/<?= $jobId ?>/remise" class="kn-disc-row">
+                    <?= $data['csrf'] ?>
+                    <label for="kn-discount">Remise</label>
+                    <?php
+                    $discId = 'kn-discount';
+                    $discName = 'value';
+                    $discUnit = 'unit';
+                    $discPct = false;
+                    $discValue = $discountTvac > 0 ? preg_replace('/,00$/', '', number_format($discountTvac / 100, 2, ',', '')) : '';
+                    include __DIR__ . '/_discount_field.php';
+                    ?>
+                    <button type="submit" class="kn-btn kn-btn-primary kn-btn-sm">Appliquer</button>
+                </form>
+                <?php if (!empty($bk['coupon_code'])): ?>
+                    <p class="kn-muted kn-disc-note">Le code <?= $e($bk['coupon_code']) ?> est compris dans cette remise : il sera retiré.</p>
+                <?php elseif ($discountTvac > 0): ?>
+                    <p class="kn-muted kn-disc-note">Elle remplace la remise actuelle de <?= $e($eur($discountTvac)) ?> €.</p>
+                <?php endif; ?>
+                <?php if ($discountTvac > 0): ?>
+                    <form method="post" action="/admin/job/<?= $jobId ?>/remise" class="kn-disc-note">
+                        <?= $data['csrf'] ?>
+                        <input type="hidden" name="value" value="0">
+                        <button type="submit" class="kn-linkbtn">Retirer la remise</button>
+                    </form>
+                <?php endif; ?>
+            </details>
+        <?php endif; ?>
         <?php if (!$isException): ?>
             <?php
             $payLabels = ['qr' => 'par QR code', 'cash' => 'en cash', 'transfer' => 'par virement', 'invoice' => 'sur facture', 'bancontact' => 'par Bancontact', 'card' => 'par carte', 'online' => 'en ligne'];
@@ -705,25 +732,8 @@ $phoneHref = preg_replace('/[^\d+]/', '', (string) ($j['phone'] ?? ''));
             <?php $adMode = (string) $j['mode']; $adAsk = !empty($data['utilities_ask']); include __DIR__ . '/_adder.php'; ?>
             <form method="post" action="/admin/job/<?= $jobId ?>/ligne" data-kn-adder-form hidden><?= $data['csrf'] ?><span data-fields></span></form>
 
-            <form method="post" action="/admin/job/<?= $jobId ?>/remise" class="kn-row" style="margin-top:12px;">
-                <?= $data['csrf'] ?>
-                <div class="kn-field" style="flex:0 0 120px;">
-                    <label for="kn-discount">Remise TVAC</label>
-                    <input id="kn-discount" type="text" name="value" inputmode="decimal"
-                           value="<?= $e($euroInput($tvac((int) ($bk['discount_cents'] ?? 0)))) ?>">
-                </div>
-                <div class="kn-field" style="flex:0 0 90px;">
-                    <label for="kn-discount-unit">Unité</label>
-                    <select id="kn-discount-unit" name="unit">
-                        <option value="amount">€</option>
-                        <option value="percent">%</option>
-                    </select>
-                </div>
-                <button type="submit" class="kn-btn kn-btn-ghost kn-btn-sm">Appliquer la remise</button>
-            </form>
             <p class="kn-muted" style="font-size:.8rem;margin-top:8px;">
                 Tous les montants sont <strong>TVA comprise</strong>, comme dans le catalogue.
-                La remise saisie remplace la précédente (elle ne s'y ajoute pas).
             </p>
 
             <div class="kn-cp-job">

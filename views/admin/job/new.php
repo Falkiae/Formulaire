@@ -152,12 +152,22 @@ $init = [
                 <h2><span class="kn-step-n">3</span>Prestations</h2>
                 <div class="kn-lns" id="kn-lines" hidden></div>
                 <?php $adMode = null; include __DIR__ . '/_adder.php'; ?>
+                <?php $discValue = (string) ($old['discount_value'] ?? ''); $discPct = ($old['discount_unit'] ?? '') === 'percent'; $discOpen = trim($discValue) !== ''; ?>
+                <div class="kn-disc" data-new-disc>
+                    <button type="button" class="kn-btn kn-btn-ghost kn-btn-sm" data-disc-open<?= $discOpen ? ' hidden' : '' ?>>+ Remise</button>
+                    <div class="kn-disc-row" data-disc-row<?= $discOpen ? '' : ' hidden' ?>>
+                        <label for="kn-disc-value">Remise</label>
+                        <?php $discId = 'kn-disc-value'; $discName = 'discount_value'; $discUnit = 'discount_unit'; include __DIR__ . '/_discount_field.php'; ?>
+                        <b class="kn-disc-off" data-disc-off aria-live="polite"></b>
+                        <button type="button" class="kn-linkbtn" data-disc-clear>Retirer</button>
+                    </div>
+                    <p class="kn-field-error" data-disc-error<?= ($m = $err('discount')) ? '' : ' hidden' ?>><?= $e((string) $m) ?></p>
+                </div>
                 <div class="kn-total">
                     <span>Total TVA comprise <small class="kn-muted" id="kn-total-detail"></small></span>
                     <strong id="kn-total">—</strong>
                 </div>
                 <?php if ($m = $err('lines')): ?><p class="kn-field-error"><?= $e($m) ?></p><?php endif; ?>
-                <p class="kn-muted kn-add-foot-note">Une remise ? Elle s'ajoute sur la fiche, juste après la création.</p>
             </section>
 
             <section class="kn-card">

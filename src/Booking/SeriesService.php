@@ -323,7 +323,7 @@ final class SeriesService
         $lines = array_map(static fn (array $i): int => (int) $i['line_total_cents'], $tpl['items']);
         $subtotal = array_sum($lines);
         $discount = min($subtotal, (int) $tpl['discount_cents'] + $couponCents);
-        $t = Money::totalsFromTvacLines([...$lines, -$discount, (int) $tpl['travel_cents']], (int) $tpl['vat_rate_bp']);
+        $t = Money::orderTotals($lines, $discount, (int) $tpl['travel_cents'], (int) $tpl['vat_rate_bp']);
 
         return ['subtotal' => $subtotal, 'discount' => $discount, 'vat' => $t['vat'], 'total' => $t['total']];
     }

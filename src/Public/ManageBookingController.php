@@ -182,7 +182,8 @@ final class ManageBookingController
             $lines[] = ['Déplacement', Money::addVat((int) $booking['travel_surcharge_cents'], $vatBp)];
         }
         if ((int) $booking['discount_cents'] > 0) {
-            $lines[] = ['Remise', -Money::addVat((int) $booking['discount_cents'], $vatBp)];
+            // Déduite du total : la colonne s'additionne au centime près.
+            $lines[] = ['Remise', min(0, (int) $booking['total_cents'] - array_sum(array_column($lines, 1)))];
         }
 
         $status = (string) $booking['status'];
